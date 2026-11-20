@@ -7,8 +7,14 @@ from threading import get_ident
 from branespace.data_layer.transactions.admission import (
     CurrentStorageObservation,
     _CurrentPhaseReads,
+    _storage_admission_pin,
     fixed_current_read,
+    native_visit_observation,
+    require_observation,
     retained_writer_confirmation,
+)
+from branespace.data_layer.transactions.admission import (
+    fixed_read_boundary as fixed_read_boundary,
 )
 from branespace.data_layer.transactions.admission_rows import (
     initial_writer_admission,
@@ -25,7 +31,6 @@ from branespace.data_layer.transactions.admission_rows import (
 )
 from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.kernel.domain.substrate.storage import (
-    CoreHistoryAdmission,
     CoreStorageUnavailable,
     CoreStoreIdentity,
 )
@@ -239,23 +244,6 @@ def consume_closed_writer_exit(transactions, scope):
     return True
 
 
-def require_observation(observation, *, identity, revision, history):
-    """A supplied phase observation must match the caller's prior admission."""
-    if (
-        type(identity) is not CoreStoreIdentity
-        or type(observation) is not CurrentStorageObservation
-        or observation.history.identity != identity
-        or observation.revision != revision
-        or history is not None
-        and observation.history != history
-        or history is None
-        and observation.history != CoreHistoryAdmission(identity, identity.history_id)
-        or (observation.cursor.store_id, observation.cursor.history_id)
-        != (identity.store_id, observation.history.history_id)
-    ):
-        raise CoreStorageUnavailable("The observation does not match this storage admission.")
-
-
 _VALIDATE_OBSERVATION = require_observation
 
 
@@ -380,12 +368,6 @@ class _AdmittedReadCompletion:
         return self._thread == get_ident() and self._unchanged
 
 
-def _storage_admission_pin(session):
-    return (session, *(getattr(session, name, None) for name in (
-        "_expected_revision", "_expected_history", "_expected_identity", "_expected_store_id",
-    )))
-
-
 class DeferredStorageSession:
     """Opaque transport owner; ordinary participants are released only after admission.
 
@@ -452,14 +434,33 @@ class DeferredStorageSession:
             self._entered = False
 
     @contextmanager
-    def admitted_read(self):
+    def admitted_read(self, *, runtime_hint=None):
         """Share one current admission inside one fresh coherent read snapshot.
 
         Only the adapter supplies acquisition. Every call opens a fresh phase;
         no observed fact is retained between calls or claimed current at release.
         Observed history never replaces a pin; native guards and cleanup remain.
         """
-        with self._admitted_phase(writer=False) as (session, _, history):
+        with self._admitted_phase(writer=False, runtime_hint=runtime_hint) as (session, _, history):
+            yield session, history
+
+    @contextmanager
+    def admitted_read_for_runtime_cursor(self, cursor):
+        """Share a publication's unmodified runtime suffix with this one read visit."""
+        from branespace.data_layer.transactions.admission import runtime_cursor_reader
+        from branespace.kernel.domain.extensions.preparation_changes import (
+            ProfilePreparationChangeCursor,
+        )
+
+        if type(cursor) is not ProfilePreparationChangeCursor or not runtime_cursor_reader(self):
+            with self.admitted_read() as result:
+                yield result
+            return
+        with self._admitted_phase(writer=False, runtime_cursor=cursor) as (session, _, history):
+            phase = session.transactions._storage_phase
+            if type(phase) is not StorageObservationPhase or phase.session is not session or phase.scope is not None:
+                raise TransactionScopeError("Runtime cursor belongs to another read phase.")
+            phase._runtime_cursor = (session.preparation_changes, phase.observation, cursor)
             yield session, history
 
     @contextmanager
@@ -475,14 +476,14 @@ class DeferredStorageSession:
             yield session, history, completion
 
     @contextmanager
-    def admitted_transaction(self, *, defer_unstarted=False):
+    def admitted_transaction(self, *, defer_unstarted=False, runtime_hint=None):
         """Admit one writer; owned commands acknowledge only their own changes.
 
         Serialized writer custody protects admission through commit. Final
         storage validation stays in that writer, without a second transport.
         The phase rejects unacknowledged writes, including callback savepoint DML.
         """
-        with self._admitted_phase(writer=True, defer_unstarted=defer_unstarted) as result:
+        with self._admitted_phase(writer=True, defer_unstarted=defer_unstarted, runtime_hint=runtime_hint) as result:
             yield result
 
     @contextmanager
@@ -505,9 +506,15 @@ class DeferredStorageSession:
             phase.require_unchanged(scope, original)
 
     @contextmanager
-    def _admitted_phase(self, *, writer, defer_unstarted=False, completion=None):
+    def _admitted_phase(self, *, writer, defer_unstarted=False, completion=None,
+                        runtime_cursor=None, runtime_hint=None):
+        from branespace.kernel.domain.extensions.preparation_changes import (
+            ProfilePreparationChangeCursor,
+        )
+
         if (
             type(defer_unstarted) is not bool
+            or runtime_hint is not None and type(runtime_hint) is not ProfilePreparationChangeCursor
             or self._closed
             or self._entered
             or self._refresh_only
@@ -529,7 +536,7 @@ class DeferredStorageSession:
                 raise
             self._current_confirmation = reader
 
-        current = _CurrentPhaseReads(self, writer)
+        current = _CurrentPhaseReads(self, writer, cursor=runtime_cursor, runtime_hint=runtime_hint)
         with self.observation_phase(
             current,
             current.confirm if writer or completion is not None else None,
@@ -646,21 +653,6 @@ class DeferredStorageSession:
             reader.close()
 
 
-def fixed_read_boundary(session, dialect):
-    """Snapshot for fixed host acquisitions which never release their transport."""
-    if dialect == "sqlite":
-        from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
-
-        return sqlite_read_snapshot(session._connection, transactions=session.transactions)
-    if dialect == "postgresql":
-        from branespace.data_layer.postgresql.transactions.unit_of_work import (
-            postgresql_read_snapshot,
-        )
-
-        return postgresql_read_snapshot(session._connection, transactions=session.transactions)
-    return getattr(session.transactions, "fixed_read_snapshot", session.transactions.read_snapshot)()
-
-
 def owned_storage_phase(transactions, scope):
     """Select this manager's admitted phase without another native observation.
 
@@ -723,6 +715,7 @@ class StorageObservationPhase:
         self._thread = get_ident()
         self._closed = False
         self._visit_epoch = self._write_epoch = 0
+        self._entry_visit = None
         self._repository_write_depth = 0
         self._read_records = TransactionObservations(self._read_record_witness)
         self._record_checkpoint = _acquired_witness
@@ -963,6 +956,7 @@ def native_observation_phase(
                 active=active,
                 _acquired_witness=initial,
             )
+            phase._entry_visit = native_visit_observation(acquire, session, observation)
             transactions._storage_phase = phase
             session._preparation_snapshot_active = not writer
             try:

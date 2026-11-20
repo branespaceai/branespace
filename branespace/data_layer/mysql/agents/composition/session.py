@@ -330,7 +330,7 @@ class MySQLConversationSession:
         )
         self.runtime = MySQLRuntimeStore(connection, self.transactions)
         self.runtime_commands = ObservedRuntimeCommands(
-            runtime=self.runtime, events=self.events, transactions=self.transactions
+            runtime=self.runtime, events=self.events, transactions=self.transactions, dialect="mysql"
         )
         self.brane_commands = ObservedBraneCommands(
             branes=self.branes,
@@ -699,6 +699,13 @@ class MySQLConversationSession:
 
         return read_relevance_query_messages(self, request, dialect="mysql")
 
+    def memory_pair_authority_facts(self, request, *, scope=None):
+        from branespace.data_layer.agent_custody.memory_currentness.read import (
+            read_memory_pair_authority,
+        )
+
+        return read_memory_pair_authority(self, request, dialect="mysql", scope=scope)
+
     def memory_participant_facts(self, request, *, scope=None):
         from branespace.data_layer.agent_custody.memory_currentness.read import (
             read_memory_participant_facts,
@@ -731,7 +738,7 @@ class MySQLConversationSession:
         return context_begin.apply_context_begin(self, command, scope=scope, dialect="mysql")
 
     def prepare_context_publication(self, request, *, scope):
-        return context_publication.prepare_publication(self, request, scope=scope)
+        return context_publication.prepare_publication(self, request, scope=scope, dialect="mysql")
 
     def apply_context_publication(self, command, *, scope):
         return context_publication.apply_publication(self, command, scope=scope, dialect="mysql")

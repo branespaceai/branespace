@@ -3,6 +3,7 @@
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 
 from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkProof
 from branespace.data_layer.agent_custody.turns.submission_facts import SubmissionAdapter
@@ -136,7 +137,8 @@ class PostgreSQLConversationProofProvider:
                 cleanup.retirement = session.transactions.retire
                 owner = DeferredStorageSession(
                     session,
-                    acquire_current=lambda: read_current_admission(
+                    acquire_current=partial(
+                        read_current_admission,
                         connection,
                         expected_store_id=self.expected_store_id,
                         expected_identity=identity,

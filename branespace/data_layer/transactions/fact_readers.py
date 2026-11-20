@@ -9,9 +9,13 @@ from threading import get_ident
 from branespace.data_layer.agent_custody.turns.private_owner import (
     read_owned_records as read_owned_records,
 )
+from branespace.data_layer.transactions import ImplementationBindings
 from branespace.data_layer.transactions.admission import require_physical_schema
 from branespace.data_layer.transactions.fact_retention import GRANT_KEYS, FactNamespace
 from branespace.data_layer.transactions.query_parts import (
+    _authority_rename,
+    _authority_settings_decode,
+    _authority_settings_parts,
     admitted_records,
     cursor_records,
     statement,
@@ -124,6 +128,13 @@ class FactComponents:
         self.head_parts = heads.fact_revision_query_parts
         # Native grant extraction is resolved only for an ordinary grant read.
         self.grants = grants
+        prefix = {"sqlite": "SQLite", "postgresql": "PostgreSQL", "mysql": "MySQL",
+                  "oracle": "Oracle", "sqlserver": "SQLServer"}[dialect]
+        self.pair_readers = (
+            getattr(changes, prefix + "ProfilePreparationSessionReader"),
+            getattr(grants, prefix + "ScopedPermissionGrantStore"),
+            getattr(settings, prefix + "PluginSettingsStore"),
+        )
         self.statements = statements
         self.clock = clock_components(dialect)
         self._clock_program = (self.clock, self.read.__func__,
@@ -134,7 +145,7 @@ class FactComponents:
             capture_command_implementations,
         )
 
-        self._reader_bindings = tuple(binding for module in (
+        self._reader_bindings = ImplementationBindings(binding for module in (
             history, identity, heads, grants, plugins, settings, changes, query_parts, admission, permissions,
             *((statements,) if statements else ()),
         ) for binding in capture_command_implementations(vars(module)))
@@ -374,7 +385,11 @@ def read_committed_revision(session, *, dialect):
         sql, parameters = statement((components.clock.parts(),), dialect=dialect, maximum_rows=1)
         return components.clock.decode(components.read(session._connection, sql, parameters))
 
-    result = acquire()
+    # Entry acquired this clock in the same immutable snapshot. The native
+    # eligibility check and witness below still govern its use and release.
+    entry = phase._entry_visit if fixed else None
+    supplied = None if entry is None or phase.observation is not entry else entry.visit_clock
+    result = supplied[1] if supplied is not None and supplied[0] == components.clock else acquire()
     _require_clock_witness(session, components, witness)
     session.require_coherent_read()
     if phase is not None:
@@ -387,82 +402,6 @@ def read_committed_revision(session, *, dialect):
     elif session.transactions._observation_witness() is not original:
         raise TransactionScopeError("Committed clock lost its original native snapshot.")
     return result
-
-
-def _authority_rename(part, before, after):
-    return (
-        *([value.replace(before, after) for value in group] for group in part[:4]),
-        {key.replace(before, after): value for key, value in part[4].items()},
-    )
-
-
-def _authority_settings_parts(plugin_id, index, *, dialect):
-    from branespace.kernel.domain.extensions.plugin_settings import (
-        PLUGIN_SETTINGS_DOCUMENT_KEY,
-        PLUGIN_SETTINGS_SCOPE_TYPE,
-    )
-
-    prefix = f"authority_settings_{index}_"
-    role, alias = prefix + "row", prefix + "value"
-    bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
-        lambda name: "%(" + name + ")s"
-    )
-    coordinate = PLUGIN_SETTINGS_SCOPE_TYPE, plugin_id, PLUGIN_SETTINGS_DOCUMENT_KEY
-    columns = ("scope_id", "value_json", "created_at", "updated_at")
-    if dialect in ("sqlite", "postgresql"):
-        names = ("scope_type", "scope_id", "key")
-        values = {prefix + name: value for name, value in zip(names, coordinate, strict=True)}
-        selected = " AND ".join(alias + "." + name + "=" + bind(prefix + name) for name in names)
-        head = " AND ".join("h." + ("setting_key" if name == "key" else name)
-            + "=" + bind(prefix + name) for name in names)
-    else:
-        native = import_module(f"branespace.data_layer.{dialect}.substrate.settings")
-        columns += ("scope_type", "setting_key", "coordinate_key", "scope_key", "document_key")
-        values = {prefix + "coordinate": native._key(coordinate)}
-        selected = alias + ".coordinate_key=" + bind(prefix + "coordinate")
-        head = "h.coordinate_key=" + bind(prefix + "coordinate")
-    return (
-        [prefix + "records AS (SELECT * FROM settings " + alias + " WHERE " + selected + ")"],
-        [f"SELECT '{role}' AS record_role,'1' AS record_key,NULL AS record_position"
-         + (" FROM dual" if dialect == "oracle" else "")],
-        [alias + "." + name + " AS " + prefix + name for name in columns]
-        + ["(SELECT revision FROM settings_fact_state h WHERE " + head + ") AS " + prefix + "fact_revision"],
-        ["LEFT JOIN " + prefix + "records " + alias + " ON k.record_role='" + role + "'"],
-        values,
-    )
-
-
-def _authority_settings_decode(rows, plugin_id, index, *, dialect):
-    from branespace.kernel.domain.extensions.plugin_settings import (
-        PLUGIN_SETTINGS_DOCUMENT_KEY,
-        PLUGIN_SETTINGS_SCOPE_TYPE,
-    )
-
-    prefix = f"authority_settings_{index}_"
-    if len(rows) != 1 or (
-        rows[0]["record_role"], rows[0]["record_key"], rows[0]["record_position"]
-    ) != (prefix + "row", "1", None):
-        raise ValueError("Runtime settings evidence is missing or ambiguous.")
-    value = {key.removeprefix(prefix): item for key, item in rows[0].items() if key.startswith(prefix)}
-    revision = value.pop("fact_revision")
-    if (revision is not None and (type(revision) is not int or not 0 <= revision < 2**63)
-            or revision is None and value["scope_id"] is not None):
-        raise ValueError("Runtime settings have no protected revision head.")
-    if value["scope_id"] is None:
-        if any(item is not None for item in value.values()):
-            raise ValueError("Runtime settings absence is contradictory.")
-        return None
-    if value["scope_id"] != plugin_id:
-        raise ValueError("Runtime settings belong to another plugin.")
-    if dialect == "sqlite":
-        from branespace.data_layer.sqlite.extensions.plugin_settings.store import _snapshot_from_row
-
-        return _snapshot_from_row(value)
-    module = import_module(f"branespace.data_layer.{dialect}.extensions.settings")
-    if dialect != "postgresql":
-        native = import_module(f"branespace.data_layer.{dialect}.substrate.settings")
-        native._require_coordinate(value, (PLUGIN_SETTINGS_SCOPE_TYPE, plugin_id, PLUGIN_SETTINGS_DOCUMENT_KEY))
-    return module._snapshot(value)
 
 
 def acquire_runtime_authority(session, request, *, dialect, scope=None):
@@ -601,10 +540,32 @@ def runtime_authority_inputs(session, request, components, parts):
     def read(sql, values):
         return components.read(session._connection, sql, values)
 
-    observation = None
+    from branespace.data_layer.transactions.phase import (
+        StorageObservationPhase,
+        observed_preparation_cursor,
+    )
+
+    observation = (
+        observed_preparation_cursor(session.preparation_changes)
+        if type(session.transactions._storage_phase) is StorageObservationPhase else None
+    )
+    if observation is not None and (
+        observation.history != request.history or observation.revision != session._expected_revision
+    ):
+        raise CoreStorageUnavailable("Runtime authority changed its pinned storage history.")
     records = []
-    # A group leaves room for payload owners as well as the full cursor rows.
-    for offset in range(1, max(2, len(cursors)), 8):
+    # The publication entry decoded its pinned event and checked the full
+    # runtime suffix in this snapshot. Keep the other (possibly older) pins.
+    phase = session.transactions._storage_phase
+    if observation is not None and type(phase) is StorageObservationPhase and phase._entry_visit is observation:
+        entry = getattr(phase, "_runtime_cursor", None)
+        if observation.visit_runtime is not None:
+            cursors = tuple(cursor for cursor in cursors if cursor != observation.visit_runtime)
+        if (entry is not None and phase.scope is None and entry[0] is session.preparation_changes
+                and entry[1] is observation):
+            cursors = tuple(cursor for cursor in cursors if cursor != entry[2])
+    first = 0 if observation is not None else 1
+    for offset in range(first, max(first + 1, len(cursors)), 8):
         additional = tuple((cursor, True) for cursor in cursors[offset:offset + 8])
         frontiers = tuple(preparation_frontier_part(cursor, i, runtime_only=True,
             dialect=dialect, namespace="authority_cursor", full_event=True)
@@ -612,6 +573,8 @@ def runtime_authority_inputs(session, request, components, parts):
         count = min(16 - len(frontiers), len(payloads))
         batch = (*frontiers, *payloads[:count])
         del payloads[:count]
+        if not batch and observation is not None:
+            continue
         if observation is None:
             rows = admitted_records(components, read=read, history=request.history, cursor=cursors[0],
                                     parts=batch, maximum_rows=MAX_FACT_ROWS)
@@ -659,11 +622,40 @@ def _runtime_authority_records(session, request, *, dialect, scope=None):
     components = getattr(session, "_fact_components", None) or installed_fact_components(dialect)
     if components.dialect != dialect:
         raise TransactionScopeError("Runtime authority belongs to another adapter.")
-    parts = runtime_authority_payload_parts(request, components=components)
-    records, observations = runtime_authority_inputs(session, request, components, parts)
-    result = decode_runtime_authority_records(
-        request, records, observations, components=components, permission_store=session.permissions,
-    )
+    from dataclasses import replace
+
+    from branespace.data_layer.transactions.admission_rows import read_observed_set
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+    from branespace.kernel.ports.governance.authority_storage import RuntimeScopedGrantFacts
+
+    def acquire(selected):
+        parts = runtime_authority_payload_parts(selected, components=components)
+        records, observations = runtime_authority_inputs(session, selected, components, parts)
+        return decode_runtime_authority_records(
+            selected, records, observations, components=components, permission_store=session.permissions,
+        )
+
+    phase = getattr(session.transactions, "_storage_phase", None)
+    if (scope is None and type(phase) is StorageObservationPhase and phase.scope is None and phase.session is session
+            and request.scoped_grants and type(session.scoped_permissions) is components.pair_readers[1]
+            and fixed_fact_program(components)):
+        # Admission, Context and model owners may ask for overlapping sets on
+        # this one snapshot. Each still checks its own policy after acquisition.
+        result = None
+        def acquire_missing(selectors):
+            nonlocal result
+            result = acquire(replace(request, scoped_grants=selectors))
+            return tuple((fact.record, fact.event_revision) for fact in result.scoped_grants)
+
+        pairs = read_observed_set(session.scoped_permissions, participant="scoped_permissions",
+                                  keys=request.scoped_grants, read=acquire_missing)
+        if result is None:
+            result = acquire(replace(request, scoped_grants=()))
+        result = replace(result, request=request, scoped_grants=tuple(
+            RuntimeScopedGrantFacts(selector, record, revision)
+            for selector, (record, revision) in zip(request.scoped_grants, pairs, strict=True)))
+    else:
+        result = acquire(request)
     session._require_read_participants()
     return result
 
@@ -853,8 +845,14 @@ def read_retained_identity(store, *, read):
 
 
 def _acquire_retained_identity(store, binding):
+    from branespace.data_layer.transactions.admission_rows import observed_visit_heads
+
     scope, components = binding
     known = scope.known("identity")
+    if known is not None:
+        heads = observed_visit_heads(store, "local_identity")
+        if heads is not None and heads[0] is not None and known.head == (heads[0],):
+            return known.value
     sql, parameters = statement((
         components.head_parts(identity=True),
         components.identity_parts(known_revision=-1 if known is None else known.head[0]),

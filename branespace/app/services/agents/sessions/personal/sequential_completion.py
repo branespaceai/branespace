@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from branespace.app.services.agents.conversations.messages.message_graph import (
     MessageGraphWriteError,
     prepare_text_blocks_content,
-    record_message_graph_in_current_transaction,
 )
 from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionConflict,
@@ -23,8 +22,7 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
 )
 from branespace.app.services.agents.sessions.lifecycle.completion_graph import (
     _output_artifact_event_payload,
-    _record_execution_relations,
-    _record_output_artifact_graphs,
+    record_completed_message_graph,
 )
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_personal_scope,
@@ -235,33 +233,11 @@ def publish_sequential_output_in_current_transaction(
         raise AgentSessionUnavailable(
             "sequential Agent Run artifact output could not be stored."
         ) from exc
-    output = record_message_graph_in_current_transaction(
-        registry=registry,
-        scope=scope,
-        conversation_id=claimed.conversation_id,
-        content=stored_output,
-        content_store=context.session.structured_content,
-        actor_id=actor_id,
-    )
-    output_artifacts = _record_output_artifact_graphs(
-        registry=registry,
-        scope=scope,
-        turn_id=claimed.turn_id,
-        drafts=artifact_drafts,
-        stored_objects=stored_artifacts,
-        actor_id=actor_id,
-        ownership=ownership,
-        principal_scope=principal_scope,
-    )
-    _record_execution_relations(
-        registry=registry,
-        scope=scope,
-        turn_id=claimed.turn_id,
-        output_message_id=output.message_id,
-        job_id=job_id,
-        run_id=run_id,
-        move_id=move_id,
-        actor_id=actor_id,
+    output, output_artifacts = record_completed_message_graph(
+        registry=registry, scope=scope, conversation_id=claimed.conversation_id,
+        turn_id=claimed.turn_id, content=stored_output, content_store=context.session.structured_content,
+        job_id=job_id, run_id=run_id, move_id=move_id, actor_id=actor_id, drafts=artifact_drafts,
+        stored_objects=stored_artifacts, ownership=ownership, principal_scope=principal_scope,
     )
     if construction_provenance is not None:
         from branespace.kernel.domain.tools.agent.authority.response_construction import (

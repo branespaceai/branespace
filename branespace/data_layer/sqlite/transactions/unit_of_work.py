@@ -81,6 +81,7 @@ class SQLiteUnitOfWork:
         self._phase_guard_active = False
         self._phase_guard_thread = None
         self._phase_denials = 0
+        self._savepoint_rollbacks = 0
         self._transaction_permit = self._phase_transaction = None
         self._writer_settings = self._writer_timeout = self._writer_timeout_permit = None
         self._writer_setting_changes = 0
@@ -120,6 +121,9 @@ class SQLiteUnitOfWork:
         def authorize(*arguments):
             if not self._phase_guard_active or self._phase_guard_thread != get_ident():
                 return sqlite3.SQLITE_DENY
+            if arguments[0] == sqlite3.SQLITE_SAVEPOINT and arguments[1] == "ROLLBACK":
+                # total_changes does not advance when a savepoint restores old rows.
+                self._savepoint_rollbacks += 1
             result = runtime_authorizer(*arguments)
             if arguments[0] == sqlite3.SQLITE_PRAGMA and not self._allow_phase_pragma(
                 arguments[1], arguments[2]
@@ -244,7 +248,7 @@ class SQLiteUnitOfWork:
             ):
                 return None
             return self._connection.total_changes, (
-                self._phase_guard, self._phase_denials, self._phase_transaction
+                self._phase_guard, self._phase_denials, self._phase_transaction, self._savepoint_rollbacks
             )
         return (
             self._connection.total_changes,
@@ -487,6 +491,20 @@ class SQLiteUnitOfWork:
             scope._initial_changes,
             scope._initial_schema,
         )
+
+    def _confirm_dirty_writer_participants(self, session, scope):
+        """Revisit a generic writer after DML or a rollback to an earlier savepoint."""
+        if self._storage_phase is not None:
+            return
+        witness = self.mutation_witness() if self._phase_guard else None
+        if witness is not None and witness == (scope._initial_changes, scope._initial_schema):
+            return
+        key = (scope, witness)
+        if witness is None or session._checked_writer_state != key:
+            session._checked_writer_state = None
+            session.require_participants(scope)
+            if witness is not None:
+                session._checked_writer_state = key
 
     def phase_checkpoint(self, scope):
         from branespace.data_layer.transactions.phase import owned_storage_phase

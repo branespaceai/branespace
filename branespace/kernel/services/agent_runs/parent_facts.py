@@ -42,7 +42,7 @@ from branespace.kernel.domain.extensions.runtime import (
     RuntimeValidationError,
 )
 from branespace.kernel.domain.substrate.events import Event
-from branespace.kernel.ports.extensions.runtime import RuntimeStore
+from branespace.kernel.ports.extensions.runtime import RuntimeStore, SingleMoveRows
 from branespace.kernel.ports.substrate.events import EventReadWindow
 from branespace.kernel.services.agent_runs.event_candidates import read_windows
 from branespace.kernel.services.agent_runs.fact_contracts import (
@@ -92,7 +92,9 @@ def _read_parent_facts(
     job_id: str,
 ) -> tuple[_ParentFacts | None, tuple[str, ...]]:
     try:
-        job = runtime.get_job(job_id)
+        grouped = (runtime.single_move_rows(job_id) if getattr(type(runtime), "single_move_rows", None)
+                   is not None else NotImplemented)
+        job = grouped.job if type(grouped) is SingleMoveRows else runtime.get_job(job_id)
     except RuntimeValidationError, ValueError, TypeError, RecursionError:
         return None, ("agent run job row is malformed.",)
     except Exception as exc:
@@ -101,7 +103,7 @@ def _read_parent_facts(
         return None, (_exact_count_error("job row", 0),)
 
     try:
-        jobs = _read_job_candidates(runtime, job)
+        jobs = _read_job_candidates(runtime, job, grouped=grouped)
     except Exception as exc:
         # This is a global uniqueness read. A malformed unrelated row cannot be
         # attributed to this operation, so fail as unavailable rather than corrupt.
@@ -140,7 +142,8 @@ def _read_parent_facts(
         errors.append(_exact_count_error("job for agent invocation", len(invocation_jobs)))
 
     try:
-        runs = runtime.list_runs_for_job(job.id)
+        runs = ((() if grouped.run is None else (grouped.run,)) if type(grouped) is SingleMoveRows
+                else runtime.list_runs_for_job(job.id))
     except RuntimeValidationError, ValueError, TypeError, RecursionError:
         return None, (*errors, "runtime run rows are malformed.")
     except Exception as exc:
@@ -150,7 +153,8 @@ def _read_parent_facts(
     run = runs[0]
 
     try:
-        moves = runtime.list_moves_for_run(run.id)
+        moves = ((() if grouped.move is None else (grouped.move,)) if type(grouped) is SingleMoveRows
+                 else runtime.list_moves_for_run(run.id))
     except RuntimeValidationError, ValueError, TypeError, RecursionError:
         return None, (*errors, "runtime move rows are malformed.")
     except Exception as exc:
@@ -230,7 +234,7 @@ def _read_parent_facts(
     )
 
 
-def _read_job_candidates(runtime, job):
+def _read_job_candidates(runtime, job, *, grouped=None):
     """Keep every same-invocation Job without materializing unrelated history."""
     read = getattr(runtime, "read_jobs_for_agent_invocation", None)
     try:
@@ -240,6 +244,8 @@ def _read_job_candidates(runtime, job):
     if (read is None or getattr(read, "__func__", None) is RuntimeStore.read_jobs_for_agent_invocation
             or metadata is None or job.job_type != AGENT_RUN_JOB_TYPE):
         return runtime.list_jobs()
+    if type(grouped) is SingleMoveRows and grouped.unique_invocation_id == metadata["agent_run_invocation_id"]:
+        return (job,)
     found = []
     identities = set()
     while True:

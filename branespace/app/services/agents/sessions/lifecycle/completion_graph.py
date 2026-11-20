@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from functools import partial
 from typing import Any
 
+from branespace.app.services.agents.conversations.messages.message_graph import (
+    record_message_graph_with_links,
+)
 from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionUnavailable,
 )
@@ -142,45 +146,57 @@ def _record_turn_execution_relation(
     )
 
 
-def _record_execution_relations(
-    *,
-    registry: BraneCommands,
-    scope,
-    turn_id: str,
-    output_message_id: str,
-    job_id: str,
-    run_id: str,
-    move_id: str,
-    actor_id: str | None,
-) -> None:
+def record_completed_message_graph(
+    *, registry, scope, conversation_id, turn_id, content, content_store,
+    job_id, run_id, move_id, actor_id, drafts, stored_objects, ownership, principal_scope,
+):
+    if len(drafts) != len(stored_objects):
+        raise AgentSessionUnavailable("Agent Run artifact output custody is incomplete.")
+    links = partial(_execution_relation_drafts, turn_id=turn_id, job_id=job_id,
+                    run_id=run_id, move_id=move_id)
+    output, _ = record_message_graph_with_links(
+        registry=registry, scope=scope, conversation_id=conversation_id, content=content,
+        content_store=content_store, actor_id=actor_id, links_for_message=None if drafts else links,
+    )
+    if not drafts:
+        return output, ()
+    # Artifact events precede execution links in the canonical turn history.
+    artifacts = _record_output_artifact_graphs(
+        registry=registry, scope=scope, turn_id=turn_id, drafts=drafts,
+        stored_objects=stored_objects, actor_id=actor_id, ownership=ownership,
+        principal_scope=principal_scope,
+    )
     registry.create_relations_in_current_transaction(
-        scope=scope,
-        actor_id=actor_id,
-        relations=(
-            RelationDraft(
-                CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
-                (
-                    _participant("turn", RelationTargetType.BRANE, turn_id, 1),
-                    _participant("message", RelationTargetType.BRANE, output_message_id, 2),
-                ),
+        scope=scope, actor_id=actor_id, relations=links(output.message_id),
+    )
+    return output, artifacts
+
+
+def _execution_relation_drafts(output_message_id, *, turn_id, job_id, run_id, move_id):
+    return (
+        RelationDraft(
+            CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
+            (
+                _participant("turn", RelationTargetType.BRANE, turn_id, 1),
+                _participant("message", RelationTargetType.BRANE, output_message_id, 2),
             ),
-            RelationDraft(
-                CORE_CONVERSATION_TURN_EXECUTED_AS_AGENT_RUN_RELATION_TYPE,
-                (
-                    _participant("turn", RelationTargetType.BRANE, turn_id, 1),
-                    _participant("job", RelationTargetType.JOB, job_id, 2),
-                    _participant("run", RelationTargetType.RUN, run_id, 3),
-                    _participant("move", RelationTargetType.MOVE, move_id, 4),
-                ),
+        ),
+        RelationDraft(
+            CORE_CONVERSATION_TURN_EXECUTED_AS_AGENT_RUN_RELATION_TYPE,
+            (
+                _participant("turn", RelationTargetType.BRANE, turn_id, 1),
+                _participant("job", RelationTargetType.JOB, job_id, 2),
+                _participant("run", RelationTargetType.RUN, run_id, 3),
+                _participant("move", RelationTargetType.MOVE, move_id, 4),
             ),
-            RelationDraft(
-                CORE_MESSAGE_GENERATED_BY_AGENT_RUN_RELATION_TYPE,
-                (
-                    _participant("message", RelationTargetType.BRANE, output_message_id, 1),
-                    _participant("job", RelationTargetType.JOB, job_id, 2),
-                    _participant("run", RelationTargetType.RUN, run_id, 3),
-                    _participant("move", RelationTargetType.MOVE, move_id, 4),
-                ),
+        ),
+        RelationDraft(
+            CORE_MESSAGE_GENERATED_BY_AGENT_RUN_RELATION_TYPE,
+            (
+                _participant("message", RelationTargetType.BRANE, output_message_id, 1),
+                _participant("job", RelationTargetType.JOB, job_id, 2),
+                _participant("run", RelationTargetType.RUN, run_id, 3),
+                _participant("move", RelationTargetType.MOVE, move_id, 4),
             ),
         ),
     )

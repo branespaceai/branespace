@@ -1,6 +1,6 @@
 """Share a conversation's canonical facts inside its fixed Context read phase."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib import import_module
 from sys import modules as loaded_modules
 from types import FunctionType
@@ -9,7 +9,9 @@ from branespace.data_layer.agent_custody.context_currentness.parts import (
     BRANE_FIELDS,
     EVENT_FIELDS,
     MAXIMUM_ROWS,
+    MODEL_PRESET_FIELDS,
     context_graph_parts,
+    model_preset_part,
 )
 from branespace.data_layer.agent_custody.currentness.invocation_graph import (
     InvocationGraphFacts,
@@ -19,11 +21,16 @@ from branespace.data_layer.agent_custody.currentness.invocation_private import (
     decode_private_ownership,
 )
 from branespace.data_layer.agent_custody.currentness.parents import _read
+from branespace.data_layer.agent_custody.currentness.profiles import (
+    decode_current_profiles,
+    profile_query_parts,
+)
 from branespace.data_layer.agent_custody.turns.private_owner import require_turn_ownership
 from branespace.data_layer.agent_custody.turns.records import (
     SELECTION_FIELDS,
     TURN_FIELDS,
 )
+from branespace.data_layer.transactions import ImplementationBindings
 from branespace.data_layer.transactions.canonical_commands import (
     capture_command_implementations,
     command_implementations_current,
@@ -34,6 +41,7 @@ from branespace.data_layer.transactions.observations import (
 )
 from branespace.data_layer.transactions.phase import owned_storage_phase, require_observation
 from branespace.data_layer.transactions.query_parts import statement
+from branespace.kernel.domain.agents.presets.composition_presets import validate_preset_id
 from branespace.kernel.domain.agents.sessions.personal_turns import (
     require_local_scope,
     require_profiles,
@@ -58,6 +66,7 @@ class ContextGraphFacts:
     creation: object
     turn: object
     function_turn: object
+    profile: object = NotImplemented
 
 
 class ContextGraphAdapter:
@@ -93,12 +102,16 @@ class ContextGraphAdapter:
                                   else "agents.profiles.reads")),
             import_module("branespace.data_layer.agent_custody.currentness.profiles"),
         )
-        self.profile_functions = tuple(binding for module in profile_modules
+        self.profile_native = profile_modules[1] if profile_modules else None
+        self.profile_functions = ImplementationBindings(binding for module in profile_modules
             for binding in capture_command_implementations(vars(module)))
         self.model_readers = (() if model_preset_class is None else
                               graph_reader_implementations(model_preset_class))
         self.model_functions = (() if model_preset_class is None else
             capture_command_implementations(vars(loaded_modules[model_preset_class.__module__])))
+        model = None if model_preset_class is None else loaded_modules[model_preset_class.__module__]
+        self.model_decoder = None if model is None else getattr(
+            model, "_record_from_row" if dialect == "sqlite" else "_record")
 
     def current_profile_program(self, session):
         """Reuse a composed profile row only under its original native reader."""
@@ -130,7 +143,7 @@ class ContextGraphAdapter:
                 and command_implementations_current(self.model_functions, participants=(session.presets,))
                 and command_implementations_current(_GRAPH_PROGRAM, participants=(self,)))
 
-    def acquire(self, session, request, *, identity):
+    def acquire(self, session, request, *, identity, profile_fact=None):
         scope = session.transactions._scope
         phase = owned_storage_phase(session.transactions, scope)
         if phase is None and scope is not None:
@@ -198,9 +211,39 @@ class ContextGraphAdapter:
             request, dialect=self.dialect, ownership_columns=self.ownership._FACT_COLUMNS,
             function_turn=function_turn,
         )
-        sql, parameters = statement(parts, dialect=self.dialect, maximum_rows=MAXIMUM_ROWS)
-        records = _read(session._connection, sql, parameters, dialect=self.dialect, bound=MAXIMUM_ROWS)
-        return self._decode(session, records, flags, request, identity, history, function_turn)
+        maximum = MAXIMUM_ROWS
+        profiles = self.current_context_program(session, request)
+        if profiles:
+            preset_id = validate_preset_id(request.owner.claimed.selection.preset_id)
+            known = profile_fact is not None and profile_fact[0] == preset_id
+            parts += (model_preset_part(preset_id, dialect=self.dialect),)
+            maximum += 1
+            if not known:
+                parts += profile_query_parts((preset_id,), dialect=self.dialect,
+                                             event_match=self.profile_native.PROFILE_EVENT_MATCH)
+                maximum += 36
+        sql, parameters = statement(parts, dialect=self.dialect, maximum_rows=maximum)
+        records = _read(session._connection, sql, parameters, dialect=self.dialect, bound=maximum)
+        graph_rows = tuple(row for row in records if row["record_role"] not in
+                           ("profile", "binding", "event", "ctx_model_preset")) if profiles else records
+        if len(graph_rows) > MAXIMUM_ROWS:
+            raise TransactionScopeError("Context graph exceeds its original bound.")
+        graph = self._decode(session, graph_rows, flags, request, identity, history, function_turn)
+        if not profiles or graph is NotImplemented:
+            return graph
+        model = tuple(row for row in records if row["record_role"] == "ctx_model_preset")
+        if len(model) > 1 or model and model[0]["record_key"] != preset_id:
+            raise TransactionScopeError("Context model preset is ambiguous.")
+        if model:
+            profile = self.model_decoder({key: model[0]["ctx_mp_" + key] for key in MODEL_PRESET_FIELDS})
+        elif known:
+            profile = profile_fact[1]
+        else:
+            agent = tuple(row for row in records if row["record_role"] in ("profile", "binding", "event"))
+            decoder = self.profile_native.event_from_row if self.dialect == "sqlite" else self.profile_native._event
+            _, profile = next(decode_current_profiles(session.agent_profile_presets, (preset_id,), agent,
+                                                      event_decoder=decoder))
+        return replace(graph, profile=profile)
 
     def _decode(self, session, records, flags, request, identity, history, function_turn):
         def rows(role):

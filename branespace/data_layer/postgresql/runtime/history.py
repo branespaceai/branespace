@@ -312,6 +312,7 @@ def read_current_admission(
     cursor=None,
     migrations=None,
     admission_migration_digest=None,
+    include_visit_heads=False,
 ):
     """Acquire exact current evidence in one already-owned PostgreSQL snapshot."""
     if connection.info.transaction_status != TransactionStatus.INTRANS:
@@ -320,21 +321,34 @@ def read_current_admission(
         connection, expected_store_id=expected_store_id, expected_identity=expected_identity,
         expected_revision=expected_revision, expected_history=expected_history, cursor=cursor,
         migrations=migrations, admission_migration_digest=admission_migration_digest,
+        include_visit_heads=include_visit_heads,
     )
+
+
+_CURRENT_ADMISSION_READER = read_current_admission
 
 
 def _read_current_admission(
     connection, *, expected_store_id=None, expected_identity=None, expected_revision=None,
     expected_history=None, cursor=None, migrations=None, admission_migration_digest=None,
+    include_visit_heads=False,
 ):
     """Complete single-statement evidence for owned snapshots and fixed host reads."""
+    from branespace.data_layer.transactions.admission_rows import (
+        include_visit_parts,
+        with_visit_heads,
+    )
+
     if migrations is None:
         migrations, schema_manifest = installed_schema("postgresql")
     else:
         schema_manifest = compiled_manifest(migrations)
-    ctes, keys, columns, joins, parameters = current_admission_query_parts(
+    parts = current_admission_query_parts(
         expected_history=expected_history,
         cursor=cursor,
+    )
+    ctes, keys, columns, joins, parameters = (
+        include_visit_parts(parts, "postgresql", include_visit_heads) if include_visit_heads else parts
     )
     statement = (
         "WITH "
@@ -344,8 +358,9 @@ def _read_current_admission(
         + " FROM storage_keys k\n"
         + "\n".join(joins)
     )
+    records = connection.execute(statement, parameters).fetchall()
     observation = decode_current_admission_records(
-        connection.execute(statement, parameters).fetchall(),
+        records,
         expected_store_id=expected_store_id,
         expected_identity=expected_identity,
         expected_revision=expected_revision,
@@ -356,7 +371,7 @@ def _read_current_admission(
         schema_manifest=schema_manifest,
     )
     require_physical_schema(connection, observation)
-    return observation
+    return with_visit_heads(observation, records, include_visit_heads) if include_visit_heads else observation
 
 
 def _current_admission_from_observation(
@@ -469,26 +484,16 @@ class PostgreSQLHistoryReader:
             self._transactions.require_active_for_connection(scope, connection=self._connection)
         with history_snapshot(self._connection):
             current = self.current(scope=scope)
-            count = self._connection.execute(
-                "SELECT COUNT(*) AS total FROM events WHERE sequence = ANY(%s)",
-                (list({event_sequence, end}),),
-            ).fetchone()["total"]
-            if count != len({event_sequence, end}):
-                raise CoreStorageUnavailable("Historical fact is unavailable.")
+            from branespace.data_layer.transactions.admission_rows import history_interval
+
+            crossed = history_interval(self._connection, event_sequence, end, dialect="postgresql")
             if current.transition_sequence is None or event_sequence >= current.transition_sequence:
                 historical = current
             else:
                 historical = PostgreSQLHistoryStore(self._connection, self._transactions)._inspect(
                     self._expected_store_id, at_sequence=event_sequence
                 )
-            if (
-                history_id != historical.history_id
-                or self._connection.execute(
-                    "SELECT 1 FROM events WHERE event_type = %s AND sequence > %s AND sequence <= %s LIMIT 1",
-                    (CORE_HISTORY_TRANSITION_EVENT, event_sequence, end),
-                ).fetchone()
-                is not None
-            ):
+            if history_id != historical.history_id or crossed:
                 raise CoreStorageUnavailable("Historical fact belongs to another history.")
 
     def require_current(self, expected_history, *, scope=None):
@@ -718,7 +723,7 @@ class PostgreSQLHistoryStore:
             ):
                 raise CoreStorageUnavailable("Core anchor was already enrolled differently.")
             return current
-        with self._connection.transaction():
+        with self._transactions.savepoint():
             return self._publish(
                 enrollment,
                 receipt_id=enrollment.anchor_id,
@@ -753,7 +758,7 @@ class PostgreSQLHistoryStore:
             raise CoreStorageUnavailable(
                 "Restore transition differs from its exact backup history."
             )
-        with self._connection.transaction():
+        with self._transactions.savepoint():
             return self._publish(
                 transition,
                 receipt_id=transition.history_id,

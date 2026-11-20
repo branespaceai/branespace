@@ -32,40 +32,33 @@ class PostgreSQLStructuredContentStore:
         require_structured_content_reference(brane_id, schema_id)
         stored, text = structured_content_identity(content)
         with repository_write(self, scope):
-            if (
-                self._connection.execute("SELECT 1 FROM branes WHERE id=%s", (brane_id,)).fetchone()
-                is None
-            ):
-                raise ObjectNotFoundError("Structured content parent is unavailable.")
-            row = self._connection.execute(
-                "SELECT size_bytes, substring(payload_text,1,%s) AS payload_text "
-                "FROM structured_content_objects WHERE object_id=%s",
-                (stored.size_bytes, stored.object_id.value),
+            evidence = self._connection.execute(
+                "SELECT o.object_id,o.size_bytes,SUBSTRING(o.payload_text,1,%(size)s) AS payload_text,"
+                "r.schema_id FROM branes b "
+                "LEFT JOIN structured_content_objects o ON o.object_id=%(object_id)s "
+                "LEFT JOIN structured_content_references r ON r.brane_id=b.id AND r.object_id=%(object_id)s "
+                "WHERE b.id=%(brane_id)s",
+                {"brane_id": brane_id, "object_id": stored.object_id.value, "size": stored.size_bytes},
             ).fetchone()
-            if row is None:
+            if evidence is None:
+                raise ObjectNotFoundError("Structured content parent is unavailable.")
+            if evidence["object_id"] is None:
                 self._connection.execute(
                     "INSERT INTO structured_content_objects (object_id,size_bytes,payload_text) "
                     "VALUES (%s,%s,%s)",
                     (stored.object_id.value, stored.size_bytes, text),
                 )
-            elif (
-                verified_structured_content(
-                    stored.object_id, row["size_bytes"], row["payload_text"]
-                )
-                != content
-            ):
+            elif verified_structured_content(
+                stored.object_id, evidence["size_bytes"], evidence["payload_text"]
+            ) != content:
                 raise ObjectStoreIntegrityError("Structured content identity conflicts.")
-            reference = self._connection.execute(
-                "SELECT schema_id FROM structured_content_references WHERE brane_id=%s AND object_id=%s",
-                (brane_id, stored.object_id.value),
-            ).fetchone()
-            if reference is None:
+            if evidence["schema_id"] is None:
                 self._connection.execute(
                     "INSERT INTO structured_content_references (brane_id,object_id,schema_id) "
                     "VALUES (%s,%s,%s)",
                     (brane_id, stored.object_id.value, schema_id),
                 )
-            elif reference["schema_id"] != schema_id:
+            elif evidence["schema_id"] != schema_id:
                 raise ObjectStoreIntegrityError("Structured content reference conflicts.")
             return stored
 

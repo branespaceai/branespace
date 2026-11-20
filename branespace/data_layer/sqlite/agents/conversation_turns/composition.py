@@ -289,6 +289,7 @@ class SQLiteConversationSession:
         self._connection = connection
         self._expected_identity = expected_identity
         self._checked_admission = None
+        self._checked_writer_state = None
         self._expected_revision = expected_revision
         self._expected_history = expected_history
         self._idle_proof = idle_proof
@@ -381,7 +382,7 @@ class SQLiteConversationSession:
         self.sequential_challenges = SQLiteSequentialRunChallengeStore(connection, transactions=self.transactions)
         self.runtime = SQLiteRuntimeStore(connection, transactions=self.transactions)
         self.runtime_commands = ObservedRuntimeCommands(
-            runtime=self.runtime, events=self.events, transactions=self.transactions
+            runtime=self.runtime, events=self.events, transactions=self.transactions, dialect="sqlite"
         )
         self.brane_commands = ObservedBraneCommands(
             branes=self.branes,
@@ -550,6 +551,8 @@ class SQLiteConversationSession:
     def require_active(self, scope):
         if not require_admitted_participants(self, scope):
             self.require_participants(scope)
+        else:
+            self.transactions._confirm_dirty_writer_participants(self, scope)
 
     def require_rolled_back(self, scope):
         if self.transactions._connection is not self._connection:
@@ -744,6 +747,13 @@ class SQLiteConversationSession:
 
         return read_relevance_query_messages(self, request, dialect="sqlite")
 
+    def memory_pair_authority_facts(self, request, *, scope=None):
+        from branespace.data_layer.agent_custody.memory_currentness.read import (
+            read_memory_pair_authority,
+        )
+
+        return read_memory_pair_authority(self, request, dialect="sqlite", scope=scope)
+
     def memory_participant_facts(self, request, *, scope=None):
         from branespace.data_layer.agent_custody.memory_currentness.read import (
             read_memory_participant_facts,
@@ -776,7 +786,7 @@ class SQLiteConversationSession:
         return context_begin.apply_context_begin(self, command, scope=scope, dialect="sqlite")
 
     def prepare_context_publication(self, request, *, scope):
-        return context_publication.prepare_publication(self, request, scope=scope)
+        return context_publication.prepare_publication(self, request, scope=scope, dialect="sqlite")
 
     def apply_context_publication(self, command, *, scope):
         return context_publication.apply_publication(self, command, scope=scope, dialect="sqlite")

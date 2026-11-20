@@ -10,30 +10,30 @@ retaining records; their callers keep the original native mutation checkpoint.
 """
 
 import json
-from collections import OrderedDict
 from contextlib import ExitStack, contextmanager
 from dataclasses import asdict, fields, is_dataclass
-from enum import Enum
 from hashlib import sha256
 from importlib import import_module
-from threading import Lock, get_ident
-from types import FunctionType, MappingProxyType
+from threading import get_ident
+from types import FunctionType
 
+from branespace.data_layer.transactions.fact_retention import (
+    ContentDecodeMemo as ContentDecodeMemo,
+)
 from branespace.data_layer.transactions.fact_retention import (
     TransactionObservations as TransactionObservations,
 )
 from branespace.data_layer.transactions.fact_retention import (
-    retained_size,
+    UnretainedObservation as UnretainedObservation,
+)
+from branespace.data_layer.transactions.fact_retention import (
+    detached as detached,
+)
+from branespace.data_layer.transactions.fact_retention import (
+    retained_size as retained_size,
 )
 from branespace.kernel.domain.substrate.json_values import (
-    FrozenJsonArray,
     to_json_compatible,
-)
-from branespace.kernel.domain.substrate.json_values import (
-    ValueDetachmentError as UnretainedObservation,
-)
-from branespace.kernel.domain.substrate.json_values import (
-    detached_value as detached,
 )
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageRevision
 from branespace.kernel.ports.substrate.transactions import (
@@ -41,86 +41,6 @@ from branespace.kernel.ports.substrate.transactions import (
     CoreWriterReadObservation,
     TransactionScopeError,
 )
-
-
-def _content_key(value, remaining):
-    """Exact typed immutable bytes/values, never a row ID or freshness hint."""
-    remaining[0] -= 1
-    if remaining[0] < 0:
-        raise UnretainedObservation
-    kind = type(value)
-    if value is None or kind in (str, bytes, int, bool):
-        return kind, value
-    if kind is float:
-        return kind, value.hex()
-    if isinstance(value, Enum):
-        return kind, _content_key(value.value, remaining)
-    if kind in (tuple, list, FrozenJsonArray):
-        return kind, tuple(_content_key(item, remaining) for item in value)
-    if kind in (dict, MappingProxyType):
-        return kind, tuple((_content_key(key, remaining), _content_key(item, remaining))
-                           for key, item in value.items())
-    if is_dataclass(value) and not isinstance(value, type):
-        return kind, tuple((field.name, _content_key(getattr(value, field.name), remaining))
-                           for field in fields(value))
-    raise UnretainedObservation
-
-
-class ContentDecodeMemo:
-    """Bounded pure decode results over complete content; no current decisions.
-
-    Fresh storage acquisition and graph/authority validation remain outside.
-    Callers receive detached values, so mutating a returned DTO cannot poison
-    another read. Invalid/oversized content uses the ordinary decoder.
-    """
-
-    def __init__(self, *, maximum_entries=64, maximum_bytes=16 * 1024 * 1024):
-        self._lock, self._entries = Lock(), OrderedDict()
-        self._capacity, self._maximum, self._bytes = maximum_entries, maximum_bytes, 0
-
-    def clear(self):
-        with self._lock:
-            self._entries.clear()
-            self._bytes = 0
-
-    def read(self, content, decode):
-        try:
-            key = _content_key(content, [100_000])
-        except UnretainedObservation, RecursionError:
-            return decode()
-        with self._lock:
-            entry = self._entries.get(key)
-            if entry is not None:
-                self._entries.move_to_end(key)
-        if entry is not None:
-            # Published values are private and never mutated. Copy outside the
-            # shared lock; an eviction cannot change this retained reference.
-            return detached(entry[0])
-        try:
-            # Size is an admission cost, not a hit cost. An exact existing key
-            # has already passed this budget and is still counted in _bytes.
-            key_size = retained_size(key)
-            if key_size > self._maximum // 2:
-                return decode()
-        except UnretainedObservation, RecursionError:
-            return decode()
-        value = decode()
-        try:
-            private = detached(value)
-            size = key_size + retained_size(private)
-            if size > self._maximum:
-                return value
-        except UnretainedObservation, RecursionError:
-            return value
-        with self._lock:
-            previous = self._entries.pop(key, None)
-            self._bytes -= 0 if previous is None else previous[1]
-            self._entries[key] = private, size
-            self._bytes += size
-            while len(self._entries) > self._capacity or self._bytes > self._maximum:
-                _, (_, removed) = self._entries.popitem(last=False)
-                self._bytes -= removed
-        return value
 
 
 @contextmanager
@@ -410,9 +330,22 @@ def native_readers_match(owners, implementations, connection):
     for owner, (cls, methods) in zip(owners, implementations, strict=True):
         if type(owner) is not cls:
             return False
-        native = vars(owner).get("_connection", vars(owner).get("_db"))
+        attributes = vars(owner)
+        native = attributes.get("_connection", attributes.get("_db"))
         if native is not connection:
             return False
+        if (type(cls) is type and cls.__getattribute__ is object.__getattribute__
+                and getattr(cls, "__getattr__", None) is None):
+            members = vars(cls)
+            for name, original in methods:
+                if name in attributes:
+                    return False
+                value = members.get(name)
+                if value is None and name not in members:
+                    value = next((vars(base)[name] for base in cls.__mro__[1:] if name in vars(base)), None)
+                if value is not original:
+                    return False
+            continue
         for name, original in methods:
             actual = getattr(owner, name)
             expected = original if type(original) is FunctionType else original.__func__
@@ -447,6 +380,27 @@ def fixed_writer_reads_excluded(session):
     return True  # The complete interval constructor already locked the protected clock.
 
 
+def same_graph_participants(store, registered, implementations):
+    """Compare original native readers and all of their per-instance inputs."""
+    if registered is store:
+        return True
+    fields = ("_events", "_branes", "_relations")
+    if registered is None or len(implementations) != 4:
+        return False
+    left = (store, *(getattr(store, name) for name in fields))
+    right = (registered, *(getattr(registered, name) for name in fields))
+    if (not native_readers_match(left, implementations, store._connection)
+            or not native_readers_match(right, implementations, store._connection)):
+        return False
+    for index, (actual, expected) in enumerate(zip(left, right, strict=True)):
+        values, other = vars(actual), vars(expected)
+        if values.keys() != other.keys() or any(
+            value is not other[key] for key, value in values.items() if index or key not in fields
+        ):
+            return False
+    return True
+
+
 def read_graph_observation(store, key, read, *, participant, implementations, retain_writer=True,
                            additional_readers=()):
     """Reuse canonical graph facts only in the original unchanged native phase.
@@ -473,18 +427,22 @@ def read_graph_observation(store, key, read, *, participant, implementations, re
         raise TransactionScopeError("Graph facts belong to another native owner.")
     phase.require_scope(phase.scope)
     if participant is not None and registered is not store:
-        # Catalog/OAuth factories may reconstruct the same native graph. They
-        # cannot replace its registered facet or borrow that facet's memo.
+        # A reconstructed reader can share the phase's record only if all its
+        # native inputs match and this snapshot excludes intervening writers.
         registered_readers = (registered, registered._events, registered._branes, registered._relations)
         if (not native_readers_match(registered_readers, implementations[:4], store._connection)
                 or registered._transactions is not transactions
                 or any(getattr(reader, "_transactions", None) is not None
                        and reader._transactions is not transactions for reader in registered_readers)):
             raise TransactionScopeError("Nested graph reader lost its registered native owner.")
-        return read()
+        if (additional_readers or phase.scope is not None and not fixed_writer_reads_excluded(phase.session)
+                or not same_graph_participants(store, registered, implementations)):
+            return read()
     if phase.scope is not None and not retain_writer:
         return read()
-    records = phase._read_records if phase.scope is None else transactions.observations
+    from .admission_rows import phase_record_observations
+
+    records = phase_record_observations(phase)
     # Factory-created registration readers have no retained session attribute.
     # Their pinned native implementations and exact connection/transaction owner
     # establish the same phase; callbacks only run on their uncached write paths.
@@ -493,7 +451,7 @@ def read_graph_observation(store, key, read, *, participant, implementations, re
 
         with fixed_graph_reads(phase.session):
             return read()
-    return records.read((participant or type(store), key), acquire)
+    return acquire() if records is None else records.read((participant or type(store), key), acquire)
 
 
 def _fact_value(value):
@@ -583,6 +541,15 @@ def read_serialized_clock(session, *, dialect, scope, checkpoint=None):
         tracked.unchanged()
     clock = (tracked._counter_value if current is not None and tracked is not None and tracked.safe
              and tracked._counter_segment in (None, current[1]) else None)
+    if clock is None and current is not None:
+        from .admission_rows import initial_writer_admission
+
+        phase = current[0]
+        entry = phase._entry_visit
+        if (entry is phase.observation and entry.visit_clock is not None
+                and entry.visit_clock[0] == components.clock and not phase._write_epoch
+                and initial_writer_admission(phase) is entry):
+            clock = entry.visit_clock[1]
     if clock is None:
         sql, parameters = statement((components.clock.parts(),), dialect=dialect, maximum_rows=1)
         clock = components.clock.decode(components.read(session._connection, sql, parameters))
@@ -667,6 +634,23 @@ def _acquire_prompt_observations(session, *, dialect, dependencies):
         from .phase import StorageObservationPhase
         checkpoint = (phase.read_checkpoint(scope) if type(phase) is StorageObservationPhase
                       else transactions.phase_checkpoint(scope))
+        if (type(tracked) is _PromptWriteInterval and type(phase) is StorageObservationPhase
+                and tracked.session is session and tracked.transactions is transactions
+                and tracked.scope is scope and tracked.dialect == dialect
+                and tracked.components is clock_components(session, dialect=dialect)
+                and not tracked.depth and tracked.safe and tracked._counter_value is None
+                and all(key in tracked.preserved for key in dependencies)
+                and fixed_writer_reads_excluded(session) and tracked.unchanged()):
+            # The writer already holds the protected clock. Every intervening
+            # command preserved these named domains. Its exact *new* counter
+            # is still required at settlement and for arbitrary dependencies.
+            versions = changes.preserved_prompt_versions(
+                getattr(transactions, "_prompt_writer_token", None), tracked.before, dependencies)
+            if versions is not None:
+                phase.require_read_unchanged(scope, checkpoint)
+                observed = {key: CorePromptReadObservation(history, revision, sha256(key.encode()).hexdigest(),
+                                                           changes, value) for key, value in versions.items()}
+                return observed if changes.prompt_generation == local else {}
         _, clock = read_serialized_clock(session, dialect=dialect, scope=scope, checkpoint=checkpoint)
         if type(phase) is StorageObservationPhase:
             phase.require_read_unchanged(scope, checkpoint)
@@ -760,7 +744,7 @@ class _PromptWriteInterval:
     Other adapters keep conservative clock equality; no privilege is expanded.
     """
 
-    def __init__(self, session, dialect):
+    def __init__(self, session, dialect, *, entry_clock=None):
         from .connections import PROMPT_DEPENDENCIES
 
         self.session, self.dialect = session, dialect
@@ -781,11 +765,29 @@ class _PromptWriteInterval:
                 raise TransactionScopeError("Prompt change clock is unavailable.")
             clock = self.components.clock.decode((dict(value, record_role="committed_change",
                                                        record_key="1", record_position=None),))
+        elif entry_clock is not None and dialect == "sqlite":
+            self.components = clock_components(session, dialect=dialect)
+            if entry_clock != self.components.clock:
+                raise TransactionScopeError("Prompt entry clock belongs to another adapter.")
+            clock = None
         else:
             self.components, clock = read_serialized_clock(session, dialect=dialect, scope=self.scope)
         self._counter_value, self._counter_segment = clock, None
-        self.before = _prompt_clock(clock, dialect)
+        self.before = None if clock is None else _prompt_clock(clock, dialect)
+        self.entry_pending = clock is None
         self.last = self._witness()
+
+    def accept_admission_clock(self, observed):
+        """The original admission SELECT also read the clock under writer exclusion."""
+        if (observed is None or observed[0] != self.components.clock or self.depth
+                or self.transactions._prompt_write_interval is not self or not self.safe
+                or self.last != self._witness()):
+            return
+        clock = observed[1]
+        if self.entry_pending:
+            self.before = _prompt_clock(clock, self.dialect)
+            self.entry_pending = False
+        self._counter_value, self._counter_segment = clock, None
 
     def _witness(self):
         self.transactions.require_active(self.scope)
@@ -804,6 +806,11 @@ class _PromptWriteInterval:
         from .connections import _prompt_dependencies
 
         fragments = tuple(fragments)
+        if self.entry_pending:
+            # A substituted entry could not supply the pre-write clock. This
+            # writer may finish normally but cannot preserve a dependency.
+            self.safe = False
+            self.entry_pending = False
         self._counter_value = self._counter_segment = None
         if len(fragments) > 8 or any(
             getattr(item, "_transactions", None) is not self.transactions
@@ -838,7 +845,7 @@ class _PromptWriteInterval:
 
 
 _PROMPT_INTERVAL_HANDOFF_METHODS = tuple((name, getattr(_PromptWriteInterval, name))
-    for name in ("enter", "leave", "unchanged", "_witness", "command_domains", "finish"))
+    for name in ("enter", "leave", "unchanged", "_witness", "accept_admission_clock", "command_domains", "finish"))
 
 
 def prompt_history_command(store, *, preserved, prompt_unchanged=()):

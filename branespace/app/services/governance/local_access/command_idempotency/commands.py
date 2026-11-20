@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from contextlib import contextmanager
 
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
@@ -28,6 +29,20 @@ class CommandIdempotencyOutcomeUnknown(CommandIdempotencyCommandError):
     """A receipt mutation may have committed; the command must not be retried."""
 
 
+@contextmanager
+def _registry_owner(provider, *, readonly, expected_history):
+    from branespace.app.runtime.storage.selection import initial_preparation_provider_original
+
+    if initial_preparation_provider_original(provider):
+        # Establish the pin inside the receipt's actual transaction. Opening an
+        # ordinary session first would open and close a second admission snapshot.
+        with provider.phase_session(readonly=readonly, expected_history=expected_history) as owner:
+            yield owner, True
+    else:
+        with provider.session(readonly=readonly) as session:
+            yield session, False
+
+
 def _with_registry[T](
     *,
     operation: str,
@@ -39,18 +54,25 @@ def _with_registry[T](
         raise TypeError("command receipts require a storage provider.")
     committed = False
     try:
-        with storage_provider.session(readonly=operation == "read") as session:
-            if operation == "read":
-                with session.read_snapshot():
+        readonly = operation == "read"
+        with _registry_owner(storage_provider, readonly=readonly, expected_history=expected_history) as opened_owner:
+            owner, deferred = opened_owner
+            if readonly:
+                with (owner.admitted_read() if deferred else owner.read_snapshot()) as opened:
+                    session = opened[0] if deferred else owner
                     if expected_history is not None:
                         session.history.require_current(expected_history)
-                    return callback(session.idempotency)
-            # The receipt becomes usable only after its own confirmed commit.
-            with session.transaction() as scope:
-                if expected_history is not None:
-                    session.history.require_current(expected_history, scope=scope)
-                result = callback(session.idempotency)
-            committed = True
+                    result = callback(session.idempotency)
+            else:
+                with owner.transaction() as opened:
+                    session, scope = opened if deferred else (owner, opened)
+                    if expected_history is not None:
+                        session.history.require_current(expected_history, scope=scope)
+                    result = callback(session.idempotency)
+                committed = True
+        receipt = getattr(session, "_fact_cleanup_receipt", None) if deferred else None
+        if receipt is not None and receipt.confirmed is not True:
+            raise ConversationStorageError("Command receipt cleanup is unconfirmed.")
         return result
     except TransactionOutcomeUnknownError as exc:
         raise CommandIdempotencyOutcomeUnknown(

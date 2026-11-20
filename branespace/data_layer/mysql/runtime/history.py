@@ -108,35 +108,16 @@ class MySQLHistoryReader:
             self._transactions.require_active_for_connection(scope, connection=self._connection)
         with self._transactions.coherent_read():
             current = self.current(scope=scope)
-            count = row(
-                self._connection,
-                "SELECT COUNT(*) AS total FROM events WHERE sequence IN (%(first_sequence)s, %(last_sequence)s)",
-                {"first_sequence": event_sequence, "last_sequence": end},
-            )["total"]
-            if count != len({event_sequence, end}):
-                raise CoreStorageUnavailable("Historical fact is unavailable.")
+            from branespace.data_layer.transactions.admission_rows import history_interval
+
+            crossed = history_interval(self._connection, event_sequence, end, dialect="mysql")
             if current.transition_sequence is None or event_sequence >= current.transition_sequence:
                 historical = current
             else:
                 historical = MySQLHistoryStore(self._connection, self._transactions)._inspect(
                     self._expected_store_id, at_sequence=event_sequence
                 )
-            if (
-                history_id != historical.history_id
-                or row(
-                    self._connection,
-                    (
-                        "SELECT 1 FROM events WHERE event_type=%(kind)s AND "
-                        "sequence>%(start_seq)s AND sequence<=%(end_seq)s LIMIT 1"
-                    ),
-                    {
-                        "kind": CORE_HISTORY_TRANSITION_EVENT,
-                        "start_seq": event_sequence,
-                        "end_seq": end,
-                    },
-                )
-                is not None
-            ):
+            if history_id != historical.history_id or crossed:
                 raise CoreStorageUnavailable("Historical fact belongs to another history.")
 
     def require_current(self, expected_history, *, scope=None):
@@ -696,6 +677,7 @@ def read_current_admission(
     cursor=None,
     migrations=None,
     admission_migration_digest=None,
+    include_visit_heads=False,
 ):
     """Acquire exact current witnesses in the caller's already-owned snapshot."""
     transactions.require_readable(connection)
@@ -708,7 +690,11 @@ def read_current_admission(
         cursor=cursor,
         migrations=migrations,
         admission_migration_digest=admission_migration_digest,
+        include_visit_heads=include_visit_heads,
     )
+
+
+_CURRENT_ADMISSION_READER = read_current_admission
 
 
 def _read_current_admission(
@@ -721,15 +707,24 @@ def _read_current_admission(
     cursor=None,
     migrations=None,
     admission_migration_digest=None,
+    include_visit_heads=False,
 ):
     """Fixed SQL and decoding; its caller exclusively owns the native snapshot."""
+    from branespace.data_layer.transactions.admission_rows import (
+        include_visit_parts,
+        with_visit_heads,
+    )
+
     if migrations is None:
         migrations, schema_manifest = installed_schema("mysql")
     else:
         schema_manifest = compiled_manifest(migrations)
-    ctes, keys, columns, joins, parameters = current_admission_query_parts(
+    parts = current_admission_query_parts(
         expected_history=expected_history,
         cursor=cursor,
+    )
+    ctes, keys, columns, joins, parameters = (
+        include_visit_parts(parts, "mysql", include_visit_heads) if include_visit_heads else parts
     )
     statement = (
         "WITH "
@@ -739,8 +734,9 @@ def _read_current_admission(
         + " FROM storage_keys k\n"
         + "\n".join(joins)
     )
+    records = rows(connection, statement, parameters)
     observation = decode_current_admission_records(
-        rows(connection, statement, parameters),
+        records,
         expected_store_id=expected_store_id,
         expected_identity=expected_identity,
         expected_revision=expected_revision,
@@ -751,4 +747,4 @@ def _read_current_admission(
         schema_manifest=schema_manifest,
     )
     require_physical_schema(connection, observation)
-    return observation
+    return with_visit_heads(observation, records, include_visit_heads) if include_visit_heads else observation

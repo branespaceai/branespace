@@ -563,6 +563,37 @@ class SelectedQueueContract:
 
 
 class SQLiteQueueSnapshotObservationTests(unittest.TestCase):
+    def test_creation_writes_conversation_and_content_relations_together(self):
+        import sys
+
+        from branespace.app.services.agents.sessions.personal.storage import personal_turn_session
+        from branespace.data_layer.agent_custody.graph_sets.write import create_relation_projections
+        from tests.integration.agents.pending_inputs.test_http_queue import QueuePromptDomainTests
+
+        fixture = QueuePromptDomainTests()
+        self.addCleanup(fixture.doCleanups)
+        fixture.setUp()
+        record = fixture.record()
+        batches = []
+
+        def trace(frame, event, arg):
+            if event == "call" and frame.f_code is create_relation_projections.__code__:
+                batches.append(tuple(item.draft.relation_type for item in frame.f_locals["projections"]))
+
+        execution = PersonalExecutionStorage(fixture.storage, expected_history=fixture.storage.expected_history)
+        with personal_turn_session(execution) as current:
+            store = current.session.personal_inputs.bound(current.principal_scope, current.scope)
+            prior = sys.getprofile()
+            sys.setprofile(trace)
+            try:
+                self.assertEqual(store.put(record, content=fixture.input_content), record)
+            finally:
+                sys.setprofile(prior)
+        expected = ("core.conversation.pending_input.conversation", "core.conversation.pending_input.content")
+        self.assertIn(expected, batches)
+        with fixture.transaction() as (_, store, __):
+            self.assertEqual(store.get(record.input_id), record)
+
     def test_reused_busy_turn_still_requires_personal_execution_scope(self):
         from branespace.app.services.agents.sessions.inputs.service import PendingInputs
         from branespace.app.services.agents.sessions.personal.storage import (

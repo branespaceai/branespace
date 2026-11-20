@@ -37,8 +37,16 @@ def _read_exclusions(connection, transactions):
     Reading a resource cannot turn a missing exclusion index into permission.
     Caller owns a coherent read snapshot or writer; no admission is created here.
     """
-    current = SQLiteHistoryReader(connection, transactions).current()
+    from branespace.data_layer.transactions.admission_rows import observed_visit_heads
+
+    reader = SQLiteHistoryReader(connection, transactions)
+    current = reader.current()
     if current.transition_event_id is None:
+        heads = observed_visit_heads(reader, "history")
+        if heads is not None:
+            if heads[1]:
+                raise CoreStorageUnavailable("Permanent exclusion has no admitted history transition.")
+            return ()
         orphan = connection.execute(
             "SELECT 1 FROM core_history_deletion_exclusions UNION ALL "
             "SELECT 1 FROM events WHERE event_type=? LIMIT 1",

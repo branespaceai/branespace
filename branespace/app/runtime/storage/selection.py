@@ -613,6 +613,25 @@ def initial_preparation_provider_original(provider):
     return False
 
 
+def admitted_publication_read(provider, owner, publication):
+    """Check the caller's runtime cursor in the native snapshot's admission query."""
+    if (publication is not None and initial_preparation_provider_original(provider)
+            and hasattr(type(owner), "admitted_read_for_runtime_cursor")):
+        return owner.admitted_read_for_runtime_cursor(publication.cursor)
+    return owner.admitted_read()
+
+
+def preparation_admission(provider, owner, *, writer, runtime_hint):
+    """Supply an optional cursor only to the exact selected phase implementation."""
+    from branespace.data_layer.transactions.phase import DeferredStorageSession
+
+    method = owner.admitted_transaction if writer else owner.admitted_read
+    if (runtime_hint is not None and type(owner) is DeferredStorageSession
+            and initial_preparation_provider_original(provider)):
+        return method(runtime_hint=runtime_hint)
+    return method()
+
+
 def public_catalog_composition_supported(provider):
     """Original priority adapters only; unsupported providers keep their old path."""
     if not initial_preparation_provider_original(provider):

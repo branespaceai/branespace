@@ -6,6 +6,7 @@ import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 
 from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkProof
@@ -200,7 +201,8 @@ class SQLiteConversationStorageProvider:
                 retirement.append(session.transactions)
                 owner = DeferredStorageSession(
                     session,
-                    acquire_current=lambda: read_current_admission(
+                    acquire_current=partial(
+                        read_current_admission,
                         connection,
                         expected_identity=identity,
                         expected_revision=self.expected_revision,

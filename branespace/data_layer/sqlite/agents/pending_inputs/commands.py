@@ -8,6 +8,7 @@ from branespace.data_layer.sqlite.agents.pending_inputs.execution_commands impor
 )
 from branespace.data_layer.sqlite.substrate.content import store as native_content
 from branespace.data_layer.sqlite.substrate.events import store as native_events
+from branespace.data_layer.transactions import ImplementationBindings
 from branespace.data_layer.transactions.canonical_commands import (
     capture_command_implementations,
     command_implementations_current,
@@ -404,6 +405,6 @@ def capture_preserved_domains(store):
     return ("catalog", "authorization")
 
 
-_CAPTURE_IMPLEMENTATIONS = tuple(binding for namespace in (
+_CAPTURE_IMPLEMENTATIONS = ImplementationBindings(binding for namespace in (
     globals(), vars(captured_models), vars(execution_commands), vars(steering),
 ) for binding in capture_command_implementations(namespace))

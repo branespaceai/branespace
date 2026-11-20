@@ -328,8 +328,12 @@ def _read_output_artifacts(
 def _read_text_blocks(
     session, message_id: str, object_id: str
 ) -> tuple[tuple[str, ...], str | None]:
+    return _read_stored_text_blocks(session.structured_content, message_id, object_id)
+
+
+def _read_stored_text_blocks(store, message_id, object_id):
     try:
-        content = MessageContentReader(session.structured_content, message_id).get_bounded(
+        content = MessageContentReader(store, message_id).get_bounded(
             ObjectId(object_id),
             max_bytes=SESSION_CONTENT_MAX_BYTES,
         )

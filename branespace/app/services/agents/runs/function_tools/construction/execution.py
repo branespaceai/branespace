@@ -83,6 +83,7 @@ from branespace.kernel.domain.substrate.message_content import (
 from branespace.kernel.domain.tools.agent.authority.response_construction import (
     CONSTRUCTION_DISCLOSURE,
 )
+from branespace.kernel.ports.extensions.runtime import read_job_and_run
 
 _GUARD = object()
 _UNAVAILABLE = "function_tool_response_construction_unavailable"
@@ -99,7 +100,7 @@ class _ObservationFacts:
 
 def _read_observation(storage, turn):
     """Read bounded facts through the same selected snapshot as consent and Run proof."""
-    job, run = storage.runtime.get_job(turn.job_id), storage.runtime.get_run(turn.run_id)
+    job, run = read_job_and_run(storage.runtime, turn.job_id, turn.run_id)
     if (
         job is None
         or run is None

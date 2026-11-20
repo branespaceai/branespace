@@ -44,6 +44,7 @@ from branespace.kernel.domain.extensions.runtime import Job, JobState, Move, Run
 from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunDelegationCompareAndSetError,
 )
+from branespace.kernel.ports.extensions.runtime import read_job_and_run
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
@@ -546,8 +547,7 @@ class SequentialAgentRunCancellationCoordinator:
         storage_phase: RunStoragePhase,
     ) -> tuple[Job, Run, SequentialRunDelegation, int]:
         runtime_store, delegations = self._stores(storage_phase)
-        job = runtime_store.get_job(job_id)
-        run = runtime_store.get_run(run_id)
+        job, run = read_job_and_run(runtime_store, job_id, run_id)
         delegation = delegations.get(delegation_id)
         moves = runtime_store.list_moves_for_run(run_id)
         if (
@@ -601,8 +601,7 @@ class SequentialAgentRunCancellationCoordinator:
         try:
             with self._storage.read("cancellation.classify") as storage_phase:
                 runtime_store, delegations = self._stores(storage_phase)
-                job = runtime_store.get_job(job_id)
-                run = runtime_store.get_run(run_id)
+                job, run = read_job_and_run(runtime_store, job_id, run_id)
                 delegation = delegations.get(delegation_id)
         except Exception:
             return _unavailable()

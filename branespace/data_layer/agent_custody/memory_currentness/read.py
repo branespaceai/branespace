@@ -22,11 +22,13 @@ from branespace.data_layer.transactions.observations import detached
 from branespace.data_layer.transactions.phase import (
     DeferredStorageSession,
     StorageObservationPhase,
+    observed_preparation_cursor,
     require_observation,
 )
 from branespace.data_layer.transactions.query_parts import (
     admitted_records,
     preparation_frontier_part,
+    statement,
     unchanged_preparation_frontiers,
 )
 from branespace.kernel.domain.extensions.preparation_changes import ProfilePreparationChanges
@@ -44,7 +46,7 @@ from .parts import (
 )
 
 
-def acquire_memory_pair_authority(provider, request, *, dialect):
+def _require_pair_request(request):
     if (type(request) is not RuntimeAuthorityRequest or len(request.runtime_cursors) != 1
             or len(request.settings_plugin_ids) > 64 or request.permission_request is not None
             or request.include_identity or not request.scoped_grants
@@ -53,15 +55,74 @@ def acquire_memory_pair_authority(provider, request, *, dialect):
         raise ValueError("Memory pair authority requires exact bounded selectors.")
     request = detached(request)
     request.__post_init__()
+    return request
+
+
+def read_memory_pair_authority(session, request, *, dialect, scope=None):
+    """Acquire the pair's exact fresh grants, settings and oldest cursor together."""
+    from branespace.data_layer.transactions.canonical_commands import (
+        command_implementations_current,
+    )
+
+    request = _require_pair_request(request)
+    transactions, phase = session.transactions, session.transactions._storage_phase
+    if type(phase) is not StorageObservationPhase:
+        return NotImplemented
+    if (phase.session is not session or phase.scope is not scope or transactions._scope is not scope
+            or phase.observation.history != request.history):
+        raise TransactionScopeError("Memory pair facts belong to another storage observation.")
+    components = getattr(session, "_fact_components", None) or installed_fact_components(dialect)
+    stores = (session.preparation_changes, session.scoped_permissions, session.settings)
+    if (not fixed_fact_program(components) or components.dialect != dialect
+            or tuple(map(type, stores)) != components.pair_readers
+            or any(store._connection is not session._connection for store in stores)
+            or not command_implementations_current((), participants=stores)):
+        return NotImplemented
+    parts = runtime_authority_payload_parts(request, components=components)
+    if len(parts) > 15:
+        return NotImplemented
+    session.require_coherent_read()
+    checkpoint = phase.checkpoint(scope)
+    observation = observed_preparation_cursor(session.preparation_changes)
+    if observation is None:
+        return NotImplemented
+    cursor, = request.runtime_cursors
+    frontier = preparation_frontier_part(cursor, 0, runtime_only=True, dialect=dialect,
+                                         namespace="memory_pair_frontier", full_event=True)
+    sql, values = statement((frontier, *parts), dialect=dialect, maximum_rows=MAX_FACT_ROWS)
+    rows = components.read(session._connection, sql, values)
+    frontier_rows = tuple(row for row in rows if row["record_role"].startswith("memory_pair_frontier_"))
+    ready = unchanged_preparation_frontiers(((cursor, True),), frontier_rows, observation,
+                                           namespace="memory_pair_frontier")
+    result = NotImplemented
+    if ready:
+        from branespace.data_layer.transactions.event_commands import read_stored_event
+
+        evidence, = frontier_rows
+        prefix = "memory_pair_frontier_0_"
+        if evidence[prefix + "sequence"] is not None:
+            read_stored_event({name: evidence[prefix + name] for name in
+                               ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")})
+        records = tuple(row for row in rows if not row["record_role"].startswith("memory_pair_frontier_"))
+        result = decode_runtime_authority_records(request, records, (observation,), components=components)
+    session._require_read_participants()
+    phase.require_unchanged(scope, checkpoint)
+    return result if result is NotImplemented else detached(result)
+
+
+def acquire_memory_pair_authority(provider, request, *, dialect):
+    request = _require_pair_request(request)
     history = read_history_pin(provider.expected_history, request.history)
     with (provider.phase_session(readonly=True, expected_history=history) as owner,
           owner.admitted_read() as (session, _)):
         # The pair owns selected dependencies, not the whole plugin namespace.
         # Carry actual changed keys so an unrelated plugin does not revoke it.
-        changes = session.preparation_changes.read(cursor=request.runtime_cursors[0], runtime_only=True)
-        at_head = replace(request, runtime_cursors=(changes.cursor,))
-        result = _runtime_authority_records(session, at_head, dialect=dialect)
-        result = replace(result, request=request, runtime_changes=(changes,))
+        result = read_memory_pair_authority(session, request, dialect=dialect)
+        if result is NotImplemented:
+            changes = session.preparation_changes.read(cursor=request.runtime_cursors[0], runtime_only=True)
+            at_head = replace(request, runtime_cursors=(changes.cursor,))
+            result = _runtime_authority_records(session, at_head, dialect=dialect)
+            result = replace(result, request=request, runtime_changes=(changes,))
     cleanup = getattr(session, "_fact_cleanup_receipt", None)
     if cleanup is None or cleanup.confirmed is not True:
         raise TransactionScopeError("Memory pair authority cleanup is unconfirmed.")

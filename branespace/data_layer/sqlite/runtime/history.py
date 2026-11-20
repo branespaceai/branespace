@@ -132,25 +132,16 @@ class SQLiteHistoryReader:
             raise CoreStorageUnavailable("Historical fact interval is invalid.")
         with self._snapshot(scope):
             current = self.current(scope=scope)
-            count = self._connection.execute(
-                "SELECT COUNT(*) FROM events WHERE sequence IN (?, ?)", (event_sequence, last)
-            ).fetchone()[0]
-            if count != len({event_sequence, last}):
-                raise CoreStorageUnavailable("Historical fact is unavailable.")
+            from branespace.data_layer.transactions.admission_rows import history_interval
+
+            crossed = history_interval(self._connection, event_sequence, last, dialect="sqlite")
             if current.transition_sequence is None or event_sequence >= current.transition_sequence:
                 historical = current
             else:
                 historical = SQLiteHistoryStore(self._connection, self._transactions)._inspect(
                     at_sequence=event_sequence
                 )
-            if (
-                self._connection.execute(
-                    "SELECT 1 FROM events WHERE event_type = ? AND sequence > ? "
-                    "AND sequence <= ? LIMIT 1",
-                    (CORE_HISTORY_TRANSITION_EVENT, event_sequence, last),
-                ).fetchone()
-                is not None
-            ):
+            if crossed:
                 raise CoreStorageUnavailable("Historical fact belongs to another history.")
             return historical
 
@@ -623,6 +614,7 @@ def read_current_admission(
     expected_revision=None,
     expected_history=None,
     cursor=None,
+    include_visit_heads=False,
 ):
     """One current acquisition; full chain verification remains startup/audit work."""
     if not connection.in_transaction:
@@ -633,18 +625,31 @@ def read_current_admission(
         expected_revision=expected_revision,
         expected_history=expected_history,
         cursor=cursor,
+        include_visit_heads=include_visit_heads,
     )
 
 
+_CURRENT_ADMISSION_READER = read_current_admission
+
+
 def _read_current_admission(
-    connection, *, expected_identity=None, expected_revision=None, expected_history=None, cursor=None
+    connection, *, expected_identity=None, expected_revision=None, expected_history=None, cursor=None,
+    include_visit_heads=False,
 ):
     """Fixed host readers also use this complete statement under private custody."""
+    from branespace.data_layer.transactions.admission_rows import (
+        include_visit_parts,
+        with_visit_heads,
+    )
+
     try:
-        ctes, keys, columns, joins, parameters = current_admission_query_parts(
+        parts = current_admission_query_parts(
             expected_history=expected_history, cursor=cursor
         )
-        ctes.append("storage_keys AS (" + " UNION ALL ".join(keys) + ")")
+        ctes, keys, columns, joins, parameters = (
+            include_visit_parts(parts, "sqlite", include_visit_heads) if include_visit_heads else parts
+        )
+        ctes = (*ctes, "storage_keys AS (" + " UNION ALL ".join(keys) + ")")
         statement = (
             "WITH "
             + ",\n".join(ctes)
@@ -653,15 +658,16 @@ def _read_current_admission(
             + " FROM storage_keys k "
             + " ".join(joins)
         )
+        records = connection.execute(statement, parameters).fetchall()
         observation = decode_current_admission_records(
-            connection.execute(statement, parameters).fetchall(),
+            records,
             expected_identity=expected_identity,
             expected_revision=expected_revision,
             expected_history=expected_history,
             cursor=cursor,
         )
         require_physical_schema(connection, observation)
-        return observation
+        return with_visit_heads(observation, records, include_visit_heads) if include_visit_heads else observation
     except ValueError, TypeError, KeyError, AttributeError, sqlite3.Error:
         raise CoreStorageUnavailable(
             "Current storage admission is unavailable or changed."

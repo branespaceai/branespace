@@ -575,9 +575,11 @@ def _configuration_values(home, roots, mounted, preset_id, revision, read_cancel
     def local():
         if mounted.loading_result_for_host(app_home=home, source_roots=roots) is not generation:
             raise ValueError("profile_runtime_publication_changed")
-    with PreparationObservations(provider=runtime_storage_provider(home, generation),
-            history=generation._publication_metadata.history, require_local=local,
-            read_cancellation=read_cancellation) as observations:
+    with PreparationObservations(
+        provider=runtime_storage_provider(home, generation), history=generation._publication_metadata.history,
+        require_local=local, read_cancellation=read_cancellation,
+        runtime_cursor=generation._publication_metadata.cursor,
+    ) as observations:
         return _compile_values(home, roots, mounted, preset_id, revision, generation, observations)
 
 

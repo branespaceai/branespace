@@ -142,7 +142,7 @@ def read_private_attachment_blocks(*, home, storage, principal_scope, record):
 
 
 def read_submitted_request_blocks(service, *, claimed, generation_id, authority_revalidator=None):
-    from .projections import require_session, turn_view
+    from .projections import require_session, submitted_text_in_snapshot
 
     _require_claimed_record(claimed, generation_id=generation_id)
     contextual = (
@@ -157,12 +157,17 @@ def read_submitted_request_blocks(service, *, claimed, generation_id, authority_
         require_session(context, claimed.conversation_id)
         current = context.turns.require(claimed.turn_id)
         _require_current_claim(current, claimed=claimed, generation_id=generation_id)
+        if current.conversation_id != claimed.conversation_id:
+            raise AgentSessionConflict("Submitted content belongs to another conversation.")
         if contextual:
             authority_revalidator(context.session, context.scope)
-        view = turn_view(service, context, current)
-        if view.submitted_content_error is not None:
+            require_session(context, claimed.conversation_id)
+            if context.turns.require(claimed.turn_id) != current:
+                raise AgentSessionUnavailable("The durable personal turn changed before disclosure.")
+        submitted, error = submitted_text_in_snapshot(service, context, current)
+        if error is not None:
             raise AgentSessionUnavailable("Submitted contextual text is unavailable.")
-        material = [{"type": "text", "text": text} for text in view.submitted_text_blocks]
+        material = [{"type": "text", "text": text} for text in submitted]
         material.extend(
             read_private_attachment_blocks(
                 home=service.app_home,

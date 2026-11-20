@@ -19,6 +19,9 @@ from branespace.data_layer.agent_custody.inputs.personal_reads import (
     native_operation as _native_operation,
 )
 from branespace.data_layer.agent_custody.inputs.recovery_lookup import locator as recovery_locator
+from branespace.data_layer.sqlite.agents.conversation_turns.private_metadata import (
+    SQLitePrivateConversationMetadataStore,
+)
 from branespace.data_layer.sqlite.agents.pending_inputs.commands import capture_preserved_domains
 from branespace.data_layer.sqlite.agents.pending_inputs.personal_controls import (
     read_control,
@@ -28,7 +31,8 @@ from branespace.data_layer.sqlite.agents.pending_inputs.personal_queries import 
     _candidate_inputs,
     _rows,
 )
-from branespace.data_layer.sqlite.substrate.events.store import event_from_row
+from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
+from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
 from branespace.data_layer.transactions.observations import prompt_domain_command
 from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.routing.attempts import (
@@ -606,6 +610,7 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
             if target is None or target.conversation_id != record.session_id:
                 raise PendingInputConflict("Steering target belongs to another conversation.")
         preserved = capture_preserved_domains(self)
+        group_links = previous is None and bool(preserved) and self._input_reads.group_creation_links(self)
         with self._atomic():
             with repository_write(self, self._scope, prompt_unchanged=preserved):
                 event = self._events.append(
@@ -618,9 +623,8 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
                     self._branes.create_brane(
                         brane_id=record.input_id, brane_type=INPUT_BRANE, source_event_id=event.id
                     )
-                    self._create_relation(
-                        record.input_id, "conversation", record.session_id, event.id
-                    )
+                    if not group_links:
+                        self._create_relation(record.input_id, "conversation", record.session_id, event.id)
             if content is not None:
                 # This exact personal envelope was detached and checked above.
                 # Only its fixed content/snapshot writers inherit these domains.
@@ -633,17 +637,7 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
                     else:
                         self._commands.publish(brane_id=record.input_id, raw=content, scope=self._scope)
             with repository_write(self, self._scope, prompt_unchanged=preserved):
-                if previous is None or record.command_object_id != previous.command_object_id:
-                    self._create_relation(
-                        record.input_id,
-                        "content:" + str(record.revision),
-                        record.command_object_id,
-                        event.id,
-                    )
-                if record.turn_id is not None and (
-                    previous is None or record.turn_id != previous.turn_id
-                ):
-                    self._create_relation(record.input_id, "turn", record.turn_id, event.id)
+                self._write_input_links(record, previous, event.id, grouped=group_links)
                 if previous is None:
                     columns = (*_FIELDS, "latest_event_id")
                     self._connection.execute(
@@ -897,7 +891,8 @@ class SQLitePersonalPendingInputStore(PersonalInputReceiptReads):
     def _route_candidates(self, session_id, *, active):
         self._owner(session_id)
         if active:
-            return self._active_routes(session_id)
+            return self._input_reads.observe(self, ("active_routes", session_id),
+                                             lambda: tuple(self._active_routes(session_id)))
         else:
             query = (
                 "WITH canonical AS (SELECT json_extract(payload_json, '$.attempt_id') AS attempt_id FROM events "
@@ -964,6 +959,9 @@ def _route_facts(events):
         raise PendingInputConflict("Personal route lineage is unavailable.") from None
 
 
-_INPUT_READS = PersonalInputReadAdapter(SQLitePersonalPendingInputStore, "sqlite", event_from_row)
+_INPUT_READS = PersonalInputReadAdapter(
+    SQLitePersonalPendingInputStore, "sqlite", event_type=SQLiteEventStore,
+    metadata_type=SQLitePrivateConversationMetadataStore, relations=SQLiteRelationStore,
+)
 SQLitePersonalPendingInputStore._input_reads = _INPUT_READS
 SQLitePersonalPendingInputStore._capture_domains = staticmethod(capture_preserved_domains)

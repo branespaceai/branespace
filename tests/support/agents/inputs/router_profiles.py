@@ -112,10 +112,23 @@ class RouterProfileContract:
             self.assertRaises((ObjectStoreIntegrityError, ValueError)),
         ):
             session.routing_profiles.get(profile.profile_id)
-        with self.provider.session() as session, session.transaction():
-            session.routing_profiles.save(profile)
+        with self.provider.session() as session:
+            store = session.routing_profiles
+            before = session.events.list_events()
+            with self.assertRaisesRegex(ValueError, "canonical witness"), session.transaction():
+                store.save(profile)
+            # Ordinary save cannot adopt a caller's record to repair damage.
+            # Restore the fixture's normalized fields from the exact canonical
+            # revision, then independently reopen and audit the whole chain.
+            with session.transaction():
+                event_id, _ = store.event_for_revision(profile.profile_id, profile.revision)
+                canonical = store.record_at_event(event_id)
+                self.assertEqual(canonical, profile)
+                store._fields.save(canonical, event_id)
+            self.assertEqual(session.events.list_events(), before)
         with self.provider.session(readonly=True) as session, session.read_snapshot():
             self.assertEqual(session.routing_profiles.get(profile.profile_id), profile)
+            self.assertEqual(session.routing_profiles.audit(profile.profile_id), profile)
 
     def test_saved_router_invalid_destination_and_partial_replace_roll_back(self):
         _, _, _, profile = self.router_queue_fixture()
@@ -128,15 +141,16 @@ class RouterProfileContract:
         with self.provider.session() as session:
             store = session.routing_profiles
             before = session.events.list_events()
-            execute = store._fields._models._execute
+            model_type = type(store._fields._models)
+            execute = model_type._execute
 
-            def fail(statement, values):
+            def fail(models, statement, values):
                 if statement.startswith("INSERT INTO routing_profile_fallbacks"):
                     raise RuntimeError("synthetic incomplete router replacement")
-                return execute(statement, values)
+                return execute(models, statement, values)
 
             with (
-                patch.object(store._fields._models, "_execute", fail),
+                patch.object(model_type, "_execute", fail),
                 self.assertRaisesRegex(RuntimeError, "synthetic incomplete"),
             ):
                 RoutingProfileCommands(
@@ -156,12 +170,17 @@ class RouterProfileContract:
     def test_saved_router_rejects_incomplete_event_witness_and_missing_candidates(self):
         _, _, _, profile = self.router_queue_fixture()
         with self.provider.session() as session:
-            with self.assertRaises(ObjectStoreIntegrityError), session.transaction():
-                event = session.events.append(
+            before = session.events.list_events()
+            with self.assertRaisesRegex(ValueError, "canonical witness"), session.transaction():
+                session.events.append(
                     event_type="kernel.profile.routing_preset.created",
                     source="kernel.profile.routing_presets",
                     actor_id=None,
                     payload={"record": profile.payload},
+                )
+            with self.assertRaises(ValueError), session.transaction():
+                event = session.events.append(
+                    event_type="fixture.unrelated", source="test", actor_id=None, payload={},
                 )
                 self.native_update(
                     session,
@@ -172,12 +191,13 @@ class RouterProfileContract:
                     profile.profile_id,
                 )
                 session.routing_profiles.get(profile.profile_id)
-            with self.assertRaises(ObjectStoreIntegrityError), session.transaction():
+            with self.assertRaises(ValueError), session.transaction():
                 self.native_delete(
                     session, "routing_profile_candidates", "profile_id", profile.profile_id
                 )
                 session.routing_profiles.get(profile.profile_id)
             self.assertEqual(session.routing_profiles.get(profile.profile_id), profile)
+            self.assertEqual(session.events.list_events(), before)
 
     def test_saved_router_delete_retains_destinations_without_permission_events(self):
         _, _, _, profile = self.router_queue_fixture()

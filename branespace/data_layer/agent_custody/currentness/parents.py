@@ -98,6 +98,83 @@ def _read(connection, query, parameters, *, dialect, bound):
     return result
 
 
+def read_runtime_parents(store, job_id, run_id, *, dialect, readers, decode_job, decode_run):
+    if ((getattr(store.get_job, "__func__", None), getattr(store.get_run, "__func__", None)) != readers
+            or store.get_job.__self__ is not store or store.get_run.__self__ is not store):
+        return NotImplemented
+    if dialect in {"sqlite", "postgresql", "oracle"}:
+        from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import for_reader
+
+        if for_reader(store) is not None:
+            # The enclosing native command owns preloaded rows and its own lifetime checks.
+            return NotImplemented
+    bind = (lambda name: ":" + name) if dialect in {"sqlite", "oracle"} else (lambda name: f"%({name})s")
+    jobs, runs = ("[__core__].[jobs]", "[__core__].[runs]") if dialect == "sqlserver" else ("jobs", "runs")
+    anchor = "SELECT 1 AS anchor FROM dual" if dialect == "oracle" else "SELECT 1 AS anchor"
+    fields = [f"{kind}.{field} AS {kind}_{field}" for kind in ("job", "run") for field in _FIELDS[kind]]
+    query = (f"SELECT {','.join(fields)} FROM ({anchor}) k "
+             f"LEFT JOIN {jobs} job ON job.id={bind('job_id')} "
+             f"LEFT JOIN {runs} run ON run.id={bind('run_id')}")
+    rows = _read(store._connection, query, {"job_id": job_id, "run_id": run_id}, dialect=dialect, bound=1)
+    if len(rows) != 1:
+        raise TransactionScopeError("Runtime parent identities are ambiguous.")
+    row = rows[0]
+    return tuple(None if row[kind + "_id"] is None else decode({
+        field: row[f"{kind}_{field}"] for field in _FIELDS[kind]
+    }) for kind, decode in (("job", decode_job), ("run", decode_run)))
+
+
+def single_move_rows(store, job_id, *, dialect, original, decoders):
+    """Fetch at most two paths. Ambiguous or malformed rows keep their original diagnostics."""
+    from hashlib import sha256
+
+    from branespace.kernel.domain.extensions.runtime import RuntimeValidationError
+    from branespace.kernel.ports.extensions.runtime import SingleMoveRows
+
+    for name, method in original:
+        bound = getattr(store, name)
+        if getattr(bound, "__func__", None) is not method or bound.__self__ is not store:
+            return NotImplemented
+    if dialect in {"sqlite", "oracle", "postgresql"}:
+        from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import for_reader
+
+        if for_reader(store) is not None:
+            return NotImplemented
+    from branespace.data_layer.agent_custody.turns.graph import _Native
+
+    native = _Native(dialect)
+    table = native.table
+    aliases = (("job", "j"), ("run", "r"), ("move", "m"))
+    fields = [f"{alias}.{field} AS {kind}_{field}" for kind, alias in aliases for field in _FIELDS[kind]]
+    keyed_types = dialect in {"mysql", "sqlserver", "oracle"}
+    if keyed_types:
+        fields.append("j.job_type_key AS indexed_type")
+    correlated = table("agent_job_invocations")
+    fields.extend(("a.invocation_id AS indexed_invocation", "CASE WHEN EXISTS (SELECT 1 FROM "
+                   + correlated + " other WHERE other.job_id<>j.id AND (other.invocation_id=a.invocation_id "
+                   "OR other.invocation_id='?')) THEN 0 ELSE 1 END AS single_candidate"))
+    query = (("SELECT TOP (2) " if dialect == "sqlserver" else "SELECT ") + ",".join(fields)
+             + f" FROM {table('jobs')} j LEFT JOIN {table('runs')} r ON r.job_id=j.id "
+             + f"LEFT JOIN {table('moves')} m ON m.run_id=r.id LEFT JOIN {correlated} a ON a.job_id=j.id "
+             + f"WHERE j.id={native.bind('job_id')}"
+             + (" FETCH FIRST 2 ROWS ONLY" if dialect == "oracle" else "" if dialect == "sqlserver" else " LIMIT 2"))
+    records = _read(store._connection, query, {"job_id": job_id}, dialect=dialect, bound=2)
+    if not records:
+        return SingleMoveRows(None, None, None, None)
+    if len(records) != 1:
+        return NotImplemented
+    row = records[0]
+    try:
+        job, run, move = (None if row[kind + "_id"] is None else decode({
+            field: row[kind + "_" + field] for field in _FIELDS[kind]
+        }) for (kind, _), decode in zip(aliases, decoders, strict=True))
+    except (RuntimeValidationError, ValueError, TypeError, RecursionError):
+        return NotImplemented
+    index_matches = (not keyed_types or row["indexed_type"] == sha256(job.job_type.encode("utf-8")).digest())
+    invocation = row["indexed_invocation"] if index_matches and row["single_candidate"] == 1 else None
+    return SingleMoveRows(job, run, move, invocation)
+
+
 def acquire_parents(session, request, *, dialect):
     return _acquire_parents(session, request, dialect=dialect, include_moves=True)
 

@@ -504,6 +504,7 @@ def capture_event_implementations(namespace, *, dialect):
         current_facts,
         current_projection,
     )
+    from branespace.data_layer.transactions import ImplementationBindings
     from branespace.data_layer.transactions.canonical_commands import (
         capture_command_implementations,
     )
@@ -513,7 +514,7 @@ def capture_event_implementations(namespace, *, dialect):
                   vars(current_projection), vars(current_facts), vars(access))
     if dialect in ("mysql", "oracle", "sqlserver"):
         namespaces += (vars(import_module(f"branespace.data_layer.{dialect}.database.statements")),)
-    return tuple(binding for item in namespaces for binding in capture_command_implementations(item))
+    return ImplementationBindings(binding for item in namespaces for binding in capture_command_implementations(item))
 
 
 def _embedding_event_preserves_connections(event_type, source, payload):

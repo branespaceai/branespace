@@ -80,6 +80,7 @@ from branespace.kernel.ports.agents.sequential_run_delegations import (
     SequentialRunTerminalFactsInvalid,
     SequentialRunTerminalResult,
 )
+from branespace.kernel.ports.extensions.runtime import read_job_and_run
 from branespace.kernel.ports.substrate.events import EventAppender
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
@@ -579,8 +580,7 @@ class SequentialAgentRunTerminalizer:
     ) -> SequentialTerminalizationResult:
         try:
             with self._storage.read("run_terminal_cas_readback") as phase:
-                job = phase.session.runtime.get_job(job_id)
-                run = phase.session.runtime.get_run(run_id)
+                job, run = read_job_and_run(phase.session.runtime, job_id, run_id)
                 delegation = phase.session.sequential_delegations.get(delegation_id)
         except Exception:
             return _outcome_unknown()

@@ -12,6 +12,7 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     decode_json,
     encode_canonical_json,
 )
+from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.kernel.domain.extensions.runtime import (
     Job,
     JobState,
@@ -97,17 +98,22 @@ class SQLiteRuntimeStore:
         ).fetchone()[0]
 
     def create_job(self, *, job_type: str, payload: Mapping[str, Any]) -> Job:
+        return self._insert_job(new_id(), job_type=job_type, payload=payload)
+
+    def _insert_job(self, job_id, *, job_type, payload) -> Job:
         normalized_job_type = require_non_empty("job_type", job_type)
         payload_json = encode_runtime_payload(payload)
-        job_id = new_id()
-        self._connection.execute(
+        row = self._connection.execute(
             """
             INSERT INTO jobs (id, job_type, state, payload_json)
             VALUES (?, ?, ?, ?)
+            RETURNING *
             """,
             (job_id, normalized_job_type, JobState.QUEUED.value, payload_json),
-        )
-        return self._job_by_id(job_id)
+        ).fetchone()
+        if row is None:
+            raise RuntimeValidationError(f"job not found: {job_id}.")
+        return job_from_row(row)
 
     def get_job(self, job_id: str) -> Job | None:
         from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import parent_input
@@ -135,30 +141,38 @@ class SQLiteRuntimeStore:
         return tuple(job_from_row(row) for row in rows)
 
     def update_job_state(self, *, job_id: str, state: JobState) -> Job:
-        self._connection.execute(
+        row = self._connection.execute(
             """
             UPDATE jobs
             SET state = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
             WHERE id = ?
+            RETURNING *
             """,
             (state.value, job_id),
-        )
-        return self._job_by_id(job_id)
+        ).fetchone()
+        if row is None:
+            raise RuntimeValidationError(f"job not found: {job_id}.")
+        return job_from_row(row)
 
     def create_run(self, *, job_id: str) -> Run:
+        return self._insert_run(new_id(), job_id=job_id)
+
+    def _insert_run(self, run_id, *, job_id) -> Run:
         normalized_job_id = require_non_empty("job_id", job_id)
-        run_id = new_id()
         try:
-            self._connection.execute(
+            row = self._connection.execute(
                 """
                 INSERT INTO runs (id, job_id, state)
                 VALUES (?, ?, ?)
+                RETURNING *
                 """,
                 (run_id, normalized_job_id, RunState.QUEUED.value),
-            )
+            ).fetchone()
         except sqlite3.IntegrityError as exc:
             raise RuntimeValidationError(f"job not found: {normalized_job_id}.") from exc
-        return self._run_by_id(run_id)
+        if row is None:
+            raise RuntimeValidationError(f"run not found: {run_id}.")
+        return run_from_row(row)
 
     def get_run(self, run_id: str) -> Run | None:
         from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import parent_input
@@ -175,6 +189,22 @@ class SQLiteRuntimeStore:
             ).fetchone()
         return None if row is None else run_from_row(row)
 
+    _parent_readers = (get_job, get_run)
+
+    def single_move_rows(self, job_id: str):
+        from branespace.data_layer.agent_custody.currentness.parents import single_move_rows
+
+        return single_move_rows(self, job_id, dialect="sqlite", original=_SINGLE_MOVE_READERS,
+                                decoders=(job_from_row, run_from_row, move_from_row))
+
+    def get_job_and_run(self, job_id: str, run_id: str):
+        from branespace.data_layer.agent_custody.currentness.parents import read_runtime_parents
+
+        return read_runtime_parents(
+            self, job_id, run_id, dialect="sqlite", readers=self._parent_readers,
+            decode_job=job_from_row, decode_run=run_from_row,
+        )
+
     def list_runs_for_job(self, job_id: str) -> tuple[Run, ...]:
         normalized_job_id = require_non_empty("job_id", job_id)
         rows = self._connection.execute(
@@ -189,15 +219,18 @@ class SQLiteRuntimeStore:
         return tuple(run_from_row(row) for row in rows)
 
     def update_run_state(self, *, run_id: str, state: RunState) -> Run:
-        self._connection.execute(
+        row = self._connection.execute(
             """
             UPDATE runs
             SET state = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
             WHERE id = ?
+            RETURNING *
             """,
             (state.value, run_id),
-        )
-        return self._run_by_id(run_id)
+        ).fetchone()
+        if row is None:
+            raise RuntimeValidationError(f"run not found: {run_id}.")
+        return run_from_row(row)
 
     def create_move(
         self,
@@ -210,25 +243,21 @@ class SQLiteRuntimeStore:
         normalized_move_type = require_non_empty("move_type", move_type)
         payload_json = encode_runtime_payload(payload)
         move_id = new_id()
-        sequence = self._next_move_sequence(normalized_run_id)
         try:
-            self._connection.execute(
+            row = self._connection.execute(
                 """
                 INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json)
-                VALUES (?, ?, ?, ?, ?, ?)
+                SELECT ?, r.id, COALESCE(MAX(m.sequence), 0) + 1, ?, ?, ?
+                FROM runs r LEFT JOIN moves m ON m.run_id=r.id
+                WHERE r.id=? GROUP BY r.id RETURNING *
                 """,
-                (
-                    move_id,
-                    normalized_run_id,
-                    sequence,
-                    normalized_move_type,
-                    MoveState.PENDING.value,
-                    payload_json,
-                ),
-            )
+                (move_id, normalized_move_type, MoveState.PENDING.value, payload_json, normalized_run_id),
+            ).fetchone()
         except sqlite3.IntegrityError as exc:
             raise RuntimeValidationError(f"run not found: {normalized_run_id}.") from exc
-        return self._move_by_id(move_id)
+        if row is None:
+            raise RuntimeValidationError(f"run not found: {normalized_run_id}.")
+        return move_from_row(row)
 
     def get_move(self, move_id: str) -> Move | None:
         row = self._connection.execute(
@@ -242,15 +271,18 @@ class SQLiteRuntimeStore:
         return None if row is None else move_from_row(row)
 
     def update_move_state(self, *, move_id: str, state: MoveState) -> Move:
-        self._connection.execute(
+        row = self._connection.execute(
             """
             UPDATE moves
             SET state = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
             WHERE id = ?
+            RETURNING *
             """,
             (state.value, move_id),
-        )
-        return self._move_by_id(move_id)
+        ).fetchone()
+        if row is None:
+            raise RuntimeValidationError(f"move not found: {move_id}.")
+        return move_from_row(row)
 
     def list_moves_for_run(self, run_id: str) -> tuple[Move, ...]:
         rows = self._connection.execute(
@@ -263,35 +295,6 @@ class SQLiteRuntimeStore:
             (run_id,),
         ).fetchall()
         return tuple(move_from_row(row) for row in rows)
-
-    def _job_by_id(self, job_id: str) -> Job:
-        job = self.get_job(job_id)
-        if job is None:
-            raise RuntimeValidationError(f"job not found: {job_id}.")
-        return job
-
-    def _run_by_id(self, run_id: str) -> Run:
-        run = self.get_run(run_id)
-        if run is None:
-            raise RuntimeValidationError(f"run not found: {run_id}.")
-        return run
-
-    def _move_by_id(self, move_id: str) -> Move:
-        move = self.get_move(move_id)
-        if move is None:
-            raise RuntimeValidationError(f"move not found: {move_id}.")
-        return move
-
-    def _next_move_sequence(self, run_id: str) -> int:
-        row = self._connection.execute(
-            """
-            SELECT COALESCE(MAX(sequence), 0) + 1
-            FROM moves
-            WHERE run_id = ?
-            """,
-            (run_id,),
-        ).fetchone()
-        return int(row[0])
 
 
 def _require_inspection_limit(limit):
@@ -440,3 +443,9 @@ def move_from_row(row: sqlite3.Row) -> Move:
 
 def new_id() -> str:
     return str(uuid.uuid4())
+
+
+_INITIAL_RUNTIME_IMPLEMENTATIONS = SQLiteRuntimeStore, capture_command_implementations(globals())
+_SINGLE_MOVE_READERS = tuple((name, getattr(SQLiteRuntimeStore, name)) for name in (
+    "get_job", "list_jobs", "list_runs_for_job", "list_moves_for_run", "read_jobs_for_agent_invocation",
+))

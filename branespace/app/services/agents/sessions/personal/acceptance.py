@@ -1,11 +1,10 @@
 """Canonical queued-turn graph and projection in the caller-owned transaction."""
 
 from branespace.app.services.agents.conversations.messages.message_graph import (
-    record_message_graph_in_current_transaction,
+    record_message_graph_with_links,
 )
 from branespace.app.services.agents.sessions.lifecycle.completion_graph import (
     _attachment_event_payload,
-    _create_relation,
     _participant,
 )
 from branespace.kernel.domain.agents.sessions.session_run_limits import accepted_turn_event_payload
@@ -19,7 +18,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnRecord,
     AgentSessionTurnState,
 )
-from branespace.kernel.domain.substrate.branes import RelationTargetType
+from branespace.kernel.domain.substrate.branes import RelationDraft, RelationTargetType
 
 
 def record_queued_turn(
@@ -47,56 +46,10 @@ def record_queued_turn(
         brane_type=CORE_CONVERSATION_TURN_BRANE_TYPE,
         actor_id=actor_id,
     )
-    message = record_message_graph_in_current_transaction(
-        registry=registry,
-        scope=transaction_scope,
-        conversation_id=session_id,
-        content=stored_input,
-        content_store=content_store,
-        actor_id=actor_id,
-    )
-    _create_relation(
-        registry,
-        transaction_scope,
-        relation_type=CORE_CONVERSATION_HAS_TURN_RELATION_TYPE,
-        actor_id=actor_id,
-        participants=(
-            _participant("conversation", RelationTargetType.BRANE, session_id, 1),
-            _participant("turn", RelationTargetType.BRANE, turn_brane.id, 2),
-        ),
-    )
-    _create_relation(
-        registry,
-        transaction_scope,
-        relation_type=(CORE_CONVERSATION_TURN_SUBMITTED_MESSAGE_RELATION_TYPE),
-        actor_id=actor_id,
-        participants=(
-            _participant("turn", RelationTargetType.BRANE, turn_brane.id, 1),
-            _participant("message", RelationTargetType.BRANE, message.message_id, 2),
-        ),
-    )
-    attachment_relation_ids = tuple(
-        _create_relation(
-            registry,
-            transaction_scope,
-            relation_type=(CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE),
-            actor_id=actor_id,
-            participants=(
-                _participant(
-                    "turn",
-                    RelationTargetType.BRANE,
-                    turn_brane.id,
-                    1,
-                ),
-                _participant(
-                    "artifact_version",
-                    RelationTargetType.BRANE,
-                    attachment.artifact_version_id,
-                    2,
-                ),
-            ),
-        ).id
-        for attachment in normalized_attachments
+    message, attachment_relation_ids = record_submission_message(
+        registry=registry, scope=transaction_scope, conversation_id=session_id,
+        turn_id=turn_brane.id, content=stored_input, content_store=content_store,
+        actor_id=actor_id, attachments=normalized_attachments,
     )
     accepted_event = events.append_in_current_transaction(
         scope=transaction_scope,
@@ -164,3 +117,30 @@ def record_queued_turn(
     )
 
     return record
+
+
+def record_submission_message(
+    *, registry, scope, conversation_id, turn_id, content, content_store, actor_id, attachments,
+):
+    def links(message_id):
+        brane = RelationTargetType.BRANE
+        return (
+            RelationDraft(CORE_CONVERSATION_HAS_TURN_RELATION_TYPE, (
+                _participant("conversation", brane, conversation_id, 1),
+                _participant("turn", brane, turn_id, 2),
+            )),
+            RelationDraft(CORE_CONVERSATION_TURN_SUBMITTED_MESSAGE_RELATION_TYPE, (
+                _participant("turn", brane, turn_id, 1),
+                _participant("message", brane, message_id, 2),
+            )),
+            *(RelationDraft(CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE, (
+                _participant("turn", brane, turn_id, 1),
+                _participant("artifact_version", brane, item.artifact_version_id, 2),
+            )) for item in attachments),
+        )
+
+    message, relations = record_message_graph_with_links(
+        registry=registry, scope=scope, conversation_id=conversation_id, content=content,
+        content_store=content_store, actor_id=actor_id, links_for_message=links,
+    )
+    return message, tuple(relation.id for relation in relations[2:])

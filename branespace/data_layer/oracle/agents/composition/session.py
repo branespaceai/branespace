@@ -337,7 +337,7 @@ class OracleConversationSession:
         )
         self.runtime = OracleRuntimeStore(connection, self.transactions)
         self.runtime_commands = ObservedRuntimeCommands(
-            runtime=self.runtime, events=self.events, transactions=self.transactions
+            runtime=self.runtime, events=self.events, transactions=self.transactions, dialect="oracle"
         )
         self.brane_commands = ObservedBraneCommands(
             branes=self.branes,
@@ -714,6 +714,13 @@ class OracleConversationSession:
 
         return read_relevance_query_messages(self, request, dialect="oracle")
 
+    def memory_pair_authority_facts(self, request, *, scope=None):
+        from branespace.data_layer.agent_custody.memory_currentness.read import (
+            read_memory_pair_authority,
+        )
+
+        return read_memory_pair_authority(self, request, dialect="oracle", scope=scope)
+
     def memory_participant_facts(self, request, *, scope=None):
         from branespace.data_layer.agent_custody.memory_currentness.read import (
             read_memory_participant_facts,
@@ -746,7 +753,7 @@ class OracleConversationSession:
         return context_begin.apply_context_begin(self, command, scope=scope, dialect="oracle")
 
     def prepare_context_publication(self, request, *, scope):
-        return context_publication.prepare_publication(self, request, scope=scope)
+        return context_publication.prepare_publication(self, request, scope=scope, dialect="oracle")
 
     def apply_context_publication(self, command, *, scope):
         return context_publication.apply_publication(self, command, scope=scope, dialect="oracle")

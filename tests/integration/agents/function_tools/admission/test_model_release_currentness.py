@@ -37,8 +37,10 @@ class ModelReleaseCurrentnessTests(unittest.TestCase):
         self.assertEqual(len(self.sources), 4)
 
     def release(self, sources):
-        with self.host.transactions.transaction() as scope:
-            self.admission.require_model_release(scope=scope, source_binding_digests=sources)
+        with self.host.run_storage.write("fixture_model_release") as phase:
+            self.admission.require_model_release(
+                phase=phase, scope=phase.scope, source_binding_digests=sources,
+            )
 
     def test_shared_checks_run_once_but_every_selected_leaf_is_validated(self):
         for sources in ((), self.sources[:1], self.sources):

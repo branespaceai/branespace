@@ -4,12 +4,28 @@ from importlib import import_module
 from sys import modules
 from types import FunctionType
 
+from branespace.data_layer.transactions import ImplementationBindings
 from branespace.data_layer.transactions.observations import (
+    fixed_writer_reads_excluded,
     graph_reader_implementations,
     native_readers_match,
 )
-from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnValidationError
-from branespace.kernel.domain.governance.identity import ResourceOwnership
+from branespace.data_layer.transactions.query_parts import owned_resource_queries
+from branespace.kernel.domain.agents.sessions.deletion import RESTORED_DELETION_EVENT
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    AgentSessionRecord,
+    AgentSessionTurnValidationError,
+    validate_uuid,
+)
+from branespace.kernel.domain.governance.identity import (
+    RESOURCE_OWNERSHIP_RELATION_TYPE,
+    PrincipalScope,
+    ResourceOwnership,
+)
+from branespace.kernel.domain.substrate.storage import (
+    CORE_HISTORY_TRANSITION_EVENT,
+    CoreStorageUnavailable,
+)
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
@@ -57,7 +73,7 @@ def private_session_reader_implementations(metadata_type, ownership_type, identi
                 for name, member in members.items():
                     if type(member) in (FunctionType, staticmethod, classmethod):
                         capture(members, name, member)
-    return implementations, tuple(bindings)
+    return implementations, ImplementationBindings(bindings)
 
 
 def private_session_readers_current(store, configuration):
@@ -71,8 +87,80 @@ def private_session_readers_current(store, configuration):
         or not native_readers_match(owners, implementations[:len(owners)], store._connection)
         or ownership._transactions is not store._transactions
         or local_identity is not None and local_identity._transactions is not store._transactions
-        or any(namespace.get(name) is not value for namespace, name, value in bindings)
+        or not bindings.current()
     )
+
+
+def read_private_session(store, conversation_id, principal, *, dialect, selector):
+    """Read the private metadata, canonical ownership graph and exclusion witness together."""
+    from branespace.data_layer.agent_custody.currentness.parents import _read
+    from branespace.data_layer.agent_custody.turns.graph import _Native
+    from branespace.data_layer.transactions.phase import (
+        StorageObservationPhase,
+        read_observed_record,
+    )
+
+    phase = getattr(store._transactions, "_storage_phase", None)
+    if (type(phase) is not StorageObservationPhase or phase.session.conversations is not store
+            or phase.observation.history.transition_event_id is not None
+            or phase.scope is not None and not fixed_writer_reads_excluded(phase.session)
+            or type(conversation_id) is not str or type(principal) is not PrincipalScope):
+        return store._get_private_session(conversation_id, principal)
+    checkpoint = phase.read_checkpoint(phase.scope)
+    store._ownership.require_private_scope(principal)
+    native = _Native(dialect)
+    bind, table = native.bind, native.table
+    owner_columns = vars(modules[type(store._ownership).__module__])["_FACT_COLUMNS"]
+    candidates, graph = owned_resource_queries(
+        dialect=dialect, ownership_fields=tuple(ResourceOwnership.__dataclass_fields__),
+        fact_columns=owner_columns,
+    )
+    # An exclusion row or event without a history transition is corruption,
+    # even when this session does not exist or belongs to another principal.
+    sentinel = ("SELECT CASE WHEN EXISTS (SELECT 1 FROM " + table("events") + " WHERE event_type="
+                + bind("transition_kind") + ") THEN 1 ELSE 0 END AS has_transition, "
+                + "CASE WHEN EXISTS (SELECT 1 FROM " + table("core_history_deletion_exclusions")
+                + ") OR EXISTS (SELECT 1 FROM " + table("events") + " WHERE event_type="
+                + bind("exclusion_kind") + ") THEN 1 ELSE 0 END AS orphan_exclusion"
+                + (" FROM dual" if dialect == "oracle" else ""))
+    query = (
+        f"WITH ownership_candidates AS ({candidates}), owned_graph AS ({graph}), "
+        f"private_metadata AS ({selector} AND b.id={bind('resource_id')} "
+        f"AND own.principal_id={bind('principal_id')} AND own.private_space_id={bind('private_space_id')}) "
+        f"SELECT x.has_transition,x.orphan_exclusion,m.*,g.* FROM ({sentinel}) x LEFT JOIN private_metadata m ON 1=1 "
+        "LEFT JOIN owned_graph g ON g.owned_resource_id=m.conversation_id ORDER BY g.p_position"
+    )
+    rows = _read(store._connection, query, {
+        "resource_id": validate_uuid("conversation_id", conversation_id),
+        "principal_id": principal.principal_id, "private_space_id": principal.private_space_id,
+        "kind": RESOURCE_OWNERSHIP_RELATION_TYPE, "exclusion_kind": RESTORED_DELETION_EVENT,
+        "transition_kind": CORE_HISTORY_TRANSITION_EVENT,
+    }, dialect=dialect, bound=4)
+    if rows and rows[0]["has_transition"] != 0:
+        # A writer may have published a restore transition since admission.
+        # The restored-history owner authenticates its receipts and exclusions.
+        return store._get_private_session(conversation_id, principal)
+    if not rows or rows[0]["orphan_exclusion"] != 0:
+        raise CoreStorageUnavailable("Permanent exclusion has no admitted history transition.")
+    first = rows[0]
+    result = None
+    if first["conversation_id"] is not None:
+        ownership = store._ownership_record(first, principal)
+        owner = store._ownership
+        resource = owner._require_ownership_records(ownership, rows if first["n_id"] is not None else ())
+        result = store._session_record({name: first[name] for name in AgentSessionRecord.__dataclass_fields__})
+        phase.require_read_unchanged(phase.scope, checkpoint)
+        if owner is phase.session.ownership:
+            key = owned_resource_key(owner, conversation_id, principal)
+            read_observed_record(owner, participant="ownership", key=key, read=lambda: (ownership, resource))
+    phase.require_read_unchanged(phase.scope, checkpoint)
+    read_observed_record(phase.session.history, participant="history", key="permanent_exclusions", read=tuple)
+    return result
+
+
+def owned_resource_key(owner, resource_id, principal):
+    key = ("owned_resource_with_brane", resource_id, principal, owner._get_owned, owner._require_ownership_records)
+    return (*key, owner.restored_exclusions) if hasattr(owner, "restored_exclusions") else key
 
 
 def read_owned_records(store, resource_ids, principal, *, dialect):

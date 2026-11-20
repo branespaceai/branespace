@@ -32,6 +32,7 @@ from branespace.kernel.domain.extensions.runtime import (
     Run,
     RunState,
 )
+from branespace.kernel.ports.extensions.runtime import read_job_and_run
 
 from .contracts import (
     SEQUENTIAL_EXECUTION_CURRENT,
@@ -115,8 +116,7 @@ def _inspect_callback_durable_currentness(
         ) as storage:
             runtime = storage.runtime
             delegations = storage.sequential_delegations
-            durable_job = runtime.get_job(job.id)
-            durable_run = runtime.get_run(run.id)
+            durable_job, durable_run = read_job_and_run(runtime, job.id, run.id)
             durable_delegation = delegations.get(delegation.delegation_id)
             if durable_job != job or durable_run != run or durable_delegation != delegation:
                 return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
@@ -233,8 +233,7 @@ def _inspect_effect_durable_currentness(
         ) as storage:
             runtime = storage.runtime
             delegations = storage.sequential_delegations
-            job = runtime.get_job(captured_job.id)
-            run = runtime.get_run(run_id)
+            job, run = read_job_and_run(runtime, captured_job.id, run_id)
             delegation = delegations.get(captured_delegation.delegation_id)
             move = runtime.get_move(move_id)
             if (

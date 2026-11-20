@@ -3,7 +3,8 @@
 import sqlite3
 import tempfile
 import unittest
-from contextlib import contextmanager
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -243,10 +244,9 @@ class _RelationCases:
 
         def mutate():
             nonlocal committed
-            with self.writer.session() as writer:
-                connection = writer._connection
-                if self.placeholder == "?":
-                    connection.execute("PRAGMA busy_timeout=0")
+            if self.placeholder == "?":
+                uri = self.writer.path.as_uri() + "?mode=rw"
+                with closing(sqlite3.connect(uri, uri=True, timeout=0)) as connection:
                     connection.execute("BEGIN IMMEDIATE")
                     try:
                         connection.execute(
@@ -258,45 +258,39 @@ class _RelationCases:
                     except sqlite3.OperationalError as exc:
                         self.assertEqual(exc.sqlite_errorcode, sqlite3.SQLITE_BUSY)
                         connection.execute("ROLLBACK")
-                else:
-                    with writer.transaction():
-                        connection.execute(
-                            "UPDATE relation_participants SET role=%s WHERE relation_id=%s",
-                            ("changed", relation.id),
-                        )
-                    committed = True
+            else:
+                with self.writer.session() as writer, writer.transaction():
+                    writer._connection.execute(
+                        "UPDATE relation_participants SET role=%s WHERE relation_id=%s",
+                        ("changed", relation.id),
+                    )
+                committed = True
 
         if self.placeholder == "?":
             from branespace.data_layer.sqlite.substrate.relations import store
-
-            original = store.participant_rows
-
-            def intercept(connection, relation_id):
-                nonlocal fired
-                participant_reads.append(connection.in_transaction)
-                if not fired:
-                    fired = True
-                    mutate()
-                return original(connection, relation_id)
-
-            interception = patch.object(store, "participant_rows", intercept)
         else:
-            from branespace.data_layer.postgresql.substrate.graph import PostgreSQLRelationStore
+            from branespace.data_layer.postgresql.substrate import graph as store
 
-            original = PostgreSQLRelationStore._participant_rows
+        original = store.read_relation_page
 
-            def intercept(store, relation_id):
+        def intercept(connection, *args, decode, **kwargs):
+            def decode_during_write(head, participants):
                 nonlocal fired
                 participant_reads.append(
-                    store._connection.info.transaction_status.name == "INTRANS"
+                    connection.in_transaction if self.placeholder == "?"
+                    else connection.info.transaction_status.name == "INTRANS"
                 )
                 if not fired:
                     fired = True
-                    mutate()
-                return original(store, relation_id)
+                    # The writer is an independent client of the selected pool.
+                    # A nested writable lease on this reader's thread is denied.
+                    with ThreadPoolExecutor(max_workers=1) as other_client:
+                        other_client.submit(mutate).result(timeout=10)
+                return decode(head, participants)
 
-            interception = patch.object(PostgreSQLRelationStore, "_participant_rows", intercept)
-        with interception:
+            return original(connection, *args, decode=decode_during_write, **kwargs)
+
+        with patch.object(store, "read_relation_page", intercept):
             result = self.inspect()
         self.assertTrue(fired)
         self.assertTrue(all(participant_reads))

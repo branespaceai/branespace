@@ -49,6 +49,7 @@ class PostgreSQLUnitOfWork:
         self._observation_retired = False
         self.observations = TransactionObservations(self._observation_witness)
         self._scope: _PostgreSQLTransactionScope | None = None
+        self._next_savepoint = 0
 
     def _require_structure_revision(self, revision):
         from branespace.data_layer.postgresql.database.connection import PostgreSQLConnectionOwner
@@ -378,6 +379,28 @@ class PostgreSQLUnitOfWork:
 
     def require_writable(self, connection: Connection) -> None:
         self.require_active_for_connection(self._scope, connection=connection)
+
+    @contextmanager
+    def savepoint(self):
+        """Keep a compound write atomic without exposing a driver transaction handle."""
+        self.require_writable(self._connection)
+        self._next_savepoint += 1
+        name = f"brane_store_{self._next_savepoint}"
+        self._connection.execute("SAVEPOINT " + name).close()
+        try:
+            yield
+        except BaseException:
+            try:
+                self._connection.execute("ROLLBACK TO SAVEPOINT " + name).close()
+                self._connection.execute("RELEASE SAVEPOINT " + name).close()
+            except BaseException:
+                self._uncertain = True
+                raise TransactionRollbackOutcomeUnknownError(
+                    "PostgreSQL savepoint rollback could not be confirmed."
+                ) from None
+            raise
+        else:
+            self._connection.execute("RELEASE SAVEPOINT " + name).close()
 
     def _callback_witness(self):
         from .observations import NativeTransactionReplaced, callback_dml_observation

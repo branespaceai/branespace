@@ -35,8 +35,9 @@ class _Answer:
 class PreparationObservations:
     """One thread's prompt owner; human waits discard facts and completion closes it."""
 
-    def __init__(self, *, provider, history, require_local, read_cancellation=None):
+    def __init__(self, *, provider, history, require_local, read_cancellation=None, runtime_cursor=None):
         self.provider, self.history = provider, history
+        self._runtime_cursor = runtime_cursor
         self._local = require_local
         self._changes = provider.local_changes if hasattr(type(provider), "local_changes") else None
         self._thread, self._closed, self._stage = get_ident(), False, None
@@ -66,7 +67,13 @@ class PreparationObservations:
         publication = profile.agent.generation._publication_metadata
         return cls(provider=publication.storage_provider, history=publication.history,
                    require_local=profile._require_configuration_identity,
-                   read_cancellation=read_cancellation)
+                   read_cancellation=read_cancellation, runtime_cursor=publication.cursor)
+
+    def admission(self, owner, *, writer=False, runtime_cursor=None):
+        from branespace.app.runtime.storage.selection import preparation_admission
+
+        cursor = self._runtime_cursor if runtime_cursor is None else runtime_cursor
+        return preparation_admission(self.provider, owner, writer=writer, runtime_hint=cursor)
 
     def close(self):
         self._closed = True
@@ -166,15 +173,19 @@ class PreparationObservations:
                                    or before.history != self.history):
             self.close()
             raise ValueError("prompt_observation_invalid")
+        retained_key = key
         previous = self._prompt_answers.get(key)
         if history_selection is not None and before is not None and not refresh and previous is None:
             # A later measurement often asks for a suffix of the verified transcript.
             # Both the exact brane/object coordinates and the current history proof must match.
-            previous = next((answer for coordinate, answer in self._prompt_answers.items()
+            retained_key, previous = next(((coordinate, answer) for coordinate, answer in self._prompt_answers.items()
                              if type(coordinate) is tuple and len(coordinate) == 4
                              and coordinate[:3] == key[:3] and history_selection <= coordinate[3]
-                             and answer[0] == before), None)
+                             and answer[0] == before), (key, None))
         if not refresh and before is not None and previous is not None and before == previous[0]:
+            # Keep the bounded set of actually used derivations. Eviction has
+            # no effect on other entries' independent mutation proofs.
+            self._prompt_answers[retained_key] = self._prompt_answers.pop(retained_key)
             return previous[1]
         self._prompt_answers.pop(key, None)
         transactions = getattr(session, "transactions", None)
@@ -214,9 +225,8 @@ class PreparationObservations:
         if (before is not None and before == after
                 and (skip_result is _KEEP_ALL_RESULTS or result is not skip_result) and retained
                 and discard_revision == self._discard_revision):
-            if len(self._prompt_answers) >= 32:
-                self.discard_prompt_facts()
-                return result
+            if key not in self._prompt_answers and len(self._prompt_answers) >= 32:
+                del self._prompt_answers[next(iter(self._prompt_answers))]
             self._prompt_answers[key] = after, result, dependency
             if dependency is not None and self._untrack_prompt is None and self._changes is not None:
                 self._untrack_prompt = self._changes.track_prompt_dependency(dependency)
@@ -270,7 +280,7 @@ class PreparationObservations:
                 raise ValueError("host_preparation_runtime_owner_changed")
             # One current database proof per host stage. Nested pure validators
             # share this cut; the next callback/effect owner opens its own cut.
-            with self.stage() as stage:
+            with self.stage(runtime_cursor=cursors[0]) as stage:
                 value = stage.runtime_namespace(publication)
             version = None if self._changes is None else self._changes.capture(None)
 
@@ -342,7 +352,7 @@ class PreparationObservations:
                 observed.close()
 
     @contextmanager
-    def stage(self, *, read_cancellation=None):
+    def stage(self, *, read_cancellation=None, runtime_cursor=None):
         self.require_open()
         if self._stage is not None:
             raise ValueError("host_preparation_stage_already_open")
@@ -354,7 +364,7 @@ class PreparationObservations:
             with (
                 self.decode_events(),
                 self.provider.phase_session(readonly=True, expected_history=self.history) as owner,
-                owner.admitted_read() as (session, history),
+                self.admission(owner, runtime_cursor=runtime_cursor) as (session, history),
                 self.bind_session(session),
             ):
                 if history != self.history:

@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from branespace.app.runtime.storage.selection import initial_preparation_provider_original
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_scope
 from branespace.app.services.governance.permissions.storage import permission_read_session
@@ -66,6 +68,7 @@ from .invocation import (
     _AgentRunAdmissionPreview,
     _prepare_agent_run_invocation,
     _PreparedAgentRunInvocation,
+    current_model_disclosure,
     invocation_result,
     revalidate_agent_run_child_authority,
     revalidate_agent_run_operation,
@@ -764,26 +767,32 @@ def invoke_bound_model_for_agent(
     except AgentRunContractValidationError:
         return incomplete_attempt("request_invalid")
 
-    state, current = revalidate_agent_run_child_authority(
-        app_home=app_home,
-        prepared=prepared,
-        runtime_loading_result=runtime_loading_result,
-        storage_provider=storage_provider,
-    )
-    if current is None:
-        return incomplete_attempt(state)
-
-    child = prepare_model_inference_provider_invocation(
-        home=app_home,
-        caller_plugin_id=current.agent_provider_plugin_id,
-        command_origin=current.initiator.command_origin,
-        payload=request.payload,
-        provider_id=current.model_provider_id,
-        plugin_source_roots=source_roots,
-        vault=vault,
-        runtime_loading_result=runtime_loading_result,
-        storage_provider=storage_provider,
-    )
+    selected = initial_preparation_provider_original(storage_provider)
+    # Both steps prepare a detached request. The claim writer and the
+    # actual provider dispatch each admit their own later authority.
+    entered = prepared_child = False
+    try:
+        with (permission_read_session(app_home, storage_provider, runtime_loading_result=runtime_loading_result)
+              if selected else nullcontext()) as session:
+            entered = True
+            state, current = revalidate_agent_run_child_authority(
+                app_home=app_home, prepared=prepared, runtime_loading_result=runtime_loading_result,
+                storage_provider=storage_provider, storage_session=session,
+            )
+            if current is None:
+                return incomplete_attempt(state)
+            prepared_child = True
+            child = prepare_model_inference_provider_invocation(
+                home=app_home, caller_plugin_id=current.agent_provider_plugin_id,
+                command_origin=current.initiator.command_origin, payload=request.payload,
+                provider_id=current.model_provider_id, plugin_source_roots=source_roots, vault=vault,
+                runtime_loading_result=runtime_loading_result, storage_provider=storage_provider,
+                **({"_storage_session": session} if session is not None else {}),
+            )
+    except PermissionGrantReadError:
+        if not entered or not prepared_child:
+            return incomplete_attempt("authority_denied")
+        return incomplete_attempt("unavailable")
     child_state = child.preparation.preparation_state
     if child_state != "ready":
         if child_state == "payload_invalid":
@@ -823,20 +832,22 @@ def invoke_bound_model_for_agent(
             with permission_read_session(
                 app_home, storage_provider, runtime_loading_result=runtime_loading_result,
             ) as session:
-                state, revalidated = revalidate_agent_run_child_authority(
-                    app_home=app_home, prepared=prepared,
-                    runtime_loading_result=runtime_loading_result,
-                    storage_provider=storage_provider, storage_session=session,
-                )
-                if revalidated is None:
-                    return state
-                if agent_run_execution_profile_uses_conversation_history(revalidated.execution_profile):
-                    require_prepared_agent_run_conversation_history_authority_in_transaction(
-                        grants=session.scoped_permissions,
-                        runtime_snapshot=runtime_loading_result, prepared=revalidated,
+                if not selected:
+                    state, revalidated = revalidate_agent_run_child_authority(
+                        app_home=app_home, prepared=prepared, runtime_loading_result=runtime_loading_result,
+                        storage_provider=storage_provider, storage_session=session,
                     )
-                return (None if context_request is None else
-                        session.context_currentness_facts(context_request, scope=None))
+                    if revalidated is None:
+                        return state
+                    if agent_run_execution_profile_uses_conversation_history(revalidated.execution_profile):
+                        require_prepared_agent_run_conversation_history_authority_in_transaction(
+                            grants=session.scoped_permissions, runtime_snapshot=runtime_loading_result,
+                            prepared=revalidated,
+                        )
+                    return (None if context_request is None else
+                            session.context_currentness_facts(context_request, scope=None))
+                return current_model_disclosure(session, home=app_home, runtime=runtime_loading_result,
+                                                prepared=prepared, context_request=context_request)
         except AgentRunModelAuthorityRejected:
             return "authority_denied"
         except AgentRunModelAuthorityUnavailable, PermissionGrantReadError:

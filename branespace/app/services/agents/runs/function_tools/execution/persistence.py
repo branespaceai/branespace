@@ -142,6 +142,11 @@ class RunStorage:
         observed = self._prompt_observations
         return nullcontext() if observed is None else observed.bind_session(session)
 
+    def _admission(self, owner, *, writer=False):
+        if self._prompt_observations is not None:
+            return self._prompt_observations.admission(owner, writer=writer)
+        return owner.admitted_transaction() if writer else owner.admitted_read()
+
     def _decoded_events(self):
         observed = self._prompt_observations
         return nullcontext() if observed is None else observed.decode_events()
@@ -276,7 +281,7 @@ class RunStorage:
                 self._provider.phase_session(expected_history=self._history) as owner,
             ):
                 try:
-                    with owner.admitted_transaction() as (session, scope, history):
+                    with self._admission(owner, writer=True) as (session, scope, history):
                         if history != self._history:
                             raise TransactionScopeError("Run writer changed its history.")
                         phase = self._phase = RunStoragePhase(self, session, scope, operation)
@@ -323,7 +328,7 @@ class RunStorage:
                 self._provider.phase_session(
                     readonly=True, expected_history=self._history
                 ) as owner,
-                owner.admitted_read() as (session, _),
+                self._admission(owner) as (session, _),
             ):
                 phase = self._phase = RunStoragePhase(self, session, None, operation)
                 try:

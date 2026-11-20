@@ -43,10 +43,14 @@ from branespace.kernel.domain.extensions.runtime import (
     RunState,
 )
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
-from branespace.kernel.ports.extensions.runtime import RuntimeCommands
+from branespace.kernel.ports.extensions.runtime import RuntimeAllocation, RuntimeCommands
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
+)
+from branespace.kernel.services.extensions.runtime.service import (
+    finish_single_move,
+    start_initial_move,
 )
 
 INITIALIZATION_UNAVAILABLE_REASON = "agent lifecycle initialization unavailable."
@@ -193,28 +197,16 @@ def initialize_agent_run_lifecycle_in_current_transaction(
         job_payload, move_payload
     )
     service = session.runtime_commands
-    allocation.job = service.create_job_in_current_transaction(
-        scope=scope, job_type=AGENT_RUN_JOB_TYPE, payload=job_payload, actor_id=actor_id
-    )
-    service.transition_job_in_current_transaction(
-        scope=scope, job_id=allocation.job.id, state=JobState.RUNNING, actor_id=actor_id
-    )
-    allocation.run = service.create_run_in_current_transaction(
-        scope=scope, job_id=allocation.job.id, actor_id=provider_id
-    )
-    service.transition_run_in_current_transaction(
-        scope=scope, run_id=allocation.run.id, state=RunState.RUNNING, actor_id=provider_id
-    )
-    allocation.move = service.create_move_in_current_transaction(
-        scope=scope,
-        run_id=allocation.run.id,
-        move_type=AGENT_RUN_MOVE_TYPE,
-        payload=move_payload,
-        actor_id=provider_id,
-    )
-    service.transition_move_in_current_transaction(
-        scope=scope, move_id=allocation.move.id, state=MoveState.RUNNING, actor_id=provider_id
-    )
+    options = dict(scope=scope, job_type=AGENT_RUN_JOB_TYPE, job_payload=job_payload,
+                   move_type=AGENT_RUN_MOVE_TYPE, move_payload=move_payload,
+                   job_actor=actor_id, run_actor=provider_id)
+    staged = RuntimeAllocation()
+    try:
+        if (getattr(type(service), "initialize_first_move", None) is None
+                or service.initialize_first_move(staged, **options) is NotImplemented):
+            start_initial_move(service, staged, **options)
+    finally:
+        allocation.job, allocation.run, allocation.move = staged.job, staged.run, staged.move
     session.require_participants(scope)
     assert allocation.lifecycle is not None
     return allocation.lifecycle
@@ -331,25 +323,14 @@ def transition_agent_run_lifecycle_in_current_transaction(
     else:
         raise ValueError("terminal_state is unsupported.")
 
-    move = service.transition_move_in_current_transaction(
-        scope=scope,
-        move_id=lifecycle.move_id,
-        state=move_state,
-        actor_id=agent_provider_plugin_id,
-    )
-    run = service.transition_run_in_current_transaction(
-        scope=scope,
-        run_id=lifecycle.run_id,
-        state=run_state,
-        actor_id=agent_provider_plugin_id,
-    )
-    job = service.transition_job_in_current_transaction(
-        scope=scope,
-        job_id=lifecycle.job_id,
-        state=job_state,
-        actor_id=resolved_initiator.actor_id,
-    )
-    return move, run, job
+    options = dict(scope=scope, job_id=lifecycle.job_id, run_id=lifecycle.run_id, move_id=lifecycle.move_id,
+                   move_state=move_state, run_state=run_state, job_state=job_state,
+                   job_actor=resolved_initiator.actor_id, run_actor=agent_provider_plugin_id)
+    if getattr(type(service), "finish_single_move", None) is not None:
+        result = service.finish_single_move(**options)
+        if result is not NotImplemented:
+            return result
+    return finish_single_move(service, **options)
 
 
 def _resolve_initiator(

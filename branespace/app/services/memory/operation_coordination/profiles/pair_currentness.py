@@ -340,18 +340,7 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
                 # The caller already owns the complete operation. These are
                 # host metadata reads, never a Memory provider callback.
                 _require_pair_storage(storage_session, transaction_scope, publication.history)
-                changes = storage_session.preparation_changes.read(
-                    cursor=oldest, runtime_only=True, scope=transaction_scope,
-                )
-                records = storage_session.scoped_permissions.get_current_set_with_event_revisions(
-                    grants=grants,
-                )
-                settings = tuple((key, storage_session.settings.get(plugin_id=key))
-                                 for key in request.settings_plugin_ids)
-                facts = RuntimeAuthorityFacts(request, (changes,), settings, tuple(
-                    RuntimeScopedGrantFacts(grant, record, revision)
-                    for grant, (record, revision) in zip(grants, records, strict=True)
-                ), None, None)
+                facts = _read_pair_in_session(storage_session, transaction_scope, request)
             if (type(facts) is not RuntimeAuthorityFacts or facts.request != request
                     or runtime._publication_metadata is not publication
                     or tuple(value.selector for value in facts.scoped_grants) != grants
@@ -393,6 +382,20 @@ class _MemoryProfileCoordinationPairCurrentnessSeal:
 
     def __repr__(self) -> str:
         return "<Memory profile coordination pair-currentness seal>"
+
+
+def _read_pair_in_session(session, scope, request):
+    if getattr(type(session), "memory_pair_authority_facts", None) is not None:
+        result = session.memory_pair_authority_facts(request, scope=scope)
+        if result is not NotImplemented:
+            return result
+    changes = session.preparation_changes.read(cursor=request.runtime_cursors[0], runtime_only=True, scope=scope)
+    records = session.scoped_permissions.get_current_set_with_event_revisions(grants=request.scoped_grants)
+    settings = tuple((key, session.settings.get(plugin_id=key)) for key in request.settings_plugin_ids)
+    return RuntimeAuthorityFacts(request, (changes,), settings, tuple(
+        RuntimeScopedGrantFacts(grant, record, revision)
+        for grant, (record, revision) in zip(request.scoped_grants, records, strict=True)
+    ), None, None)
 
 
 def _require_pair_storage(session, scope, history):

@@ -19,7 +19,7 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
 from branespace.app.services.agents.sessions.personal.projections import (
     candidate,
     require_session,
-    turn_view,
+    submitted_text_in_snapshot,
 )
 from branespace.app.services.agents.sessions.personal.storage import (
     personal_operation,
@@ -34,17 +34,23 @@ from branespace.kernel.domain.agents.sessions.history_contracts import (
 
 
 def read_submitted_text_blocks(service, *, claimed, generation_id):
+    from .artifacts import require_attachments
+
     _require_claimed_record(claimed, generation_id=generation_id)
     with (
         personal_operation("submitted personal content could not be read."),
         personal_turn_session(service._execution, readonly=True) as context,
     ):
+        require_session(context, claimed.conversation_id)
         current = context.turns.get(claimed.turn_id)
         _require_current_claim(current, claimed=claimed, generation_id=generation_id)
-        view = turn_view(service, context, current)
-        if view.submitted_content_error is not None:
+        if current.conversation_id != claimed.conversation_id:
+            raise AgentSessionConflict("Submitted content belongs to another conversation.")
+        require_attachments(service, context, current.attachments, record=current)
+        submitted, error = submitted_text_in_snapshot(service, context, current)
+        if error is not None:
             raise AgentSessionUnavailable("submitted turn content is unavailable.")
-        return view.submitted_text_blocks
+        return submitted
 
 
 def read_bounded_conversation_history(

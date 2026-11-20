@@ -269,15 +269,23 @@ def record_message_graph_in_current_transaction(
     actor_id: str | None,
 ) -> MessageGraphRecord:
     """Message graph and exact body share the caller's selected database writer."""
+    record, _ = record_message_graph_with_links(
+        registry=registry, scope=scope, conversation_id=conversation_id, content=content,
+        content_store=content_store, actor_id=actor_id,
+    )
+    return record
+
+
+def record_message_graph_with_links(
+    *, registry, scope, conversation_id, content, content_store, actor_id, links_for_message=None,
+):
+    """Publish the message and its caller's adjacent canonical links in the same writer."""
     if type(content) is not PreparedMessageContent:
         raise MessageGraphWriteError("message content is invalid.")
-    record = _record_message_graph_in_current_transaction(
-        registry=registry,
-        scope=scope,
-        conversation_id=conversation_id,
-        content_object_id=content.object_id.value,
-        content_size_bytes=content.size_bytes,
-        actor_id=actor_id,
+    record, links = _record_linked_message(
+        registry=registry, scope=scope, conversation_id=conversation_id,
+        content_object_id=content.object_id.value, content_size_bytes=content.size_bytes,
+        actor_id=actor_id, links_for_message=links_for_message,
     )
     stored = content_store.publish(
         brane_id=record.message_id,
@@ -287,18 +295,24 @@ def record_message_graph_in_current_transaction(
     )
     if stored.object_id != content.object_id or stored.size_bytes != content.size_bytes:
         raise ObjectStoreIntegrityError("Message publication identity differs.")
-    return record
+    return record, links
 
 
 def _record_message_graph_in_current_transaction(
-    *,
-    registry: BraneCommands,
-    scope: TransactionScope,
-    conversation_id: str,
-    content_object_id: str,
-    content_size_bytes: int,
-    actor_id: str | None,
-) -> MessageGraphRecord:
+    *, registry, scope, conversation_id, content_object_id, content_size_bytes, actor_id,
+):
+    record, _ = _record_linked_message(
+        registry=registry, scope=scope, conversation_id=conversation_id,
+        content_object_id=content_object_id, content_size_bytes=content_size_bytes,
+        actor_id=actor_id, links_for_message=None,
+    )
+    return record
+
+
+def _record_linked_message(
+    *, registry, scope, conversation_id, content_object_id, content_size_bytes,
+    actor_id, links_for_message,
+):
     conversation = registry.get_brane(conversation_id)
     if conversation is None:
         raise BraneValidationError("conversation was not found.")
@@ -310,55 +324,54 @@ def _record_message_graph_in_current_transaction(
         brane_type=CORE_MESSAGE_BRANE_TYPE,
         actor_id=actor_id,
     )
-    conversation_message_relation, message_content_relation = (
-        registry.create_relations_in_current_transaction(
-            scope=scope,
-            actor_id=actor_id,
-            relations=(
-                RelationDraft(
-                    CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
-                    (
-                        RelationParticipant(
-                            role="conversation",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=conversation.id,
-                            position=1,
-                        ),
-                        RelationParticipant(
-                            role="message",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=message.id,
-                            position=2,
-                        ),
-                    ),
+    additional = () if links_for_message is None else tuple(links_for_message(message.id))
+    drafts = (
+        RelationDraft(
+            CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,
+            (
+                RelationParticipant(
+                    role="conversation",
+                    target_type=RelationTargetType.BRANE,
+                    target_id=conversation.id,
+                    position=1,
                 ),
-                RelationDraft(
-                    CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
-                    (
-                        RelationParticipant(
-                            role="message",
-                            target_type=RelationTargetType.BRANE,
-                            target_id=message.id,
-                            position=1,
-                        ),
-                        RelationParticipant(
-                            role="content",
-                            target_type=RelationTargetType.OBJECT,
-                            target_id=content_object_id,
-                            position=2,
-                        ),
-                    ),
+                RelationParticipant(
+                    role="message",
+                    target_type=RelationTargetType.BRANE,
+                    target_id=message.id,
+                    position=2,
                 ),
             ),
-        )
+        ),
+        RelationDraft(
+            CORE_MESSAGE_HAS_CONTENT_OBJECT_RELATION_TYPE,
+            (
+                RelationParticipant(
+                    role="message",
+                    target_type=RelationTargetType.BRANE,
+                    target_id=message.id,
+                    position=1,
+                ),
+                RelationParticipant(
+                    role="content",
+                    target_type=RelationTargetType.OBJECT,
+                    target_id=content_object_id,
+                    position=2,
+                ),
+            ),
+        ),
+        *additional,
+    )
+    message_link, content_link, *links = registry.create_relations_in_current_transaction(
+        scope=scope, actor_id=actor_id, relations=drafts,
     )
     return MessageGraphRecord(
         message_id=message.id,
         content_object_id=content_object_id,
         content_size_bytes=content_size_bytes,
-        conversation_message_relation_id=conversation_message_relation.id,
-        message_content_relation_id=message_content_relation.id,
-    )
+        conversation_message_relation_id=message_link.id,
+        message_content_relation_id=content_link.id,
+    ), tuple(links)
 
 
 def record_message_model_invocation_relation(

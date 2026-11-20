@@ -54,6 +54,19 @@ _ATTACHMENT_FIELDS = tuple(AgentSessionTurnAttachment.__dataclass_fields__)
 _MAXIMUM_ROWS = 25
 
 
+def inspect_local_turn(personal, turn_id, *, principal_scope, allowed_profiles, scope):
+    """Use the canonical personal read itself to identify local status lookups."""
+    adapter = personal._read_adapter
+    if type(adapter) is not PersonalTurnReadAdapter:
+        return NotImplemented
+    with personal._snapshot(principal_scope, allowed_profiles, scope) as current:
+        record = adapter.acquire(personal, turn_id, principal_scope, current, before_sequence=None,
+                                 ownership=None, local_inspection=True)
+        if record is NotImplemented or record is None:
+            return record
+        return personal._require_selected(record, allowed_profiles)
+
+
 def read_personal_turn_set(personal, turn_ids, *, conversation_id, principal_scope,
                            allowed_profiles, scope=None):
     """Exact selected history in one caller-owned observation; no retained proof."""
@@ -255,7 +268,7 @@ class PersonalTurnReadAdapter:
         self.functions = tuple((module, name, value) for module in modules
                               for name, value in vars(module).items() if type(value) is FunctionType)
 
-    def acquire(self, personal, turn_id, principal, current, *, before_sequence, ownership):
+    def acquire(self, personal, turn_id, principal, current, *, before_sequence, ownership, local_inspection=False):
         owners = (personal, personal._turns, personal._identities,
                   personal._ownership, personal._history)
         connection, transactions = personal._connection, personal._transactions
@@ -274,6 +287,9 @@ class PersonalTurnReadAdapter:
             ownership_columns=self.ownership._FACT_COLUMNS, include_ownership=ownership is None,
         ), dialect=self.dialect, maximum_rows=_MAXIMUM_ROWS)
         records = _read(connection, sql, parameters, dialect=self.dialect, bound=_MAXIMUM_ROWS)
+        if local_inspection and any(row["record_role"] == "ctx_turn"
+                                    and row["ctx_turn_command_origin"] == "remote.channel" for row in records):
+            return NotImplemented  # The remote channel keeps its own inventory validation.
         return self._decode(personal, records, principal, current, ownership)
 
     def acquire_inventory(self, personal, identities, principal, current, ownership):

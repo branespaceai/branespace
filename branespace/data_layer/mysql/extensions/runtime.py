@@ -12,6 +12,7 @@ from pymysql import Connection
 
 from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.kernel.domain.extensions.runtime import (
     Job,
     JobState,
@@ -164,6 +165,22 @@ class MySQLRuntimeStore:
     def get_run(self, run_id: str) -> Run | None:
         record = row(self._connection, "SELECT * FROM runs WHERE id=%(id)s", {"id": run_id})
         return None if record is None else _run(record)
+
+    _parent_readers = (get_job, get_run)
+
+    def single_move_rows(self, job_id: str):
+        from branespace.data_layer.agent_custody.currentness.parents import single_move_rows
+
+        return single_move_rows(self, job_id, dialect="mysql", original=_SINGLE_MOVE_READERS,
+                                decoders=(_job, _run, _move))
+
+    def get_job_and_run(self, job_id: str, run_id: str):
+        from branespace.data_layer.agent_custody.currentness.parents import read_runtime_parents
+
+        return read_runtime_parents(
+            self, job_id, run_id, dialect="mysql", readers=self._parent_readers,
+            decode_job=_job, decode_run=_run,
+        )
 
     def list_runs_for_job(self, job_id: str) -> tuple[Run, ...]:
         return tuple(
@@ -324,3 +341,9 @@ def _move(record) -> Move:
         created_at=record["created_at"],
         updated_at=record["updated_at"],
     )
+
+
+_INITIAL_RUNTIME_IMPLEMENTATIONS = MySQLRuntimeStore, capture_command_implementations(globals())
+_SINGLE_MOVE_READERS = tuple((name, getattr(MySQLRuntimeStore, name)) for name in (
+    "get_job", "list_jobs", "list_runs_for_job", "list_moves_for_run", "read_jobs_for_agent_invocation",
+))

@@ -568,11 +568,11 @@ class CliContextualFunctionToolSessionTests(LocalCliTestCase):
         )
         from branespace.app.services.agents.tools.execution.model import _BoundFunctionToolModel
 
-        callback = SelectedFunctionToolCurrentness._require_model_callbacks
+        callback = SelectedFunctionToolCurrentness._require_participant_callbacks
         changed = []
 
-        def remove_after_callback(selected, live, delegation, sources):
-            callback(selected, live, delegation, sources)
+        def remove_after_callback(selected, live, delegation, sources, **options):
+            callback(selected, live, delegation, sources, **options)
             if not changed:
                 identity = self.attachment["content_object_id"]
                 (self.harness.home / "objects" / "sha256" / identity[:2] / identity).unlink()
@@ -581,7 +581,7 @@ class CliContextualFunctionToolSessionTests(LocalCliTestCase):
         with (
             patch.object(_BoundFunctionToolModel, "_require_current_boundary",
                          _BoundFunctionToolModel._require_closed_current_boundary),
-            patch.object(SelectedFunctionToolCurrentness, "_require_model_callbacks",
+            patch.object(SelectedFunctionToolCurrentness, "_require_participant_callbacks",
                          remove_after_callback),
         ):
             (code, out, error), calls = self.exercise()
@@ -598,15 +598,15 @@ class CliContextualFunctionToolSessionTests(LocalCliTestCase):
         )
         from branespace.app.services.agents.tools.execution.model import _BoundFunctionToolModel
 
-        callback = SelectedFunctionToolCurrentness._require_model_callbacks
+        callback = SelectedFunctionToolCurrentness._require_participant_callbacks
         current, changed = [], []
 
         def boundary(bound, **arguments):
             current[:] = [bound]
             return bound._require_closed_current_boundary(**arguments)
 
-        def replace_binding(selected, live, delegation, sources):
-            callback(selected, live, delegation, sources)
+        def replace_binding(selected, live, delegation, sources, **options):
+            callback(selected, live, delegation, sources, **options)
             if not changed:
                 bound = current[0]
                 changed.append(bound.identity)
@@ -614,7 +614,7 @@ class CliContextualFunctionToolSessionTests(LocalCliTestCase):
 
         with (
             patch.object(_BoundFunctionToolModel, "_require_current_boundary", boundary),
-            patch.object(SelectedFunctionToolCurrentness, "_require_model_callbacks", replace_binding),
+            patch.object(SelectedFunctionToolCurrentness, "_require_participant_callbacks", replace_binding),
         ):
             (code, out, error), calls = self.exercise()
         self.assertEqual(code, 1, (out, error))

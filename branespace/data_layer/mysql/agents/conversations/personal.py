@@ -161,6 +161,12 @@ class MySQLPersonalTurnStore:
             scope=scope,
         )
 
+    def inspect_local(self, turn_id, *, principal_scope, allowed_profiles, scope=None):
+        from branespace.data_layer.agent_custody.turns.personal_reads import inspect_local_turn
+
+        return inspect_local_turn(self, turn_id, principal_scope=principal_scope,
+                                  allowed_profiles=allowed_profiles, scope=scope)
+
     def get(self, turn_id, *, principal_scope, allowed_profiles, scope=None):
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
             record = self._read(turn_id, principal_scope, current)

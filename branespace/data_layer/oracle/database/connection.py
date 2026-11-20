@@ -463,6 +463,12 @@ class OracleConnectionOwner:
             raise ConversationStorageError("Oracle storage is unavailable.") from None
         try:
             if self._lifecycle_profile:
+                # The prompt uses several hundred distinct fixed statements.
+                # Reserve at least half the instance cursor budget for active
+                # cursors, triggers and recursive SQL on this physical session.
+                limit = getattr(connection, "max_open_cursors", None)
+                if type(limit) is int and connection.stmtcachesize < min(256, limit // 2):
+                    connection.stmtcachesize = min(256, limit // 2)
                 self._audit_transport(connection)
             yield connection
         finally:

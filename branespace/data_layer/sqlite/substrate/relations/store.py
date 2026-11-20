@@ -4,6 +4,11 @@ import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
 
+from branespace.data_layer.agent_custody.graph_sets.pages import read_relation_page
+from branespace.data_layer.agent_custody.graph_sets.write import (
+    RelationProjectionWriter,
+    insert_participants,
+)
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
@@ -38,7 +43,8 @@ class SQLiteRelationStore:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise RelationReadError("relation inspection limit must be between 1 and 100.")
         try:
-            rows = self._connection.execute(
+            return read_relation_page(
+                self._connection,
                 "SELECT r.id, r.relation_type, r.source_event_id, r.created_at, "
                 "r.weight, r.schema_version FROM relations r "
                 "WHERE EXISTS (SELECT 1 FROM relation_participants p "
@@ -46,8 +52,8 @@ class SQLiteRelationStore:
                 "AND p.target_id COLLATE BINARY = ?) "
                 "ORDER BY r.created_at COLLATE BINARY, r.id COLLATE BINARY LIMIT ?",
                 (target_type, target_id, limit),
-            ).fetchall()
-            return tuple(relation_read_result_from_row(self._connection, row) for row in rows)
+                dialect="sqlite", decode=_relation_read_result, collation=" COLLATE BINARY",
+            )
         except sqlite3.Error, OSError, OverflowError:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
 
@@ -61,13 +67,14 @@ class SQLiteRelationStore:
             return ()
         placeholders = ", ".join("?" for _ in types)
         try:
-            rows = self._connection.execute(
+            return read_relation_page(
+                self._connection,
                 "SELECT id, relation_type, source_event_id, created_at, weight, schema_version "
                 f"FROM relations WHERE relation_type IN ({placeholders}) "
                 "ORDER BY created_at COLLATE BINARY, id COLLATE BINARY LIMIT ?",
                 (*types, limit),
-            ).fetchall()
-            return tuple(relation_read_result_from_row(self._connection, row) for row in rows)
+                dialect="sqlite", decode=_relation_read_result, collation=" COLLATE BINARY",
+            )
         except sqlite3.Error, OSError, OverflowError:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
 
@@ -155,28 +162,8 @@ class SQLiteRelationStore:
                     normalized_schema_version,
                 ),
             ).fetchone()
-            self._connection.executemany(
-                """
-                INSERT INTO relation_participants (
-                    relation_id,
-                    position,
-                    role,
-                    target_type,
-                    target_id
-                )
-                VALUES (?, ?, ?, ?, ?)
-                """,
-                (
-                    (
-                        normalized_relation_id,
-                        participant.position,
-                        participant.role,
-                        participant.target_type.value,
-                        participant.target_id,
-                    )
-                    for participant in normalized_participants
-                ),
-            )
+            insert_participants(RelationProjectionWriter(self._connection, None, "sqlite"),
+                                normalized_relation_id, normalized_participants)
             project_relation_adjacency(
                 self._connection,
                 relation_id=normalized_relation_id,
@@ -253,20 +240,15 @@ class SQLiteRelationStore:
         return result
 
     def get_relation(self, relation_id: str) -> Relation | None:
-        relation_row = self._connection.execute(
-            """
-            SELECT id, relation_type, source_event_id, created_at, weight, schema_version
-            FROM relations
-            WHERE id = ?
-            """,
-            (relation_id,),
-        ).fetchone()
-        if relation_row is None:
-            return None
-        return relation_from_rows(relation_row, self._participant_rows(relation_id))
+        records = read_relation_page(
+            self._connection, "SELECT * FROM relations WHERE id=?", (relation_id,),
+            dialect="sqlite", decode=relation_from_rows,
+        )
+        return records[0] if records else None
 
     def list_relations_for_brane(self, brane_id: str) -> tuple[Relation, ...]:
-        rows = self._connection.execute(
+        return read_relation_page(
+            self._connection,
             """
             SELECT DISTINCT
                 r.id,
@@ -282,8 +264,8 @@ class SQLiteRelationStore:
             ORDER BY r.created_at, r.id
             """,
             (brane_id,),
-        ).fetchall()
-        return tuple(relation_from_rows(row, self._participant_rows(row["id"])) for row in rows)
+            dialect="sqlite", decode=relation_from_rows,
+        )
 
     def list_relations_for_target_by_types(
         self,
@@ -303,7 +285,8 @@ class SQLiteRelationStore:
             return ()
 
         placeholders = ", ".join("?" for _ in normalized_relation_types)
-        rows = self._connection.execute(
+        return read_relation_page(
+            self._connection,
             f"""
             SELECT DISTINCT
                 r.id,
@@ -326,8 +309,8 @@ class SQLiteRelationStore:
                 *normalized_relation_types,
                 normalized_limit,
             ),
-        ).fetchall()
-        return tuple(relation_from_rows(row, self._participant_rows(row["id"])) for row in rows)
+            dialect="sqlite", decode=relation_from_rows,
+        )
 
     def find_relation_by_type_and_participants(
         self,
@@ -363,7 +346,8 @@ class SQLiteRelationStore:
                 )
             )
 
-        row = self._connection.execute(
+        records = read_relation_page(
+            self._connection,
             f"""
             SELECT
                 r.id,
@@ -388,19 +372,15 @@ class SQLiteRelationStore:
                 len(normalized_participants),
                 *participant_parameters,
             ),
-        ).fetchone()
-        if row is None:
-            return None
-        return relation_from_rows(row, self._participant_rows(row["id"]))
+            dialect="sqlite", decode=relation_from_rows,
+        )
+        return records[0] if records else None
 
     def _relation_by_id(self, relation_id: str) -> Relation:
         relation = self.get_relation(relation_id)
         if relation is None:
             raise BraneValidationError(f"relation not found: {relation_id}.")
         return relation
-
-    def _participant_rows(self, relation_id: str) -> tuple[sqlite3.Row, ...]:
-        return participant_rows(self._connection, relation_id)
 
 
 def read_relation_adjacency_window(
@@ -612,7 +592,8 @@ def read_relations_for_target(
     try:
         connection = connect_readonly_database(path)
         try:
-            rows = connection.execute(
+            return read_relation_page(
+                connection,
                 """
                 SELECT DISTINCT
                     r.id,
@@ -629,9 +610,7 @@ def read_relations_for_target(
                 LIMIT ?
                 """,
                 (target_type, target_id, limit),
-            ).fetchall()
-            return tuple(
-                relation_from_rows(row, participant_rows(connection, row["id"])) for row in rows
+                dialect="sqlite", decode=relation_from_rows,
             )
         finally:
             connection.close()
@@ -649,7 +628,8 @@ def read_relation_results_for_target(
     try:
         connection = connect_readonly_database(path)
         try:
-            rows = connection.execute(
+            return read_relation_page(
+                connection,
                 """
                 SELECT DISTINCT
                     r.id,
@@ -666,8 +646,8 @@ def read_relation_results_for_target(
                 LIMIT ?
                 """,
                 (target_type, target_id, limit),
-            ).fetchall()
-            return tuple(relation_read_result_from_row(connection, row) for row in rows)
+                dialect="sqlite", decode=_relation_read_result, collation=" COLLATE BINARY",
+            )
         finally:
             connection.close()
     except (OSError, sqlite3.Error, OverflowError) as exc:
@@ -695,7 +675,8 @@ def read_relation_results_for_target_by_types(
     try:
         connection = connect_readonly_database(path)
         try:
-            rows = connection.execute(
+            return read_relation_page(
+                connection,
                 f"""
                 SELECT DISTINCT
                     r.id,
@@ -718,8 +699,8 @@ def read_relation_results_for_target_by_types(
                     *normalized_relation_types,
                     normalized_limit,
                 ),
-            ).fetchall()
-            return tuple(relation_read_result_from_row(connection, row) for row in rows)
+                dialect="sqlite", decode=_relation_read_result, collation=" COLLATE BINARY",
+            )
         finally:
             connection.close()
     except (OSError, sqlite3.Error, OverflowError) as exc:
@@ -743,7 +724,8 @@ def read_relation_results_by_types(
     try:
         connection = connect_readonly_database(path)
         try:
-            rows = connection.execute(
+            return read_relation_page(
+                connection,
                 f"""
                 SELECT
                     r.id,
@@ -761,8 +743,8 @@ def read_relation_results_by_types(
                     *normalized_relation_types,
                     normalized_limit,
                 ),
-            ).fetchall()
-            return tuple(relation_read_result_from_row(connection, row) for row in rows)
+                dialect="sqlite", decode=_relation_read_result, collation=" COLLATE BINARY",
+            )
         finally:
             connection.close()
     except (OSError, sqlite3.Error, OverflowError) as exc:
@@ -904,8 +886,12 @@ def relation_read_result_from_row(
     connection: sqlite3.Connection,
     row: sqlite3.Row,
 ) -> RelationReadResult:
+    return _relation_read_result(row, participant_rows(connection, row["id"]))
+
+
+def _relation_read_result(row, participants):
     try:
-        relation = relation_from_rows(row, participant_rows(connection, row["id"]))
+        relation = relation_from_rows(row, participants)
     except BraneValidationError:
         return RelationReadResult(
             relation_id=row["id"],

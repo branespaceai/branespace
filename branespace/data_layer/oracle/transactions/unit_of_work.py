@@ -78,7 +78,7 @@ class OracleUnitOfWork:
             if type(connection) is LeaseConnection else None
         )
 
-    def _native_witness(self):
+    def _native_witness(self, *, begin_read=False):
         """One native RPC binds mutation evidence to its actual transaction."""
         exclusion, expected_context = self._read_exclusion, None
         owner = self._structural_profile_owner
@@ -111,7 +111,8 @@ class OracleUnitOfWork:
                     "THEN RAISE_APPLICATION_ERROR(-20023,'Visit maintenance custody changed'); END IF; "
                 )
             cursor.execute(
-                "BEGIN :identity := SYS.DBMS_TRANSACTION.LOCAL_TRANSACTION_ID(FALSE); "
+                "BEGIN " + ("SET TRANSACTION READ ONLY; " if begin_read else "")
+                + ":identity := SYS.DBMS_TRANSACTION.LOCAL_TRANSACTION_ID(FALSE); "
                 ":step := SYS.DBMS_TRANSACTION.STEP_ID; " + context_sql + "END;",
                 bindings,
             )
@@ -432,12 +433,16 @@ class OracleUnitOfWork:
     @contextmanager
     def read_snapshot(self) -> Iterator[None]:
         self._require_idle()
-        execute(self._connection, "SET TRANSACTION READ ONLY")
+        fixed = (type(self) is OracleUnitOfWork and type(self._connection) is LeaseConnection
+                 and getattr(self._structural_profile_owner, "_lifecycle_profile", False)
+                 and execute is _SNAPSHOT_EXECUTE and self._native_witness == _NATIVE_WITNESS.__get__(self))
+        if not fixed:
+            execute(self._connection, "SET TRANSACTION READ ONLY")
         self._reading = True
         self._read_thread = get_ident()
         self.observations.clear()
         try:
-            witness = self._native_witness()
+            witness = self._native_witness(begin_read=True) if fixed else self._native_witness()
             if witness is None:
                 self._retire_observation()
                 raise TransactionScopeError("Oracle read transaction identity is unavailable.")
@@ -598,4 +603,6 @@ class OracleUnitOfWork:
             raise TransactionScopeError("Transaction scope cannot be used from another thread.")
 
 
+_NATIVE_WITNESS = OracleUnitOfWork._native_witness
+_SNAPSHOT_EXECUTE = execute
 _PHASE_BOUNDARIES = OracleUnitOfWork.transaction, OracleUnitOfWork.read_snapshot

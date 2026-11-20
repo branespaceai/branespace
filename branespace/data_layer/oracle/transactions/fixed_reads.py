@@ -133,31 +133,19 @@ def _maintenance_pair(session, namespace, *, native):
 @contextmanager
 def read_boundary(session, *, namespace):
     """Prove both existing maintenance locks with one native call before the read."""
-    with _maintenance_pair(session, namespace, native=True) as keys:
-        if keys is not None:
-            try:
-                with session._connection.cursor() as cursor:
-                    first, second = cursor.var(int), cursor.var(int)
-                    cursor.execute(
-                        "BEGIN :first := SYS.DBMS_LOCK.CONVERT(id=>:schema_lock,lockmode=>4,timeout=>0); "
-                        ":second := SYS.DBMS_LOCK.CONVERT(id=>:barrier_lock,lockmode=>4,timeout=>0); END;",
-                        first=first, second=second, schema_lock=keys[0], barrier_lock=keys[1])
-                    if (first.getvalue(), second.getvalue()) != (0, 0):
-                        raise TransactionScopeError("Fixed Oracle maintenance custody was lost.")
-            except BaseException:
-                session._connection._lease.cleanup_failed()
-                raise
-        with _snapshot(session.transactions):
-            yield
+    with _maintenance_pair(session, namespace, native=True) as keys, _snapshot(session.transactions, locks=keys):
+        yield
 
 
 @contextmanager
 def _currentness_entry(session, namespace, *, fixed):
     transactions = session.transactions
-    with _maintenance_pair(session, namespace, native=fixed) as keys, _snapshot(transactions):
-        # The native witness also checks both maintenance locks.
-        initial = (transactions._native_witness()
-                   if getattr(transactions._structural_profile_owner, "_lifecycle_profile", False) else None)
+    with (
+        _maintenance_pair(session, namespace, native=fixed) as keys,
+        _snapshot(transactions, observe=keys is not None) as initial,
+    ):
+        if keys is None and getattr(transactions._structural_profile_owner, "_lifecycle_profile", False):
+            initial = transactions._native_witness()
         if keys is not None and initial is None:
             raise TransactionScopeError("Fixed Oracle read lost its native entry.")
         yield initial
@@ -202,7 +190,7 @@ def currentness_snapshot(session, components):
 
 
 @contextmanager
-def _snapshot(transactions):
+def _snapshot(transactions, *, locks=None, observe=False):
     """Private native lifetime used only by the fixed operations below."""
     if type(transactions) is not OracleUnitOfWork or transactions._storage_phase is not None:
         raise TransactionScopeError("Fixed Oracle read requires an idle native owner.")
@@ -210,9 +198,27 @@ def _snapshot(transactions):
     connection, thread = transactions._connection, get_ident()
     transactions.observations.clear()
     try:
-        execute(connection, "SET TRANSACTION READ ONLY")
+        initial = None
+        if observe:
+            initial = transactions._native_witness(begin_read=True)
+        elif locks is not None:
+            try:
+                with connection.cursor() as cursor:
+                    first, second = cursor.var(int), cursor.var(int)
+                    cursor.execute(
+                        "BEGIN SET TRANSACTION READ ONLY; "
+                        ":first := SYS.DBMS_LOCK.CONVERT(id=>:a,lockmode=>4,timeout=>0); "
+                        ":second := SYS.DBMS_LOCK.CONVERT(id=>:b,lockmode=>4,timeout=>0); END;",
+                        first=first, second=second, a=locks[0], b=locks[1])
+                    if (first.getvalue(), second.getvalue()) != (0, 0):
+                        raise TransactionScopeError("Fixed Oracle maintenance custody was lost.")
+            except BaseException:
+                connection._lease.cleanup_failed()
+                raise
+        else:
+            execute(connection, "SET TRANSACTION READ ONLY")
         transactions._reading, transactions._read_thread = True, thread
-        yield
+        yield initial
         if (
             transactions._connection is not connection
             or transactions._uncertain

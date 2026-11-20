@@ -526,6 +526,44 @@ class _LostAcknowledgement:
 
 
 class SQLiteConversationStorageTests(ConversationStorageContract, unittest.TestCase):
+    def test_runtime_hint_checks_the_stored_event_and_complete_runtime_suffix(self):
+        from dataclasses import replace
+
+        from branespace.data_layer.sqlite.transactions.resources import SQLiteConnectionOwner
+        from branespace.kernel.domain.extensions.plugins import (
+            PLUGIN_DISABLED_EVENT_TYPE,
+            PLUGIN_EVENT_SOURCE,
+        )
+
+        with self.provider.session(readonly=True) as reader, reader.read_snapshot():
+            history = reader.history.current()
+        provider = replace(self.provider, expected_history=history, connection_owner=SQLiteConnectionOwner(
+            self.path, expected_history=history,
+        ))
+        self.addCleanup(provider.connection_owner.close)
+        with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            cursor = session.preparation_changes.read().cursor
+        with provider.session() as writer, writer.transaction():
+            writer.events.append(event_type="fixture.observed", source="fixture", actor_id=None, payload={})
+        with (provider.phase_session(readonly=True) as owner,
+              owner.admitted_read(runtime_hint=cursor) as (session, _)):
+            observation = session.transactions._storage_phase.observation
+            self.assertEqual(observation.visit_runtime, cursor)
+            self.assertGreater(observation.cursor.sequence, cursor.sequence)
+            current = session.preparation_changes.read(cursor=cursor, runtime_only=True)
+            self.assertEqual(current.cursor, observation.cursor)
+            self.assertFalse(current.invalidate_all)
+        different_event = replace(cursor, event_id=str(uuid.uuid4()))
+        with (provider.phase_session(readonly=True) as owner,
+              owner.admitted_read(runtime_hint=different_event) as (session, _)):
+            self.assertIsNone(session.transactions._storage_phase.observation.visit_runtime)
+        with provider.session() as writer, writer.transaction():
+            writer.events.append(event_type=PLUGIN_DISABLED_EVENT_TYPE, source=PLUGIN_EVENT_SOURCE,
+                                 actor_id=None, payload={})
+        with (provider.phase_session(readonly=True) as owner,
+              owner.admitted_read(runtime_hint=cursor) as (session, _)):
+            self.assertIsNone(session.transactions._storage_phase.observation.visit_runtime)
+
     def test_repeated_scope_checks_do_not_reread_pristine_admission(self):
         with self.provider.session() as session, session.transaction() as scope:
             statements = []
@@ -577,30 +615,17 @@ class SQLiteConversationStorageTests(ConversationStorageContract, unittest.TestC
 
     @contextmanager
     def faulted_admission_session(self, statement):
-        import sqlite3
+        with self.provider.session() as session:
+            execute = session.transactions._execute_owned_transaction
 
-        class LostAcknowledgementConnection(sqlite3.Connection):
-            lost_statement = None
-
-            def execute(self, query, *args, **kwargs):
-                result = super().execute(query, *args, **kwargs)
-                if query == self.lost_statement:
+            def lose_acknowledgement(query):
+                result = execute(query)
+                if query == statement:
                     raise OSError("synthetic acknowledgement loss")
                 return result
 
-        connect = sqlite3.connect
-        with (
-            patch.object(
-                sqlite3,
-                "connect",
-                side_effect=lambda *args, **kwargs: connect(
-                    *args, **kwargs, factory=LostAcknowledgementConnection
-                ),
-            ),
-            self.provider.session() as session,
-        ):
-            session._connection.lost_statement = statement
-            yield session
+            with patch.object(session.transactions, "_execute_owned_transaction", lose_acknowledgement):
+                yield session
 
     def test_native_busy_error_after_body_entry_is_not_safe_admission(self):
         import sqlite3

@@ -37,7 +37,8 @@ from branespace.kernel.ports.models.context_journal import (
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
-from .progress import _require_operation
+from .progress import _require_operation, _require_operation_link
+from .progress_reads import read_progress_events
 from .publication_graph import PublicationGraph, preserved_context_domains
 from .publication_units import publication_record
 
@@ -66,7 +67,7 @@ def _phase(session, scope):
     return phase
 
 
-def prepare_publication(session, request, *, scope):
+def prepare_publication(session, request, *, scope, dialect):
     phase = _phase(session, scope)
     try:
         phase.require_unchanged(scope, phase._initial)
@@ -76,20 +77,23 @@ def prepare_publication(session, request, *, scope):
         request = detached(request)
         if hasattr(phase, "_context_publication"):
             raise TransactionScopeError("Context publication acquisition was already used.")
-        _require_operation(session, request, operation_id=request.operation_id)
-        previous = context_operation_status(
-            session.events.list_events_by_type(
-                event_types=(CONTEXT_OPERATION_STATUS,),
-                operation_id=request.operation_id,
-            ),
-            request.operation_id,
-        )
+        facts = read_progress_events(session, request, phase.observation, dialect=dialect,
+                                     implementations=_COMMAND_IMPLEMENTATIONS, publication=True)
+        if facts is NotImplemented:
+            _require_operation(session, request, operation_id=request.operation_id)
+            statuses = session.events.list_events_by_type(event_types=(CONTEXT_OPERATION_STATUS,),
+                                                         operation_id=request.operation_id)
+        else:
+            _require_operation_link(session, request.conversation_id, request.operation_id)
+            statuses = tuple(event for event in facts if event.event_type == CONTEXT_OPERATION_STATUS)
+        previous = context_operation_status(statuses, request.operation_id)
         if previous is None or previous.phase.value in CONTEXT_TERMINAL_PHASES:
             raise ContextBudgetError("context operation cannot publish")
-        starts = session.events.list_events_by_type(
-            event_types=(CONTEXT_OPERATION_STARTED,),
-            operation_id=request.operation_id,
-        )
+        if facts is NotImplemented:
+            starts = session.events.list_events_by_type(event_types=(CONTEXT_OPERATION_STARTED,),
+                                                       operation_id=request.operation_id)
+        else:
+            starts = tuple(event for event in facts if event.event_type == CONTEXT_OPERATION_STARTED)
         if (
             len(starts) != 1
             or starts[0].source != CONTEXT_EVENT_SOURCE

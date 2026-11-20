@@ -2,6 +2,7 @@
 
 from functools import lru_cache
 
+from branespace.data_layer.transactions import ImplementationBindings
 from branespace.data_layer.transactions.observations import (
     detached,
     fixed_writer_reads_excluded,
@@ -23,7 +24,8 @@ _EVENT = ("id", "sequence", "event_type", "actor_id", "source", "payload_json", 
 
 
 def source_dependencies(implementations):
-    return (*provenance_dependencies(implementations, read_prompt_source), *SOURCE_GRAPH_PROGRAM)
+    return ImplementationBindings((*provenance_dependencies(implementations, read_prompt_source),
+                                   *SOURCE_GRAPH_PROGRAM))
 
 
 @lru_cache(maxsize=5)
@@ -93,7 +95,12 @@ def read_prompt_source(store, identity, read, *, implementations, dependencies, 
         raise TransactionScopeError("Remote source provenance belongs to another native owner.")
     phase.require_scope(phase.scope)
     if registered is not store:
-        return acquire()  # Verified nested readers reconstruct fresh facts only.
+        from branespace.data_layer.transactions.observations import same_graph_participants
+
+        if ((phase.scope is None or fixed_writer_reads_excluded(session))
+                and same_graph_participants(store, registered, implementations)):
+            return registered.get(identity)
+        return acquire()
     # Ordinary READ COMMITTED writers have only a local mutation witness.
     # Neither a phase graph hit nor its head may stand in for a new statement
     # after another writer commits. Protected SQLite/Oracle owners prove the

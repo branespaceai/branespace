@@ -71,6 +71,7 @@ from branespace.kernel.services.agent_runs.fact_contracts import (
     _event_exact,
     _exact_count_error,
     _strictly_increasing,
+    agent_run_relation_windows,
 )
 from branespace.kernel.services.agent_runs.memory_facts import _MemoryAwarePrefixFacts
 from branespace.kernel.services.agent_runs.parent_facts import (
@@ -138,13 +139,8 @@ def _read_relation_facts(
     )
     found: dict[str, Relation] = {}
     try:
-        for target_type, target_id in sorted(targets):
-            for relation in relations.list_relations_for_target_by_types(
-                target_type=target_type,
-                target_id=target_id,
-                relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
-                limit=_RELATION_READ_LIMIT,
-            ):
+        for page in agent_run_relation_windows(relations, sorted(targets), limit=_RELATION_READ_LIMIT):
+            for relation in page:
                 found[relation.id] = relation
     except BraneValidationError:
         return _RelationFacts((), (), ("agent model relation rows are malformed.",))

@@ -2,7 +2,6 @@
 
 from dataclasses import asdict
 
-from branespace.data_layer.sqlserver.database.statements import execute
 from branespace.data_layer.sqlserver.database.statements import rows as query_rows
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore
 from branespace.data_layer.sqlserver.substrate.relations import SQLServerRelationStore
@@ -110,21 +109,9 @@ def read_attachments(connection, turn_id):
 
 
 def insert_attachments(connection, record, relation_ids):
-    for item, relation_id in zip(record.attachments, relation_ids, strict=True):
-        values = asdict(item) | {
-            "turn_id": record.turn_id,
-            "relation_id": relation_id,
-            "egress_confirmed": 1,
-        }
-        execute(
-            connection,
-            "INSERT INTO conversation_agent_turn_attachments ("
-            + ",".join(values)
-            + ") VALUES ("
-            + ",".join(f"%({name})s" for name in values)
-            + ")",
-            values,
-        )
+    from branespace.data_layer.agent_custody.turns.records import insert_turn_attachments
+
+    insert_turn_attachments(connection, record, relation_ids, dialect="sqlserver")
 
 
 def first_appearance_attachment_versions(connection, record):

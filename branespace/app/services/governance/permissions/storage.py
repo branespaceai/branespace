@@ -3,6 +3,7 @@
 from contextlib import ExitStack, contextmanager
 
 from branespace.app.runtime.storage.selection import (
+    admitted_publication_read,
     conversation_storage_scope,
     initial_preparation_provider_original,
 )
@@ -61,7 +62,7 @@ def permission_read_session(
                 home, storage_provider, runtime_loading_result=runtime_loading_result
             ) as provider,
             provider.phase_session(readonly=True, expected_history=expected_history) as owner,
-            owner.admitted_read() as (session, _),
+            admitted_publication_read(provider, owner, publication) as (session, _),
         ):
             if publication is not None:
                 changes = session.preparation_changes.read(
@@ -226,7 +227,7 @@ def runtime_authority_snapshot(
             owner = owned.enter_context(storage_provider.phase_session(
                 readonly=True, expected_history=publication.history,
             ))
-            session, _ = owned.enter_context(owner.admitted_read())
+            session, _ = owned.enter_context(admitted_publication_read(storage_provider, owner, publication))
         if transaction_scope is None:
             session.require_coherent_read()
         else:

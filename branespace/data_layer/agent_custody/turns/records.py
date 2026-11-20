@@ -1,10 +1,23 @@
 """Shared bounded projection and canonical challenge query parts for turns."""
 
+from functools import lru_cache
+
+from branespace.data_layer.agent_custody.graph_sets.rowsets import event_decoder
+from branespace.data_layer.agent_custody.graph_sets.write import (
+    RelationProjectionWriter,
+    _graph_insert,
+)
+from branespace.data_layer.agent_custody.turns.graph import _EVENT_FIELDS as EVENT_FIELDS
 from branespace.data_layer.agent_custody.turns.graph import _Native
 from branespace.kernel.domain.agents.sessions.session_turns import (
+    AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
+    AGENT_SESSION_TURN_EVENT_SOURCE,
+    CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
     AgentSessionTurnRecord,
     AgentSessionTurnSelection,
+    AgentSessionTurnValidationError,
 )
+from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
 )
@@ -67,3 +80,62 @@ def turn_challenge_parts(*, dialect, challenge_fields):
         ],
         {"iv_bound_kind": FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE},
     )
+
+
+def insert_turn_attachments(connection, record, relation_ids, *, dialect):
+    columns = ("turn_id", "position", "relation_id", "artifact_id", "artifact_version_id",
+               "content_object_id", "display_name", "media_type", "size_bytes", "egress_confirmed")
+    rows = tuple((record.turn_id, item.position, relation_id, item.artifact_id, item.artifact_version_id,
+                  item.content_object_id, item.display_name, item.media_type, item.size_bytes, 1)
+                 for item, relation_id in zip(record.attachments, relation_ids, strict=True))
+    _graph_insert(RelationProjectionWriter(connection, None, dialect), "conversation_agent_turn_attachments",
+                  columns, rows)
+
+
+@lru_cache(maxsize=5)
+def _projection_query(dialect):
+    native = _Native(dialect)
+    table, bind = native.table, native.bind
+    columns = ("t.*,CASE WHEN EXISTS (SELECT 1 FROM " + table("conversation_agent_turn_attachments")
+               + " a WHERE a.turn_id=t.turn_id) THEN 1 ELSE 0 END AS has_attachments")
+    source = table("conversation_agent_turns") + " t"
+    if dialect != "sqlite":
+        columns += "," + ",".join("e." + name + " AS acceptance_" + name for name in EVENT_FIELDS)
+        source += " LEFT JOIN " + table("events") + " e ON e.id=t.accepted_event_id"
+        columns += (",CASE WHEN EXISTS (SELECT 1 FROM " + table("relation_participants") + " p JOIN "
+                    + table("relations") + " r ON r.id=p.relation_id WHERE p.target_type='brane' "
+                    + "AND p.target_id=t.turn_id AND r.relation_type=" + bind("kind")
+                    + ") THEN 1 ELSE 0 END AS has_attachment_edges")
+    return "SELECT " + columns + " FROM " + source + " WHERE t.turn_id=" + bind("identity")
+
+
+def read_projection(connection, turn_id, *, dialect, decode_with_attachments, original, decode_empty=None):
+    from branespace.data_layer.agent_custody.currentness.parents import _read
+
+    params = {"identity": turn_id}
+    if dialect != "sqlite":
+        params["kind"] = CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE
+    rows = _read(connection, _projection_query(dialect), params, dialect=dialect, bound=1)
+    if not rows:
+        return None
+    row = rows[0]
+    if row["has_attachments"] or not original:
+        return decode_with_attachments(row)
+    if dialect == "sqlite":
+        return decode_empty(row)
+    try:
+        accepted = (None if row["acceptance_id"] is None else event_decoder(dialect)(
+            {name: row["acceptance_" + name] for name in EVENT_FIELDS}))
+        if (accepted is None or accepted.id != row["accepted_event_id"]
+                or accepted.sequence != row["accepted_event_sequence"]
+                or accepted.event_type != AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE
+                or accepted.source != AGENT_SESSION_TURN_EVENT_SOURCE or accepted.payload.get("turn_id") != turn_id
+                or to_json_compatible(accepted.payload.get("attachments", ())) != []
+                or accepted.payload.get("attachment_egress_confirmed", False) is not False
+                or row["has_attachment_edges"]):
+            raise ValueError
+    except (KeyError, TypeError, ValueError, RecursionError):
+        raise AgentSessionTurnValidationError("Accepted turn attachment projection is unavailable.") from None
+    return AgentSessionTurnRecord(**{name: row[name] for name in TURN_FIELDS},
+        selection=AgentSessionTurnSelection(**{name: row[name] for name in SELECTION_FIELDS}),
+        attachments=(), attachment_egress_confirmed=False)

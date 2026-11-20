@@ -15,6 +15,7 @@ from collections import deque
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
+from math import ceil
 from pathlib import Path
 from threading import Condition, get_ident
 from time import monotonic
@@ -88,7 +89,12 @@ class _WriterAdmission:
         if self._timeout_ms > 0 and remaining <= 0:
             # Becoming queue head does not renew an expired admission budget.
             raise SQLiteWriterAdmissionTimeout("SQLite writer admission timed out.")
-        remaining_ms = max(0, min(self._timeout_ms, int(remaining * 1000)))
+        # SQLite's timeout is expressed in whole milliseconds. A fraction
+        # spent acquiring an uncontended local queue leaves the same native
+        # timeout tick; do not rewrite and restore PRAGMAs for that fraction.
+        remaining_ms = max(0, min(self._timeout_ms, ceil(remaining * 1000)))
+        if self._set_timeout is not None and remaining_ms == self._restore_timeout_ms:
+            return
         self._restore_required = True
         self._change_timeout(remaining_ms)
 

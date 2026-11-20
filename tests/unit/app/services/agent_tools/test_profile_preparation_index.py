@@ -814,16 +814,22 @@ class PreparationObservationTests(unittest.TestCase):
             self.answer()
         self.assertEqual(self.owner._answers, {})
 
-    def test_nested_capacity_discard_cannot_republish_outer_read(self):
+    def test_nested_capacity_eviction_preserves_proven_facts_and_bounds_entries(self):
         with self.provider.admitted_read() as (session, _):
             for index in range(32):
                 self.owner.read_in_session(session, index, lambda: "fact", dependency="catalog")
+            self.assertEqual(self.owner.read_in_session(session, 0, self.fail, dependency="catalog"), "fact")
             def nested():
                 self.owner.read_in_session(session, "nested", lambda: "fact", dependency="catalog")
-                return "outer value before discard"
-            with self.assertRaisesRegex(ValueError, "observation_discarded"):
-                self.owner.read_in_session(session, "outer", nested, dependency="catalog")
-        self.assertEqual(self.owner._prompt_answers, {})
+                return "outer"
+            self.assertEqual(self.owner.read_in_session(session, "outer", nested, dependency="catalog"), "outer")
+            self.assertEqual(len(self.owner._prompt_answers), 32)
+            self.assertNotIn(1, self.owner._prompt_answers)
+            self.assertNotIn(2, self.owner._prompt_answers)
+            for key in (0, "nested"):
+                self.assertEqual(self.owner.read_in_session(session, key, self.fail, dependency="catalog"), "fact")
+            self.owner.discard_prompt_facts()
+            self.assertEqual(self.owner._prompt_answers, {})
 
     def test_unavailable_identity_sentinels_need_no_retention_callback(self):
         from types import SimpleNamespace

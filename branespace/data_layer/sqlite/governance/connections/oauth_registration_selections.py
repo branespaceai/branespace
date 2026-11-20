@@ -13,6 +13,7 @@ from branespace.data_layer.authorization_journal.source.provenance import (
     provenance_dependencies,
     provenance_readers_match,
     read_provenance,
+    registration_for_pair,
 )
 from branespace.data_layer.authorization_journal.source.selection_history import (
     parent_facts,
@@ -127,7 +128,8 @@ class SQLiteAuthorizationRegistrationSelectionStore:
             registration_slot_digest, _current=registration,
         )
         current_registration = None if slot.current is None else records[slot.current.registration_id][0]
-        slot, records = self._read_checked_slot(selection_slot_digest, _current=selection)
+        slot, records = self._read_checked_slot(
+            selection_slot_digest, _current=selection, **registration_for_pair(self, current_registration))
         current_selection = None if slot.current is None else records[slot.current.registration_id][0]
         return current_registration, current_selection
 
@@ -135,16 +137,16 @@ class SQLiteAuthorizationRegistrationSelectionStore:
         verified = self._validated_record(selection_id)
         return None if verified is None else verified[0]
 
-    def _validated_record(self, selection_id):
+    def _validated_record(self, selection_id, **parent):
         identity(selection_id)
         return read_provenance(
-            self, ("selection", selection_id), lambda: self._read_selection(selection_id),
+            self, ("selection", selection_id), lambda: self._read_selection(selection_id, **parent),
             implementations=_GRAPH_READERS, dependencies=_PROVENANCE_READERS,
             additional_readers=(self._registrations, self._registrations._events,
                                 self._registrations._branes, self._registrations._relations),
         )
 
-    def _read_selection(self, selection_id):
+    def _read_selection(self, selection_id, **parent):
         with self._snapshot():
             event = self._publication(selection_id)
             if event is None:
@@ -152,7 +154,7 @@ class SQLiteAuthorizationRegistrationSelectionStore:
                     raise RegistrationSelectionUnavailable
                 return None
             _, record = selection_head(event.event_type, event.payload)
-            self._require_historical_parents(record, event)
+            self._require_historical_parents(record, event, **parent)
             graph = read_registration_graph(self, {selection_id: (record, event)}, "selection_id")
             self._require_graph(record, event, graph=graph)
             return record, event
@@ -281,7 +283,7 @@ class SQLiteAuthorizationRegistrationSelectionStore:
         ).fetchall()
         return tuple(event_from_row(row) for row in rows)
 
-    def _read_checked_slot(self, slot_digest, *, _current=None):
+    def _read_checked_slot(self, slot_digest, *, _current=None, **parent):
         heads, row = _current if _current is not None else read_current_slot(
             self, slot_digest, kind="selection", dialect="sqlite", event=event_from_row,
         )
@@ -309,7 +311,7 @@ class SQLiteAuthorizationRegistrationSelectionStore:
             raise RegistrationSelectionUnavailable
         records = {}
         if record is not None:
-            if self._validated_record(record.payload["selection_id"]) != (record, head):
+            if self._validated_record(record.payload["selection_id"], **parent) != (record, head):
                 raise RegistrationSelectionUnavailable
             if head.actor_id != "local.node.operator":
                 raise RegistrationSelectionUnavailable
@@ -434,8 +436,13 @@ class SQLiteAuthorizationRegistrationSelectionStore:
         ):
             raise RegistrationSelectionConflict
 
-    def _require_historical_parents(self, selection, event, *, registrations=None, parents=None):
-        registration = self._registration(selection, registrations=registrations)
+    def _require_historical_parents(self, selection, event, *, registrations=None, parents=None,
+                                    paired_registration=None):
+        known = registrations
+        if (paired_registration is not None
+                and paired_registration.payload["registration_id"] == selection.payload["registration_id"]):
+            known = {selection.payload["registration_id"]: paired_registration}
+        registration = self._registration(selection, registrations=known)
         if parents is None:
             parents = parent_facts(
                 self, {selection.payload["selection_id"]: (selection, event)},

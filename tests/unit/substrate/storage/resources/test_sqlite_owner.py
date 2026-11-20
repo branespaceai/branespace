@@ -517,6 +517,7 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
                         self.assertFalse(session._connection.in_transaction)
 
     def test_selected_writer_uses_owned_settings_without_metadata_queries(self):
+        from branespace.data_layer.sqlite.transactions import write_queue
         from tests.integration.extensions.authorization.costs.portable_driver_calls import (
             PortableDriverCalls,
         )
@@ -525,6 +526,7 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
         for wait in (False, True):
             label = "waiting" if wait else "nonblocking"
             with (self.provider.phase_session(wait_for_locks=wait) as owner,
+                  patch.object(write_queue, "monotonic", return_value=10.0),
                   meter.enabled(), meter.measure(label),
                   owner.admitted_transaction() as (session, _, _)):
                 with meter.fixture("inspect_timeout"):
@@ -532,13 +534,13 @@ class SQLiteSelectedOwnerTests(unittest.TestCase):
                 self.assertEqual(timeout, 5000 if wait else 0)
         report = meter.report()
         self.assertTrue(report["valid"])
-        for label, expected in (("nonblocking", 0), ("waiting", 2)):
+        for label in ("nonblocking", "waiting"):
             calls = [call for call in report["calls"] if call["window"] == label
                      and call["method"] == "execute" and not call["fixture"]
                      and any("/write_queue.py:" in site and site.endswith((
                          ":_file_admission", ":_change_timeout",
                      )) for site in call["sites"])]
-            self.assertEqual(len(calls), expected)
+            self.assertEqual(calls, [])
 
     def test_selected_writer_setting_changes_discard_even_after_value_restoration(self):
         for statement in ("PRAGMA busy_timeout=7", "PRAGMA main.busy_timeout(7)"):

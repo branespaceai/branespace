@@ -138,40 +138,10 @@ class SQLiteAgentSessionTurnStore:
             raise AgentSessionTurnValidationError(
                 "attachment relation identities do not match the turn."
             )
-        self._connection.executemany(
-            """
-            INSERT INTO conversation_agent_turn_attachments (
-                turn_id,
-                position,
-                relation_id,
-                artifact_id,
-                artifact_version_id,
-                content_object_id,
-                display_name,
-                media_type,
-                size_bytes,
-                egress_confirmed
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)
-            """,
-            (
-                (
-                    record.turn_id,
-                    attachment.position,
-                    relation_id,
-                    attachment.artifact_id,
-                    attachment.artifact_version_id,
-                    attachment.content_object_id,
-                    attachment.display_name,
-                    attachment.media_type,
-                    attachment.size_bytes,
-                )
-                for attachment, relation_id in zip(
-                    record.attachments,
-                    attachment_relation_ids,
-                    strict=True,
-                )
-            ),
-        )
+        if record.attachments:
+            from branespace.data_layer.agent_custody.turns.records import insert_turn_attachments
+
+            insert_turn_attachments(self._connection, record, attachment_relation_ids, dialect="sqlite")
         return self._required(record.turn_id)
 
     def insert_session_metadata(
@@ -527,12 +497,11 @@ class SQLiteAgentSessionTurnStore:
             return self._required(turn_id)
 
     def get(self, turn_id: str) -> AgentSessionTurnRecord | None:
-        turn_id = validate_uuid("turn_id", turn_id)
-        row = self._connection.execute(
-            _TURN_SELECT + " WHERE turn_id = ?",
-            (turn_id,),
-        ).fetchone()
-        return None if row is None else self._record_from_row(row)
+        from branespace.data_layer.agent_custody.turns.records import read_projection
+
+        return read_projection(self._connection, validate_uuid("turn_id", turn_id), dialect="sqlite",
+            decode_with_attachments=self._record_from_row, decode_empty=_record_from_row,
+            original=getattr(self._record_from_row, "__func__", None) is _PROJECTION_RECORD)
 
     def latest_for_conversation(self, conversation_id: str) -> AgentSessionTurnRecord | None:
         from .history import latest_turn_record
@@ -991,3 +960,6 @@ def _session_from_row(row: sqlite3.Row) -> AgentSessionRecord:
 def _validate_limit(limit: int) -> None:
     if type(limit) is not int or not 1 <= limit <= 101:
         raise AgentSessionTurnValidationError("turn limit must be between 1 and 101.")
+
+
+_PROJECTION_RECORD = SQLiteAgentSessionTurnStore._record_from_row

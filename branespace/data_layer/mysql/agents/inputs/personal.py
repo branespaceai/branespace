@@ -19,6 +19,7 @@ from branespace.data_layer.agent_custody.inputs.personal_reads import (
     native_operation as _native_operation,
 )
 from branespace.data_layer.agent_custody.inputs.recovery_lookup import locator as recovery_locator
+from branespace.data_layer.mysql.agents.conversations.metadata import MySQLConversationMetadataStore
 from branespace.data_layer.mysql.agents.inputs.commands import capture_preserved_domains
 from branespace.data_layer.mysql.agents.inputs.personal_queries import (
     ROUTE_FIELDS,
@@ -37,7 +38,9 @@ from branespace.data_layer.mysql.database.records import project
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import row as native_row
 from branespace.data_layer.mysql.database.statements import rows as native_rows
+from branespace.data_layer.mysql.substrate.events import MySQLEventStore
 from branespace.data_layer.mysql.substrate.events import _event as event_from_row
+from branespace.data_layer.mysql.substrate.relations import MySQLRelationStore
 from branespace.data_layer.transactions.observations import prompt_domain_command
 from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.routing.attempts import (
@@ -676,6 +679,7 @@ class MySQLPersonalPendingInputStore(PersonalInputReceiptReads):
             if target is None or target.conversation_id != record.session_id:
                 raise PendingInputConflict("Steering target belongs to another conversation.")
         preserved = capture_preserved_domains(self)
+        group_links = previous is None and bool(preserved) and self._input_reads.group_creation_links(self)
         with self._atomic():
             with repository_write(self, self._scope, prompt_unchanged=preserved):
                 event = self._events.append(
@@ -688,9 +692,8 @@ class MySQLPersonalPendingInputStore(PersonalInputReceiptReads):
                     self._branes.create_brane(
                         brane_id=record.input_id, brane_type=INPUT_BRANE, source_event_id=event.id
                     )
-                    self._create_relation(
-                        record.input_id, "conversation", record.session_id, event.id
-                    )
+                    if not group_links:
+                        self._create_relation(record.input_id, "conversation", record.session_id, event.id)
             if content is not None:
                 # This exact personal envelope was detached and checked above.
                 # Only its fixed content/snapshot writers inherit these domains.
@@ -703,17 +706,7 @@ class MySQLPersonalPendingInputStore(PersonalInputReceiptReads):
                     else:
                         self._commands.publish(brane_id=record.input_id, raw=content, scope=self._scope)
             with repository_write(self, self._scope, prompt_unchanged=preserved):
-                if previous is None or record.command_object_id != previous.command_object_id:
-                    self._create_relation(
-                        record.input_id,
-                        "content:" + str(record.revision),
-                        record.command_object_id,
-                        event.id,
-                    )
-                if record.turn_id is not None and (
-                    previous is None or record.turn_id != previous.turn_id
-                ):
-                    self._create_relation(record.input_id, "turn", record.turn_id, event.id)
+                self._write_input_links(record, previous, event.id, grouped=group_links)
                 project(
                     self._connection,
                     self._transactions,
@@ -932,7 +925,8 @@ class MySQLPersonalPendingInputStore(PersonalInputReceiptReads):
     def _route_candidates(self, session_id, *, active):
         self._owner(session_id)
         if active:
-            return self._active_routes(session_id)
+            return self._input_reads.observe(self, ("active_routes", session_id),
+                                             lambda: tuple(self._active_routes(session_id)))
         values = []
         for record in latest_route_ids(self._connection, session_id):
             value = self._routing(record["attempt_id"])
@@ -994,6 +988,9 @@ def _route_facts(events):
         raise PendingInputConflict("Personal route lineage is unavailable.") from None
 
 
-_INPUT_READS = PersonalInputReadAdapter(MySQLPersonalPendingInputStore, "mysql", event_from_row)
+_INPUT_READS = PersonalInputReadAdapter(
+    MySQLPersonalPendingInputStore, "mysql", event_type=MySQLEventStore,
+    metadata_type=MySQLConversationMetadataStore, relations=MySQLRelationStore,
+)
 MySQLPersonalPendingInputStore._input_reads = _INPUT_READS
 MySQLPersonalPendingInputStore._capture_domains = staticmethod(capture_preserved_domains)

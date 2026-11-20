@@ -54,6 +54,8 @@ def _owner_facts(session, request, *, graph=None, profile_fact=None):
                 claimed.turn_id, principal_scope=request.principal,
                 allowed_profiles=(claimed.execution_profile,),
             )
+        if graph is not None and getattr(graph, "profile", NotImplemented) is not NotImplemented:
+            return ConversationContextFacts(turn, graph.profile, function_turn)
         profile = session.presets.get(claimed.selection.preset_id)
         if profile is None:
             profile = (profile_fact[1] if profile_fact is not None
@@ -69,17 +71,8 @@ def _owner_facts(session, request, *, graph=None, profile_fact=None):
 def read_context_currentness(session, request, *, dialect, graph_adapter, scope=None, profile_fact=None):
     """Read the complete context set inside its caller's fixed acquisition."""
     authority = acquire_runtime_authority(session, request.authority, dialect=dialect, scope=scope)
-    graph = graph_adapter.acquire(session, request, identity=authority.identity)
-    if graph is NotImplemented:
-        graph = None
-        ownership = session.ownership.get_owned(request.conversation_id, request.principal)
-        conversation = session.branes.get_brane(request.conversation_id)
-        creation = None if conversation is None else session.events.get_event(conversation.source_event_id)
-    else:
-        ownership, conversation, creation = graph.ownership, graph.conversation, graph.creation
-    # The enclosing model metadata set may already have read this exact saved
-    # Agent profile in this immutable cut. Keep the model-only preset lookup:
-    # its precedence/collision semantics are independent of that Agent record.
+    # A surrounding metadata acquisition may have supplied the Agent preset
+    # in this same snapshot. The model preset still has first precedence.
     if profile_fact is not None:
         phase = session.transactions._storage_phase
         if (type(profile_fact) is not tuple or len(profile_fact) != 3
@@ -89,6 +82,16 @@ def read_context_currentness(session, request, *, dialect, graph_adapter, scope=
             raise TransactionScopeError("Composed profile facts lost their original read phase.")
         phase.require_scope(None)
         profile_fact = profile_fact[1:] if graph_adapter.current_profile_program(session) else None
+    options = ({"profile_fact": profile_fact} if profile_fact is not None
+               and type(graph_adapter) is ContextGraphAdapter else {})
+    graph = graph_adapter.acquire(session, request, identity=authority.identity, **options)
+    if graph is NotImplemented:
+        graph = None
+        ownership = session.ownership.get_owned(request.conversation_id, request.principal)
+        conversation = session.branes.get_brane(request.conversation_id)
+        creation = None if conversation is None else session.events.get_event(conversation.source_event_id)
+    else:
+        ownership, conversation, creation = graph.ownership, graph.conversation, graph.creation
     return ContextCurrentnessFacts(
         request, authority, ownership, conversation, creation,
         _owner_facts(session, request, graph=graph, profile_fact=profile_fact),

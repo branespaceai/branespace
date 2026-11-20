@@ -6,7 +6,7 @@ a history or revision and never treats this observation as effect authority.
 """
 
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from threading import get_ident
 from uuid import UUID, uuid5
 
@@ -171,6 +171,11 @@ class CurrentStorageObservation:
     revision: CoreStorageRevision | None
     cursor: ProfilePreparationChangeCursor
     schema_revision: int | None = None
+    # Ancillary rows from the same physical SELECT. A confirmation compares
+    # the governing admission and cursor independently of these optional facts.
+    visit_heads: tuple[int | None, bool] | None = field(default=None, compare=False)
+    visit_clock: tuple | None = field(default=None, compare=False)
+    visit_runtime: ProfilePreparationChangeCursor | None = field(default=None, compare=False)
 
 
 def require_physical_schema(connection, observation):
@@ -511,20 +516,43 @@ def validate_current_admission(
 class _CurrentPhaseReads:
     """The deferred owner's admission reader, distinct from caller callbacks."""
 
-    __slots__ = ("owner", "writer", "acquired", "confirmed", "interval")
+    __slots__ = ("owner", "writer", "acquired", "confirmed", "interval", "cursor", "runtime_hint")
 
-    def __init__(self, owner, writer):
+    def __init__(self, owner, writer, *, cursor=None, runtime_hint=None):
         self.owner, self.writer = owner, writer
         self.acquired = self.confirmed = self.interval = None
+        self.cursor = cursor
+        self.runtime_hint = runtime_hint
 
     def acquire(self, scope):
         self.interval = getattr(self.owner._session.transactions, "_prompt_write_interval", None)
-        self.acquired = self.owner._acquire_current()
+        options = {} if self.cursor is None else {"cursor": self.cursor}
+        if runtime_cursor_reader(self.owner):
+            from .admission_rows import VisitInputs, visit_clock_program
+
+            clock = visit_clock_program(self.owner._session)
+            options["include_visit_heads"] = (VisitInputs(clock, self.runtime_hint)
+                if self.runtime_hint is not None else clock or True)
+        self.acquired = self.owner._acquire_current(**options)
         return self.acquired, self.acquired.history
 
     def confirm(self, cursor):
-        self.confirmed = (self.owner._acquire_current() if self.writer
-                          else self.owner._current_confirmation.observe_current(cursor=cursor))
+        if not self.writer:
+            self.confirmed = self.owner._current_confirmation.observe_current(cursor=cursor)
+            return self.confirmed
+        session = self.owner._session
+        interval = getattr(session.transactions, "_prompt_write_interval", None)
+        options = {}
+        if (interval is not None and interval is self.interval and interval.safe and not interval.depth
+                and interval._counter_value is None and runtime_cursor_reader(self.owner)):
+            from .admission_rows import VisitInputs, visit_clock_program
+
+            clock = visit_clock_program(session)
+            if clock is not None and clock == interval.components.clock:
+                options["include_visit_heads"] = VisitInputs(clock, None, heads=False)
+        self.confirmed = self.owner._acquire_current(**options)
+        if options and self.confirmed.visit_clock is not None:
+            interval.accept_admission_clock(self.confirmed.visit_clock)
         return self.confirmed
 
     def __call__(self, session, scope):
@@ -537,12 +565,25 @@ def retained_writer_confirmation(phase, confirm):
     """The same protected writer holds the clock from entry through its native exit."""
     from .observations import fixed_writer_reads_excluded
 
-    current = confirm.__self__
+    current = getattr(confirm, "__self__", None)
+    if (type(current) is not _CurrentPhaseReads or getattr(confirm, "__func__", None) is not _CURRENT_CONFIRM
+            or current.owner._session is not phase.session or not current.writer
+            or phase._entry_visit is not phase.observation or not runtime_cursor_reader(current.owner)):
+        return False
     interval = getattr(phase.session.transactions, "_prompt_write_interval", None)
-    if (current.interval is None or current.interval is not interval
+    if (current.interval is not interval
             or current.acquired is not phase.observation or phase._write_epoch or phase._accepted is not phase._initial
             or not fixed_writer_reads_excluded(phase.session)):
         return False
+    from .fact_readers import fixed_fact_program
+
+    if not fixed_fact_program(getattr(phase.session, "_fact_components", None)):
+        return False
+    if type(phase.session.transactions).__module__ == "branespace.data_layer.oracle.transactions.unit_of_work":
+        from branespace.data_layer.oracle.transactions.fixed_reads import fixed_current_reader
+
+        if not fixed_current_reader(phase.session, current.owner._acquire_current):
+            return False
     # No intervening command changed this segment. The caller still compares
     # the actual native transaction and step before publishing the result.
     current.confirmed = current.acquired
@@ -551,6 +592,52 @@ def retained_writer_confirmation(phase, confirm):
 
 _CURRENT_ACQUIRE = _CurrentPhaseReads.acquire
 _CURRENT_CONFIRM = _CurrentPhaseReads.confirm
+
+
+def native_visit_reader(acquire, session):
+    current = getattr(acquire, "__self__", None)
+    return (type(current) is _CurrentPhaseReads and getattr(acquire, "__func__", None) is _CURRENT_ACQUIRE
+            and current.owner._session is session and runtime_cursor_reader(current.owner))
+
+
+def native_visit_observation(acquire, session, observation):
+    current = getattr(acquire, "__self__", None)
+    if native_visit_reader(acquire, session) and current.acquired is observation:
+        return observation
+    return None
+
+
+def runtime_cursor_reader(owner):
+    """Recognize the native admission whose cursor checks the whole runtime suffix."""
+    from functools import partial
+    from importlib import import_module
+
+    from .phase import DeferredStorageSession
+
+    if type(owner) is not DeferredStorageSession:
+        return False
+    session = owner._session
+    read = owner._acquire_current
+    if type(read) is not partial:
+        return False
+    dialect = type(session).__module__.split(".")
+    if (len(dialect) < 4 or dialect[:2] != ["branespace", "data_layer"]
+            or dialect[2] not in {"sqlite", "postgresql", "mysql", "oracle", "sqlserver"}):
+        return False
+    native = import_module(f"branespace.data_layer.{dialect[2]}.runtime.history")
+    args = ((session._connection,) if dialect[2] in {"sqlite", "postgresql"} else
+            (session._connection, session.transactions))
+    revision, history = session._expected_revision, session._expected_history
+    identity = getattr(session, "_expected_identity", None)
+    if dialect[2] != "sqlite":
+        identity = revision.identity if revision is not None else history.identity if history is not None else None
+    pins = dict(expected_identity=identity, expected_revision=revision, expected_history=history)
+    if dialect[2] != "sqlite":
+        pins["expected_store_id"] = session._expected_store_id
+    return (read.func is native._CURRENT_ADMISSION_READER and read.func is native.read_current_admission
+            and len(read.args) == len(args) and all(a is b for a, b in zip(read.args, args, strict=True))
+            and read.keywords.keys() == pins.keys()
+            and all(read.keywords[key] is value for key, value in pins.items()))
 
 
 def fixed_current_read(session, callback, *, writer, confirmation=False):
@@ -572,3 +659,41 @@ def fixed_current_read(session, callback, *, writer, confirmation=False):
     from branespace.data_layer.oracle.transactions.fixed_reads import fixed_current_reader
 
     return fixed_current_reader(session, current.owner._acquire_current)
+
+
+def require_observation(observation, *, identity, revision, history):
+    """A supplied phase observation must match the caller's prior admission."""
+    if (
+        type(identity) is not CoreStoreIdentity
+        or type(observation) is not CurrentStorageObservation
+        or observation.history.identity != identity
+        or observation.revision != revision
+        or history is not None
+        and observation.history != history
+        or history is None
+        and observation.history != CoreHistoryAdmission(identity, identity.history_id)
+        or (observation.cursor.store_id, observation.cursor.history_id)
+        != (identity.store_id, observation.history.history_id)
+    ):
+        raise CoreStorageUnavailable("The observation does not match this storage admission.")
+
+
+def _storage_admission_pin(session):
+    return (session, *(getattr(session, name, None) for name in (
+        "_expected_revision", "_expected_history", "_expected_identity", "_expected_store_id",
+    )))
+
+
+def fixed_read_boundary(session, dialect):
+    """Snapshot for fixed host acquisitions which never release their transport."""
+    if dialect == "sqlite":
+        from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
+
+        return sqlite_read_snapshot(session._connection, transactions=session.transactions)
+    if dialect == "postgresql":
+        from branespace.data_layer.postgresql.transactions.unit_of_work import (
+            postgresql_read_snapshot,
+        )
+
+        return postgresql_read_snapshot(session._connection, transactions=session.transactions)
+    return getattr(session.transactions, "fixed_read_snapshot", session.transactions.read_snapshot)()

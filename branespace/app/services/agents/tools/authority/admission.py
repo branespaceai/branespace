@@ -86,6 +86,7 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
     require_correlation_id,
     require_identifier,
 )
+from branespace.kernel.ports.extensions.runtime import read_job_and_run
 from branespace.kernel.ports.substrate.transactions import (
     ScopedTransactionManager,
     TransactionScope,
@@ -680,7 +681,7 @@ class FunctionToolRunAdmission:
         inputs = current_claim_inputs(phase)
         if inputs is None:
             store = phase.session.runtime
-            run, job = store.get_run(self._run_id), store.get_job(self._job_id)
+            job, run = read_job_and_run(store, self._job_id, self._run_id, run_first=True)
         else:
             job, run = inputs.parents(self)
         if (

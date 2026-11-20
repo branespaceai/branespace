@@ -20,6 +20,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_session_met
 )
 from branespace.kernel.domain.extensions.runtime import Job, Move, MoveState, Run
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
+from branespace.kernel.ports.extensions.runtime import read_job_and_run
 from branespace.kernel.ports.substrate.transactions import (
     TransactionScope,
     TransactionScopeError,
@@ -201,8 +202,7 @@ class InitializedSequentialAgentSessionPredicate:
             return False
         try:
             with self._snapshot(storage_phase) as (scope, storage, storage_phase):
-                job = storage.runtime.get_job(self._job.id)
-                run = storage.runtime.get_run(self._run.id)
+                job, run = read_job_and_run(storage.runtime, self._job.id, self._run.id)
                 delegation = storage.sequential_delegations.get(self._delegation.delegation_id)
                 prefix = storage.sequential_delegations.get_move_prefix(self._run.id)
                 move = storage.runtime.get_move(last_move.id)
@@ -263,8 +263,7 @@ class InitializedSequentialAgentSessionPredicate:
         raise TypeError("initialized sequential agent session predicate is nonserializable.")
 
     def _require_canonical_session_readback(self, storage) -> None:
-        job = storage.runtime.get_job(self._job.id)
-        run = storage.runtime.get_run(self._run.id)
+        job, run = read_job_and_run(storage.runtime, self._job.id, self._run.id)
         delegation = storage.sequential_delegations.get(self._delegation.delegation_id)
         if (
             job != self._job

@@ -2,7 +2,6 @@
 
 from dataclasses import asdict
 
-from branespace.data_layer.oracle.database.statements import execute
 from branespace.data_layer.oracle.database.statements import rows as query_rows
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
@@ -108,21 +107,9 @@ def read_attachments(connection, turn_id):
 
 
 def insert_attachments(connection, record, relation_ids):
-    for item, relation_id in zip(record.attachments, relation_ids, strict=True):
-        values = asdict(item) | {
-            "turn_id": record.turn_id,
-            "relation_id": relation_id,
-            "egress_confirmed": 1,
-        }
-        execute(
-            connection,
-            "INSERT INTO conversation_agent_turn_attachments ("
-            + ",".join(values)
-            + ") VALUES ("
-            + ",".join(":" + name for name in values)
-            + ")",
-            values,
-        )
+    from branespace.data_layer.agent_custody.turns.records import insert_turn_attachments
+
+    insert_turn_attachments(connection, record, relation_ids, dialect="oracle")
 
 
 def first_appearance_attachment_versions(connection, record):

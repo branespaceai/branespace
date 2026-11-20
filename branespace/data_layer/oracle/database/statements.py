@@ -27,6 +27,7 @@ def rows(
     clob_parameters: tuple[str, ...] = (),
 ) -> tuple[dict[str, Any], ...]:
     with connection.cursor() as cursor:
+        cursor.prefetchrows = 17
         cursor.outputtypehandler = _raw_json_text
         cursor.execute(
             statement, _read_parameters(connection, parameters, clob_parameters), fetch_lobs=False
@@ -45,6 +46,7 @@ def row(
     clob_parameters: tuple[str, ...] = (),
 ) -> dict[str, Any] | None:
     with connection.cursor() as cursor:
+        cursor.arraysize = 1
         cursor.outputtypehandler = _raw_json_text
         cursor.execute(
             statement, _read_parameters(connection, parameters, clob_parameters), fetch_lobs=False
@@ -129,6 +131,7 @@ def iter_rows(
     with connection.cursor() as cursor:
         cursor.outputtypehandler = _raw_json_text
         cursor.arraysize = 64
+        cursor.prefetchrows = 17
         cursor.execute(
             statement, _read_parameters(connection, parameters, clob_parameters), fetch_lobs=False
         )

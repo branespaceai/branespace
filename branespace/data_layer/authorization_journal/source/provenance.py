@@ -10,9 +10,9 @@ from sys import modules
 from types import FunctionType
 
 from branespace.data_layer.authorization_journal.ceremony.projection import ceremony_graph_reads
+from branespace.data_layer.transactions import ImplementationBindings
 from branespace.data_layer.transactions.canonical_commands import eligible_fixed_observation
 from branespace.data_layer.transactions.observations import (
-    TransactionObservations,
     detached,
     fixed_writer_reads_excluded,
     graph_reader_implementations,
@@ -23,6 +23,19 @@ from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 from . import current_slot, input_query, selection_history
+
+
+def registration_for_pair(store, registration):
+    """The just-validated registration can supply the historical parent in this stable cut."""
+    if registration is None:
+        return {}
+    transactions = store._transactions
+    phase = getattr(transactions, "_storage_phase", None)
+    if type(phase) is StorageObservationPhase:
+        phase.require_scope(phase.scope)
+        if phase.scope is None or fixed_writer_reads_excluded(phase.session):
+            return {"paired_registration": registration}
+    return {}
 
 
 def provenance_dependencies(implementations, graph_reader):
@@ -42,11 +55,13 @@ def provenance_dependencies(implementations, graph_reader):
                 members = vars(value)
                 bindings.extend((members, key, member) for key, member in members.items()
                                 if type(member) in (FunctionType, staticmethod, classmethod))
-    return tuple(bindings)
+    return ImplementationBindings(bindings)
 
 
 def provenance_readers_match(dependencies):
     """Compare captured bindings without rebuilding namespaces on every read."""
+    if type(dependencies) is ImplementationBindings:
+        return dependencies.current()
     return all(namespace.get(name) is original for namespace, name, original in dependencies)
 
 
@@ -101,22 +116,7 @@ def _writer_configuration_records(phase):
         return None
     from branespace.data_layer.transactions.admission_rows import phase_record_observations
 
-    fixed = getattr(phase, "_fixed_graph_records", None)
-    if fixed is not None:
-        return phase_record_observations(phase)
-    if not fixed_writer_reads_excluded(phase.session):
-        return None
-    transactions = phase.session.transactions
-    records = transactions.observations
-    witness = getattr(records, '_witness', None)
-    native = transactions._observation_witness
-    if (type(records) is not TransactionObservations
-            or getattr(witness, '__self__', None) is not transactions
-            or getattr(witness, '__func__', None) is not getattr(native, '__func__', None)):
-        return None
-    # This witness refuses reuse after own DML/savepoint rollback; the exact
-    # phase in each key additionally prevents crossing native visits.
-    return records
+    return phase_record_observations(phase)
 
 
 def activation_dependencies(store_type):
@@ -142,7 +142,7 @@ def activation_dependencies(store_type):
         'PluginLifecycleState', 'PluginLifecycleValidationError', 'IDENTIFIER_PATTERN',
         'VERSION_PATTERN', 'DURABLE_PLUGIN_LIFECYCLE_STATES',
     ))
-    return graph_reader_implementations(store_type), tuple(bindings)
+    return graph_reader_implementations(store_type), ImplementationBindings(bindings)
 
 
 @lru_cache(maxsize=5)

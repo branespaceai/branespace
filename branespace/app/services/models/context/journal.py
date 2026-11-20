@@ -33,6 +33,7 @@ from branespace.kernel.ports.models.context_journal import (
     ContextPublicationSummary,
     ContextPublicationUnit,
 )
+from branespace.kernel.ports.substrate.events import EventReadWindow
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.branes.identity_facts import require_relation_fact
 from branespace.kernel.services.branes.resource_ownership import record_resource_ownership
@@ -409,20 +410,26 @@ class ContextJournal:
             or value["caller_plugin_id"] != self.actor_id
         ):
             raise ContextBudgetError("model terminal target does not match prepared context")
-        publications = session.events.list_events_by_type(
-            event_types=(CONTEXT_GENERATION_PUBLISHED,),
-            operation_id=self.operation_id,
-        )
+        windows = getattr(session.events, "read_event_windows", None)
+        if windows is None:
+            publications = session.events.list_events_by_type(
+                event_types=(CONTEXT_GENERATION_PUBLISHED,), operation_id=self.operation_id,
+            )
+        else:
+            publications, uses = windows((
+                EventReadWindow((CONTEXT_GENERATION_PUBLISHED,), 2, operation_id=self.operation_id),
+                EventReadWindow((CONTEXT_GENERATION_USED,), 2, invocation_id=value["invocation_id"]),
+            ))
         if len(publications) != 1 or (
             publications[0].payload["generation_id"] != prepared.generation_id
             or publications[0].payload["request_digest"]
             != prepared.proof.measurement.request_digest
         ):
             raise ContextBudgetError("prepared context publication mismatch")
-        uses = session.events.list_events_by_type(
-            event_types=(CONTEXT_GENERATION_USED,),
-            invocation_id=value["invocation_id"],
-        )
+        if windows is None:
+            uses = session.events.list_events_by_type(
+                event_types=(CONTEXT_GENERATION_USED,), invocation_id=value["invocation_id"],
+            )
         use = {
             "operation_id": self.operation_id,
             "generation_id": prepared.generation_id,

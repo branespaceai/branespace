@@ -10,8 +10,9 @@ from typing import Any
 
 from oracledb import Connection
 
-from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.data_layer.oracle.database.statements import execute, execute_returning, row, rows
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.kernel.domain.extensions.runtime import (
     Job,
     JobState,
@@ -112,8 +113,8 @@ class OracleRuntimeStore:
         job_type = require_non_empty("job_type", job_type)
         payload_json = _encode_payload(payload)
         identity = str(uuid.uuid4())
-        execute(
-            self._connection,
+        return self._insert_record(
+            _job, "queued",
             "INSERT INTO jobs (id, job_type, job_type_key, state, payload_json) "
             "VALUES (:id, :job_type, :type_key, 'queued', :payload_json)",
             {
@@ -123,7 +124,6 @@ class OracleRuntimeStore:
                 "payload_json": payload_json,
             },
         )
-        return self._required("jobs", identity, _job)
 
     def get_job(self, job_id: str) -> Job | None:
         from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import parent_input
@@ -148,12 +148,11 @@ class OracleRuntimeStore:
         if self.get_job(job_id) is None:
             raise RuntimeValidationError(f"job not found: {job_id}.")
         identity = str(uuid.uuid4())
-        execute(
-            self._connection,
+        return self._insert_record(
+            _run, "queued",
             "INSERT INTO runs (id, job_id, state) VALUES (:id, :job_id, 'queued')",
             {"id": identity, "job_id": job_id},
         )
-        return self._required("runs", identity, _run)
 
     def get_run(self, run_id: str) -> Run | None:
         from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import parent_input
@@ -162,6 +161,22 @@ class OracleRuntimeStore:
         if record is NotImplemented:
             record = row(self._connection, "SELECT * FROM runs WHERE id=:id", {"id": run_id})
         return None if record is None else _run(record)
+
+    _parent_readers = (get_job, get_run)
+
+    def single_move_rows(self, job_id: str):
+        from branespace.data_layer.agent_custody.currentness.parents import single_move_rows
+
+        return single_move_rows(self, job_id, dialect="oracle", original=_SINGLE_MOVE_READERS,
+                                decoders=(_job, _run, _move))
+
+    def get_job_and_run(self, job_id: str, run_id: str):
+        from branespace.data_layer.agent_custody.currentness.parents import read_runtime_parents
+
+        return read_runtime_parents(
+            self, job_id, run_id, dialect="oracle", readers=self._parent_readers,
+            decode_job=_job, decode_run=_run,
+        )
 
     def list_runs_for_job(self, job_id: str) -> tuple[Run, ...]:
         return tuple(
@@ -195,8 +210,8 @@ class OracleRuntimeStore:
             raise RuntimeValidationError(f"run not found: {run_id}.")
         # Bind CLOB values directly into INSERT VALUES. An INSERT SELECT limits
         # these string binds to VARCHAR2 before assigning the destination CLOB.
-        execute(
-            self._connection,
+        return self._insert_record(
+            _move, "pending",
             "INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json) "
             "VALUES (:id, :run_id, :sequence, :move_type, 'pending', :payload_json)",
             {
@@ -207,7 +222,6 @@ class OracleRuntimeStore:
                 "payload_json": payload_json,
             },
         )
-        return self._required("moves", identity, _move)
 
     def get_move(self, move_id: str) -> Move | None:
         record = row(self._connection, "SELECT * FROM moves WHERE id=:id", {"id": move_id})
@@ -225,6 +239,14 @@ class OracleRuntimeStore:
                 {"run_id": run_id},
             )
         )
+
+    def _insert_record(self, materialize, state, statement, parameters):
+        # The immutable ID, state and payload are the values just bound. Read
+        # both database-generated timestamps from that same INSERT.
+        timestamps = execute_returning(self._connection, statement +
+            " RETURNING created_at,updated_at INTO :created_at,:updated_at", parameters,
+            outputs=(("created_at", str), ("updated_at", str)))
+        return materialize(dict(parameters, state=state, **timestamps))
 
     def _required(self, table, identity, materialize):
         # Table names are fixed by the private callers above, never supplied
@@ -321,3 +343,9 @@ def _move(record) -> Move:
         created_at=record["created_at"],
         updated_at=record["updated_at"],
     )
+
+
+_INITIAL_RUNTIME_IMPLEMENTATIONS = OracleRuntimeStore, capture_command_implementations(globals())
+_SINGLE_MOVE_READERS = tuple((name, getattr(OracleRuntimeStore, name)) for name in (
+    "get_job", "list_jobs", "list_runs_for_job", "list_moves_for_run", "read_jobs_for_agent_invocation",
+))

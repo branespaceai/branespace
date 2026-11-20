@@ -18,8 +18,25 @@ from branespace.kernel.ports.models.currentness import ConversationContextSelect
 
 EVENT_FIELDS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
 BRANE_FIELDS = ("id", "brane_type", "source_event_id", "created_at")
+MODEL_PRESET_FIELDS = (
+    "preset_id", "display_name", "agent_provider_id", "agent_provider_plugin_id",
+    "model_provider_id", "model_provider_plugin_id", "model_id", "compaction_provider_id",
+    "compaction_provider_plugin_id", "revision", "status", "created_at", "updated_at", "deleted_at",
+)
 # Ownership1/graph4, conversation1, projection1, lifecycle9 (overflow), witness1.
 MAXIMUM_ROWS = 17
+
+
+def model_preset_part(preset_id, *, dialect):
+    native = _Native(dialect)
+    return (
+        ["ctx_model_preset AS (SELECT * FROM " + native.table("agent_run_model_only_composition_presets")
+         + " WHERE preset_id=" + native.bind("ctx_preset_id") + ")"],
+        ["SELECT 'ctx_model_preset' AS record_role,preset_id AS record_key,0 AS record_position FROM ctx_model_preset"],
+        ["mp." + key + " AS ctx_mp_" + key for key in MODEL_PRESET_FIELDS],
+        ["LEFT JOIN ctx_model_preset mp ON k.record_role='ctx_model_preset' AND k.record_key=mp.preset_id"],
+        {"ctx_preset_id": preset_id},
+    )
 
 
 def _personal_parts(turn_id, *, native):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from types import NotImplementedType
 from typing import Any, Protocol
 
@@ -20,6 +21,37 @@ class RuntimeReadError(RuntimeError):
 
 
 RUNTIME_READ_FAILED_REASON = "runtime state could not be read."
+
+
+@dataclass(slots=True)
+class RuntimeAllocation:
+    """Identifiers as each initial row is allocated, including on an uncertain exit."""
+
+    job: Job | None = None
+    run: Run | None = None
+    move: Move | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SingleMoveRows:
+    """Unambiguous parent projections from one observation, with optional Job index evidence."""
+
+    job: Job | None
+    run: Run | None
+    move: Move | None
+    unique_invocation_id: str | None
+
+
+def read_job_and_run(store, job_id: str, run_id: str, *, run_first: bool = False) -> tuple[Job | None, Run | None]:
+    """Acquire both independent parent records in the caller's current storage scope."""
+    if getattr(type(store), "get_job_and_run", None) is not None:
+        parents = store.get_job_and_run(job_id, run_id)
+        if parents is not NotImplemented:
+            return parents
+    if run_first:
+        run = store.get_run(run_id)
+        return store.get_job(job_id), run
+    return store.get_job(job_id), store.get_run(run_id)
 
 
 class RuntimeCommands(Protocol):

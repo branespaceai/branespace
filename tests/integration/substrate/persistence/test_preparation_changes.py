@@ -959,7 +959,7 @@ class SQLiteCurrentAdmissionTests(unittest.TestCase):
                     any(sql.lstrip().upper().startswith(("SELECT", "WITH")) for sql in statements)
                 )
                 self.assertFalse(hasattr(owner, "events"))
-                self.assertFalse(hasattr(owner, "transaction"))
+                self.assertFalse(hasattr(owner, "transactions"))
 
                 def acquire(private, scope):
                     return self.read(private._connection), "validated"
@@ -993,3 +993,5 @@ class SQLiteCurrentAdmissionTests(unittest.TestCase):
                 owner.observation_phase(acquire, reader.observe_current),
             ):
                 self.fail("Closed opaque owner released its session.")
+            with self.assertRaises(TransactionScopeError), owner.transaction():
+                self.fail("Closed opaque owner released a generic writer.")

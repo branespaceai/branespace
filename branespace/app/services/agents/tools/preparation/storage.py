@@ -7,6 +7,7 @@ reading a Profile, settings or connection dependencies from that provider.
 
 from contextlib import contextmanager, nullcontext
 
+from branespace.app.runtime.storage.selection import admitted_publication_read
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetStatus,
@@ -34,7 +35,7 @@ def profile_read_session(home, generation):
     publication = generation._publication_metadata
     with (
         provider.phase_session(readonly=True, expected_history=publication.history) as owner,
-        owner.admitted_read() as (session, history),
+        admitted_publication_read(provider, owner, publication) as (session, history),
     ):
         if history != publication.history:
             raise ValueError("profile_runtime_history_changed")

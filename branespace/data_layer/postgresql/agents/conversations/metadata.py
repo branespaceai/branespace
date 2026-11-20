@@ -10,6 +10,7 @@ from branespace.data_layer.agent_custody.inputs.context_operations import (
 from branespace.data_layer.agent_custody.turns.private_owner import (
     private_session_reader_implementations,
     private_session_readers_current,
+    read_private_session,
 )
 from branespace.data_layer.agent_custody.turns.submission_sources import (
     read_first_submission_content,
@@ -25,7 +26,7 @@ from branespace.data_layer.postgresql.runtime.history import (
     PostgreSQLHistoryReader,
     history_snapshot,
 )
-from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
+from branespace.data_layer.postgresql.substrate.events import _event
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.data_layer.transactions.phase import read_observed_record
 from branespace.kernel.domain.agents.sessions.session_turns import (
@@ -189,7 +190,7 @@ class PostgreSQLConversationMetadataStore:
     def latest_metadata_events(self, conversation_id: str):
         rows = self._connection.execute(
             "SELECT DISTINCT ON (CASE WHEN event_type = 'kernel.conversation.session.renamed' "
-            "THEN 'title' ELSE 'archive' END) id FROM events WHERE "
+            "THEN 'title' ELSE 'archive' END) * FROM events WHERE "
             "event_type IN ('kernel.conversation.session.renamed', "
             "'kernel.conversation.session.archived', 'kernel.conversation.session.restored') "
             "AND payload_json::jsonb->>'session_id' COLLATE \"C\" = %s "
@@ -197,8 +198,7 @@ class PostgreSQLConversationMetadataStore:
             "THEN 'title' ELSE 'archive' END, sequence DESC",
             (validate_uuid("conversation_id", conversation_id),),
         ).fetchall()
-        events = PostgreSQLEventStore(self._connection, self._transactions)
-        return tuple(events.get_event(row["id"]) for row in rows)
+        return tuple(_event(row) for row in rows)
 
     def private_message_relation_ids(
         self, principal_scope: PrincipalScope, *, event_id: str, relation_type: str, limit: int
@@ -335,7 +335,9 @@ class PostgreSQLConversationMetadataStore:
             return self._get_private_session(conversation_id, principal_scope)
         return read_observed_record(
             self, participant="conversations", key=("private_session", conversation_id, principal_scope),
-            read=lambda: self._get_private_session(conversation_id, principal_scope),
+            read=lambda: read_private_session(
+                self, conversation_id, principal_scope, dialect="postgresql", selector=_PRIVATE_SELECT,
+            ),
         )
 
     def _get_private_session(self, conversation_id, principal_scope):

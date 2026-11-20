@@ -10,6 +10,7 @@ from typing import Any
 from psycopg import Connection
 
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.kernel.domain.extensions.runtime import (
     Job,
     JobState,
@@ -155,6 +156,22 @@ class PostgreSQLRuntimeStore:
             row = self._connection.execute("SELECT * FROM runs WHERE id = %s", (run_id,)).fetchone()
         return None if row is None else _run(row)
 
+    _parent_readers = (get_job, get_run)
+
+    def single_move_rows(self, job_id: str):
+        from branespace.data_layer.agent_custody.currentness.parents import single_move_rows
+
+        return single_move_rows(self, job_id, dialect="postgresql", original=_SINGLE_MOVE_READERS,
+                                decoders=(_job, _run, _move))
+
+    def get_job_and_run(self, job_id: str, run_id: str):
+        from branespace.data_layer.agent_custody.currentness.parents import read_runtime_parents
+
+        return read_runtime_parents(
+            self, job_id, run_id, dialect="postgresql", readers=self._parent_readers,
+            decode_job=_job, decode_run=_run,
+        )
+
     def list_runs_for_job(self, job_id: str) -> tuple[Run, ...]:
         rows = self._connection.execute(
             "SELECT * FROM runs WHERE job_id = %s ORDER BY created_at, id",
@@ -299,3 +316,9 @@ def _move(row) -> Move:
         created_at=row["created_at"],
         updated_at=row["updated_at"],
     )
+
+
+_INITIAL_RUNTIME_IMPLEMENTATIONS = PostgreSQLRuntimeStore, capture_command_implementations(globals())
+_SINGLE_MOVE_READERS = tuple((name, getattr(PostgreSQLRuntimeStore, name)) for name in (
+    "get_job", "list_jobs", "list_runs_for_job", "list_moves_for_run", "read_jobs_for_agent_invocation",
+))

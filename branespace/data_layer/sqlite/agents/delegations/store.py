@@ -7,10 +7,7 @@ from typing import Any
 from uuid import RFC_4122, UUID
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
-from branespace.data_layer.sqlite.extensions.runtime.store import (
-    SQLiteRuntimeStore,
-    encode_runtime_payload,
-)
+from branespace.data_layer.sqlite.extensions.runtime.store import SQLiteRuntimeStore
 from branespace.data_layer.sqlite.serialization.json_codec import (
     JsonCodecError,
     decode_json,
@@ -29,10 +26,8 @@ from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegat
 )
 from branespace.kernel.domain.extensions.runtime import (
     Job,
-    JobState,
     MoveState,
     Run,
-    RunState,
     RuntimeValidationError,
     require_non_empty,
 )
@@ -285,22 +280,9 @@ class SQLiteSequentialInitializationRuntimeStore(SQLiteRuntimeStore):
             )
         if self._job_created:
             raise RuntimeValidationError("pinned runtime Job id was already consumed.")
-        normalized_job_type = require_non_empty("job_type", job_type)
-        payload_json = encode_runtime_payload(payload)
-        self._connection.execute(
-            """
-            INSERT INTO jobs (id, job_type, state, payload_json)
-            VALUES (?, ?, ?, ?)
-            """,
-            (
-                self._pinned_job_id,
-                normalized_job_type,
-                JobState.QUEUED.value,
-                payload_json,
-            ),
-        )
+        job = self._insert_job(self._pinned_job_id, job_type=job_type, payload=payload)
         self._job_created = True
-        return self._job_by_id(self._pinned_job_id)
+        return job
 
     def create_run(self, *, job_id: str) -> Run:
         if self._initialization_transactions is not None:
@@ -312,18 +294,9 @@ class SQLiteSequentialInitializationRuntimeStore(SQLiteRuntimeStore):
         normalized_job_id = require_non_empty("job_id", job_id)
         if normalized_job_id != self._pinned_job_id:
             raise RuntimeValidationError("pinned runtime Run has the wrong Job id.")
-        try:
-            self._connection.execute(
-                """
-                INSERT INTO runs (id, job_id, state)
-                VALUES (?, ?, ?)
-                """,
-                (self._pinned_run_id, normalized_job_id, RunState.QUEUED.value),
-            )
-        except sqlite3.IntegrityError as exc:
-            raise RuntimeValidationError(f"job not found: {normalized_job_id}.") from exc
+        run = self._insert_run(self._pinned_run_id, job_id=normalized_job_id)
         self._run_created = True
-        return self._run_by_id(self._pinned_run_id)
+        return run
 
 
 def read_sequential_run_delegation(

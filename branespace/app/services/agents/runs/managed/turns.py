@@ -11,7 +11,6 @@ from pathlib import Path
 
 from branespace.app.services.agents.conversations.messages.message_graph import (
     prepare_text_blocks_content,
-    record_message_graph_in_current_transaction,
 )
 from branespace.app.services.agents.runs.core.lifecycle import (
     AgentRunLifecycle,
@@ -26,8 +25,6 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
 )
 from branespace.app.services.agents.sessions.lifecycle.completion_graph import (
     _attachment_event_payload,
-    _create_relation,
-    _participant,
     _record_turn_execution_relation,
 )
 from branespace.app.services.agents.sessions.lifecycle.private_storage import (
@@ -36,6 +33,7 @@ from branespace.app.services.agents.sessions.lifecycle.private_storage import (
 from branespace.app.services.agents.sessions.lifecycle.submission import (
     claim_turn_in_current_transaction,
 )
+from branespace.app.services.agents.sessions.personal.acceptance import record_submission_message
 from branespace.app.services.agents.sessions.personal.artifacts import require_private_attachments
 from branespace.app.services.governance.identity.enrolled_nodes import (
     registry_for_session as node_registry,
@@ -60,10 +58,7 @@ from branespace.kernel.domain.agents.runs.managed_execution import ManagedAgentR
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
-    CORE_CONVERSATION_HAS_TURN_RELATION_TYPE,
     CORE_CONVERSATION_TURN_BRANE_TYPE,
-    CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
-    CORE_CONVERSATION_TURN_SUBMITTED_MESSAGE_RELATION_TYPE,
     AgentSessionTurnRecord,
     AgentSessionTurnState,
     turn_event_payload,
@@ -79,7 +74,6 @@ from branespace.kernel.domain.governance.commands import CommandDescriptor, Comm
 from branespace.kernel.domain.governance.managed_identity import NodeAuthorityScope
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantStatus
-from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text_blocks,
 )
@@ -355,33 +349,11 @@ def accept_managed_turn_in_transaction(
         brane_type=CORE_CONVERSATION_TURN_BRANE_TYPE,
         actor_id=actor,
     )
-    message = record_message_graph_in_current_transaction(
-        registry=registry,
-        scope=scope,
-        conversation_id=conversation_id,
-        content=stored,
-        content_store=session.structured_content,
-        actor_id=actor,
+    message, attachment_relation_ids = record_submission_message(
+        registry=registry, scope=scope, conversation_id=conversation_id, turn_id=turn_brane.id,
+        content=stored, content_store=session.structured_content, actor_id=actor,
+        attachments=attachments,
     )
-    for relation_type, participants in (
-        (
-            CORE_CONVERSATION_HAS_TURN_RELATION_TYPE,
-            (
-                _participant("conversation", RelationTargetType.BRANE, conversation_id, 1),
-                _participant("turn", RelationTargetType.BRANE, turn_brane.id, 2),
-            ),
-        ),
-        (
-            CORE_CONVERSATION_TURN_SUBMITTED_MESSAGE_RELATION_TYPE,
-            (
-                _participant("turn", RelationTargetType.BRANE, turn_brane.id, 1),
-                _participant("message", RelationTargetType.BRANE, message.message_id, 2),
-            ),
-        ),
-    ):
-        _create_relation(
-            registry, scope, relation_type=relation_type, participants=participants, actor_id=actor
-        )
     origin = ManagedAgentRunOrigin(
         store_id=stamp.store_id,
         history_id=stamp.history_id,
@@ -396,21 +368,6 @@ def accept_managed_turn_in_transaction(
         turn_id=turn_brane.id,
     )
     facts = replace(registered, initiator=AgentRunInitiator.for_managed_origin(origin))
-    attachment_relation_ids = []
-    for item in attachments:
-        relation = _create_relation(
-            registry,
-            scope,
-            relation_type=CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE,
-            participants=(
-                _participant("turn", RelationTargetType.BRANE, turn_brane.id, 1),
-                _participant(
-                    "artifact_version", RelationTargetType.BRANE, item.artifact_version_id, 2
-                ),
-            ),
-            actor_id=actor,
-        )
-        attachment_relation_ids.append(relation.id)
     accepted = session.events.append_in_current_transaction(
         scope=scope,
         event_type=AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,

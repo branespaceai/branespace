@@ -10,8 +10,10 @@ from typing import Any
 
 from pyodbc import Connection
 
-from branespace.data_layer.sqlserver.database.statements import execute, row, rows
+from branespace.data_layer.sqlserver.database.mutations import write_and_read
+from branespace.data_layer.sqlserver.database.statements import row, rows
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
+from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.kernel.domain.extensions.runtime import (
     Job,
     JobState,
@@ -122,8 +124,8 @@ class SQLServerRuntimeStore:
         job_type = require_non_empty("job_type", job_type)
         payload_json = _encode_payload(payload)
         identity = str(uuid.uuid4())
-        execute(
-            self._connection,
+        return self._write_record(
+            "jobs", _job,
             (
                 "INSERT INTO jobs (id, job_type, job_type_key, state, payload_json) VALUES "
                 "(%(id)s, %(job_type)s, %(type_key)s, 'queued', %(payload_json)s)"
@@ -135,7 +137,6 @@ class SQLServerRuntimeStore:
                 "payload_json": payload_json,
             },
         )
-        return self._required("jobs", identity, _job)
 
     def get_job(self, job_id: str) -> Job | None:
         record = row(self._connection, "SELECT * FROM jobs WHERE id=%(id)s", {"id": job_id})
@@ -153,19 +154,33 @@ class SQLServerRuntimeStore:
     def create_run(self, *, job_id: str) -> Run:
         self._transactions.require_writable(self._connection)
         job_id = require_non_empty("job_id", job_id)
-        if self.get_job(job_id) is None:
-            raise RuntimeValidationError(f"job not found: {job_id}.")
         identity = str(uuid.uuid4())
-        execute(
-            self._connection,
-            "INSERT INTO runs (id, job_id, state) VALUES (%(id)s, %(job_id)s, 'queued')",
+        return self._write_record(
+            "runs", _run,
+            "INSERT INTO runs (id, job_id, state) SELECT %(id)s,id,'queued' FROM jobs WHERE id=%(job_id)s",
             {"id": identity, "job_id": job_id},
+            missing=f"job not found: {job_id}.",
         )
-        return self._required("runs", identity, _run)
 
     def get_run(self, run_id: str) -> Run | None:
         record = row(self._connection, "SELECT * FROM runs WHERE id=%(id)s", {"id": run_id})
         return None if record is None else _run(record)
+
+    _parent_readers = (get_job, get_run)
+
+    def single_move_rows(self, job_id: str):
+        from branespace.data_layer.agent_custody.currentness.parents import single_move_rows
+
+        return single_move_rows(self, job_id, dialect="sqlserver", original=_SINGLE_MOVE_READERS,
+                                decoders=(_job, _run, _move))
+
+    def get_job_and_run(self, job_id: str, run_id: str):
+        from branespace.data_layer.agent_custody.currentness.parents import read_runtime_parents
+
+        return read_runtime_parents(
+            self, job_id, run_id, dialect="sqlserver", readers=self._parent_readers,
+            decode_job=_job, decode_run=_run,
+        )
 
     def list_runs_for_job(self, job_id: str) -> tuple[Run, ...]:
         return tuple(
@@ -188,32 +203,22 @@ class SQLServerRuntimeStore:
         identity = str(uuid.uuid4())
         # The database write gate remains held through commit, including this
         # allocation, which also checks parent existence without a second read.
-        allocation = row(
-            self._connection,
-            "SELECT COALESCE(MAX(m.sequence),0)+1 AS next_sequence "
-            "FROM runs r LEFT JOIN moves m ON m.run_id=r.id "
-            "WHERE r.id=%(run_id)s GROUP BY r.id",
-            {"run_id": run_id},
-        )
-        if allocation is None:
-            raise RuntimeValidationError(f"run not found: {run_id}.")
-        # Bind complete Unicode payloads into the participating native INSERT.
-        execute(
-            self._connection,
+        return self._write_record(
+            "moves", _move,
             (
                 "INSERT INTO moves (id, run_id, sequence, move_type, state, payload_json) "
-                "VALUES (%(id)s, %(run_id)s, %(sequence)s, %(move_type)s, 'pending', "
-                "%(payload_json)s)"
+                "SELECT %(id)s,r.id,(SELECT COALESCE(MAX(m.sequence),0)+1 FROM moves m WHERE m.run_id=r.id),"
+                "CAST(%(move_type)s AS nvarchar(max)),'pending',CAST(%(payload_json)s AS nvarchar(max)) "
+                "FROM runs r WHERE r.id=%(run_id)s"
             ),
             {
                 "id": identity,
                 "run_id": run_id,
-                "sequence": allocation["next_sequence"],
                 "move_type": move_type,
                 "payload_json": payload_json,
             },
+            missing=f"run not found: {run_id}.",
         )
-        return self._required("moves", identity, _move)
 
     def get_move(self, move_id: str) -> Move | None:
         record = row(self._connection, "SELECT * FROM moves WHERE id=%(id)s", {"id": move_id})
@@ -232,24 +237,20 @@ class SQLServerRuntimeStore:
             )
         )
 
-    def _required(self, table, identity, materialize):
-        # Table names are fixed by the private callers above, never supplied
-        # through a store method, stored payload or plugin.
-        record = row(self._connection, f"SELECT * FROM {table} WHERE id=%(id)s", {"id": identity})
+    def _write_record(self, table, materialize, statement, values, *, missing="runtime projection is unavailable."):
+        record = write_and_read(self._connection, statement, values,
+                                select=f"SELECT * FROM {table} WHERE id=%(id)s")
         if record is None:
-            raise RuntimeValidationError("runtime projection is unavailable.")
+            raise RuntimeValidationError(missing)
         return materialize(record)
 
     def _update_state(self, table, identity, state, materialize):
         self._transactions.require_writable(self._connection)
-        changed = execute(
-            self._connection,
+        return self._write_record(
+            table, materialize,
             f"UPDATE {table} SET state=%(state)s, updated_at={_UTC_NOW} WHERE id=%(id)s",
             {"state": state.value, "id": identity},
         )
-        if changed != 1:
-            raise RuntimeValidationError("runtime projection is unavailable.")
-        return self._required(table, identity, materialize)
 
 
 def _type_key(job_type):
@@ -327,3 +328,9 @@ def _move(record) -> Move:
         created_at=record["created_at"],
         updated_at=record["updated_at"],
     )
+
+
+_INITIAL_RUNTIME_IMPLEMENTATIONS = SQLServerRuntimeStore, capture_command_implementations(globals())
+_SINGLE_MOVE_READERS = tuple((name, getattr(SQLServerRuntimeStore, name)) for name in (
+    "get_job", "list_jobs", "list_runs_for_job", "list_moves_for_run", "read_jobs_for_agent_invocation",
+))

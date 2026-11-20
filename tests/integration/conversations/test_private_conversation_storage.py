@@ -529,6 +529,7 @@ class PrivateConversationStorageTests(ResourceOwnershipEvidenceContract, unittes
 
     def test_private_metadata_read_budget_does_not_repeat_history_for_each_row(self):
         provider, principal, records = self.owned_conversations(20)
+        counts = []
         for size in (1, 20):
             with self.subTest(size=size), provider.session(readonly=True) as session, session.read_snapshot():
                 statements = []
@@ -541,12 +542,13 @@ class PrivateConversationStorageTests(ResourceOwnershipEvidenceContract, unittes
                 reads = [
                     sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))
                 ]
-                # Each fresh snapshot reads scope, four history/exclusion
-                # facts, metadata and one bounded canonical ownership batch.
-                self.assertEqual(len(reads), 7, reads)
+                counts.append(len(reads))
+                self.assertLessEqual(len(reads), 5, reads)
+        self.assertEqual(counts[0], counts[1])
 
     def test_owned_resource_read_budget_is_independent_of_unrelated_graph_size(self):
         provider, principal, resource, ownership = self.owned_resource()
+        counts = []
         for unrelated in (0, 100):
             if unrelated:
                 with provider.session() as session, session.transaction() as scope:
@@ -565,9 +567,9 @@ class PrivateConversationStorageTests(ResourceOwnershipEvidenceContract, unittes
                 reads = [
                     sql for sql in statements if sql.lstrip().upper().startswith(("SELECT", "WITH"))
                 ]
-                # Four current history/exclusion reads and one bounded joined
-                # ownership proof. No fixture setup counted.
-                self.assertEqual(len(reads), 5, reads)
+                counts.append(len(reads))
+                self.assertLessEqual(len(reads), 3, reads)
+        self.assertEqual(counts[0], counts[1])
 
     def setUp(self) -> None:
         self.directory = tempfile.TemporaryDirectory()

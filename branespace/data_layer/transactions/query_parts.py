@@ -7,6 +7,7 @@ canonical rows. Oracle and SQL Server retain separate owner join plans.
 import re
 from collections.abc import Mapping
 from functools import lru_cache
+from importlib import import_module
 
 from branespace.kernel.domain.extensions.preparation_changes import preparation_event_filter
 
@@ -27,7 +28,7 @@ def cursor_records(cursor, limit):
     )
 
 
-def owned_resource_statement(*, dialect, ownership_fields, fact_columns):
+def owned_resource_queries(*, dialect, ownership_fields, fact_columns):
     """Join one private projection to its complete canonical ownership evidence.
 
     Fields are fixed adapter constants. The native ownership owner still checks
@@ -75,7 +76,14 @@ def owned_resource_statement(*, dialect, ownership_fields, fact_columns):
         f"WHERE o.resource_id={bind('resource_id')} AND o.principal_id={bind('principal_id')} "
         f"AND o.private_space_id={bind('private_space_id')} ORDER BY p.position", 4,
     )
-    return "WITH ownership_candidates AS (" + candidates + ") " + query
+    return candidates, query
+
+
+def owned_resource_statement(*, dialect, ownership_fields, fact_columns):
+    candidates, evidence = owned_resource_queries(
+        dialect=dialect, ownership_fields=ownership_fields, fact_columns=fact_columns,
+    )
+    return f"WITH ownership_candidates AS ({candidates}) {evidence}"
 
 
 def oracle_keyed_hint(expressions):
@@ -228,19 +236,22 @@ def _frontier_prefix(namespace, index):
 
 
 def preparation_frontier_part(cursor, index, *, runtime_only, dialect, namespace, full_event=False):
-    """Do not fetch event payloads or decide which changed dependency is allowed.
-
-    An exact unchanged prefix or empty relevant suffix is the only fast result.
-    Any other case releases all rows and uses the original bounded event reader.
-    """
+    """Bind the current cursor to the fixed adapter's bounded suffix query."""
     prefix = _frontier_prefix(namespace, index)
+    if (type(runtime_only) is not bool or type(full_event) is not bool
+            or dialect not in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver")):
+        raise ValueError("Preparation frontier selector is invalid.")
+    filters = preparation_event_filter(runtime_only)
+    shape, constants = _preparation_frontier_shape(prefix, dialect, full_event, *filters)
+    return (*shape, dict(constants) | {prefix + "sequence": 0 if cursor is None else cursor.sequence})
+
+
+@lru_cache(maxsize=128)
+def _preparation_frontier_shape(prefix, dialect, full_event, event_types, sources):
     bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
         lambda name: "%(" + name + ")s"
     )
-    if type(runtime_only) is not bool or dialect not in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver"):
-        raise ValueError("Preparation frontier selector is invalid.")
-    event_types, sources = preparation_event_filter(runtime_only)
-    parameters = {prefix + "sequence": 0 if cursor is None else cursor.sequence}
+    parameters = {}
     filters = []
     for field, values in (("event_type", event_types), ("source", sources)):
         names = tuple(prefix + field + str(position) for position in range(len(values)))
@@ -252,16 +263,17 @@ def preparation_frontier_part(cursor, index, *, runtime_only, dialect, namespace
     fields = ("sequence", "id", "event_type", "source")
     if full_event:
         fields += ("actor_id", "payload_json", "created_at")
-    return (
-        [prefix + "cursor AS (SELECT " + ",".join(fields) + " FROM events WHERE sequence="
-         + bind(prefix + "sequence") + ")"],
-        [key],
-        [f"c{index}.{name} AS {prefix}{name}" for name in fields]
-        + ["CASE WHEN EXISTS (SELECT 1 FROM events WHERE sequence>" + bind(prefix + "sequence")
-           + " AND (" + " OR ".join(filters) + ")) THEN 1 ELSE 0 END AS " + prefix + "changed"],
-        [f"LEFT JOIN {prefix}cursor c{index} ON k.record_role='{prefix}row'"],
-        parameters,
+    alias = prefix + "e"
+    shape = (
+        (prefix + "cursor AS (SELECT " + ",".join(fields) + " FROM events WHERE sequence="
+         + bind(prefix + "sequence") + ")",),
+        (key,),
+        tuple(f"{alias}.{name} AS {prefix}{name}" for name in fields)
+        + ("CASE WHEN EXISTS (SELECT 1 FROM events WHERE sequence>" + bind(prefix + "sequence")
+           + " AND (" + " OR ".join(filters) + ")) THEN 1 ELSE 0 END AS " + prefix + "changed",),
+        (f"LEFT JOIN {prefix}cursor {alias} ON k.record_role='{prefix}row'",),
     )
+    return shape, tuple(parameters.items())
 
 
 def unchanged_preparation_frontiers(expected, rows, observation, *, namespace):
@@ -315,3 +327,78 @@ def unchanged_preparation_frontiers(expected, rows, observation, *, namespace):
         raise ValueError("Preparation frontier evidence has another selector.")
     return ready
 
+
+def _authority_rename(part, before, after):
+    return (
+        *([value.replace(before, after) for value in group] for group in part[:4]),
+        {key.replace(before, after): value for key, value in part[4].items()},
+    )
+
+
+def _authority_settings_parts(plugin_id, index, *, dialect):
+    from branespace.kernel.domain.extensions.plugin_settings import (
+        PLUGIN_SETTINGS_DOCUMENT_KEY,
+        PLUGIN_SETTINGS_SCOPE_TYPE,
+    )
+
+    prefix = f"authority_settings_{index}_"
+    role, alias = prefix + "row", prefix + "value"
+    bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
+        lambda name: "%(" + name + ")s"
+    )
+    coordinate = PLUGIN_SETTINGS_SCOPE_TYPE, plugin_id, PLUGIN_SETTINGS_DOCUMENT_KEY
+    columns = ("scope_id", "value_json", "created_at", "updated_at")
+    if dialect in ("sqlite", "postgresql"):
+        names = ("scope_type", "scope_id", "key")
+        values = {prefix + name: value for name, value in zip(names, coordinate, strict=True)}
+        selected = " AND ".join(alias + "." + name + "=" + bind(prefix + name) for name in names)
+        head = " AND ".join("h." + ("setting_key" if name == "key" else name)
+            + "=" + bind(prefix + name) for name in names)
+    else:
+        native = import_module(f"branespace.data_layer.{dialect}.substrate.settings")
+        columns += ("scope_type", "setting_key", "coordinate_key", "scope_key", "document_key")
+        values = {prefix + "coordinate": native._key(coordinate)}
+        selected = alias + ".coordinate_key=" + bind(prefix + "coordinate")
+        head = "h.coordinate_key=" + bind(prefix + "coordinate")
+    return (
+        [prefix + "records AS (SELECT * FROM settings " + alias + " WHERE " + selected + ")"],
+        [f"SELECT '{role}' AS record_role,'1' AS record_key,NULL AS record_position"
+         + (" FROM dual" if dialect == "oracle" else "")],
+        [alias + "." + name + " AS " + prefix + name for name in columns]
+        + ["(SELECT revision FROM settings_fact_state h WHERE " + head + ") AS " + prefix + "fact_revision"],
+        ["LEFT JOIN " + prefix + "records " + alias + " ON k.record_role='" + role + "'"],
+        values,
+    )
+
+
+def _authority_settings_decode(rows, plugin_id, index, *, dialect):
+    from branespace.kernel.domain.extensions.plugin_settings import (
+        PLUGIN_SETTINGS_DOCUMENT_KEY,
+        PLUGIN_SETTINGS_SCOPE_TYPE,
+    )
+
+    prefix = f"authority_settings_{index}_"
+    if len(rows) != 1 or (
+        rows[0]["record_role"], rows[0]["record_key"], rows[0]["record_position"]
+    ) != (prefix + "row", "1", None):
+        raise ValueError("Runtime settings evidence is missing or ambiguous.")
+    value = {key.removeprefix(prefix): item for key, item in rows[0].items() if key.startswith(prefix)}
+    revision = value.pop("fact_revision")
+    if (revision is not None and (type(revision) is not int or not 0 <= revision < 2**63)
+            or revision is None and value["scope_id"] is not None):
+        raise ValueError("Runtime settings have no protected revision head.")
+    if value["scope_id"] is None:
+        if any(item is not None for item in value.values()):
+            raise ValueError("Runtime settings absence is contradictory.")
+        return None
+    if value["scope_id"] != plugin_id:
+        raise ValueError("Runtime settings belong to another plugin.")
+    if dialect == "sqlite":
+        from branespace.data_layer.sqlite.extensions.plugin_settings.store import _snapshot_from_row
+
+        return _snapshot_from_row(value)
+    module = import_module(f"branespace.data_layer.{dialect}.extensions.settings")
+    if dialect != "postgresql":
+        native = import_module(f"branespace.data_layer.{dialect}.substrate.settings")
+        native._require_coordinate(value, (PLUGIN_SETTINGS_SCOPE_TYPE, plugin_id, PLUGIN_SETTINGS_DOCUMENT_KEY))
+    return module._snapshot(value)

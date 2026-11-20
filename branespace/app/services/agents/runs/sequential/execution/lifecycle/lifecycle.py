@@ -22,6 +22,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     OPTIONAL_CONTEXT_FUNCTION_TOOLS_PROFILE,
     UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
+from branespace.kernel.ports.extensions.runtime import read_job_and_run
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
@@ -706,8 +707,7 @@ class SequentialAgentMoveLifecycleOwner:
 
     def _require_completed_prefix_in_current_transaction(self, storage_phase) -> None:
         store = self._store_for(storage_phase)
-        job = store.get_job(self._job.id)
-        run = store.get_run(self._run.id)
+        job, run = read_job_and_run(store, self._job.id, self._run.id)
         if job != self._job or run != self._run:
             raise _SequentialMoveStructuralInvalid
         if self._read_acknowledged_prefix is not None and self._read_acknowledged_prefix(
@@ -730,8 +730,7 @@ class SequentialAgentMoveLifecycleOwner:
 
     def _require_t1_readback(self, *, started: Move, storage_phase) -> None:
         store = self._store_for(storage_phase)
-        job = store.get_job(self._job.id)
-        run = store.get_run(self._run.id)
+        job, run = read_job_and_run(store, self._job.id, self._run.id)
         move = store.get_move(started.id)
         if job != self._job or run != self._run or move != started:
             raise _SequentialMoveStructuralInvalid
@@ -746,8 +745,7 @@ class SequentialAgentMoveLifecycleOwner:
         self, running_move: Move, storage_phase
     ) -> None:
         store = self._store_for(storage_phase)
-        job = store.get_job(self._job.id)
-        run = store.get_run(self._run.id)
+        job, run = read_job_and_run(store, self._job.id, self._run.id)
         move = store.get_move(running_move.id)
         if job != self._job or run != self._run or move != running_move:
             raise _SequentialMoveStructuralInvalid
@@ -764,8 +762,7 @@ class SequentialAgentMoveLifecycleOwner:
 
     def _require_t2_readback(self, *, expected: Move, storage_phase) -> None:
         store = self._store_for(storage_phase)
-        job = store.get_job(self._job.id)
-        run = store.get_run(self._run.id)
+        job, run = read_job_and_run(store, self._job.id, self._run.id)
         move = store.get_move(expected.id)
         if job != self._job or run != self._run or move != expected:
             raise _SequentialMoveStructuralInvalid

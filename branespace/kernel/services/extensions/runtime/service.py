@@ -37,6 +37,35 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 
 
+def start_initial_move(service, allocation, *, scope, job_type, job_payload, move_type, move_payload,
+                       job_actor, run_actor):
+    """Record the six ordered lifecycle facts in the single writer supplied by the caller."""
+    allocation.job = service.create_job_in_current_transaction(
+        scope=scope, job_type=job_type, payload=job_payload, actor_id=job_actor)
+    service.transition_job_in_current_transaction(
+        scope=scope, job_id=allocation.job.id, state=JobState.RUNNING, actor_id=job_actor)
+    allocation.run = service.create_run_in_current_transaction(
+        scope=scope, job_id=allocation.job.id, actor_id=run_actor)
+    service.transition_run_in_current_transaction(
+        scope=scope, run_id=allocation.run.id, state=RunState.RUNNING, actor_id=run_actor)
+    allocation.move = service.create_move_in_current_transaction(
+        scope=scope, run_id=allocation.run.id, move_type=move_type, payload=move_payload, actor_id=run_actor)
+    service.transition_move_in_current_transaction(
+        scope=scope, move_id=allocation.move.id, state=MoveState.RUNNING, actor_id=run_actor)
+
+
+def finish_single_move(service, *, scope, job_id, run_id, move_id, move_state, run_state, job_state,
+                       job_actor, run_actor):
+    """Settle from child to parent through the existing validated transitions."""
+    move = service.transition_move_in_current_transaction(
+        scope=scope, move_id=move_id, state=move_state, actor_id=run_actor)
+    run = service.transition_run_in_current_transaction(
+        scope=scope, run_id=run_id, state=run_state, actor_id=run_actor)
+    job = service.transition_job_in_current_transaction(
+        scope=scope, job_id=job_id, state=job_state, actor_id=job_actor)
+    return move, run, job
+
+
 class RuntimeService:
     def __init__(
         self,

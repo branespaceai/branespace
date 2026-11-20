@@ -29,13 +29,13 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 class ContentDecodeTests(unittest.TestCase):
     def test_slow_detached_hit_does_not_hold_the_shared_cache_lock(self):
-        from branespace.data_layer.transactions import observations
+        from branespace.data_layer.transactions import fact_retention
 
-        memo = observations.ContentDecodeMemo()
+        memo = fact_retention.ContentDecodeMemo()
         memo.read("slow", lambda: {"value": "slow"})
         memo.read("fast", lambda: {"value": "fast"})
         entered, release, finished = Event(), Event(), Event()
-        copy = observations.detached
+        copy = fact_retention.detached
 
         def detach(value, *args):
             if type(value) is dict and value.get("value") == "slow":
@@ -44,7 +44,7 @@ class ContentDecodeTests(unittest.TestCase):
                     raise AssertionError("detached hit did not finish")
             return copy(value, *args)
 
-        with patch.object(observations, "detached", detach):
+        with patch.object(fact_retention, "detached", detach):
             slow = Thread(target=lambda: memo.read("slow", lambda: self.fail("cache miss")))
             fast = Thread(target=lambda: (memo.read("fast", lambda: self.fail("cache miss")), finished.set()))
             slow.start()

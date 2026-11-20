@@ -1,18 +1,36 @@
 from __future__ import annotations
 
+import tempfile
 import unittest
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
+from pathlib import Path
 from typing import Any
+from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.kernel.domain.extensions.runtime import (
+    JOB_CREATED_EVENT_TYPE,
+    JOB_STATE_CHANGED_EVENT_TYPE,
+    MOVE_CREATED_EVENT_TYPE,
+    MOVE_STATE_CHANGED_EVENT_TYPE,
+    RUN_CREATED_EVENT_TYPE,
+    RUN_STATE_CHANGED_EVENT_TYPE,
     Job,
     JobState,
+    MoveState,
+    RunState,
     RuntimeValidationError,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.extensions.runtime import RuntimeAllocation, read_job_and_run
 from branespace.kernel.ports.substrate.transactions import TransactionScope, TransactionScopeError
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
+from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
+from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
+from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.substrate.home import initialized_home, sqlite_storage_provider
 
 
 class RuntimeServiceTests(unittest.TestCase):
@@ -243,3 +261,151 @@ class FakeTransactionManager:
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class InitialMoveContract:
+    def selected(self):
+        provider = self.provider()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.require_current(session.admitted_history)
+        return provider, history
+
+    def start(self, session, scope, allocation):
+        result = session.runtime_commands.initialize_first_move(
+            allocation, scope=scope, job_type="fixture.job", move_type="fixture.move",
+            job_payload={"marker": "雪"}, move_payload={"choice": [3, 7]},
+            job_actor="fixture.submitter", run_actor="fixture.worker")
+        self.assertIs(result, True)
+
+    def test_initial_lifecycle_writes_six_ordered_facts_and_independent_parents(self):
+        provider, history = self.selected()
+        allocated = RuntimeAllocation()
+        kinds = (JOB_CREATED_EVENT_TYPE, JOB_STATE_CHANGED_EVENT_TYPE, RUN_CREATED_EVENT_TYPE,
+                 RUN_STATE_CHANGED_EVENT_TYPE, MOVE_CREATED_EVENT_TYPE, MOVE_STATE_CHANGED_EVENT_TYPE)
+        with (
+            provider.phase_session(expected_history=history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
+            self.start(session, scope, allocated)
+        with (
+            provider.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
+            job, run = read_job_and_run(session.runtime, allocated.job.id, allocated.run.id)
+            move = session.runtime.get_move(allocated.move.id)
+            self.assertEqual((run.job_id, move.run_id, move.sequence), (job.id, run.id, 1))
+            self.assertEqual((job.state.value, run.state.value, move.state.value), ("running",) * 3)
+            self.assertEqual(allocated.job.state.value, "queued")
+            self.assertEqual(read_job_and_run(session.runtime, str(uuid4()), run.id), (None, run))
+            self.assertEqual(read_job_and_run(session.runtime, job.id, str(uuid4())), (job, None))
+            events = [event for event in session.events.list_events_by_type(event_types=kinds)
+                      if any(event.payload.get(key) == identity for key, identity in
+                             (("job_id", job.id), ("run_id", run.id), ("move_id", move.id)))]
+            self.assertEqual(tuple(event.event_type for event in events), kinds)
+            self.assertEqual(tuple(event.actor_id for event in events),
+                             ("fixture.submitter",) * 2 + ("fixture.worker",) * 4)
+            self.assertEqual([event.sequence for event in events], sorted({event.sequence for event in events}))
+
+    def test_failed_event_batch_rolls_back_allocated_runtime_rows(self):
+        provider, history = self.selected()
+        allocated = RuntimeAllocation()
+        with (
+            self.assertRaisesRegex(RuntimeError, "batch failed"),
+            provider.phase_session(expected_history=history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+            patch("branespace.data_layer.agent_custody.terminal.lifecycle.append_runtime_events",
+                  side_effect=RuntimeError("batch failed")),
+        ):
+            self.start(session, scope, allocated)
+        self.assertIsNotNone(allocated.move)
+        with (
+            provider.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
+            self.assertEqual(read_job_and_run(session.runtime, allocated.job.id, allocated.run.id), (None, None))
+            self.assertIsNone(session.runtime.get_move(allocated.move.id))
+
+    def test_terminal_batch_observes_fresh_parents_and_preserves_actor_and_order(self):
+        provider, history = self.selected()
+        allocation = RuntimeAllocation()
+        with (
+            provider.phase_session(expected_history=history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
+            self.start(session, scope, allocation)
+        with (
+            provider.phase_session(expected_history=history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
+            result = session.runtime_commands.finish_single_move(
+                scope=scope, job_id=allocation.job.id, run_id=allocation.run.id, move_id=allocation.move.id,
+                job_state=JobState.COMPLETED, run_state=RunState.COMPLETED, move_state=MoveState.COMPLETED,
+                job_actor="fixture.submitter", run_actor="fixture.worker")
+            self.assertIsNot(result, NotImplemented)
+            self.assertEqual(tuple(record.state.value for record in result), ("completed",) * 3)
+        with (
+            provider.phase_session(readonly=True, expected_history=history) as owner,
+            owner.admitted_read() as (session, _),
+        ):
+            rows = session.runtime.single_move_rows(allocation.job.id)
+            self.assertEqual((rows.move, rows.run, rows.job), result)
+            kinds = (MOVE_STATE_CHANGED_EVENT_TYPE, RUN_STATE_CHANGED_EVENT_TYPE, JOB_STATE_CHANGED_EVENT_TYPE)
+            ids = {allocation.move.id, allocation.run.id, allocation.job.id}
+            events = [event for event in session.events.list_events_by_type(event_types=kinds)
+                      if event.payload["to_state"] == "completed" and
+                      any(event.payload.get(key) in ids for key in ("move_id", "run_id", "job_id"))]
+            self.assertEqual(tuple(e.event_type for e in events), kinds)
+            self.assertEqual(tuple(e.actor_id for e in events),
+                             ("fixture.worker", "fixture.worker", "fixture.submitter"))
+
+    def test_ambiguous_run_inventory_keeps_the_individual_read_path(self):
+        provider, history = self.selected()
+        allocation = RuntimeAllocation()
+        with (
+            provider.phase_session(expected_history=history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
+            self.start(session, scope, allocation)
+            session.runtime_commands.create_run_in_current_transaction(
+                scope=scope, job_id=allocation.job.id, actor_id="fixture.submitter")
+            self.assertIs(session.runtime.single_move_rows(allocation.job.id), NotImplemented)
+            missing = session.runtime.single_move_rows(str(uuid4()))
+            self.assertEqual((missing.move, missing.run, missing.job), (None, None, None))
+
+
+class SQLiteInitialMoveTests(InitialMoveContract, unittest.TestCase):
+    def provider(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        return sqlite_storage_provider(initialized_home(Path(directory)))
+
+
+class PostgreSQLInitialMoveTests(InitialMoveContract, PostgreSQLRestoreFixture):
+    def test_compound_savepoint_rolls_back_and_returns_the_same_writer_transport(self):
+        provider = self.provider()
+        with provider.session() as session, session.transaction():
+            lease = session._connection._lease
+            native = lease.connection
+            with self.assertRaisesRegex(ValueError, "discard fragment"), session.transactions.savepoint():
+                discarded = session.events.append(event_type="fixture.savepoint", actor_id=None, source="fixture",
+                                                  payload={})
+                raise ValueError("discard fragment")
+            with session.transactions.savepoint():
+                kept = session.events.append(event_type="fixture.savepoint", actor_id=None, source="fixture",
+                                             payload={})
+            self.assertFalse(lease.discarded)
+        with provider.session() as session, session.transaction():
+            self.assertIs(session._connection._lease.connection, native)
+            self.assertIsNone(session.events.get_event(discarded.id))
+            self.assertEqual(session.events.get_event(kept.id), kept)
+
+
+class MySQLInitialMoveTests(InitialMoveContract, MySQLRestoreFixture):
+    pass
+
+
+class SQLServerInitialMoveTests(InitialMoveContract, SQLServerRestoreFixture):
+    pass
+
+
+class OracleInitialMoveTests(InitialMoveContract, OracleRestoreFixture):
+    pass

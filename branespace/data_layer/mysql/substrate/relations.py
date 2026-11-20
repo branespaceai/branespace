@@ -6,6 +6,11 @@ from collections.abc import Sequence
 
 from pymysql import Connection, Error
 
+from branespace.data_layer.agent_custody.graph_sets.pages import read_relation_page
+from branespace.data_layer.agent_custody.graph_sets.write import (
+    RelationProjectionWriter,
+    insert_participants,
+)
 from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.kernel.domain.substrate.branes import (
@@ -66,22 +71,8 @@ class MySQLRelationStore:
                 ),
                 parameters,
             )
-            for participant in participants:
-                execute(
-                    self._connection,
-                    (
-                        "INSERT INTO relation_participants (relation_id,position,role,target_ty"
-                        "pe,target_id) VALUES (%(id)s,%(position)s,%(role)s,%(target_type)s,%(t"
-                        "arget_id)s)"
-                    ),
-                    {
-                        "id": relation_id,
-                        "position": participant.position,
-                        "role": participant.role,
-                        "target_type": participant.target_type.value,
-                        "target_id": participant.target_id,
-                    },
-                )
+            insert_participants(RelationProjectionWriter(self._connection, self._transactions, "mysql"),
+                                relation_id, participants)
         # MySQL has no INSERT RETURNING: read generated metadata once, retaining
         # the validated participants that this exact writer just persisted.
         result = row(
@@ -155,26 +146,22 @@ class MySQLRelationStore:
         return result
 
     def get_relation(self, relation_id: str) -> Relation | None:
-        record = row(
-            self._connection,
-            "SELECT * FROM relations WHERE id=%(id)s",
+        records = read_relation_page(
+            self._connection, "SELECT * FROM relations WHERE id=%(id)s",
             {"id": require_non_empty("relation_id", relation_id)},
+            dialect="mysql", decode=_relation,
         )
-        if record is None:
-            return None
-        return _relation(record, self._participants((record,))[relation_id])
+        return records[0] if records else None
 
     def list_relations_for_brane(self, brane_id: str) -> tuple[Relation, ...]:
-        records = rows(
+        return read_relation_page(
             self._connection,
-            (
-                "SELECT r.* FROM relations r WHERE EXISTS (SELECT 1 FROM relation_participants "
-                "p WHERE p.relation_id=r.id AND p.target_type='brane' AND p.target_id=%(id)s) "
-                "ORDER BY r.created_at,r.id"
-            ),
+            "SELECT r.* FROM relations r WHERE EXISTS (SELECT 1 FROM relation_participants "
+            "p WHERE p.relation_id=r.id AND p.target_type='brane' AND p.target_id=%(id)s) "
+            "ORDER BY r.created_at,r.id",
             {"id": require_non_empty("brane_id", brane_id)},
+            dialect="mysql", decode=_relation,
         )
-        return self._materialize(records)
 
     def list_relations_for_target_by_types(
         self,
@@ -192,18 +179,15 @@ class MySQLRelationStore:
             "page_limit": limit,
         }
         predicate, types = _types(relation_types)
-        return self._materialize(
-            rows(
-                self._connection,
-                (
-                    f"SELECT r.* FROM relations r WHERE "
-                    f"{predicate}"
-                    f" AND EXISTS (SELECT 1 FROM relation_participants p WHERE "
-                    f"p.relation_id=r.id AND p.target_type=%(target_type)s AND "
-                    f"p.target_id=%(target_id)s) ORDER BY r.created_at,r.id LIMIT %(page_limit)s"
-                ),
-                {**parameters, **types},
-            )
+        return read_relation_page(
+            self._connection,
+            f"SELECT r.* FROM relations r WHERE "
+            f"{predicate}"
+            f" AND EXISTS (SELECT 1 FROM relation_participants p WHERE "
+            f"p.relation_id=r.id AND p.target_type=%(target_type)s AND "
+            f"p.target_id=%(target_id)s) ORDER BY r.created_at,r.id LIMIT %(page_limit)s",
+            {**parameters, **types},
+            dialect="mysql", decode=_relation,
         )
 
     def find_relation_by_type_and_participants(
@@ -239,22 +223,17 @@ class MySQLRelationStore:
                 f"{i}"
                 f")s)"
             )
-        record = row(
+        records = read_relation_page(
             self._connection,
-            (
-                f"SELECT r.* FROM relations r WHERE r.relation_type=%(kind)s AND (SELECT "
-                f"COUNT(*) FROM relation_participants p WHERE p.relation_id=r.id)=%(total)s AND "
-                f"(SELECT COUNT(*) FROM relation_participants p WHERE p.relation_id=r.id AND ("
-                f"{' OR '.join(alternatives)}"
-                f"))=%(total)s ORDER BY r.created_at,r.id LIMIT 1"
-            ),
+            f"SELECT r.* FROM relations r WHERE r.relation_type=%(kind)s AND (SELECT "
+            f"COUNT(*) FROM relation_participants p WHERE p.relation_id=r.id)=%(total)s AND "
+            f"(SELECT COUNT(*) FROM relation_participants p WHERE p.relation_id=r.id AND ("
+            f"{' OR '.join(alternatives)}"
+            f"))=%(total)s ORDER BY r.created_at,r.id LIMIT 1",
             parameters,
+            dialect="mysql", decode=_relation,
         )
-        return (
-            None
-            if record is None
-            else _relation(record, self._participants((record,))[record["id"]])
-        )
+        return records[0] if records else None
 
     def read_results_by_types(
         self,
@@ -291,13 +270,12 @@ class MySQLRelationStore:
 
     def _diagnostics(self, predicate: str, parameters: dict) -> tuple[RelationReadResult, ...]:
         try:
-            records = rows(
+            return read_relation_page(
                 self._connection,
                 f"SELECT r.* FROM relations r WHERE {predicate} ORDER BY r.created_at,r.id LIMIT %(page_limit)s",
                 parameters,
+                dialect="mysql", decode=_read_result,
             )
-            participants = self._participants(records)
-            return tuple(_read_result(record, participants[record["id"]]) for record in records)
         except Error, OSError, OverflowError:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
 
@@ -369,28 +347,6 @@ class MySQLRelationStore:
             return tuple(RelationAdjacencyEntry(**record) for record in records)
         except Error, OSError, OverflowError, TypeError, ValueError:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
-
-    def _participants(self, records: tuple[dict, ...]) -> dict[str, list[dict]]:
-        result = {record["id"]: [] for record in records}
-        ids = tuple(result)
-        # A bounded batch also supports complete legacy inventory reads without
-        # a query for each relation or exceeding MySQL's IN-list limit.
-        for offset in range(0, len(ids), 900):
-            parameters = {f"id_{i}": value for i, value in enumerate(ids[offset : offset + 900])}
-            for participant in rows(
-                self._connection,
-                "SELECT relation_id,position,role,target_type,target_id FROM relation_participants "
-                "WHERE relation_id IN ("
-                + ",".join("%(" + name + ")s" for name in parameters)
-                + ") ORDER BY relation_id,position",
-                parameters,
-            ):
-                result[participant.pop("relation_id")].append(participant)
-        return result
-
-    def _materialize(self, records: tuple[dict, ...]) -> tuple[Relation, ...]:
-        participants = self._participants(records)
-        return tuple(_relation(record, participants[record["id"]]) for record in records)
 
 
 def _types(relation_types: Sequence[str]) -> tuple[str, dict]:

@@ -21,10 +21,12 @@ from branespace.kernel.domain.extensions.runtime import (
     Run,
 )
 from branespace.kernel.domain.substrate.branes import (
+    BraneValidationError,
     Relation,
     RelationParticipant,
 )
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.substrate.relations import RelationTargetWindow
 
 BOUND_MODEL_PROVENANCE_INVALID_REASON = "bound_model_provenance_invalid"
 
@@ -371,18 +373,40 @@ def agent_run_memory_selection_prefix_matches(
     )
 
 
+def agent_run_relation_windows(relations, targets, *, limit):
+    """Acquire each target's original window in one snapshot. Keep unbounded diagnostics."""
+    kinds = (AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,)
+    targets = tuple(targets)
+    batch = getattr(type(relations), "read_matches", None)
+    if callable(batch) and len(targets) > 1:
+        bounded = min(limit, 101)
+        selectors = tuple(RelationTargetWindow(kind, key, kinds, bounded) for kind, key in targets)
+        try:
+            pages = relations.read_matches(selectors)
+        except BraneValidationError:
+            # Preserve the scalar validator's short-circuit order on damaged rows.
+            pass
+        else:
+            for (kind, key), page in zip(targets, pages, strict=True):
+                if limit > bounded and len(page) == bounded:
+                    page = relations.list_relations_for_target_by_types(
+                        target_type=kind, target_id=key, relation_types=kinds, limit=limit
+                    )
+                yield page
+            return
+    for kind, key in targets:
+        yield relations.list_relations_for_target_by_types(
+            target_type=kind, target_id=key, relation_types=kinds, limit=limit
+        )
+
+
 def require_agent_run_relation_targets_unused(
     relations: AgentRunRelationReader,
     *,
     participants: Sequence[RelationParticipant],
 ) -> None:
-    for participant in participants:
-        existing = relations.list_relations_for_target_by_types(
-            target_type=participant.target_type.value,
-            target_id=participant.target_id,
-            relation_types=(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,),
-            limit=2,
-        )
+    targets = ((participant.target_type.value, participant.target_id) for participant in participants)
+    for existing in agent_run_relation_windows(relations, targets, limit=2):
         if existing:
             raise AgentRunRelationTargetAlreadyUsed("agent run relation target is already used.")
 

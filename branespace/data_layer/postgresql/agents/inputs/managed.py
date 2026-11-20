@@ -323,7 +323,7 @@ class PostgreSQLPendingInputStore:
             or node.enrollment_event_id != capture.enrollment_event_id
         ):
             raise PendingInputConflict("Managed queue origin enrollment differs.")
-        with self._connection.transaction():
+        with self._transactions.savepoint():
             event = self._append(record, capture)
             self._branes.create_brane(
                 brane_id=record.input_id, brane_type=INPUT_BRANE, source_event_id=event.id
@@ -365,7 +365,7 @@ class PostgreSQLPendingInputStore:
             raise PendingInputConflict("Managed queue input changed. Refresh before editing.")
         capture = self.get_capture(record.session_id, record.input_id, scope=scope)
         self._require_current_capture(capture, scope)
-        with self._connection.transaction():
+        with self._transactions.savepoint():
             event = self._append(record, capture)
             if record.command_object_id != previous.record.command_object_id:
                 self._content_relation(record, event.id)
@@ -405,7 +405,7 @@ class PostgreSQLPendingInputStore:
             reviewed_turn_id=reviewed_turn_id,
             history_id=current.history_id,
         )
-        with self._connection.transaction():
+        with self._transactions.savepoint():
             event = self._events.append(
                 event_type=CONTROL_EVENT,
                 source=INPUT_SOURCE,

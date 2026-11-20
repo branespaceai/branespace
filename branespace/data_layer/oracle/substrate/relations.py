@@ -6,11 +6,9 @@ from collections.abc import Sequence
 
 from oracledb import Connection, Error
 
-from branespace.data_layer.agent_custody.graph_sets.write import (
-    RelationProjectionWriter,
-    _graph_insert,
-)
-from branespace.data_layer.oracle.database.statements import execute_returning, row, rows
+from branespace.data_layer.agent_custody.graph_sets.pages import read_relation_page
+from branespace.data_layer.agent_custody.graph_sets.write import create_native_relation
+from branespace.data_layer.oracle.database.statements import rows
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
@@ -60,34 +58,7 @@ class OracleRelationStore:
         }
         participants = tuple(participants)
         validate_relation_participants(participants)
-        with self._transactions.savepoint():
-            returned = execute_returning(
-                self._connection,
-                "INSERT INTO relations (id,relation_type,source_event_id,weight,schema_version) "
-                "VALUES (:id,:relation_type,:event_id,:weight,:schema_version) "
-                "RETURNING created_at INTO :returned_created_at",
-                parameters,
-                outputs=(("returned_created_at", str),),
-            )
-            _graph_insert(
-                RelationProjectionWriter(self._connection, self._transactions, "oracle"),
-                "relation_participants",
-                ("relation_id", "position", "role", "target_type", "target_id"),
-                tuple(
-                    (parameters["id"], participant.position, participant.role,
-                     participant.target_type.value, participant.target_id)
-                    for participant in participants
-                ),
-            )
-        return Relation(
-            id=parameters["id"],
-            relation_type=parameters["relation_type"],
-            source_event_id=parameters["event_id"],
-            created_at=returned["returned_created_at"],
-            weight=parameters["weight"],
-            schema_version=parameters["schema_version"],
-            participants=participants,
-        )
+        return create_native_relation(self, parameters, participants, dialect="oracle")
 
     def read_matches(self, selectors):
         from branespace.data_layer.agent_custody.graph_sets.read import read_relation_matches
@@ -150,24 +121,22 @@ class OracleRelationStore:
         return result
 
     def get_relation(self, relation_id: str) -> Relation | None:
-        record = row(
-            self._connection,
-            "SELECT * FROM relations WHERE id=:id",
+        records = read_relation_page(
+            self._connection, "SELECT * FROM relations WHERE id=:id",
             {"id": require_non_empty("relation_id", relation_id)},
+            dialect="oracle", decode=_relation,
         )
-        if record is None:
-            return None
-        return _relation(record, self._participants((record,))[relation_id])
+        return records[0] if records else None
 
     def list_relations_for_brane(self, brane_id: str) -> tuple[Relation, ...]:
-        records = rows(
+        return read_relation_page(
             self._connection,
             "SELECT r.* FROM relations r WHERE EXISTS (SELECT 1 FROM relation_participants p "
             "WHERE p.relation_id=r.id AND p.target_type='brane' AND p.target_id=:id) "
             "ORDER BY r.created_at,r.id",
             {"id": require_non_empty("brane_id", brane_id)},
+            dialect="oracle", decode=_relation,
         )
-        return self._materialize(records)
 
     def list_relations_for_target_by_types(
         self,
@@ -185,16 +154,15 @@ class OracleRelationStore:
             "page_limit": limit,
         }
         predicate, types = _types(relation_types)
-        return self._materialize(
-            rows(
-                self._connection,
-                "SELECT r.* FROM relations r WHERE "
-                + predicate
-                + " AND EXISTS (SELECT 1 FROM relation_participants p WHERE p.relation_id=r.id "
-                "AND p.target_type=:target_type AND p.target_id=:target_id) ORDER BY r.created_at,r.id "
-                "FETCH FIRST :page_limit ROWS ONLY",
-                {**parameters, **types},
-            )
+        return read_relation_page(
+            self._connection,
+            "SELECT r.* FROM relations r WHERE "
+            + predicate
+            + " AND EXISTS (SELECT 1 FROM relation_participants p WHERE p.relation_id=r.id "
+            "AND p.target_type=:target_type AND p.target_id=:target_id) ORDER BY r.created_at,r.id "
+            "FETCH FIRST :page_limit ROWS ONLY",
+            {**parameters, **types},
+            dialect="oracle", decode=_relation,
         )
 
     def find_relation_by_type_and_participants(
@@ -223,7 +191,7 @@ class OracleRelationStore:
                 f"(p.role=:role_{i} AND p.target_type=:type_{i} "
                 f"AND p.target_id=:id_{i} AND p.position=:pos_{i})"
             )
-        record = row(
+        records = read_relation_page(
             self._connection,
             "SELECT r.* FROM relations r WHERE r.relation_type=:kind "
             "AND (SELECT COUNT(*) FROM relation_participants p WHERE p.relation_id=r.id)=:total "
@@ -231,12 +199,9 @@ class OracleRelationStore:
             + " OR ".join(alternatives)
             + "))=:total ORDER BY r.created_at,r.id FETCH FIRST 1 ROW ONLY",
             parameters,
+            dialect="oracle", decode=_relation,
         )
-        return (
-            None
-            if record is None
-            else _relation(record, self._participants((record,))[record["id"]])
-        )
+        return records[0] if records else None
 
     def read_results_by_types(
         self,
@@ -271,15 +236,14 @@ class OracleRelationStore:
 
     def _diagnostics(self, predicate: str, parameters: dict) -> tuple[RelationReadResult, ...]:
         try:
-            records = rows(
+            return read_relation_page(
                 self._connection,
                 "SELECT r.* FROM relations r WHERE "
                 + predicate
                 + " ORDER BY r.created_at,r.id FETCH FIRST :page_limit ROWS ONLY",
                 parameters,
+                dialect="oracle", decode=_read_result,
             )
-            participants = self._participants(records)
-            return tuple(_read_result(record, participants[record["id"]]) for record in records)
         except Error, OSError, OverflowError:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
 
@@ -338,28 +302,6 @@ class OracleRelationStore:
             return tuple(RelationAdjacencyEntry(**record) for record in records)
         except Error, OSError, OverflowError, TypeError, ValueError:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
-
-    def _participants(self, records: tuple[dict, ...]) -> dict[str, list[dict]]:
-        result = {record["id"]: [] for record in records}
-        ids = tuple(result)
-        # A bounded batch also supports complete legacy inventory reads without
-        # a query for each relation or exceeding Oracle's IN-list limit.
-        for offset in range(0, len(ids), 900):
-            parameters = {f"id_{i}": value for i, value in enumerate(ids[offset : offset + 900])}
-            for participant in rows(
-                self._connection,
-                "SELECT relation_id,position,role,target_type,target_id FROM relation_participants "
-                "WHERE relation_id IN ("
-                + ",".join(":" + name for name in parameters)
-                + ") ORDER BY relation_id,position",
-                parameters,
-            ):
-                result[participant.pop("relation_id")].append(participant)
-        return result
-
-    def _materialize(self, records: tuple[dict, ...]) -> tuple[Relation, ...]:
-        participants = self._participants(records)
-        return tuple(_relation(record, participants[record["id"]]) for record in records)
 
 
 def _types(relation_types: Sequence[str]) -> tuple[str, dict]:

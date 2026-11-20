@@ -12,6 +12,7 @@ from branespace.app.services.agents.sessions.inputs.admission import (
 from branespace.app.services.agents.sessions.inputs.service import TERMINAL, PendingInputs
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.inputs.ordinary import selected_text_command
+from branespace.kernel.ports.agents.personal_turns import AgentWorkAvailability
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionAttachmentSelection,
 )
@@ -46,6 +47,7 @@ class AppPendingInputEndpoint:
         self._retry_offered_work = False
         self._inventory_requested = False
         self._claim_requested = False
+        self._last_pending_revision = None
         self._wake = Event()
         provider = self.service.execution.provider
         changes = provider.local_changes if hasattr(type(provider), "local_changes") else None
@@ -199,6 +201,14 @@ class AppPendingInputEndpoint:
             with self._condition:
                 draining = self._stop.is_set() or self._update_pause is not None
                 requested, self._inventory_requested = self._inventory_requested, False
+                if type(observed) is AgentWorkAvailability and observed.pending_revision is not None:
+                    previous = self._last_pending_revision
+                    self._last_pending_revision = observed.pending_revision
+                    if (not draining and observed.pending_inputs and previous is not None
+                            and observed.pending_revision > previous and len(self._futures) < 4):
+                        # A committed input, terminal turn or other queue-relevant change
+                        # already offers a scan. Settle and select in one fresh writer.
+                        self._claim_requested = True
             if draining:
                 self._settle_owned_handoffs()
                 return

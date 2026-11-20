@@ -37,8 +37,16 @@ def _read_exclusions(connection, transactions):
     Reading a resource cannot turn a missing exclusion index into permission.
     Caller owns a coherent read snapshot or writer; no admission is created here.
     """
-    current = MySQLHistoryReader(connection, transactions).current()
+    from branespace.data_layer.transactions.admission_rows import observed_visit_heads
+
+    reader = MySQLHistoryReader(connection, transactions)
+    current = reader.current()
     if current.transition_event_id is None:
+        heads = observed_visit_heads(reader, "history")
+        if heads is not None:
+            if heads[1]:
+                raise CoreStorageUnavailable("Permanent exclusion has no admitted history transition.")
+            return ()
         orphan = row(
             connection,
             "SELECT 1 AS present WHERE EXISTS (SELECT 1 FROM core_history_deletion_exclusions) "

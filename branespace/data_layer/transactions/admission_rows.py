@@ -1,7 +1,9 @@
 """Bounded canonical admission rows and fixed dependency acquisitions."""
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, replace
 from functools import lru_cache
+from importlib import import_module
 
 from branespace.data_layer.transactions.admission import (
     CurrentAdmissionEvidence,
@@ -21,6 +23,153 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStoreIdentity,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+
+def visit_head_parts(dialect):
+    """Two small dependency observations in the ordinary entry admission."""
+    from branespace.kernel.domain.agents.sessions.deletion import RESTORED_DELETION_EVENT
+
+    prefix = "[__core__]." if dialect == "sqlserver" else ""
+    bind = ":visit_exclusion_kind" if dialect in {"sqlite", "oracle"} else "%(visit_exclusion_kind)s"
+    dual = " FROM dual" if dialect == "oracle" else ""
+    return (
+        ("visit_dependencies AS (SELECT (SELECT revision FROM " + prefix
+         + "local_identity_fact_state WHERE singleton=1) AS identity_revision, CASE WHEN EXISTS (SELECT 1 FROM "
+         + prefix + "core_history_deletion_exclusions) OR EXISTS (SELECT 1 FROM " + prefix
+         + "events WHERE event_type=" + bind + ") THEN 1 ELSE 0 END AS has_exclusions" + dual + ")",),
+        ("SELECT 'visit_dependencies' AS record_role,'1' AS record_key,0 AS record_position FROM visit_dependencies",),
+        ("v.identity_revision AS visit_identity_revision", "v.has_exclusions AS visit_has_exclusions"),
+        ("LEFT JOIN visit_dependencies v ON k.record_role='visit_dependencies'",),
+        {"visit_exclusion_kind": RESTORED_DELETION_EVENT},
+    )
+
+
+def visit_clock_program(session):
+    """Use only a selected, already audited physical clock without another round trip."""
+    from .fact_readers import installed_fact_components
+
+    if session._expected_revision is None:
+        return None
+    dialect = type(session).__module__.split(".")[2]
+    clock = installed_fact_components(dialect).clock
+    lease = getattr(session._connection, "_lease", None)
+    owner = None if lease is None else getattr(lease._owner, "_physical_profile_owner", None)
+    if dialect == "postgresql":
+        return clock
+    if owner is None:
+        return None
+    if dialect == "sqlite" and getattr(owner, "_pins", (None, None))[1] is not None:
+        return clock if clock.eligible(session._connection) else None
+    if dialect == "oracle" and getattr(owner, "_lifecycle_profile", False):
+        return clock if owner._physical_profile(session._connection) is True else None
+    if dialect in {"mysql", "sqlserver"} and getattr(owner, "_revision", None) is not None:
+        return clock if owner.clock_profile(session._connection) else None
+    return None
+
+
+@dataclass(frozen=True, slots=True)
+class VisitInputs:
+    clock: object
+    runtime_cursor: object
+    heads: bool = True
+
+
+def visit_parts(dialect, program):
+    from .fact_readers import ClockComponents
+    from .query_parts import preparation_frontier_part
+
+    clock = program.clock if type(program) is VisitInputs else program
+    parts = (visit_head_parts(dialect),) if type(program) is not VisitInputs or program.heads else ()
+    if type(clock) is ClockComponents:
+        parts += (clock.parts(),)
+    if type(program) is VisitInputs and program.runtime_cursor is not None:
+        parts += (preparation_frontier_part(program.runtime_cursor, 0, runtime_only=True, dialect=dialect,
+                                            namespace="visit_runtime", full_event=True),)
+    return parts
+
+
+def include_visit_parts(parts, dialect, program):
+    for addition in visit_parts(dialect, program):
+        parts = (*[(*left, *right) for left, right in zip(parts[:4], addition[:4], strict=True)],
+                 parts[4] | addition[4])
+    return parts
+
+
+def with_visit_heads(observation, records, program):
+    from .event_commands import read_stored_event
+    from .fact_readers import ClockComponents
+    from .query_parts import unchanged_preparation_frontiers
+
+    visit_heads = None
+    if type(program) is not VisitInputs or program.heads:
+        heads = [row for row in records if row["record_role"] == "visit_dependencies"]
+        if len(heads) != 1 or heads[0]["record_key"] != "1" or heads[0]["record_position"] != 0:
+            raise CoreStorageUnavailable("The admitted visit has ambiguous dependency heads.")
+        identity, exclusions = heads[0]["visit_identity_revision"], heads[0]["visit_has_exclusions"]
+        if type(exclusions) is not int or exclusions not in (0, 1):
+            raise CoreStorageUnavailable("The admitted visit has invalid exclusion evidence.")
+        if type(identity) is not int or not 0 <= identity < 2**63:
+            identity = None  # The ordinary identity reader handles missing or malformed heads.
+        visit_heads = identity, bool(exclusions)
+    clock = None
+    clock_program = program.clock if type(program) is VisitInputs else program
+    if type(clock_program) is ClockComponents:
+        selected = tuple(row for row in records if row["record_role"] == "committed_change")
+        clock = (clock_program, clock_program.decode(selected))
+    current = None
+    if type(program) is VisitInputs and program.runtime_cursor is not None:
+        prefix = "visit_runtime_0_"
+        found = tuple(row for row in records if row["record_role"] == prefix + "row")
+        if unchanged_preparation_frontiers(((program.runtime_cursor, True),), found, observation,
+                                          namespace="visit_runtime"):
+            if found[0][prefix + "sequence"] is not None:
+                read_stored_event({name: found[0][prefix + name] for name in
+                    ("id", "sequence", "source", "event_type", "actor_id", "payload_json", "created_at")})
+            current = program.runtime_cursor
+    return replace(observation, visit_heads=visit_heads, visit_clock=clock, visit_runtime=current)
+
+
+def observed_visit_heads(reader, participant):
+    """Lend entry rows to this exact original reader only at the same visibility cut."""
+    from .phase import StorageObservationPhase
+
+    phase = getattr(reader._transactions, "_storage_phase", None)
+    if (type(phase) is not StorageObservationPhase or phase._entry_visit is not phase.observation
+            or phase.observation.visit_heads is None):
+        return None
+    owner = getattr(phase.session, participant)
+    if (type(reader) is not type(owner) or reader._connection is not phase.session._connection
+            or owner._connection is not reader._connection or reader._transactions is not phase.session.transactions
+            or owner._transactions is not reader._transactions
+            or reader._transactions._connection is not reader._connection):
+        raise TransactionScopeError("Visit heads belong to another reader.")
+    phase.require_scope(phase.scope)
+    if phase.scope is not None and initial_writer_admission(phase) is None:
+        return None
+    return phase.observation.visit_heads
+
+
+def history_interval(connection, first, last, *, dialect):
+    """Check both endpoint events and a transition between them in one statement."""
+    bind = (lambda name: ":" + name) if dialect in {"sqlite", "oracle"} else (lambda name: f"%({name})s")
+    table = "[__core__].[events]" if dialect == "sqlserver" else "events"
+    crossed = (f"CASE WHEN EXISTS (SELECT 1 FROM {table} WHERE event_type={bind('kind')} "
+               f"AND sequence>{bind('first_seq')} AND sequence<={bind('last_seq')}) THEN 1 ELSE 0 END")
+    parameters = {"first_seq": first, "last_seq": last}
+    if first == last:
+        crossed = "0"
+    else:
+        parameters["kind"] = CORE_HISTORY_TRANSITION_EVENT
+    sql = (f"SELECT (SELECT COUNT(*) FROM {table} WHERE sequence IN ({bind('first_seq')},{bind('last_seq')})) "
+           f"AS total,{crossed} AS crossed" + (" FROM dual" if dialect == "oracle" else ""))
+    if dialect in {"sqlite", "postgresql"}:
+        with closing(connection.execute(sql, parameters)) as cursor:
+            record = cursor.fetchone()
+    else:
+        record = import_module(f"branespace.data_layer.{dialect}.database.statements").row(connection, sql, parameters)
+    if record is None or record["total"] != len({first, last}):
+        raise CoreStorageUnavailable("Historical fact is unavailable.")
+    return bool(record["crossed"])
 
 _ROLES = frozenset(
     (
@@ -472,6 +621,12 @@ def _acquire_current_preparation_frontier(
         # This exact immutable cut or unchanged protected writer admitted it.
         if observation.cursor == cursor:
             return observation, ProfilePreparationChanges(cursor, frozenset(), False, None)
+        phase = None if reader is None else getattr(reader._transactions, "_storage_phase", None)
+        initial = getattr(phase, "_runtime_cursor", None)
+        if (runtime_only and getattr(phase, "_entry_visit", None) is observation
+                and (observation.visit_runtime == cursor or initial is not None and phase.scope is None
+                     and initial[0] is reader and initial[1] is observation and initial[2] == cursor)):
+            return observation, ProfilePreparationChanges(observation.cursor, frozenset(), False, None)
         sql, values = statement((frontier,), dialect=dialect, maximum_rows=1)
         evidence = components.read(connection, sql, values)
     else:

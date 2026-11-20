@@ -8,7 +8,7 @@ from contextlib import closing, contextmanager
 from functools import wraps
 from importlib import import_module
 from itertools import groupby
-from types import FunctionType
+from types import FunctionType, MethodType
 
 from branespace.data_layer.agent_custody.graph_sets.rowsets import event_decoder, selector_table
 from branespace.data_layer.agent_custody.inputs.routing_reads import RoutingReadAdapter
@@ -79,6 +79,26 @@ def _rows(connection, query, parameters, dialect):
 class PersonalInputReceiptReads:
     """Read detached handoff facts in the existing native operation on each backend."""
 
+    def _write_input_links(self, record, previous, event_id, *, grouped):
+        from branespace.kernel.domain.substrate.branes import RelationDraft
+        from branespace.kernel.ports.substrate.relations import RelationProjection
+
+        links = [("conversation", record.session_id)] if grouped else []
+        if previous is None or record.command_object_id != previous.command_object_id:
+            links.append(("content:" + str(record.revision), record.command_object_id))
+        if record.turn_id is not None and (previous is None or record.turn_id != previous.turn_id):
+            links.append(("turn", record.turn_id))
+        projections = []
+        for role, target in links:
+            if not grouped:
+                self._create_relation(record.input_id, role, target, event_id)
+                continue
+            fields = self._relation_fields(record.input_id, role, target, event_id)
+            projections.append(RelationProjection(fields["relation_id"], event_id,
+                RelationDraft(fields["relation_type"], fields["participants"])))
+        if grouped:
+            self._relations.create_relations(tuple(projections))
+
     @native_operation
     def checked_command(self, record):
         if not self._input_reads.eligible(self) and self.get(record.input_id) != record:
@@ -137,14 +157,48 @@ class PersonalInputReceiptReads:
 
 
 class PersonalInputReadAdapter:
-    def __init__(self, cls, dialect, decode):
+    def __init__(self, cls, dialect, *, event_type, metadata_type, relations):
         self.cls, self.dialect, self.decode = cls, dialect, event_decoder(dialect)
         self.routing = RoutingReadAdapter(cls, dialect)
+        self.relations = relations
+        self.relation_writers = tuple((name, getattr(self.relations, name))
+                                      for name in ("create_relation", "create_relations"))
+        self.session_readers = (
+            ("_events", event_type, (("get_event", event_type.get_event),)),
+            ("_conversations", metadata_type, tuple((name, getattr(metadata_type, name))
+                         for name in ("get_private_session", "latest_metadata_events"))),
+        )
         self.methods = tuple(
             (name, value)
             for name, value in vars(cls).items()
             if type(value) in (FunctionType, staticmethod, classmethod)
         )
+
+    def session_reads_current(self, store):
+        return self.eligible(store) and all(
+            type(participant := getattr(store, field)) is cls and participant._connection is store._connection
+            and all(getattr(getattr(participant, name), "__func__", None) is original for name, original in methods)
+            for field, cls, methods in self.session_readers
+        )
+
+    def group_creation_links(self, store):
+        """Defer the conversation edge only across the selected owner's fixed content publication."""
+        from branespace.data_layer.transactions.canonical_commands import current_message_content
+
+        phase = getattr(store._transactions, "_storage_phase", None)
+        if type(phase) is not StorageObservationPhase or not self.eligible(store):
+            return False
+        session = phase.session
+        if (session.relations is not store._relations or type(store._relations) is not self.relations
+                or not current_message_content(session, store._content, dialect=self.dialect)):
+            return False
+        for participant in (store._commands, store._commands._models, store._steering):
+            callback = getattr(participant, "_require_readable", None)
+            if callback is not None and (type(callback) is not MethodType or callback.__self__ is not session
+                    or callback.__func__ is not store._content._require_readable.__func__):
+                return False
+        return all(getattr(getattr(store._relations, name), "__func__", None) is original
+                   for name, original in self.relation_writers)
 
     def eligible(self, store):
         if type(store) is not self.cls or any(

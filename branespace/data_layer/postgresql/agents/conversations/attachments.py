@@ -105,24 +105,9 @@ def read_attachments(connection, turn_id):
 
 
 def insert_attachments(connection, record, relation_ids):
-    for item, relation_id in zip(record.attachments, relation_ids, strict=True):
-        connection.execute(
-            "INSERT INTO conversation_agent_turn_attachments "
-            "(turn_id, position, relation_id, artifact_id, artifact_version_id, content_object_id, "
-            "display_name, media_type, size_bytes, egress_confirmed) "
-            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 1)",
-            (
-                record.turn_id,
-                item.position,
-                relation_id,
-                item.artifact_id,
-                item.artifact_version_id,
-                item.content_object_id,
-                item.display_name,
-                item.media_type,
-                item.size_bytes,
-            ),
-        )
+    from branespace.data_layer.agent_custody.turns.records import insert_turn_attachments
+
+    insert_turn_attachments(connection, record, relation_ids, dialect="postgresql")
 
 
 def first_appearance_attachment_versions(connection, record):

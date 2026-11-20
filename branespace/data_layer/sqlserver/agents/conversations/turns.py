@@ -445,31 +445,27 @@ class SQLServerAgentSessionTurnStore:
         turn_id = validate_uuid("turn_id", turn_id)
         with self._snapshot():
             history = self._current_history()
-            projected = _row(
-                self._connection,
-                "SELECT turn_id FROM conversation_agent_turns WHERE turn_id=%(turn_id)s",
-                {"turn_id": turn_id},
-            )
-            canonical = _row(
-                self._connection,
-                f"SELECT TOP (1) 1 FROM events WHERE event_type='kernel.conversation.turn.accepted' AND {_TURN_MATCH} ",
-                {"turn_id": turn_id},
-            )
-            if projected is None and canonical is None:
+            accepted = self._accepted(turn_id, allow_missing=True)
+            if accepted is None:
+                projected = _row(
+                    self._connection,
+                    "SELECT turn_id FROM conversation_agent_turns WHERE turn_id=%(turn_id)s",
+                    {"turn_id": turn_id},
+                )
+                if projected is not None:
+                    raise AgentSessionTurnValidationError("Turn has no unique canonical acceptance.")
                 return None
-            accepted = self._accepted(turn_id)
             conversation_id = json.loads(accepted["payload_json"]).get("conversation_id")
-            record, _ = self._canonical_latest(accepted, conversation_id, history)
+            record, _ = self._canonical_latest(accepted, conversation_id, history, unique_turn=turn_id)
             return record
 
     def _projection(self, turn_id):
-        # The owner appends the new fact before a guarded CAS projects it.
-        value = _row(
-            self._connection,
-            "SELECT * FROM conversation_agent_turns WHERE turn_id=%(turn_id)s",
-            {"turn_id": validate_uuid("turn_id", turn_id)},
-        )
-        return None if value is None else self._record(value)
+        from branespace.data_layer.agent_custody.turns.records import read_projection
+
+        return read_projection(self._connection, validate_uuid("turn_id", turn_id), dialect="sqlserver",
+            decode_with_attachments=self._record, original=(
+                getattr(self._record, "__func__", None) is _PROJECTION_RECORD
+                and require_attachment_facts is _ATTACHMENT_VALIDATOR and read_attachments is _ATTACHMENT_READER))
 
     def active_for_conversation(self, conversation_id):
         conversation_id = validate_uuid("conversation_id", conversation_id)
@@ -576,11 +572,11 @@ class SQLServerAgentSessionTurnStore:
                 raise AgentSessionTurnValidationError("Canonical latest turn is unavailable.")
             return record
 
-    def _canonical_latest(self, accepted, conversation_id, history):
+    def _canonical_latest(self, accepted, conversation_id, history, *, unique_turn=None):
         try:
             payload = json.loads(accepted["payload_json"])
             turn_id = validate_uuid("turn_id", payload["turn_id"])
-            if self._accepted(turn_id)["id"] != accepted["id"]:
+            if turn_id != unique_turn and self._accepted(turn_id)["id"] != accepted["id"]:
                 raise ValueError
             projected = _row(
                 self._connection,
@@ -595,12 +591,9 @@ class SQLServerAgentSessionTurnStore:
             record = self._record(projected)
             facts = self._facts(turn_id)
             require_turn_facts(record, facts)
-            history_id = self._accepted_history(record, accepted, history)
+            history_id = self._accepted_history(record, accepted, history, last_sequence=facts[-1].sequence)
             if projected["history_id"] != history_id:
                 raise ValueError
-            self._history.require_fact_history(
-                history_id, accepted["sequence"], last_sequence=facts[-1].sequence
-            )
             return record, history_id
         except KeyError, TypeError, ValueError:
             raise AgentSessionTurnValidationError(
@@ -623,7 +616,7 @@ class SQLServerAgentSessionTurnStore:
         )
         return tuple(_event(value) for value in values)
 
-    def _accepted(self, turn_id):
+    def _accepted(self, turn_id, *, allow_missing=False):
         values = _rows(
             self._connection,
             (
@@ -633,11 +626,13 @@ class SQLServerAgentSessionTurnStore:
             ),
             {"turn_id": validate_uuid("turn_id", turn_id)},
         )
+        if allow_missing and not values:
+            return None
         if len(values) != 1:
             raise AgentSessionTurnValidationError("Turn has no unique canonical acceptance.")
         return values[0]
 
-    def _accepted_history(self, record, accepted, history):
+    def _accepted_history(self, record, accepted, history, *, last_sequence=None):
         try:
             payload = json.loads(accepted["payload_json"])
             if (
@@ -670,7 +665,7 @@ class SQLServerAgentSessionTurnStore:
                 if record.command_origin == "managed.http":
                     raise ValueError
                 history_id = history.identity.history_id
-            self._history.require_fact_history(history_id, accepted["sequence"])
+            self._history.require_fact_history(history_id, accepted["sequence"], last_sequence=last_sequence)
             return history_id
         except KeyError, TypeError, ValueError:
             raise AgentSessionTurnValidationError(
@@ -776,3 +771,8 @@ class SQLServerAgentSessionTurnStore:
         )
         require_attachment_facts(self._connection, self._transactions, record, relation_ids)
         return record
+
+
+_PROJECTION_RECORD = SQLServerAgentSessionTurnStore._record
+_ATTACHMENT_VALIDATOR = require_attachment_facts
+_ATTACHMENT_READER = read_attachments

@@ -1,8 +1,13 @@
 """Personal transcript reads under the selected ownership snapshot."""
 
+from contextlib import nullcontext
 from dataclasses import asdict, replace
 
-from branespace.app.services.agents.sessions.context.history import _require_turn_content_graph
+from branespace.app.services.agents.conversations.messages.content import message_content_batch
+from branespace.app.services.agents.sessions.context.history import (
+    _require_history_graphs,
+    _require_turn_content_graph,
+)
 from branespace.app.services.agents.sessions.contracts.dtos import (
     AgentSessionTurnAttachmentView,
     AgentSessionView,
@@ -24,6 +29,7 @@ from branespace.app.services.agents.sessions.projections.acquired_artifacts impo
     ACQUIRED_ARTIFACT_PROFILES,
 )
 from branespace.app.services.agents.sessions.projections.queries import (
+    _read_stored_text_blocks,
     _read_text_blocks,
     _selection_view,
     _summary,
@@ -64,6 +70,10 @@ def require_session(context, conversation_id):
 
 
 def inspect_turn(service, context, turn_id):
+    if getattr(type(context.turns), "inspect_local", None) is not None:
+        current = context.turns.inspect_local(turn_id)
+        if current is not NotImplemented:
+            return current
     record = context.session.turns.get(turn_id)
     if record is None:
         return context.turns.get(turn_id)
@@ -109,29 +119,66 @@ def turn_view(service, context, record):
     current = _inspect_projected_turn(context, record)
     if current != record:
         raise AgentSessionUnavailable("The durable personal turn changed before disclosure.")
+    return _view_from_current_turn(service, context, current)
+
+
+def _view_from_current_turn(service, context, record):
+    """Materialize the canonical record just acquired in this private snapshot."""
+    return _views_from_current_turns(service, context, record.conversation_id, (record,))[0]
+
+
+def submitted_text_in_snapshot(service, context, record):
+    """Read the claimed message after its owner and current claim were acquired here."""
     if not _uses_selected_view(service, record):
-        service._execution.require_legacy()
-        return _turn_view(service.app_home, record, usage={}, context=context)
+        view = turn_view(service, context, record)
+        return view.submitted_text_blocks, view.submitted_content_error
+    _require_turn_content_graph(
+        branes=context.session.branes, relations=context.session.relations,
+        conversation_id=record.conversation_id, candidate=candidate(record),
+    )
+    return _read_text_blocks(
+        context.session, record.submitted_message_id, record.submitted_content_object_id,
+    )
+
+
+def _views_from_current_turns(service, context, session_id, records):
     from .artifacts import read_acquired_artifacts, read_output_artifacts, require_attachments
 
-    require_attachments(service, context, record.attachments, record=record)
-    artifacts = read_output_artifacts(context, record)
-    acquired = read_acquired_artifacts(service, context, record)
-    _require_turn_content_graph(
-        branes=context.session.branes,
-        relations=context.session.relations,
-        conversation_id=record.conversation_id,
-        candidate=candidate(record),
-    )
-    submitted, submitted_error = _read_text_blocks(
-        context.session, record.submitted_message_id, record.submitted_content_object_id
+    selected = tuple(record for record in records if _uses_selected_view(service, record))
+    artifacts = {}
+    bodies = []
+    for record in selected:
+        require_attachments(service, context, record.attachments, record=record)
+        artifacts[record.turn_id] = (read_output_artifacts(context, record),
+                                     read_acquired_artifacts(service, context, record))
+        bodies.append((record.submitted_message_id, record.submitted_content_object_id))
+        if record.output_content_object_id is not None:
+            bodies.append((record.output_message_id, record.output_content_object_id))
+    if selected:
+        _require_history_graphs(
+            context.session.branes, context.session.relations, session_id,
+            tuple(candidate(record) for record in selected),
+        )
+    views = []
+    batch = message_content_batch(context.session.structured_content, tuple(bodies)) if selected else nullcontext()
+    with batch as content:
+        for record in records:
+            if record.turn_id in artifacts:
+                views.append(_selected_turn_view(context, record, content, *artifacts[record.turn_id]))
+            else:
+                service._execution.require_legacy()
+                views.append(_turn_view(service.app_home, record, usage={}, context=context))
+    return tuple(views)
+
+
+def _selected_turn_view(context, record, content, artifacts, acquired):
+    submitted, submitted_error = _read_stored_text_blocks(
+        content, record.submitted_message_id, record.submitted_content_object_id
     )
     output, output_error = (
         ((), None)
         if record.output_content_object_id is None
-        else _read_text_blocks(
-            context.session, record.output_message_id, record.output_content_object_id
-        )
+        else _read_stored_text_blocks(content, record.output_message_id, record.output_content_object_id)
     )
     # Optional observations never fall back to another selected destination.
     from branespace.app.services.models.context.progress import turn_context_progress
@@ -161,11 +208,7 @@ def get_turn(service, *, session_id, turn_id):
         record = inspect_turn(service, context, turn_id)
         if record is None or record.conversation_id != session_id:
             raise AgentSessionNotFound("agent session turn was not found.")
-        if _uses_selected_view(service, record):
-            view = turn_view(service, context, record)
-        else:
-            service._execution.require_legacy()
-            view = _turn_view(service.app_home, record, usage={}, context=context)
+        view = _view_from_current_turn(service, context, record)
         history = (
             context.session.history.require_current(context.session.admitted_history)
             if _has_artifacts(view)
@@ -188,7 +231,15 @@ def get_session(service, *, session_id, after_sequence, normalized_limit):
             after_sequence=after_sequence,
         )
         page = rows[:normalized_limit]
-        views = tuple(turn_view(service, context, turn) for turn in page)
+        local = tuple(turn for turn in page if turn.command_origin != "remote.channel")
+        if local and context.turns.get_many(
+            tuple(turn.turn_id for turn in local), conversation_id=session_id,
+        ) != local:
+            raise AgentSessionUnavailable("The durable personal turn changed before disclosure.")
+        for turn in page:
+            if turn.command_origin == "remote.channel":
+                _inspect_projected_turn(context, turn)
+        views = _views_from_current_turns(service, context, session_id, page)
         history = (
             context.session.history.require_current(context.session.admitted_history)
             if any(_has_artifacts(view) for view in views)
@@ -235,7 +286,7 @@ def _observe_with_artifact_authority(service, records, views, *, history, princi
                 # Normal progress may commit during optional usage observation.
                 # Rebuild inside this fresh authority snapshot, including every
                 # private artifact/content check; old observations grant no read.
-                current_views[index] = turn_view(service, context, current)
+                current_views[index] = _view_from_current_turn(service, context, current)
                 continue
             require_attachments(service, context, current.attachments, record=current)
             if (

@@ -3,6 +3,7 @@
 from contextlib import contextmanager
 from itertools import islice
 
+from branespace.data_layer.agent_custody.graph_sets.ordered_events import append_relation_events
 from branespace.data_layer.agent_custody.graph_sets.write import (
     RelationProjectionWriter,
     _graph_bind,
@@ -11,6 +12,7 @@ from branespace.data_layer.agent_custody.graph_sets.write import (
     project_relations,
     relation_set_savepoint,
 )
+from branespace.data_layer.transactions import ImplementationBindings
 from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.extensions.runtime import (
     require_non_empty,
@@ -59,20 +61,22 @@ def capture_command_implementations(namespace):
                     for key, member in members.items():
                         if type(member) in (FunctionType, staticmethod, classmethod):
                             append(members, key, member)
-    return tuple(bindings)
+    return ImplementationBindings(bindings)
 
 
 def command_implementations_current(bindings, *, participants=()):
     """Substituted helpers keep ordinary execution, without write-set reuse."""
     from types import FunctionType
 
-    if any(namespace.get(name) is not original for namespace, name, original in bindings):
+    if type(bindings) is ImplementationBindings:
+        current = bindings.current()
+    else:
+        current = all(namespace.get(name) is original for namespace, name, original in bindings)
+    if not current:
         return False
     for participant in participants:
-        shadows = vars(participant)
-        if any(name in shadows for cls in type(participant).__mro__
-               for name, value in vars(cls).items()
-               if type(value) in (FunctionType, staticmethod, classmethod)):
+        if any(type(vars(cls).get(name)) in (FunctionType, staticmethod, classmethod)
+               for name in vars(participant) for cls in type(participant).__mro__):
             return False
     return True
 
@@ -274,10 +278,21 @@ class ObservedRuntimeCommands:
     and failures are never acknowledged by a later successful command.
     """
 
-    def __init__(self, *, runtime, events, transactions):
+    def __init__(self, *, runtime, events, transactions, dialect=None):
+        self._dialect = dialect
         self._transactions = transactions
         self._runtime, self._events = runtime, events
         self._service = RuntimeService(runtime=runtime, events=events, transactions=transactions)
+
+    def initialize_first_move(self, allocation, **options):
+        from branespace.data_layer.agent_custody.terminal.lifecycle import initialize_runtime
+
+        return initialize_runtime(self, allocation, program=_INITIAL_COMMAND_PROGRAM, **options)
+
+    def finish_single_move(self, **options):
+        from branespace.data_layer.agent_custody.terminal.lifecycle import settle_runtime
+
+        return settle_runtime(self, program=_INITIAL_COMMAND_PROGRAM, **options)
 
     def _require_participants(self):
         for participant in (self._runtime, self._events):
@@ -355,6 +370,11 @@ class ObservedRuntimeCommands:
             return self._service.transition_move_in_current_transaction(
                 scope=scope, move_id=move_id, state=state, actor_id=actor_id,
             )
+
+
+_INITIAL_COMMAND_PROGRAM = capture_command_implementations({
+    "commands": ObservedRuntimeCommands, "runtime": RuntimeService,
+})
 
 
 class ObservedBraneCommands:
@@ -592,11 +612,16 @@ def _create_relation_set(owner, drafts, actor_id):
     prepared = prepare_relation_creation_events(
         drafts=drafts, existing_brane_ids=existing, actor_id=actor_id,
     )
-    created = []
-    for draft, (identity, fields) in zip(drafts, prepared, strict=True):
-        event = owner._events.append(**fields)
-        created.append((identity, event.id, draft))
-    return project_relations(writer, tuple(created))
+    event_ids = append_relation_events(writer, owner._events, prepared)
+    ordered = event_ids is not None
+    if event_ids is None:
+        event_ids = tuple(owner._events.append(**fields).id for _, fields in prepared)
+    created = tuple(
+        (identity, event_id, draft)
+        for (identity, _), event_id, draft in zip(prepared, event_ids, drafts, strict=True)
+    )
+    return project_relations(writer, created, source_fields=prepared if ordered else ())
+
 
 
 def _actor_id(value):

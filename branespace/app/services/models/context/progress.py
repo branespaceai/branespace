@@ -8,9 +8,10 @@ from branespace.kernel.domain.model_context.persistence import (
     CONTEXT_EVENT_SOURCE,
     CONTEXT_OPERATION_STARTED,
     CONTEXT_OPERATION_STATUS,
+    context_operation_status,
 )
 
-from .journal import ContextJournal, _status
+from .journal import ContextJournal
 
 
 def turn_context_progress(session, principal, turn):
@@ -51,6 +52,8 @@ def _context_progress(
         if not page:
             break
         latest, after = page[-1], page[-1].sequence
+        if len(page) < 100:
+            break
     if latest is None:
         return None
     payload = latest.payload
@@ -69,11 +72,11 @@ def _context_progress(
         actor_id=None,
     )
     journal._require_owned(session)
-    progress = _status(session, operation_id) or CompactionProgress(operation_id, "measuring")
     status = session.events.list_events_by_type(
         event_types=(CONTEXT_OPERATION_STATUS,),
         operation_id=operation_id,
     )
+    progress = context_operation_status(status, operation_id) or CompactionProgress(operation_id, "measuring")
     timestamp = status[-1].created_at if status else latest.created_at
     if progress.phase.value in {"measuring", "compacting", "selecting"} and state in {
         "completed",

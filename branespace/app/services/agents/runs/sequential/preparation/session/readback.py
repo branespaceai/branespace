@@ -25,6 +25,7 @@ from branespace.kernel.domain.extensions.runtime import (
 from branespace.kernel.domain.tools.agent.authority.initial_consent import (
     FUNCTION_TOOL_TURN_RUN_BOUND_EVENT_TYPE,
 )
+from branespace.kernel.ports.extensions.runtime import read_job_and_run
 
 
 def _strict_session_initialization_readback(
@@ -46,8 +47,7 @@ def _strict_session_initialization_readback(
     session = storage_phase.session
     runtime = session.runtime
     delegation_store = session.sequential_delegations
-    job = runtime.get_job(expected_job.id)
-    run = runtime.get_run(expected_run.id)
+    job, run = read_job_and_run(runtime, expected_job.id, expected_run.id)
     delegation = delegation_store.get(expected_delegation.delegation_id)
     if allow_absent and job is None and run is None and delegation is None:
         # Recovery still has to prove that the same snapshot retains the

@@ -17,6 +17,7 @@ from branespace.kernel.domain.extensions.runtime import Job, Move, Run
 from branespace.kernel.domain.governance.command_idempotency import CommandIdempotencyScope
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.ports.extensions.runtime import read_job_and_run
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -46,7 +47,7 @@ def profile_run_facts(storage, link, *, authority_scope, selection_event_type, m
     storage.ownership.require_private_scope(principal)
     if storage.ownership.get_owned(turn.conversation_id, principal) is None:
         raise ValueError("agent_debug_history_scope_invalid")
-    job, run = storage.runtime.get_job(link.job_id), storage.runtime.get_run(link.run_id)
+    job, run = read_job_and_run(storage.runtime, link.job_id, link.run_id)
     accepted, latest = (
         storage.events.get_event(turn.accepted_event_id),
         storage.events.get_event(turn.latest_event_id),

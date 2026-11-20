@@ -137,6 +137,13 @@ class LocalStorageChanges:
     def prompt_history_version(self, clock, *, writer=None, interval=None):
         return self.prompt_dependency_version(clock, "history", writer=writer, interval=interval)
 
+    def preserved_prompt_versions(self, writer, before, dependencies):
+        """Read named epochs while the original sole writer still owns its entry clock."""
+        with self._lock:
+            if writer is None or self._writers != {writer} or before is None or before != self._prompt_clock:
+                return None
+            return {key: self._prompt_epochs[key] for key in dependencies}
+
     def prompt_dependency_version(self, clock, dependency, *, writer=None, interval=None):
         """Finite invalidation versions; no history, content or authority is retained."""
         if dependency not in PROMPT_DEPENDENCIES:
@@ -320,7 +327,9 @@ def publishes_storage_changes(transaction):
                 dialect = getattr(manager, "_prompt_dialect", None)
                 if changes.prompt_reads_active and session is not None and dialect in {"sqlite", "oracle"}:
                     from .observations import _PromptWriteInterval
-                    manager._prompt_write_interval = _PromptWriteInterval(session, dialect)
+                    entry_clock = getattr(manager, "_pending_entry_clock", None) if dialect == "sqlite" else None
+                    manager._prompt_write_interval = (_PromptWriteInterval(session, dialect) if entry_clock is None
+                        else _PromptWriteInterval(session, dialect, entry_clock=entry_clock))
                 yield scope
                 tracked = manager._prompt_write_interval
                 if tracked is not None:

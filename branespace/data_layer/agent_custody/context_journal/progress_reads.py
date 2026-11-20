@@ -19,6 +19,7 @@ from branespace.kernel.domain.governance.identity import (
 )
 from branespace.kernel.domain.model_context.persistence import (
     CONTEXT_OPERATION_BRANE,
+    CONTEXT_OPERATION_STARTED,
     CONTEXT_OPERATION_STATUS,
 )
 
@@ -46,7 +47,7 @@ def _eligible(session, dialect, observation, implementations):
     return adapter
 
 
-def read_progress_events(session, command, observation, *, dialect, implementations):
+def read_progress_events(session, command, observation, *, dialect, implementations, publication=False):
     """Read fresh rows in this serialized writer, or retain every supplied reader.
 
     Overflow or restored-history evidence uses the ordinary unbounded path.
@@ -56,7 +57,8 @@ def read_progress_events(session, command, observation, *, dialect, implementati
     if adapter is None:
         return NotImplemented
     session.ownership.require_private_scope(command.principal)
-    parts = _parts(command, dialect, adapter.ownership._FACT_COLUMNS)
+    operation_id = command.operation_id if publication else command.progress.operation_id
+    parts = _parts(command, dialect, adapter.ownership._FACT_COLUMNS, operation_id, publication=publication)
     sql, parameters = statement(parts, dialect=dialect, maximum_rows=_MAXIMUM_ROWS)
     rows = _rows(session._connection, sql, parameters, dialect)
     if len(rows) > _MAXIMUM_ROWS:
@@ -66,7 +68,7 @@ def read_progress_events(session, command, observation, *, dialect, implementati
         return NotImplemented
     for ordinal, resource_id, kind in (
         (0, command.conversation_id, "core.conversation"),
-        (1, command.progress.operation_id, CONTEXT_OPERATION_BRANE),
+        (1, operation_id, CONTEXT_OPERATION_BRANE),
     ):
         records = sorted((row for row in rows if row["record_role"] == f"progress_owned_{ordinal}"),
                          key=lambda row: row["record_position"])
@@ -89,7 +91,7 @@ def read_progress_events(session, command, observation, *, dialect, implementati
                  for row in events)
 
 
-def _parts(command, dialect, columns):
+def _parts(command, dialect, columns, operation_id, *, publication):
     def table(name):
         return f"[__core__].[{name}]" if dialect == "sqlserver" else name
     def bind(name):
@@ -98,7 +100,7 @@ def _parts(command, dialect, columns):
         return (sql.replace("SELECT ", f"SELECT TOP ({count}) ", 1) if dialect == "sqlserver"
                 else sql + (f" FETCH FIRST {count} ROWS ONLY" if dialect == "oracle" else f" LIMIT {count}"))
     parts = []
-    for ordinal, resource_id in enumerate((command.conversation_id, command.progress.operation_id)):
+    for ordinal, resource_id in enumerate((command.conversation_id, operation_id)):
         prefix = f"owned{ordinal}"
         candidate = bounded(f"SELECT r.id FROM {table('relation_participants')} p "
             + ("CROSS JOIN" if dialect == "sqlite" else "JOIN") + f" {table('relations')} r ON r.id=p.relation_id "
@@ -138,16 +140,19 @@ def _parts(command, dialect, columns):
                     "(payload_json::jsonb->>'operation_id') COLLATE \"C\"=%(operation_id)s")
     else:
         events = import_module(f"branespace.data_layer.{dialect}.substrate.events")
-        matching = (events._correlation("operation_id", command.progress.operation_id) if dialect == "oracle"
+        matching = (events._correlation("operation_id", operation_id) if dialect == "oracle"
                     else events._correlation("operation_id"))
+    kinds = {"progress_status_kind": CONTEXT_OPERATION_STATUS}
+    if publication:
+        kinds["progress_start_kind"] = CONTEXT_OPERATION_STARTED
     parts.append((
         [f"progress_status AS (SELECT id,sequence FROM {table('events')} "
-         f"WHERE event_type={bind('progress_status_kind')} AND {matching})"],
+         f"WHERE event_type IN ({','.join(bind(name) for name in kinds)}) AND {matching})"],
         ["SELECT 'progress_status' AS record_role,id AS record_key,sequence AS record_position FROM progress_status"],
         [f"progress_event.{name} AS progress_event_{name}" for name in _EVENT_FIELDS],
         [f"LEFT JOIN {table('events')} progress_event ON k.record_role='progress_status' "
          "AND progress_event.id=k.record_key"],
-        {"operation_id": command.progress.operation_id, "progress_status_kind": CONTEXT_OPERATION_STATUS},
+        {"operation_id": operation_id, **kinds},
     ))
     parts.append(([], ["SELECT 'progress_exclusions' AS record_role,'1' AS record_key,0 AS record_position"
                       + (" FROM dual" if dialect == "oracle" else "")],

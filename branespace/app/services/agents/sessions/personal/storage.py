@@ -163,6 +163,11 @@ class PersonalTurnAccess:
     def get(self, turn_id):
         return self._store.get(turn_id, **self._arguments)
 
+    def inspect_local(self, turn_id):
+        if getattr(type(self._store), "inspect_local", None) is None:
+            return NotImplemented
+        return self._store.inspect_local(turn_id, **self._arguments)
+
     def get_many(self, turn_ids, *, conversation_id):
         return tuple(record for offset in range(0, len(turn_ids), 100)
                      for record in self._store.get_many(

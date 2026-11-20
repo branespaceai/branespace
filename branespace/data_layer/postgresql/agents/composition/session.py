@@ -359,7 +359,7 @@ class PostgreSQLConversationSession(SessionAuthorityReaders, _RelevanceSessionFa
         )
         self.runtime = PostgreSQLRuntimeStore(connection, self.transactions)
         self.runtime_commands = ObservedRuntimeCommands(
-            runtime=self.runtime, events=self.events, transactions=self.transactions
+            runtime=self.runtime, events=self.events, transactions=self.transactions, dialect="postgresql"
         )
         self.brane_commands = ObservedBraneCommands(
             branes=self.branes,
@@ -725,6 +725,13 @@ class PostgreSQLConversationSession(SessionAuthorityReaders, _RelevanceSessionFa
             if participant._connection is not self._connection:
                 raise TransactionScopeError("Read participant belongs to another storage session.")
 
+    def memory_pair_authority_facts(self, request, *, scope=None):
+        from branespace.data_layer.agent_custody.memory_currentness.read import (
+            read_memory_pair_authority,
+        )
+
+        return read_memory_pair_authority(self, request, dialect="postgresql", scope=scope)
+
     def memory_participant_facts(self, request, *, scope=None):
         from branespace.data_layer.agent_custody.memory_currentness.read import (
             read_memory_participant_facts,
@@ -757,7 +764,7 @@ class PostgreSQLConversationSession(SessionAuthorityReaders, _RelevanceSessionFa
         return context_begin.apply_context_begin(self, command, scope=scope, dialect="postgresql")
 
     def prepare_context_publication(self, request, *, scope):
-        return context_publication.prepare_publication(self, request, scope=scope)
+        return context_publication.prepare_publication(self, request, scope=scope, dialect="postgresql")
 
     def apply_context_publication(self, command, *, scope):
         return context_publication.apply_publication(self, command, scope=scope, dialect="postgresql")

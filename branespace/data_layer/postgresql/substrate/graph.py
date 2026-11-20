@@ -7,6 +7,11 @@ from collections.abc import Sequence
 
 from psycopg import Connection, Error
 
+from branespace.data_layer.agent_custody.graph_sets.pages import read_relation_page
+from branespace.data_layer.agent_custody.graph_sets.write import (
+    RelationProjectionWriter,
+    insert_participants,
+)
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.kernel.domain.substrate.branes import (
     Brane,
@@ -86,7 +91,8 @@ class PostgreSQLRelationStore:
         if type(limit) is not int or not 1 <= limit <= 100:
             raise RelationReadError("relation inspection limit must be between 1 and 100.")
         try:
-            rows = self._connection.execute(
+            return read_relation_page(
+                self._connection,
                 "SELECT r.id, r.relation_type, r.source_event_id, r.created_at, "
                 "r.weight, r.schema_version FROM relations r "
                 "WHERE EXISTS (SELECT 1 FROM relation_participants p "
@@ -94,9 +100,7 @@ class PostgreSQLRelationStore:
                 'AND p.target_type COLLATE "C" = %s AND p.target_id COLLATE "C" = %s) '
                 'ORDER BY r.created_at COLLATE "C", r.id COLLATE "C" LIMIT %s',
                 (target_type, target_id, limit),
-            ).fetchall()
-            return tuple(
-                _relation_read_result(row, self._participant_rows(row["id"])) for row in rows
+                dialect="postgresql", decode=_relation_read_result, collation=' COLLATE "C"',
             )
         except Error, OSError, OverflowError:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
@@ -110,13 +114,12 @@ class PostgreSQLRelationStore:
         if not types:
             return ()
         try:
-            rows = self._connection.execute(
+            return read_relation_page(
+                self._connection,
                 'SELECT * FROM relations WHERE relation_type COLLATE "C" = ANY(%s) '
                 'ORDER BY created_at COLLATE "C", id COLLATE "C" LIMIT %s',
                 (types, limit),
-            ).fetchall()
-            return tuple(
-                _relation_read_result(row, self._participant_rows(row["id"])) for row in rows
+                dialect="postgresql", decode=_relation_read_result, collation=' COLLATE "C"',
             )
         except Error, OSError, OverflowError:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
@@ -189,13 +192,6 @@ class PostgreSQLRelationStore:
         except Error, OSError, OverflowError, TypeError, ValueError:
             raise RelationReadError(RELATION_READ_FAILED_REASON) from None
 
-    def _participant_rows(self, relation_id):
-        return self._connection.execute(
-            "SELECT position, role, target_type, target_id FROM relation_participants "
-            'WHERE relation_id COLLATE "C" = %s ORDER BY position',
-            (relation_id,),
-        ).fetchall()
-
     def create_relations(self, projections):
         from branespace.data_layer.agent_custody.graph_sets.write import create_relation_projections
 
@@ -221,24 +217,14 @@ class PostgreSQLRelationStore:
         schema_version = validate_relation_schema_version(schema_version)
         # A savepoint preserves statement-level graph atomicity if a caller
         # handles a rejected relation inside its larger command transaction.
-        with self._connection.transaction():
+        with self._transactions.savepoint():
             row = self._connection.execute(
                 "INSERT INTO relations (id, relation_type, source_event_id, weight, schema_version) "
                 "VALUES (%s, %s, %s, %s, %s) RETURNING *",
                 (relation_id, relation_type, source_event_id, weight, schema_version),
             ).fetchone()
-            for participant in participants:
-                self._connection.execute(
-                    "INSERT INTO relation_participants "
-                    "(relation_id, position, role, target_type, target_id) VALUES (%s, %s, %s, %s, %s)",
-                    (
-                        relation_id,
-                        participant.position,
-                        participant.role,
-                        participant.target_type.value,
-                        participant.target_id,
-                    ),
-                )
+            insert_participants(RelationProjectionWriter(self._connection, self._transactions, "postgresql"),
+                                relation_id, participants)
         return Relation(**row, participants=participants)
 
     def read_matches(self, selectors):
@@ -296,13 +282,11 @@ class PostgreSQLRelationStore:
         return result
 
     def get_relation(self, relation_id: str) -> Relation | None:
-        row = self._connection.execute(
-            "SELECT * FROM relations WHERE id = %s",
-            (require_non_empty("relation_id", relation_id),),
-        ).fetchone()
-        if row is None:
-            return None
-        return _relation(row, self._participant_rows(relation_id))
+        records = read_relation_page(
+            self._connection, "SELECT * FROM relations WHERE id=%s", (require_non_empty("relation_id", relation_id),),
+            dialect="postgresql", decode=_relation,
+        )
+        return records[0] if records else None
 
     def list_relations_for_target_by_types(
         self, *, target_type: str, target_id: str, relation_types: Sequence[str], limit: int
@@ -314,22 +298,24 @@ class PostgreSQLRelationStore:
             raise BraneValidationError("limit must be a positive integer.")
         if not relation_types:
             return ()
-        rows = self._connection.execute(
-            "SELECT r.id FROM relations r WHERE r.relation_type = ANY(%s) "
+        return read_relation_page(
+            self._connection,
+            "SELECT r.* FROM relations r WHERE r.relation_type = ANY(%s) "
             "AND EXISTS (SELECT 1 FROM relation_participants p WHERE p.relation_id = r.id "
             "AND p.target_type = %s AND p.target_id = %s) ORDER BY r.created_at, r.id LIMIT %s",
             (relation_types, target_type, target_id, limit),
-        ).fetchall()
-        return tuple(self.get_relation(row["id"]) for row in rows)
+            dialect="postgresql", decode=_relation,
+        )
 
     def list_relations_for_brane(self, brane_id: str) -> tuple[Relation, ...]:
-        rows = self._connection.execute(
-            "SELECT r.id FROM relations r WHERE EXISTS (SELECT 1 FROM relation_participants p "
+        return read_relation_page(
+            self._connection,
+            "SELECT r.* FROM relations r WHERE EXISTS (SELECT 1 FROM relation_participants p "
             "WHERE p.relation_id = r.id AND p.target_type = 'brane' AND p.target_id = %s) "
             "ORDER BY r.created_at, r.id",
             (require_non_empty("brane_id", brane_id),),
-        ).fetchall()
-        return tuple(self.get_relation(row["id"]) for row in rows)
+            dialect="postgresql", decode=_relation,
+        )
 
     def find_relation_by_type_and_participants(
         self,
@@ -346,14 +332,16 @@ class PostgreSQLRelationStore:
                 for value in sorted(participants, key=lambda value: value.position)
             ]
         )
-        row = self._connection.execute(
-            "SELECT r.id FROM relations r WHERE r.relation_type = %s "
+        records = read_relation_page(
+            self._connection,
+            "SELECT r.* FROM relations r WHERE r.relation_type = %s "
             "AND (SELECT jsonb_agg(jsonb_build_array(p.position, p.role, p.target_type, p.target_id) "
             "ORDER BY p.position) FROM relation_participants p WHERE p.relation_id = r.id) = %s::jsonb "
             "ORDER BY r.created_at, r.id LIMIT 1",
             (relation_type, expected),
-        ).fetchone()
-        return None if row is None else self.get_relation(row["id"])
+            dialect="postgresql", decode=_relation,
+        )
+        return records[0] if records else None
 
 
 def _brane(row) -> Brane:

@@ -12,6 +12,7 @@ from branespace.data_layer.agent_custody.inputs.context_operations import (
 from branespace.data_layer.agent_custody.turns.private_owner import (
     private_session_reader_implementations,
     private_session_readers_current,
+    read_private_session,
 )
 from branespace.data_layer.agent_custody.turns.submission_sources import (
     read_first_submission_content,
@@ -26,7 +27,7 @@ from branespace.data_layer.sqlite.agents.conversation_turns.store import (
     _validate_limit,
 )
 from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader, history_snapshot
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
+from branespace.data_layer.sqlite.substrate.events.store import event_from_row
 from branespace.data_layer.sqlite.substrate.identity.ownership import SQLiteResourceOwnershipStore
 from branespace.data_layer.sqlite.substrate.identity.store import SQLiteLocalIdentityStore
 from branespace.data_layer.transactions.phase import read_observed_record
@@ -93,16 +94,15 @@ class SQLitePrivateConversationMetadataStore(SQLiteAgentSessionTurnStore):
 
     def latest_metadata_events(self, conversation_id: str):
         rows = self._connection.execute(
-            "WITH ranked AS (SELECT id, ROW_NUMBER() OVER (PARTITION BY "
+            "WITH ranked AS (SELECT events.*, ROW_NUMBER() OVER (PARTITION BY "
             "CASE WHEN event_type = 'kernel.conversation.session.renamed' THEN 'title' ELSE 'archive' END "
             "ORDER BY sequence DESC) AS rank FROM events WHERE "
             "event_type IN ('kernel.conversation.session.renamed', "
             "'kernel.conversation.session.archived', 'kernel.conversation.session.restored') "
-            "AND json_extract(payload_json, '$.session_id') = ?) SELECT id FROM ranked WHERE rank = 1",
+            "AND json_extract(payload_json, '$.session_id') = ?) SELECT * FROM ranked WHERE rank = 1",
             (validate_uuid("conversation_id", conversation_id),),
         ).fetchall()
-        events = SQLiteEventStore(self._connection)
-        return tuple(events.get_event(row["id"]) for row in rows)
+        return tuple(event_from_row(row) for row in rows)
 
     def private_message_relation_ids(
         self, principal_scope: PrincipalScope, *, event_id: str, relation_type: str, limit: int
@@ -148,7 +148,9 @@ class SQLitePrivateConversationMetadataStore(SQLiteAgentSessionTurnStore):
             return self._get_private_session(conversation_id, principal_scope)
         return read_observed_record(
             self, participant="conversations", key=("private_session", conversation_id, principal_scope),
-            read=lambda: self._get_private_session(conversation_id, principal_scope),
+            read=lambda: read_private_session(
+                self, conversation_id, principal_scope, dialect="sqlite", selector=_PRIVATE_SESSION_SELECT,
+            ),
         )
 
     def _get_private_session(self, conversation_id, principal_scope):

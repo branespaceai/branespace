@@ -198,7 +198,7 @@ class PostgreSQLAgentSessionTurnStore:
             self._connection, self._transactions, record, attachment_relation_ids
         )
         columns = (*_FIELDS, *_SELECTION, "history_id")
-        with self._connection.transaction():
+        with self._transactions.savepoint():
             self._connection.execute(
                 "INSERT INTO conversation_agent_turns ("
                 + ", ".join(columns)
@@ -385,29 +385,25 @@ class PostgreSQLAgentSessionTurnStore:
         turn_id = validate_uuid("turn_id", turn_id)
         with history_snapshot(self._connection):
             history = self._current_history()
-            row = self._connection.execute(
-                "SELECT * FROM conversation_agent_turns WHERE turn_id = %s", (turn_id,)
-            ).fetchone()
-            canonical = self._connection.execute(
-                "SELECT 1 FROM events WHERE event_type = 'kernel.conversation.turn.accepted' "
-                "AND payload_json::jsonb->>'turn_id' COLLATE \"C\" = %s LIMIT 1",
-                (turn_id,),
-            ).fetchone()
-            if row is None and canonical is None:
+            accepted = self._accepted(turn_id, allow_missing=True)
+            if accepted is None:
+                row = self._connection.execute(
+                    "SELECT turn_id FROM conversation_agent_turns WHERE turn_id = %s", (turn_id,)
+                ).fetchone()
+                if row is not None:
+                    raise AgentSessionTurnValidationError("Turn has no unique canonical acceptance.")
                 return None
-            accepted = self._accepted(turn_id)
             conversation_id = json.loads(accepted["payload_json"]).get("conversation_id")
-            record, _ = self._canonical_latest(accepted, conversation_id, history)
+            record, _ = self._canonical_latest(accepted, conversation_id, history, unique_turn=turn_id)
             return record
 
     def _projection(self, turn_id):
-        # Mutation owners append the next canonical state before projecting it.
-        # Their guarded CAS therefore reads the prior row inside the same writer.
-        row = self._connection.execute(
-            "SELECT * FROM conversation_agent_turns WHERE turn_id = %s",
-            (validate_uuid("turn_id", turn_id),),
-        ).fetchone()
-        return None if row is None else self._record(row)
+        from branespace.data_layer.agent_custody.turns.records import read_projection
+
+        return read_projection(self._connection, validate_uuid("turn_id", turn_id), dialect="postgresql",
+            decode_with_attachments=self._record, original=(
+                getattr(self._record, "__func__", None) is _PROJECTION_RECORD
+                and require_attachment_facts is _ATTACHMENT_VALIDATOR and read_attachments is _ATTACHMENT_READER))
 
     def active_for_conversation(self, conversation_id):
         conversation_id = validate_uuid("conversation_id", conversation_id)
@@ -501,11 +497,11 @@ class PostgreSQLAgentSessionTurnStore:
                 raise AgentSessionTurnValidationError("Canonical latest turn is unavailable.")
             return record
 
-    def _canonical_latest(self, accepted, conversation_id, history):
+    def _canonical_latest(self, accepted, conversation_id, history, *, unique_turn=None):
         try:
             payload = json.loads(accepted["payload_json"])
             turn_id = validate_uuid("turn_id", payload["turn_id"])
-            if self._accepted(turn_id)["id"] != accepted["id"]:
+            if turn_id != unique_turn and self._accepted(turn_id)["id"] != accepted["id"]:
                 raise ValueError
             row = self._connection.execute(
                 "SELECT * FROM conversation_agent_turns WHERE turn_id = %s AND conversation_id = %s",
@@ -524,12 +520,9 @@ class PostgreSQLAgentSessionTurnStore:
             if row is None or latest is None:
                 raise ValueError
             record = self._record(row)
-            history_id = self._accepted_history(record, accepted, history)
+            history_id = self._accepted_history(record, accepted, history, last_sequence=latest["sequence"])
             if row["history_id"] != history_id:
                 raise ValueError
-            self._history.require_fact_history(
-                history_id, accepted["sequence"], last_sequence=latest["sequence"]
-            )
             current = json.loads(latest["payload_json"])
             suffix = {"queued": "accepted", "running": "dispatch_started"}.get(
                 record.state, record.state.value
@@ -603,17 +596,19 @@ class PostgreSQLAgentSessionTurnStore:
                 "Canonical latest turn projection is unavailable."
             ) from None
 
-    def _accepted(self, turn_id):
+    def _accepted(self, turn_id, *, allow_missing=False):
         rows = self._connection.execute(
             "SELECT * FROM events WHERE event_type = 'kernel.conversation.turn.accepted' "
             "AND payload_json::jsonb->>'turn_id' COLLATE \"C\" = %s ORDER BY sequence LIMIT 2",
             (turn_id,),
         ).fetchall()
+        if allow_missing and not rows:
+            return None
         if len(rows) != 1:
             raise AgentSessionTurnValidationError("Turn has no unique canonical acceptance.")
         return rows[0]
 
-    def _accepted_history(self, record, accepted, history):
+    def _accepted_history(self, record, accepted, history, *, last_sequence=None):
         try:
             payload = json.loads(accepted["payload_json"])
             if (
@@ -646,7 +641,7 @@ class PostgreSQLAgentSessionTurnStore:
                 if record.command_origin == "managed.http":
                     raise ValueError
                 history_id = history.identity.history_id
-            self._history.require_fact_history(history_id, accepted["sequence"])
+            self._history.require_fact_history(history_id, accepted["sequence"], last_sequence=last_sequence)
             return history_id
         except KeyError, TypeError, ValueError:
             raise AgentSessionTurnValidationError(
@@ -731,3 +726,8 @@ class PostgreSQLAgentSessionTurnStore:
         )
         require_attachment_facts(self._connection, self._transactions, record, relation_ids)
         return record
+
+
+_PROJECTION_RECORD = PostgreSQLAgentSessionTurnStore._record
+_ATTACHMENT_VALIDATOR = require_attachment_facts
+_ATTACHMENT_READER = read_attachments

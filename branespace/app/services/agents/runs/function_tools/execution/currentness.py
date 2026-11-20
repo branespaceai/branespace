@@ -86,6 +86,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+from branespace.kernel.ports.extensions.runtime import read_job_and_run
 
 
 class FunctionToolSessionUnavailable(RuntimeError):
@@ -711,10 +712,7 @@ class FunctionToolRunCurrentness:
             )
             # A callback never receives the retained delegation instance.
             return replace(facts.delegation)
-        job, run = (
-            phase.session.runtime.get_job(self._job.id),
-            phase.session.runtime.get_run(self._run.id),
-        )
+        job, run = read_job_and_run(phase.session.runtime, self._job.id, self._run.id)
         delegation = phase.session.sequential_delegations.get(self._delegation.delegation_id)
         self._require_parent_facts(job, run, delegation)
         self._require_turn_current(phase=phase, allow_cancellation=allow_cancellation)
