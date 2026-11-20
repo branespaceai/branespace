@@ -23,6 +23,7 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 
 _KEEP_ALL_RESULTS = object()
+_LOOKUP_ONLY = object()
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,6 +147,11 @@ class PreparationObservations:
             return self._read_in_session(session, key, read, dependency=dependency,
                                          retain=retain, skip_result=skip_result)
 
+    def retained_in_session(self, session, key, *, dependency):
+        """Look up a proven answer without opening a callback on a cache miss."""
+        with self.bind_session(session):
+            return self._read_in_session(session, key, _LOOKUP_ONLY, dependency=dependency)
+
     def history_bodies(self, session, conversation_id, selectors, read, *, refresh=False):
         selected = frozenset(selectors)
         key = ("message_bodies", conversation_id, type(session.structured_content), selected)
@@ -188,6 +194,8 @@ class PreparationObservations:
             self._prompt_answers[retained_key] = self._prompt_answers.pop(retained_key)
             return previous[1]
         self._prompt_answers.pop(key, None)
+        if read is _LOOKUP_ONLY:
+            return NotImplemented
         transactions = getattr(session, "transactions", None)
         checkpoint_reader = getattr(transactions, "phase_checkpoint", None)
         require_unchanged = getattr(transactions, "require_phase_unchanged", None)

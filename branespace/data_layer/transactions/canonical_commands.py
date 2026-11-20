@@ -248,6 +248,17 @@ def eligible_fixed_observation(transactions, *, dependency="authorization"):
     return phase if type(loan) is FixedPromptObservation and loan.proof(dependency) is not None else None
 
 
+def read_prompt_authorization(session, observations, key, read, **retention):
+    """On a closed writer, a miss belongs to its original adapter reader."""
+    from .phase import _ClosedCommandPhase
+
+    phase = getattr(getattr(session, "transactions", None), "_storage_phase", None)
+    if type(phase) is _ClosedCommandPhase:
+        value = observations.retained_in_session(session, key, dependency="authorization")
+        return read() if value is NotImplemented else value
+    return observations.read_in_session(session, key, read, dependency="authorization", **retention)
+
+
 def read_phase_authority(transactions, connection, key, read):
     """Read raw boundary rows once per unchanged native phase, never a verdict."""
     from .admission_rows import phase_record_observations

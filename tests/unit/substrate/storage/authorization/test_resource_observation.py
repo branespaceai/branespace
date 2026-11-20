@@ -595,3 +595,23 @@ class CeremonyGuardRaceTests(unittest.TestCase):
             self.read()
         self.assertEqual(self.load.call_count, 2)
         self.assertEqual(self.owner._prompt_answers, {})
+
+    def test_fixed_reservation_losing_the_answer_during_guard_reads_current_closure(self):
+        from branespace.data_layer.transactions.phase import _ClosedCommandPhase
+
+        before = self.read()
+        self.session.transactions = SimpleNamespace(
+            _storage_phase=_ClosedCommandPhase(self.session, object(), None, "sqlite"))
+
+        def successful_guard(*_args, **_kwargs):
+            self.owner.discard_prompt_facts()
+            self.generation += 1
+            return True
+
+        with (patch.object(reuse, "guard_current", side_effect=successful_guard) as guard,
+              patch.object(self.owner, "read_in_session", side_effect=self.fail)):
+            after = self.read()
+        guard.assert_called_once()
+        self.assertEqual(self.load.call_count, 2)
+        self.assertEqual((before.state, after.state), ({"generation": 0}, {"generation": 1}))
+        self.assertFalse(self.owner._prompt_answers)

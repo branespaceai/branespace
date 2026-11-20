@@ -684,6 +684,29 @@ class SQLiteFixedPromptLoanTests(unittest.TestCase):
                 loan.interval.dialect = "sqlite"
             self.assertIsNone(loan.proof("authorization"))
 
+    def test_fixed_authorization_miss_uses_adapter_without_host_callback(self):
+        from branespace.data_layer.transactions.canonical_commands import read_prompt_authorization
+
+        self.read()
+        with self.fixed() as (session, scope, loan):
+            self.assertIsNotNone(loan.proof("authorization"))
+            calls = []
+
+            def read_current():
+                calls.append(scope)
+                return session._connection.execute("SELECT display_name FROM connections").fetchone()[0]
+
+            self.assertEqual(read_prompt_authorization(
+                session, self.observed, "authorization", read_current), 1)
+            self.assertEqual(calls, [])
+            self.observed.discard_prompt_facts()
+            self.assertEqual(read_prompt_authorization(
+                session, self.observed, "authorization", read_current, retain=self.fail), "1")
+            self.assertEqual(calls, [scope])
+            self.assertNotIn("authorization", self.observed._prompt_answers)
+            with self.assertRaises(TransactionScopeError):
+                self.observed.read_in_session(session, "ordinary", self.fail, dependency="authorization")
+
     def test_command_close_and_suspension_end_the_loan(self):
         from types import SimpleNamespace
 

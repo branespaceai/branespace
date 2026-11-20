@@ -11,7 +11,10 @@ from types import FunctionType
 
 from branespace.data_layer.authorization_journal.ceremony.projection import ceremony_graph_reads
 from branespace.data_layer.transactions import ImplementationBindings
-from branespace.data_layer.transactions.canonical_commands import eligible_fixed_observation
+from branespace.data_layer.transactions.canonical_commands import (
+    eligible_fixed_observation,
+    read_prompt_authorization,
+)
 from branespace.data_layer.transactions.observations import (
     detached,
     fixed_writer_reads_excluded,
@@ -97,8 +100,8 @@ def read_provenance(store, key, read, *, implementations, dependencies, addition
     observation = getattr(session, '_prompt_observations', None)
     if observation is None:
         return acquire()
-    result = observation.read_in_session(session, ('oauth_provenance', type(store), key), acquire,
-        dependency='authorization', skip_result=None)
+    result = read_prompt_authorization(session, observation, ('oauth_provenance', type(store), key),
+        acquire, skip_result=None)
     # Neither caller mutations nor a later factory instance may change the
     # private record retained by the prompt owner.
     return detached(result)

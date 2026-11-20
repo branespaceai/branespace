@@ -14,7 +14,10 @@ from branespace.data_layer.authorization_journal.ceremony.projection import grap
 from branespace.data_layer.authorization_journal.ceremony.projection.graph import (
     CurrentCeremonyGraph,
 )
-from branespace.data_layer.transactions.canonical_commands import read_phase_authority
+from branespace.data_layer.transactions.canonical_commands import (
+    read_phase_authority,
+    read_prompt_authorization,
+)
 from branespace.data_layer.transactions.observations import detached
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
@@ -161,7 +164,7 @@ def read_prompt_current(projection, session, observations, authorization_id, ope
     decoder = event.__func__ if type(event) is MethodType else event
     key = ("oauth_ceremony_closure", projection._dialect, decoder,
            authorization_id, operation_id, tuple(sorted(selectors.items())))
-    closure = observations.read_in_session(session, key, acquire, dependency="authorization",
+    closure = read_prompt_authorization(session, observations, key, acquire,
         retain=lambda value: value is not None and value.guard is not None)
     if closure is None:
         return None
@@ -178,8 +181,8 @@ def read_prompt_current(projection, session, observations, authorization_id, ope
             # READ COMMITTED native writers can observe another commit between
             # the initial clock and the direct guard. Confirm the dependency
             # after that guard; changed/absent proof takes ordinary acquisition.
-            closure = observations.read_in_session(session, key, acquire,
-                dependency="authorization", retain=lambda value: value is not None and value.guard is not None)
+            closure = read_prompt_authorization(session, observations, key, acquire,
+                retain=lambda value: value is not None and value.guard is not None)
     if closure is None:
         return None
     # A reducer needs its own mutable state/row containers. Canonical graph,
