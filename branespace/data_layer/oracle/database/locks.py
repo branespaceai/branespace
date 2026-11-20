@@ -21,6 +21,28 @@ class _MaintenanceAdmissionBusy(TransactionAdmissionBusy):
     """The native pre-body maintenance lock refused this writer."""
 
 
+def begin_selected_writer(connection, namespace, *, wait_for_locks):
+    """Start the transaction and acquire the writer row and maintenance lock in one call."""
+    wait = " WAIT 5" if wait_for_locks else " NOWAIT"
+    with connection.cursor() as cursor:
+        status = cursor.var(int)
+        cursor.execute(
+            "DECLARE gate NUMBER; BEGIN SET TRANSACTION ISOLATION LEVEL READ COMMITTED; "
+            "IF SYS_CONTEXT('USERENV','CURRENT_SCHEMA') <> :expected THEN :status := -2; RETURN; END IF; "
+            "BEGIN SELECT singleton INTO gate FROM core_write_serialization WHERE singleton=1 FOR UPDATE"
+            + wait + "; EXCEPTION WHEN NO_DATA_FOUND THEN :status := -1; RETURN; END; "
+            ":status := SYS.DBMS_LOCK.REQUEST(id=>:key,lockmode=>4,timeout=>0,release_on_commit=>TRUE); END;",
+            expected=namespace, key=_lock_id(namespace, "initialization"), status=status,
+        )
+        result = status.getvalue()
+    if result == -1:
+        raise TransactionError("Core write serialization is unavailable.")
+    if result == -2 or not connection.transaction_in_progress:
+        raise TransactionError("Oracle write admission lost its selected namespace or transaction.")
+    if result not in {0, 4}:
+        raise TransactionError("Core schema maintenance excludes writes.")
+
+
 def admit_core_write(connection, namespace, *, defer_unstarted):
     """Exclude native maintenance until this ordinary writer commits or rolls back."""
     if not connection.transaction_in_progress:

@@ -107,6 +107,11 @@ class LocalStorageChanges:
                 raise RuntimeError("Storage mutation signal lost its owner.")
             self._writers.remove(token)
             self._serial += 1
+            if outcome == "unstarted":
+                # A native admission refusal released its reservation before
+                # the body could run. Readers spanning the reservation still
+                # cannot publish, but no observed fact or waiter has changed.
+                return
             before, after, preserved = prompt_interval or (None, None, frozenset())
             preserved = _prompt_dependencies(preserved)
             prompt_changed = (frozenset() if outcome == "committed" and not changed else
@@ -318,9 +323,11 @@ def publishes_storage_changes(transaction):
                 yield scope
             return
         token, scope = changes.begin(), None
+        manager._unstarted_refusal = None
         manager._prompt_writer_token = token
         manager._prompt_write_interval = None
         interval = None
+        entry_outcome = "unknown"
         try:
             with transaction(manager, *args, **kwargs) as scope:
                 session = getattr(manager, "_prompt_session", None)
@@ -336,8 +343,13 @@ def publishes_storage_changes(transaction):
                     from .canonical_commands import settle_prompt_write_interval
 
                     interval = settle_prompt_write_interval(tracked)
+        except BaseException as error:
+            if (scope is None and kwargs.get("defer_unstarted") is True
+                    and error is manager._unstarted_refusal):
+                entry_outcome = "unstarted"
+            raise
         finally:
-            outcome = ("unknown" if scope is None else
+            outcome = (entry_outcome if scope is None else
                        getattr(scope, "outcome", getattr(scope, "_outcome", "unknown")))
             changed = True
             if outcome == "committed" and scope is not None:

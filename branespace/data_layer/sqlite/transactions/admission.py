@@ -25,6 +25,16 @@ class SQLiteWriteAdmissionBusy(RuntimeError):
     """A host-only admission body changed nothing before SQLite contention."""
 
 
+def unchanged_contention(connection, error, initial_changes):
+    code = getattr(error, "sqlite_errorcode", None)
+    return (
+        (type(error) is SQLiteWriterAdmissionTimeout
+         or (type(error) is sqlite3.OperationalError and type(code) is int and code in _CONTENTION_CODES))
+        and not connection.in_transaction
+        and connection.total_changes == initial_changes
+    )
+
+
 @contextmanager
 def defer_unstarted_write(connection: sqlite3.Connection) -> Iterator[None]:
     """Classify contention only around host admission with no external effects.
@@ -39,19 +49,6 @@ def defer_unstarted_write(connection: sqlite3.Connection) -> Iterator[None]:
     try:
         yield
     except sqlite3.OperationalError as error:
-        code = getattr(error, "sqlite_errorcode", None)
-        if (
-            (
-                type(error) is SQLiteWriterAdmissionTimeout
-                or (
-                    type(error) is sqlite3.OperationalError
-                    and type(code) is int
-                    and code in _CONTENTION_CODES
-                )
-            )
-            and not started_in_transaction
-            and not connection.in_transaction
-            and connection.total_changes == initial_changes
-        ):
+        if not started_in_transaction and unchanged_contention(connection, error, initial_changes):
             raise SQLiteWriteAdmissionBusy("database write admission is busy") from error
         raise

@@ -317,6 +317,22 @@ class ResourceOwnershipEvidenceContract:
                 session.conversations.get_private_session(record.conversation_id, principal), record
             )
 
+    def test_ordinary_writer_acquires_private_metadata_and_ownership_together_each_time(self):
+        from branespace.data_layer.agent_custody.turns.private_owner import read_private_session
+        from tests.support.agents.performance.timer import StageTimer
+
+        provider, principal, (record,) = self.owned_conversations(1)
+        with provider.session() as session, session.transaction():
+            meter = StageTimer()
+            meter.watch(read_private_session, kind="count", label="joined")
+            meter.watch(session.conversations._get_private_session.__func__, kind="count", label="scalar")
+            with meter:
+                self.assertEqual(session.conversations.get_private_session(record.conversation_id, principal), record)
+                self.assertIsNone(session.conversations.get_private_session(str(uuid4()), principal))
+            calls = {item["boundary"]: item["calls"] for item in meter.snapshot()["calls"]}
+            self.assertEqual(calls.get("joined"), 2)
+            self.assertEqual(calls.get("scalar", 0), 0)
+
     def test_private_metadata_exclusions_precede_page_limit_and_graph_materialization(self):
         provider, principal, records = self.owned_conversations()
         ordered = tuple(sorted(records, key=lambda item: (item.created_at, item.conversation_id)))

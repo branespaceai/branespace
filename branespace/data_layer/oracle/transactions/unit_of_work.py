@@ -12,6 +12,7 @@ from oracledb import Connection, DatabaseError
 from branespace.data_layer.oracle.database.locks import (
     _MaintenanceAdmissionBusy,
     admit_core_write,
+    begin_selected_writer,
     session_lock,
 )
 from branespace.data_layer.oracle.database.statements import execute, row, rows
@@ -33,6 +34,7 @@ from branespace.kernel.ports.substrate.transactions import (
 
 _SERIALIZATION_ROW = row
 _MAINTENANCE_ADMISSION = admit_core_write
+_SELECTED_WRITER_ENTRY = begin_selected_writer
 
 
 class _OracleScope(TransactionScope):
@@ -309,30 +311,35 @@ class OracleUnitOfWork:
         body_started = False
         native_busy = False
         try:
-            execute(self._connection, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
-            # Database exclusion precedes all authoritative reads, including
-            # sequence allocation. An independent process uses the same lock.
-            try:
-                record = row(
-                    self._connection,
-                    "SELECT singleton,SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace "
-                    "FROM core_write_serialization WHERE singleton = 1 "
-                    + (
-                        "FOR UPDATE NOWAIT"
-                        if defer_unstarted or not self._wait_for_locks
-                        else "FOR UPDATE WAIT 5"
-                    ),
-                )
-                if record is None:
-                    raise TransactionError("Core write serialization is unavailable.")
-                admit_core_write(self._connection, record["namespace"], defer_unstarted=defer_unstarted)
-            except DatabaseError as error:
-                native_busy = (row is _SERIALIZATION_ROW and admit_core_write is _MAINTENANCE_ADMISSION
-                               and bool(error.args) and getattr(error.args[0], "code", None) in (54, 30006))
-                raise
-            except _MaintenanceAdmissionBusy:
-                native_busy = admit_core_write is _MAINTENANCE_ADMISSION
-                raise
+            owner = self._structural_profile_owner
+            if (not defer_unstarted and owner is not None and owner._lifecycle_profile
+                    and type(self._connection) is LeaseConnection
+                    and owner._physical_profile(self._connection) is not None
+                    and execute is _SNAPSHOT_EXECUTE and row is _SERIALIZATION_ROW
+                    and admit_core_write is _MAINTENANCE_ADMISSION and begin_selected_writer is _SELECTED_WRITER_ENTRY):
+                begin_selected_writer(self._connection, owner.destination.namespace,
+                                      wait_for_locks=self._wait_for_locks)
+            else:
+                execute(self._connection, "SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+                # Only the native row/maintenance lock can prove a deferrable
+                # refusal. Ordinary transaction failures retain their outcome.
+                try:
+                    record = row(
+                        self._connection,
+                        "SELECT singleton,SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS namespace "
+                        "FROM core_write_serialization WHERE singleton = 1 "
+                        + ("FOR UPDATE NOWAIT" if defer_unstarted or not self._wait_for_locks else "FOR UPDATE WAIT 5"),
+                    )
+                    if record is None:
+                        raise TransactionError("Core write serialization is unavailable.")
+                    admit_core_write(self._connection, record["namespace"], defer_unstarted=defer_unstarted)
+                except DatabaseError as error:
+                    native_busy = (row is _SERIALIZATION_ROW and admit_core_write is _MAINTENANCE_ADMISSION
+                                   and bool(error.args) and getattr(error.args[0], "code", None) in (54, 30006))
+                    raise
+                except _MaintenanceAdmissionBusy:
+                    native_busy = admit_core_write is _MAINTENANCE_ADMISSION
+                    raise
             entered = True
             self._write_generation += 1
             witness = self._native_witness()

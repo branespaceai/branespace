@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from threading import get_ident
 
+from branespace.data_layer.sqlite.transactions.admission import unchanged_contention
 from branespace.data_layer.sqlite.transactions.native import (
     _SQLiteRuntimeLease,
     native_sqlite_connection,
@@ -309,14 +310,27 @@ class SQLiteUnitOfWork:
         if self._connection.in_transaction:
             raise TransactionError("Cannot start a nested SQLite transaction.")
 
-        with self._writer_queue(defer_unstarted=defer_unstarted) as admission:
+        native = native_sqlite_connection(self._connection) if defer_unstarted else None
+        initial_changes = native.total_changes if type(native) is sqlite3.Connection else None
+        admission = None
+        with ExitStack() as writer:
             try:
+                try:
+                    admission = writer.enter_context(self._writer_queue(defer_unstarted=defer_unstarted))
+                    if admission is not None:
+                        admission.begin_timeout()
+                    self._execute_owned_transaction("BEGIN IMMEDIATE")
+                except sqlite3.OperationalError as error:
+                    if initial_changes is not None and unchanged_contention(native, error, initial_changes):
+                        self._unstarted_refusal = error
+                    raise
                 yield from self._transaction(admission)
             except BaseException as primary_error:
                 if admission is not None:
                     try:
                         admission.restore_timeout()
                     except BaseException:
+                        self._unstarted_refusal = None
                         # Timeout cleanup cannot replace a BEGIN failure or a
                         # more important unknown commit/rollback outcome.
                         primary_error.add_note(
@@ -339,9 +353,6 @@ class SQLiteUnitOfWork:
         return queued_writer(self._connection, defer_unstarted=defer_unstarted)
 
     def _transaction(self, admission: _WriterAdmission | None) -> Iterator[TransactionScope]:
-        if admission is not None:
-            admission.begin_timeout()
-        self._execute_owned_transaction("BEGIN IMMEDIATE")
         scope = _SQLiteTransactionScope(manager=self, connection=self._connection)
         self._scope = scope
         self.observations.clear()

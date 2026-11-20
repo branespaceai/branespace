@@ -342,7 +342,8 @@ class MySQLUnitOfWork:
                 and isinstance(primary, DatabaseError)
                 and primary.args[0] in (1205, 1213, 3572)
             ):
-                raise TransactionAdmissionBusy("Core write admission is busy.") from None
+                self._unstarted_refusal = TransactionAdmissionBusy("Core write admission is busy.")
+                raise self._unstarted_refusal from None
             if entered and isinstance(primary, TransactionAdmissionBusy):
                 raise TransactionError("Transaction body failed after admission.") from None
             raise

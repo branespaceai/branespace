@@ -475,6 +475,35 @@ class OracleSubstrateTests(OracleFixture, unittest.TestCase):
         with self.session() as reader, reader.transactions.read_snapshot():
             self.assertEqual(reader.branes.get_brane(brane.id), brane)
 
+    def test_segment_maintenance_preserves_existing_extents_and_unrelated_tables(self):
+        from branespace.data_layer.oracle.database.locks import session_lock
+        from branespace.data_layer.oracle.database.migrations import (
+            _materialize_ledger_segments,
+        )
+
+        with (
+            self.session(owner=True) as owner,
+            owner.connection.cursor() as cursor,
+            session_lock(owner.connection, self.owner.namespace, "initialization") as custody,
+        ):
+            cursor.execute("CREATE TABLE fixture_deferred_other (id NUMBER) SEGMENT CREATION DEFERRED")
+            try:
+                inspect_extents = (
+                    "SELECT segment_name,extents FROM user_segments "
+                    "WHERE segment_name IN ('EVENTS','BRANES','RELATIONS','RELATION_PARTICIPANTS') "
+                    "ORDER BY segment_name"
+                )
+                existing = cursor.execute(inspect_extents).fetchall()
+                self.assertEqual([name for name, _ in existing],
+                                 ["BRANES", "EVENTS", "RELATIONS", "RELATION_PARTICIPANTS"])
+                _materialize_ledger_segments(owner.connection, require_custody=custody.require_held)
+                self.assertEqual(cursor.execute(inspect_extents).fetchall(), existing)
+                self.assertEqual(cursor.execute(
+                    "SELECT segment_created FROM user_tables WHERE table_name='FIXTURE_DEFERRED_OTHER'"
+                ).fetchone(), ("NO",))
+            finally:
+                cursor.execute("DROP TABLE fixture_deferred_other PURGE")
+
     def test_lost_commit_acknowledgement_is_unknown_without_replaying(self):
         with self.session(lost="commit") as session:
             with (

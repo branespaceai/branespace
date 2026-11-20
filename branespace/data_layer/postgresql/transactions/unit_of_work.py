@@ -266,7 +266,8 @@ class PostgreSQLUnitOfWork:
                 ) from exc
             scope.outcome = "rolled_back"
             if defer_unstarted and not body_started and type(primary) is LockNotAvailable:
-                raise TransactionAdmissionBusy("Core write admission is busy.") from primary
+                self._unstarted_refusal = TransactionAdmissionBusy("Core write admission is busy.")
+                raise self._unstarted_refusal from primary
             if defer_unstarted and body_started and isinstance(primary, TransactionAdmissionBusy):
                 raise TransactionError("Transaction body failed after admission.") from primary
             raise primary

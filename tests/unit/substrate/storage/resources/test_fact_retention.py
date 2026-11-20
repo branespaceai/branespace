@@ -1,6 +1,7 @@
 """Retained DTOs publish only after explicit successful read closure."""
 
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from threading import Event, Thread
 from types import SimpleNamespace
@@ -8,6 +9,10 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.data_layer.transactions.admission import CurrentStorageObservation
+from branespace.data_layer.transactions.connections import (
+    LocalStorageChanges,
+    publishes_storage_changes,
+)
 from branespace.data_layer.transactions.fact_retention import (
     EventFactKey,
     FactNamespace,
@@ -24,7 +29,10 @@ from branespace.kernel.domain.substrate.storage import (
     CoreStorageRevision,
     CoreStoreIdentity,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
+    TransactionScopeError,
+)
 
 
 class ContentDecodeTests(unittest.TestCase):
@@ -628,3 +636,37 @@ class EventRetentionTests(unittest.TestCase):
         scope.publish()
         next_reader, _, _ = self.reader(1)
         self.assertIsNone(next_reader.get_event(event.id))
+
+
+class WriterPublicationTests(unittest.TestCase):
+    def test_only_the_current_native_refusal_can_withdraw_a_pending_writer(self):
+        changes = LocalStorageChanges()
+        manager = SimpleNamespace(_connection=object(), _local_changes=changes)
+        discards = []
+        changes.subscribe_prompt_invalidation(discards.append)
+        refusal = TransactionAdmissionBusy("contended")
+
+        @publishes_storage_changes
+        @contextmanager
+        def transaction(owner, *, defer_unstarted, attested, enter=False):
+            if attested:
+                owner._unstarted_refusal = refusal
+            if enter:
+                yield SimpleNamespace(outcome="rolled_back")
+            raise refusal
+
+        before = changes.capture(())
+        with (self.assertRaises(TransactionAdmissionBusy),
+              transaction(manager, defer_unstarted=True, attested=True)):
+            self.fail("Refused admission entered its body")
+        self.assertFalse(discards)
+        self.assertTrue(changes.current(before))
+        self.assertFalse(changes.current(before, publishing=True))
+        self.assertEqual(changes.sequence, 0)
+        for deferred, attested, enter in ((True, False, False), (False, True, False), (True, True, True)):
+            with self.subTest(deferred=deferred, attested=attested, enter=enter):
+                discards.clear()
+                with (self.assertRaises(TransactionAdmissionBusy),
+                      transaction(manager, defer_unstarted=deferred, attested=attested, enter=enter)):
+                    self.assertTrue(enter)
+                self.assertEqual(discards, [frozenset({"history", "catalog", "authorization"})])

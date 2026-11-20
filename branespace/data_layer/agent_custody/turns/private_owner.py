@@ -100,13 +100,24 @@ def read_private_session(store, conversation_id, principal, *, dialect, selector
         read_observed_record,
     )
 
-    phase = getattr(store._transactions, "_storage_phase", None)
-    if (type(phase) is not StorageObservationPhase or phase.session.conversations is not store
-            or phase.observation.history.transition_event_id is not None
-            or phase.scope is not None and not fixed_writer_reads_excluded(phase.session)
+    transactions = store._transactions
+    phase = getattr(transactions, "_storage_phase", None)
+    session = (getattr(transactions, "_prompt_session", None) if phase is None
+               else getattr(phase, "session", None))
+    scope = transactions._scope
+    if (session is None or session.conversations is not store or session.transactions is not transactions
+            or session._connection is not store._connection or transactions._connection is not store._connection
+            or (phase is None and scope is None)
+            or (phase is not None and (type(phase) is not StorageObservationPhase or phase.scope is not scope
+                                      or phase.observation.history.transition_event_id is not None))
             or type(conversation_id) is not str or type(principal) is not PrincipalScope):
         return store._get_private_session(conversation_id, principal)
-    checkpoint = phase.read_checkpoint(phase.scope)
+    if scope is not None:
+        transactions.require_active(scope)
+    # The SELECT below takes one new native observation even on READ COMMITTED.
+    # Only a snapshot or an all-writer exclusion may lend its rows to a later getter.
+    share = phase is not None and (scope is None or fixed_writer_reads_excluded(session))
+    checkpoint = phase.read_checkpoint(scope) if share else None
     store._ownership.require_private_scope(principal)
     native = _Native(dialect)
     bind, table = native.bind, native.table
@@ -149,12 +160,15 @@ def read_private_session(store, conversation_id, principal, *, dialect, selector
         owner = store._ownership
         resource = owner._require_ownership_records(ownership, rows if first["n_id"] is not None else ())
         result = store._session_record({name: first[name] for name in AgentSessionRecord.__dataclass_fields__})
-        phase.require_read_unchanged(phase.scope, checkpoint)
-        if owner is phase.session.ownership:
+        if share and owner is session.ownership:
+            phase.require_read_unchanged(scope, checkpoint)
             key = owned_resource_key(owner, conversation_id, principal)
             read_observed_record(owner, participant="ownership", key=key, read=lambda: (ownership, resource))
-    phase.require_read_unchanged(phase.scope, checkpoint)
-    read_observed_record(phase.session.history, participant="history", key="permanent_exclusions", read=tuple)
+    if share:
+        phase.require_read_unchanged(scope, checkpoint)
+        read_observed_record(session.history, participant="history", key="permanent_exclusions", read=tuple)
+    else:
+        transactions.require_active(scope)
     return result
 
 

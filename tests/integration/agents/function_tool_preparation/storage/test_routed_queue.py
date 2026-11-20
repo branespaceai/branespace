@@ -1,13 +1,18 @@
 """A personal queued router enters the existing Agent writer exactly once."""
 
+import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.app.services.agents.routing.request import routing_digest, routing_request
 from branespace.app.services.agents.sessions.contracts.errors import AgentSessionError
 from branespace.app.services.agents.sessions.inputs.service import PendingInputs
+from branespace.app.services.agents.tools.preparation.observations import PreparationObservations
 from branespace.kernel.domain.agents.presets.routing_presets import RoutingProfileCandidate
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
@@ -17,6 +22,7 @@ from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text_blocks,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 from tests.integration.agents.function_tool_preparation.storage import (
     fixture,
     test_intake,
@@ -25,6 +31,7 @@ from tests.integration.agents.function_tool_preparation.storage import (
 from tests.integration.agents.function_tools.storage.test_currentness_facts import (
     _NativeFactsFixture,
 )
+from tests.integration.relevance.storage import fixture as selected_records
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.support.agents.inputs.routing import persist_synthetic_router
 
@@ -178,3 +185,79 @@ class OracleQueuedRoutingTests(QueuedRoutingContract, OracleRestoreFixture):
     fixture_type = OracleRestoreFixture
     setUp = _NativeFactsFixture.setup_selected_fixture
     reopen = _NativeFactsFixture.reopen
+
+
+class RefusedPromptWriterContract:
+    def test_refused_queue_writer_preserves_inflight_history_and_publication_fence(self):
+        changes = self.storage.local_changes
+        before = changes.capture(())
+        self.assertIsNotNone(before)
+        wakes = []
+        self.addCleanup(changes.subscribe(lambda: wakes.append(True)))
+        observed = self.enterContext(PreparationObservations(
+            provider=self.storage, history=self.history, require_local=lambda: None,
+        ))
+
+        def poll():
+            with (self.storage.phase_session(wait_for_locks=False) as owner,
+                  self.assertRaises(TransactionAdmissionBusy),
+                  owner.admitted_transaction(defer_unstarted=True)):
+                self.fail("A refused queue poll entered its write body")
+
+        with (ThreadPoolExecutor(max_workers=1) as workers, self.storage.phase_session() as owner,
+              owner.admitted_transaction() as (session, _, _)):
+            head = session.events.head_sequence()
+
+            def read_history():
+                workers.submit(poll).result(timeout=10)
+                self.assertIsNone(changes.capture(()))
+                self.assertEqual(wakes, [])
+                return session.events.head_sequence()
+
+            self.assertEqual(observed.read_in_session(
+                session, ("history", "refused-queue-writer"), read_history, dependency="history",
+            ), head)
+        self.assertFalse(changes.current(before, publishing=True))
+        self.assertTrue(changes.current(changes.capture(()), publishing=True))
+        with self.storage.phase_session() as owner, owner.admitted_transaction(defer_unstarted=True):
+            pass
+
+
+class SQLiteRefusedWriterTests(RefusedPromptWriterContract, unittest.TestCase):
+    def setUp(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
+        initialize_selected_core(home)
+        selected = select_core_storage(home)
+        self.addCleanup(selected.close)
+        self.storage = selected.conversation_storage()
+        with self.storage.phase_session(readonly=True) as owner, owner.admitted_read() as (_, history):
+            self.history = history
+
+
+class PostgreSQLRefusedWriterTests(RefusedPromptWriterContract, selected_records.SelectedPostgreSQLRecordFixture):
+    pass
+
+
+class MySQLRefusedWriterTests(RefusedPromptWriterContract, selected_records.SelectedMySQLRecordFixture):
+    pass
+
+
+class OracleRefusedWriterTests(RefusedPromptWriterContract, selected_records.SelectedOracleRecordFixture):
+    def test_selected_writer_enters_once_and_releases_the_native_row_at_rollback(self):
+        from branespace.data_layer.oracle.database.locks import begin_selected_writer
+        from tests.support.agents.performance.timer import StageTimer
+
+        timer = StageTimer()
+        timer.watch(begin_selected_writer, kind="count", label="selected_entry")
+        with (timer, self.assertRaisesRegex(ValueError, "rollback selected writer"),
+              self.storage.phase_session() as owner, owner.admitted_transaction() as (session, _, _)):
+            self.assertTrue(session._connection.transaction_in_progress)
+            raise ValueError("rollback selected writer")
+        self.assertEqual(sum(call["calls"] for call in timer.snapshot()["calls"]
+                             if call["boundary"] == "selected_entry"), 1)
+        with self.storage.phase_session() as owner, owner.admitted_transaction(defer_unstarted=True):
+            pass
+
+
+class SQLServerRefusedWriterTests(RefusedPromptWriterContract, selected_records.SelectedSQLServerRecordFixture):
+    pass
