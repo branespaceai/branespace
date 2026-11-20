@@ -4,7 +4,6 @@ from itertools import batched
 
 from branespace.data_layer.agent_custody.graph_sets import (
     ordered_events,
-    projection_document,
     write,
 )
 from branespace.data_layer.agent_custody.graph_sets.ordered_events import (
@@ -72,5 +71,5 @@ def _write_receipts(writer, store, scope, events):
 
 
 _EVENT_IMPLEMENTATIONS = tuple(capture_command_implementations(namespace) for namespace in (
-    globals(), vars(ordered_events), vars(write), vars(projection_document),
+    globals(), vars(ordered_events), vars(write),
 ))

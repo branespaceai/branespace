@@ -25,6 +25,10 @@ from tests.integration.extensions.authorization.costs.portable_driver_calls impo
 from tests.integration.substrate.restore.mysql.fixture import MySQLRestoreFixture
 from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.integration.substrate.restore.sqlserver.fixture import SQLServerRestoreFixture
+from tests.support.models.context_publication import (
+    assert_cold_model_and_context_facts_use_fixed_acquisition,
+    assert_model_disclosure_reads_scoped_grants_context_and_admission_together,
+)
 
 
 class ContextFactsContract(SelectedWorkerFixture):
@@ -205,18 +209,7 @@ class ContextFactsContract(SelectedWorkerFixture):
             owner.require_closed_facts(provider.function_tool_currentness_facts(request).context)
 
     def test_cold_model_and_context_facts_use_fixed_acquisition(self):
-        from branespace.data_layer.transactions.phase import DeferredStorageSession
-
-        model_request = CurrentnessFactsContract.request_facts(self)
-        owner, context_request = self.context_request()
-        provider = owner.storage_provider
-        with patch.object(DeferredStorageSession, "admitted_read",
-                          side_effect=AssertionError("generic callback read owner")):
-            model = provider.function_tool_currentness_facts(model_request)
-            context = provider.context_currentness_facts(context_request)
-        self.assertEqual(model.profile, self.profile.record)
-        self.assertEqual(model.grants[0].record.status.value, "active")
-        self.assertEqual(owner.require_closed_facts(context), self.profile.record)
+        assert_cold_model_and_context_facts_use_fixed_acquisition(self)
 
     def context_request(self, model_request=None):
         original = model_request if model_request is not None else CurrentnessFactsContract.request_facts(self)
@@ -234,25 +227,9 @@ class ContextFactsContract(SelectedWorkerFixture):
         return owner, request
 
     def test_model_disclosure_reads_scoped_grants_context_and_admission_together(self):
-        owner, context = self.context_request()
-        selected = replace(context.authority, scoped_grants=context.authority.scoped_grants[:1], include_identity=False)
-        provider = owner.storage_provider
-        expected = provider.context_currentness_facts(context)
-        self.assertTrue(selected.scoped_grants)
-        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
-        with meter.enabled(), meter.measure("disclosure"):
-            grants, current = provider.model_disclosure_facts(selected, context)
-        self.assertEqual(current, expected)
-        self.assertEqual(grants.scoped_grants, expected.authority.scoped_grants[:1])
-        self.assertEqual(grants.runtime_changes, expected.authority.runtime_changes)
-        self.assertIsNone(grants.identity)
-        self.assertEqual(grants.request, selected)
-        if self.dialect in ("sqlite", "postgresql"):
-            self.assertEqual(meter.report()["windows"]["disclosure"]["product"]["execute"], 1)
-        self.revoke_model()
-        after, current = provider.model_disclosure_facts(selected, context)
-        self.assertEqual(after.scoped_grants, current.authority.scoped_grants[:1])
-        self.assertNotEqual(current.authority.scoped_grants, expected.authority.scoped_grants)
+        assert_model_disclosure_reads_scoped_grants_context_and_admission_together(
+            self, root=Path(__file__).resolve().parents[4]
+        )
 
     def test_context_graph_matches_original_readers_in_one_statement(self):
         from branespace.data_layer.agent_custody.context_currentness.read import _owner_facts

@@ -2,7 +2,7 @@
 
 import json
 
-from branespace.data_layer.agent_custody.turns.intake_candidates import read_current_intake
+from branespace.data_layer.agent_custody.inputs.intake_candidates import read_current_intake
 from branespace.data_layer.sqlserver.agents.inputs.managed import SQLServerPendingInputStore
 from branespace.data_layer.sqlserver.agents.routing.attempts import SQLServerRoutingAttemptStore
 from branespace.data_layer.sqlserver.agents.scheduling.store import SQLServerScheduleStore

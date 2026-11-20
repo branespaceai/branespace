@@ -14,6 +14,12 @@ from branespace.kernel.ports.models.context_journal import (
     ContextPublicationRequest,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from tests.integration.agents.function_tools.storage.test_currentness_facts import (
+    CurrentnessFactsContract,
+)
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
+)
 
 
 def _command(case, journal):
@@ -305,3 +311,69 @@ def caught_projection_failure_cannot_commit(case):
             session.apply_context_publication(command, scope=scope)
     case.assertEqual(journal.read_status().phase, "measuring")
     case.assertIsNone(readback.read_generation(journal, read_source=case.read_source))
+
+
+def assert_model_disclosure_reads_scoped_grants_context_and_admission_together(case, *, root):
+    owner, context = case.context_request()
+    selected = replace(context.authority, scoped_grants=context.authority.scoped_grants[:1], include_identity=False)
+    provider = owner.storage_provider
+    expected = provider.context_currentness_facts(context)
+    case.assertTrue(selected.scoped_grants)
+    meter = PortableDriverCalls(root=root)
+    with meter.enabled(), meter.measure("disclosure"):
+        grants, current = provider.model_disclosure_facts(selected, context)
+    case.assertEqual(current, expected)
+    case.assertEqual(grants.scoped_grants, expected.authority.scoped_grants[:1])
+    case.assertEqual(grants.runtime_changes, expected.authority.runtime_changes)
+    case.assertIsNone(grants.identity)
+    case.assertEqual(grants.request, selected)
+    if case.dialect in ("sqlite", "postgresql"):
+        case.assertEqual(meter.report()["windows"]["disclosure"]["product"]["execute"], 1)
+    case.revoke_model()
+    after, current = provider.model_disclosure_facts(selected, context)
+    case.assertEqual(after.scoped_grants, current.authority.scoped_grants[:1])
+    case.assertNotEqual(current.authority.scoped_grants, expected.authority.scoped_grants)
+
+
+def assert_cold_model_and_context_facts_use_fixed_acquisition(case):
+    from branespace.data_layer.transactions.phase import DeferredStorageSession
+
+    model_request = CurrentnessFactsContract.request_facts(case)
+    owner, context_request = case.context_request()
+    provider = owner.storage_provider
+    with patch.object(DeferredStorageSession, "admitted_read",
+                      side_effect=AssertionError("generic callback read owner")):
+        model = provider.function_tool_currentness_facts(model_request)
+        context = provider.context_currentness_facts(context_request)
+    case.assertEqual(model.profile, case.profile.record)
+    case.assertEqual(model.grants[0].record.status.value, "active")
+    case.assertEqual(owner.require_closed_facts(context), case.profile.record)
+
+
+def assert_conversation_sources_return_claim_graph_and_exact_bytes_in_one_acquisition(case, *, root):
+    from branespace.kernel.domain.substrate.message_content import (
+        message_content_payload_from_bytes,
+    )
+    from branespace.kernel.ports.models.currentness import ConversationContextRead
+    from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+        PortableDriverCalls,
+    )
+
+    owner, sources, _, _ = case.prompt_source_fixture()
+    provider = owner.storage_provider
+    with provider.phase_session(readonly=True) as phase, phase.admitted_read() as (_, history):
+        request = ConversationContextRead(history, owner.principal, owner.currentness_selector())
+    # The first closed resource read also opens its read-only transport.
+    case.assertIsNot(provider.conversation_source_read_facts(request, sources), NotImplemented)
+    meter = PortableDriverCalls(root=root)
+    with meter.enabled(), meter.measure("material"):
+        result = provider.conversation_source_read_facts(request, sources)
+    case.assertIsNot(result, NotImplemented)
+    case.assertEqual(owner.require_read_facts(request, result.conversation), owner.profile_record)
+    case.assertEqual(tuple(graph.message.id for graph in result.graphs), tuple(s.source_id for s in sources))
+    case.assertEqual(tuple(message_content_payload_from_bytes(body)["blocks"][0]["text"]
+                           for body in result.contents), ("first source", "second source"))
+    if case.dialect == "sqlite":
+        case.assertEqual(meter.report()["windows"]["material"]["product"]["execute"], 1)
+    case.assertIs(provider.conversation_source_read_facts(
+        request, (replace(sources[0], source_revision=sources[1].source_revision),)), NotImplemented)

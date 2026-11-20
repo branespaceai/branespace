@@ -4,7 +4,7 @@ SQL SECURITY INVOKER MODIFIES SQL DATA
 BEGIN
     DECLARE event_count INT;
     DECLARE member_count INT;
-    IF entries IS NULL OR JSON_TYPE(entries) <> 'ARRAY' OR JSON_LENGTH(entries) NOT BETWEEN 1 AND 100 THEN
+    IF entries IS NULL OR CAST(JSON_TYPE(entries) AS BINARY) <> _binary'ARRAY' OR JSON_LENGTH(entries) NOT BETWEEN 1 AND 100 THEN
         SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Invalid relation projection batch';
     END IF;
     SELECT SUM(r.has_event), SUM(JSON_LENGTH(JSON_EXTRACT(entries, CONCAT('$[', r.ord-1, '].participants'))))

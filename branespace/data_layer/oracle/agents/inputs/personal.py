@@ -48,7 +48,7 @@ from branespace.data_layer.oracle.database.statements import rows as native_rows
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.data_layer.oracle.substrate.events import _event as event_from_row
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
-from branespace.data_layer.transactions.atomic import operation_fragment
+from branespace.data_layer.transactions import operation_fragment
 from branespace.data_layer.transactions.observations import prompt_domain_command
 from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.routing.attempts import (

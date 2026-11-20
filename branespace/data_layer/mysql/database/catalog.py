@@ -5,6 +5,7 @@ import re
 
 from branespace.data_layer.mysql.database.connection import _SUBSTRATE_TABLES, _VECTOR_VIEWS
 from branespace.data_layer.mysql.database.migrations import (
+    COMMAND_PROCEDURES,
     manifest_digest,
     require_migration_history,
 )
@@ -80,7 +81,7 @@ def _definition(connection, kind, name):
     return value
 
 
-def read_catalog(connection, *, transactions=None, runtime=None, tables=None, captured_grants=None):
+def read_catalog(connection, *, transactions=None, runtime=None, tables=None, captured_grants=None, migrations=None):
     from branespace.data_layer.mysql.extensions.record_recovery import (
         manifest_objects,
         read_record_objects,
@@ -259,17 +260,14 @@ def read_catalog(connection, *, transactions=None, runtime=None, tables=None, ca
             "WHERE ROUTINE_SCHEMA=DATABASE() ORDER BY ROUTINE_NAME"
         ),
     )
+    migration_names = COMMAND_PROCEDURES if migrations is None else {item.name for item in migrations}
+    procedure_names = {"core_acquire_writer", "core_trigger_inventory"}
+    procedure_names.update(name for migration, name in COMMAND_PROCEDURES.items() if migration in migration_names)
+    expected_routines = {(name, "PROCEDURE") for name in procedure_names}
+    if "conversation_intake_heads" in admitted_tables:
+        expected_routines.add(("intake_json_key_count", "FUNCTION"))
     if (
-        routines
-        != (
-            {"name": "core_acquire_writer", "kind": "PROCEDURE"},
-            {"name": "core_trigger_inventory", "kind": "PROCEDURE"},
-            *(
-                ({"name": "intake_json_key_count", "kind": "FUNCTION"},)
-                if "conversation_intake_heads" in admitted_tables
-                else ()
-            ),
-        )
+        {(item["name"], item["kind"]) for item in routines} != expected_routines
         or row(
             connection,
             "SELECT COUNT(*) AS n FROM information_schema.EVENTS WHERE EVENT_SCHEMA=DATABASE()",
@@ -384,6 +382,7 @@ def require_catalog(
         runtime=runtime,
         tables=expected["tables"],
         captured_grants=captured_grants,
+        migrations=migrations,
     )
     if catalog_profile(catalog, migrations=migrations) != expected:
         raise CoreStorageUnavailable("MySQL schema differs from its admitted recovery profile.")

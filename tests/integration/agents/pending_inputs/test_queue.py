@@ -34,6 +34,10 @@ from branespace.kernel.domain.substrate.objects import ObjectId, ObjectNotFoundE
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.substrate.persistence import test_personal_turn_storage as turn_fixture
 from tests.integration.substrate.restore.native import fixture as restore_fixture
+from tests.support.agents.inputs.reads import (
+    assert_direct_intake_acquires_routing_queue_and_schedule_in_a_single_call,
+    assert_input_graph_event_and_projection_are_atomic,
+)
 from tests.support.agents.runs.session_service import (
     AUTHORITY_SCOPE,
     _create_qwen_sequential_preset,
@@ -495,18 +499,9 @@ class PendingInputTests(unittest.TestCase):
 
 class PersonalPendingContract:
     def test_direct_intake_acquires_routing_queue_and_schedule_in_a_single_call(self):
-        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
-            PortableDriverCalls,
+        assert_direct_intake_acquires_routing_queue_and_schedule_in_a_single_call(
+            self, root=Path(__file__).resolve().parents[4]
         )
-
-        conversation = self.conversation()
-        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
-        with self.transaction() as (session, _store, scope), meter.enabled(), meter.measure("intake"):
-            session.intake.require_direct_submission_available(conversation, "new-turn", scope=scope)
-        calls = [call for call in meter.calls if call["method"] == "execute" and not call["driver_internal"]
-                 and any(site.endswith(":read_current_intake") for site in call["sites"])]
-        self.assertEqual(len(calls), 1)
-        self.assertTrue(meter.report()["valid"])
 
     test_checked_commands_preserve_order_across_batches_and_reject_stale_custody = assert_checked_command_batch
     test_idle_pending_work_observation_avoids_writer_and_sees_new_work = assert_idle_pending_work_observation
@@ -706,19 +701,7 @@ class PersonalPendingContract:
                 store.control(conversation)
 
     def test_input_graph_event_and_projection_are_atomic(self):
-        record = self.record()
-        with self.transaction() as (session, store, _):
-            before = session.events.list_events()
-            with (
-                patch.object(
-                    session.relations, "create_relation", side_effect=RuntimeError("injected")
-                ),
-                self.assertRaises(RuntimeError),
-            ):
-                store.put(record, content=self.input_content)
-            self.assertIsNone(store.get(record.input_id))
-            self.assertIsNone(session.branes.get_brane(record.input_id))
-            self.assertEqual(session.events.list_events(), before)
+        assert_input_graph_event_and_projection_are_atomic(self)
 
     def test_stale_revision_immutable_identity_and_missing_relation_refused(self):
         record = self.record()

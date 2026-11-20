@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from functools import partial
 from pathlib import Path
 
-from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkProof
+from branespace.data_layer.agent_custody.availability.idle_proof import NoWorkProof
 from branespace.data_layer.agent_custody.turns.submission_facts import SubmissionAdapter
 from branespace.data_layer.sqlite.agents.conversation_turns import composition as _submission_native
 from branespace.data_layer.sqlite.agents.conversation_turns.composition import (

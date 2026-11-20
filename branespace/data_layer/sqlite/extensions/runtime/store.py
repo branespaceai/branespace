@@ -70,7 +70,7 @@ class SQLiteRuntimeStore:
     def read_jobs_for_agent_invocation(
         self, *, job_type: str, invocation_id: str, limit: int, offset: int = 0,
     ):
-        from branespace.data_layer.agent_custody.graph_sets.jobs import read_agent_jobs
+        from branespace.data_layer.agent_custody.graph_sets.selections import read_agent_jobs
 
         records = read_agent_jobs(self._connection, job_type=job_type, invocation_id=invocation_id,
                                   limit=limit, offset=offset, dialect="sqlite")

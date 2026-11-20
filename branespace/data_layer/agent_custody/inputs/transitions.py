@@ -193,7 +193,7 @@ def acknowledge_state(store, record, previous, event, *, checked_turn=None):
 
 
 def _link_document(link):
-    from branespace.data_layer.agent_custody.graph_sets.projection_document import (
+    from branespace.data_layer.agent_custody.graph_sets.write import (
         projection_documents,
     )
     from branespace.kernel.domain.substrate.branes import RelationDraft

@@ -6,11 +6,23 @@ from contextlib import contextmanager
 
 from pyodbc import Connection
 
+from branespace.data_layer.agent_custody.context_currentness import (
+    conversation as conversation_reads,
+)
+from branespace.data_layer.agent_custody.context_currentness import (
+    history_graph as history_graph_reads,
+)
+from branespace.data_layer.agent_custody.context_currentness import read as context_writer_reads
+from branespace.data_layer.agent_custody.context_currentness import sources as context_source_reads
 from branespace.data_layer.agent_custody.context_currentness.graph import ContextGraphAdapter
 from branespace.data_layer.agent_custody.context_journal import begin as context_begin
 from branespace.data_layer.agent_custody.context_journal import publication as context_publication
 from branespace.data_layer.agent_custody.context_journal import tool_sources as context_tool_sources
+from branespace.data_layer.agent_custody.context_journal.progress_reads import (
+    NativeContextJournalReads,
+)
 from branespace.data_layer.agent_custody.currentness.invocation_graph import InvocationGraphAdapter
+from branespace.data_layer.agent_custody.memory_currentness import read as memory_authority
 from branespace.data_layer.agent_custody.model_start.inputs import ModelClaimInputAdapter
 from branespace.data_layer.agent_custody.terminal.command import TerminalCommandAdapter
 from branespace.data_layer.agent_custody.terminal.model_settlement import ModelSettlementAdapter
@@ -214,7 +226,9 @@ from branespace.kernel.ports.substrate.transactions import TransactionScope, Tra
 from .authority_readers import SessionAuthorityReaders
 
 
-class SQLServerConversationSession(SessionAuthorityReaders):
+class SQLServerConversationSession(SessionAuthorityReaders, NativeContextJournalReads):
+    _context_journal_dialect = "sqlserver"
+
     @property
     def admitted_history(self):
         return self._expected_history
@@ -717,68 +731,32 @@ class SQLServerConversationSession(SessionAuthorityReaders):
         return read_relevance_query_messages(self, request, dialect="sqlserver")
 
     def memory_pair_authority_facts(self, request, *, scope=None):
-        from branespace.data_layer.agent_custody.memory_currentness.read import (
-            read_memory_pair_authority,
-        )
-
-        return read_memory_pair_authority(self, request, dialect="sqlserver", scope=scope)
+        return memory_authority.read_memory_pair_authority(self, request, dialect="sqlserver", scope=scope)
 
     def memory_participant_facts(self, request, *, scope=None):
-        from branespace.data_layer.agent_custody.memory_currentness.read import (
-            read_memory_participant_facts,
-        )
-
-        return read_memory_participant_facts(self, request, dialect="sqlserver", scope=scope)
+        return memory_authority.read_memory_participant_facts(self, request, dialect="sqlserver", scope=scope)
 
     def history_graph_counts(self, required, selectors, expected):
-        from branespace.data_layer.agent_custody.context_currentness.history_graph import (
-            history_graph_counts,
-        )
-
-        return history_graph_counts(self, required, selectors, expected, adapter=_CONTEXT_GRAPH)
+        return history_graph_reads.history_graph_counts(self, required, selectors, expected, adapter=_CONTEXT_GRAPH)
 
     def conversation_context_owner_facts(self, request):
-        from branespace.data_layer.agent_custody.context_currentness.conversation import (
-            current_conversation,
-        )
-
-        return current_conversation(self, request, adapter=_CONTEXT_GRAPH)
+        return conversation_reads.current_conversation(self, request, adapter=_CONTEXT_GRAPH)
 
     def context_message_graphs(self, sources, *, conversation_id):
-        from branespace.data_layer.agent_custody.context_currentness.sources import (
-            read_source_graphs,
+        return context_source_reads.read_source_graphs(
+            self, sources, conversation_id=conversation_id, adapter=_CONTEXT_GRAPH
         )
-
-        return read_source_graphs(self, sources, conversation_id=conversation_id, adapter=_CONTEXT_GRAPH)
 
     def context_message_material(self, sources, *, conversation_id):
-        from branespace.data_layer.agent_custody.context_currentness.sources import (
-            read_source_material,
+        return context_source_reads.read_source_material(
+            self, sources, conversation_id=conversation_id, adapter=_CONTEXT_GRAPH,
+            graph_reader=_CONTEXT_MESSAGE_GRAPHS,
         )
-
-        return read_source_material(self, sources, conversation_id=conversation_id, adapter=_CONTEXT_GRAPH,
-                                    graph_reader=_CONTEXT_MESSAGE_GRAPHS)
 
     def context_currentness_facts(self, request, *, scope):
-        from branespace.data_layer.agent_custody.context_currentness.read import (
-            read_context_writer_facts,
+        return context_writer_reads.read_context_writer_facts(
+            self, request, scope=scope, dialect="sqlserver", graph_adapter=_CONTEXT_GRAPH
         )
-
-        return read_context_writer_facts(self, request, scope=scope, dialect="sqlserver", graph_adapter=_CONTEXT_GRAPH)
-
-    def read_recorded_generation_use(self, terminal_id, invocation_id):
-        from branespace.data_layer.agent_custody.context_journal.generation_use import (
-            read_generation_use,
-        )
-
-        return read_generation_use(self, terminal_id, invocation_id, dialect="sqlserver")
-
-    def read_owned_context_status(self, principal, conversation_id, operation_id):
-        from branespace.data_layer.agent_custody.context_journal.progress_reads import (
-            read_owned_status,
-        )
-
-        return read_owned_status(self, principal, conversation_id, operation_id, dialect="sqlserver")
 
     def apply_context_begin(self, command, *, scope):
         return context_begin.apply_context_begin(self, command, scope=scope, dialect="sqlserver")

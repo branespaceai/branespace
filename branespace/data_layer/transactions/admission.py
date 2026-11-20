@@ -709,3 +709,93 @@ def fixed_read_boundary(session, dialect):
 
         return postgresql_read_snapshot(session._connection, transactions=session.transactions)
     return getattr(session.transactions, "fixed_read_snapshot", session.transactions.read_snapshot)()
+
+
+def prompt_read_cut(session, observer, changes):
+    """Identify one admitted native snapshot with a complete local writer fence."""
+    from sys import modules
+
+    from . import observations
+    from .connections import LocalStorageChanges
+    from .phase import StorageObservationPhase
+
+    if type(changes) is not LocalStorageChanges or observer is None:
+        return None
+    transactions = session.transactions
+    phase = getattr(transactions, "_storage_phase", None)
+    module = modules.get(type(session).__module__)
+    original = getattr(module, "_PROMPT_READ_OBSERVER", None)
+    if (type(phase) is not StorageObservationPhase or phase.session is not session
+            or phase.scope is not transactions._scope or transactions._connection is not session._connection
+            or observations.observe_prompt_reads is not observations._PROMPT_READ_IMPLEMENTATION
+            or original is None or getattr(observer, "__self__", None) is not session
+            or getattr(observer, "__func__", None) is not original
+            or getattr(observer, "__module__", None) != type(session).__module__
+            or phase.scope is not None and not observations.fixed_writer_reads_excluded(session)):
+        return None
+    return phase, changes.prompt_generation
+
+
+def confirm_prompt_read_cut(session, observer, changes, before, cut, checkpoint):
+    """Confirm the same protected clock without asking for its value twice.
+
+    The initial read supplied the native clock. The callback and its return
+    must stay in the original immutable snapshot or the same excluded writer
+    with no DML. Local begin, rollback, commit or owner changes discard the cut.
+    """
+    if (cut is None or before.local_owner is not changes or type(checkpoint) is not tuple
+            or len(checkpoint) != 2 or checkpoint[0] is not cut[0]
+            or prompt_read_cut(session, observer, changes) != cut):
+        return False
+    phase = cut[0]
+    if phase.scope is None:
+        phase.require_read_unchanged(None, checkpoint)
+    else:
+        phase.require_unchanged(phase.scope, checkpoint)
+    return changes.prompt_generation == cut[1]
+
+
+@contextmanager
+def closed_fact_session(provider, history, components):
+    """Lend a fresh, private native handle to one fixed data-layer reader until cleanup."""
+    from branespace.data_layer.transactions.phase import DeferredStorageSession
+
+    from .fact_readers import closed_read_boundary, closed_read_phase
+
+    dialect = components.dialect
+    with closed_read_phase(provider, expected_history=history) as owner:
+        if (
+            type(owner) is not DeferredStorageSession or owner._closed
+            or owner._entered or owner._used or owner._refresh_only or owner._source_only
+            or owner._resource_only or owner._thread != get_ident()
+        ):
+            raise TransactionScopeError("Fixed read requires a fresh native owner.")
+        session, proof = owner._session, owner._session._idle_proof
+        if (
+            session.transactions._storage_phase is not None
+            or session._expected_history != history
+            or session._expected_revision != provider.expected_revision
+        ):
+            raise TransactionScopeError("Fixed read changed its native owner.")
+        owner._entered = owner._used = True
+        session._fact_components = components
+        try:
+            session._require_read_participants()
+            if proof is not None:
+                proof.begin_snapshot()
+            with closed_read_boundary(session, dialect):
+                yield session
+            session._require_read_participants()
+            if owner._closed:
+                raise TransactionScopeError("Fixed read lost its native owner.")
+            if proof is not None:
+                proof.settle_snapshot()
+        except BaseException:
+            if proof is not None:
+                proof.fail()
+            raise
+        finally:
+            owner._entered = False
+    cleanup = getattr(session, "_fact_cleanup_receipt", None)
+    if cleanup is not None and cleanup.confirmed is not True:
+        raise TransactionScopeError("Fixed read cleanup is unconfirmed.")

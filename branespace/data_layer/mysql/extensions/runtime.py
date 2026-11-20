@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import uuid
 from collections.abc import Mapping
@@ -10,6 +9,7 @@ from typing import Any
 
 from pymysql import Connection
 
+from branespace.data_layer.agent_custody.graph_sets.selections import job_type_key as _type_key
 from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
@@ -84,7 +84,7 @@ class MySQLRuntimeStore:
     def read_jobs_for_agent_invocation(
         self, *, job_type: str, invocation_id: str, limit: int, offset: int = 0,
     ):
-        from branespace.data_layer.agent_custody.graph_sets.jobs import read_agent_jobs
+        from branespace.data_layer.agent_custody.graph_sets.selections import read_agent_jobs
 
         records = read_agent_jobs(self._connection, job_type=job_type, invocation_id=invocation_id,
                                   limit=limit, offset=offset, dialect="mysql")
@@ -266,8 +266,6 @@ class MySQLRuntimeStore:
         return self._required(table, identity, materialize)
 
 
-def _type_key(job_type):
-    return hashlib.sha256(job_type.encode("utf-8")).digest()
 
 
 def _encode_payload(payload: Mapping[str, Any]) -> str:

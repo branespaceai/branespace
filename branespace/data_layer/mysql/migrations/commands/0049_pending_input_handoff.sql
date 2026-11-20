@@ -6,7 +6,7 @@ BEGIN
         VALUES (eid,'kernel.conversation_inputs.updated','local.node.operator','kernel.conversation_inputs',envelope);
     UPDATE conversation_pending_inputs SET revision=revision+1,
         state=JSON_UNQUOTE(JSON_EXTRACT(envelope,'$.state')),turn_id=JSON_UNQUOTE(JSON_EXTRACT(envelope,'$.turn_id')),
-        reason=CASE WHEN JSON_TYPE(JSON_EXTRACT(envelope,'$.reason'))='NULL' THEN NULL
+        reason=CASE WHEN CAST(JSON_TYPE(JSON_EXTRACT(envelope,'$.reason')) AS BINARY)=_binary'NULL' THEN NULL
                     ELSE JSON_UNQUOTE(JSON_EXTRACT(envelope,'$.reason')) END, latest_event_id=eid
         WHERE input_id=JSON_UNQUOTE(JSON_EXTRACT(envelope,'$.input_id'))
         AND revision=CAST(JSON_UNQUOTE(JSON_EXTRACT(envelope,'$.revision')) AS SIGNED)-1

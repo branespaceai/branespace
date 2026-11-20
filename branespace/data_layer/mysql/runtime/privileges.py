@@ -10,6 +10,7 @@ from branespace.data_layer.mysql.database.connection import (
     MySQLDestination,
     open_connection,
 )
+from branespace.data_layer.mysql.database.migrations import COMMAND_PROCEDURES
 from branespace.data_layer.mysql.database.statements import execute, row, rows
 from branespace.data_layer.mysql.transactions.unit_of_work import in_transaction
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -47,8 +48,7 @@ CORE_PROTECTED_TABLES = (
 )
 MANAGED_PROTECTED_TABLES = CORE_PROTECTED_TABLES
 RUNTIME_ROUTINES = frozenset({
-    "core_acquire_writer", "core_advance_personal_input", "core_link_personal_input",
-    "core_project_relations", "core_single_move", "core_trigger_inventory",
+    "core_acquire_writer", "core_trigger_inventory", *COMMAND_PROCEDURES.values(),
 })
 
 

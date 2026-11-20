@@ -4,6 +4,7 @@ import json
 from uuid import uuid4
 
 from branespace.data_layer.agent_custody.graph_sets.ordered_events import ordered_server_statements
+from branespace.data_layer.agent_custody.graph_sets.selections import job_type_key
 from branespace.data_layer.agent_custody.graph_sets.write import _graph_rows, _value_rows
 from branespace.data_layer.agent_custody.turns.graph import _Native
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -30,12 +31,19 @@ def allocate(writer, *, job_type, job_payload, move_type, move_payload):
     identities = tuple(str(uuid4()) for _ in range(3))
     values.update(zip(("job_id", "run_id", "move_id"), identities, strict=True))
     if writer.dialect in {"sqlite", "mysql"}:
+        if writer.dialect == "mysql":
+            values["job_type_key"] = job_type_key(job_type).hex()
         _document_command(writer, "allocate", values)
         return identities
     native = _Native(writer.dialect)
     b, t = native.bind, native.table
-    job = (f"INSERT INTO {t('jobs')} (id,job_type,state,payload_json) "
-           f"VALUES ({b('job_id')},{b('job_type')},'queued',{b('job_payload')})")
+    job_columns = ["id", "job_type", "state", "payload_json"]
+    job_bindings = [b("job_id"), b("job_type"), "'queued'", b("job_payload")]
+    if writer.dialect in {"oracle", "sqlserver"}:
+        values["job_type_key"] = job_type_key(job_type)
+        job_columns.append("job_type_key")
+        job_bindings.append(b("job_type_key"))
+    job = f"INSERT INTO {t('jobs')} ({','.join(job_columns)}) VALUES ({','.join(job_bindings)})"
     run = f"INSERT INTO {t('runs')} (id,job_id,state) "
     move = f"INSERT INTO {t('moves')} (id,run_id,sequence,move_type,state,payload_json) "
     if writer.dialect == "postgresql":

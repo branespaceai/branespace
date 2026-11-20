@@ -2,7 +2,7 @@
 
 import json
 
-from branespace.data_layer.agent_custody.turns.intake_candidates import read_current_intake
+from branespace.data_layer.agent_custody.inputs.intake_candidates import read_current_intake
 from branespace.data_layer.sqlite.agents.pending_inputs.history import current_personal_inputs
 from branespace.data_layer.sqlite.agents.pending_inputs.managed import (
     SQLiteManagedPendingInputStore,

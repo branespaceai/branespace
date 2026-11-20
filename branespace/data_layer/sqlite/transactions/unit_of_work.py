@@ -15,7 +15,7 @@ from branespace.data_layer.sqlite.transactions.write_queue import (
     _WriterAdmission,
     queued_writer,
 )
-from branespace.data_layer.transactions.atomic import AtomicCommands
+from branespace.data_layer.transactions import AtomicCommands
 from branespace.data_layer.transactions.connections import publishes_storage_changes
 from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.kernel.ports.substrate.transactions import (

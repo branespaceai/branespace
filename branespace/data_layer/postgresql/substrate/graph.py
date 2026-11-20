@@ -7,7 +7,7 @@ from collections.abc import Sequence
 
 from psycopg import Connection, Error
 
-from branespace.data_layer.agent_custody.graph_sets.pages import read_relation_page
+from branespace.data_layer.agent_custody.graph_sets.read import read_relation_page
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.kernel.domain.substrate.branes import (
     Brane,

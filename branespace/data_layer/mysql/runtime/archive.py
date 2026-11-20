@@ -567,12 +567,16 @@ def prepare_replacement(
 
 
 def _grant_footer(catalog, runtime):
+    procedures = {
+        item["name"] for item in catalog["routines"]
+        if item["kind"] == "PROCEDURE" and item["name"] in RUNTIME_ROUTINES
+    }
     statements = [
         *record_grant_statements(catalog.get("record_fields", [])),
         *(
             f"GRANT EXECUTE ON PROCEDURE `{runtime.database}`.`{routine}` "
             f"TO {account(runtime.user + '@' + runtime.account_host)}"
-            for routine in sorted(RUNTIME_ROUTINES)
+            for routine in sorted(procedures)
         ),
     ]
     return ("\n-- Branespace scoped runtime grants\n" + ";\n".join(statements) + ";\n").encode(

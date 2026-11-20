@@ -6,7 +6,6 @@ from itertools import zip_longest
 
 from branespace.data_layer.agent_custody.graph_sets import (
     ordered_events,
-    projection_document,
     rowsets,
     write,
 )
@@ -15,7 +14,6 @@ from branespace.data_layer.agent_custody.graph_sets.ordered_events import (
     ordered_server_statements,
     original_event_store,
 )
-from branespace.data_layer.agent_custody.graph_sets.projection_document import projection_documents
 from branespace.data_layer.agent_custody.graph_sets.rowsets import (
     event_decoder,
     packed_rows,
@@ -27,6 +25,7 @@ from branespace.data_layer.agent_custody.graph_sets.write import (
     _graph_table,
     _projection_rows,
     _value_rows,
+    projection_documents,
 )
 from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.kernel.domain.substrate.branes import Brane, Relation, RelationParticipant
@@ -287,7 +286,6 @@ _BINDINGS = tuple(
     for ns in (
         globals(),
         vars(ordered_events),
-        vars(projection_document),
         vars(rowsets),
         vars(write),
     )

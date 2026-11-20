@@ -4,7 +4,7 @@ import sqlite3
 from collections.abc import Sequence
 from pathlib import Path
 
-from branespace.data_layer.agent_custody.graph_sets.pages import read_relation_page
+from branespace.data_layer.agent_custody.graph_sets.read import read_relation_page
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,

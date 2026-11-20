@@ -30,6 +30,9 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.agents.pending_inputs import test_queue
 from tests.integration.agents.sessions import http_session_fixtures as http
+from tests.support.agents.inputs.reads import (
+    assert_owned_queue_stage_acquires_input_graph_once_until_write,
+)
 from tests.support.agents.runs.session_service import AUTHORITY_SCOPE, configured_service
 
 
@@ -788,36 +791,7 @@ class QueuePromptDomainTests(unittest.TestCase):
         return result
 
     def test_owned_queue_stage_acquires_input_graph_once_until_write(self):
-        from branespace.data_layer.agent_custody.inputs import personal_reads
-
-        record = self.record()
-        other = self.record(record.session_id)
-        with self.transaction() as (_, store, __):
-            store.put(record, content=self.input_content)
-            store.put(other, content=self.input_content)
-        execution = PersonalExecutionStorage(self.storage, expected_history=self.storage.expected_history)
-        with personal_turn_session(execution) as current:
-            store = current.session.personal_inputs.bound(current.principal_scope, current.scope)
-            with patch.object(personal_reads, "_rows", wraps=personal_reads._rows) as graphs:
-                self.assertEqual(store.sessions(), (record.session_id,))
-                self.assertEqual(set(store.list(record.session_id)), {record, other})
-                self.assertEqual(store.get(record.input_id), record)
-                self.assertEqual(store.get(other.input_id), other)
-                self.assertTrue(store._current_input(record))
-                self.assertEqual(store.command(record), json.loads(self.input_content))
-                self.assertEqual(graphs.call_count, 1)
-                from branespace.data_layer.agent_custody.currentness import parents
-
-                with patch.object(parents, "_read", wraps=parents._read) as receipts:
-                    changed = store.advance(record, state="dispatching")
-                self.assertEqual(sum("p.latest_event_id=e.id" in call.args[1] for call in receipts.call_args_list), 1)
-                self.assertEqual(store.get(record.input_id), changed)
-                self.assertEqual(graphs.call_count, 1)
-        with (personal_turn_session(execution, readonly=True) as current,
-              current.session.personal_inputs.reader(current.principal_scope) as store,
-              patch.object(personal_reads, "_rows", wraps=personal_reads._rows) as graphs):
-            self.assertEqual(store.get(record.input_id), changed)
-            self.assertEqual(graphs.call_count, 1)
+        assert_owned_queue_stage_acquires_input_graph_once_until_write(self)
 
     def test_owned_queue_route_uses_one_graph_and_keeps_replacement_reader(self):
         from branespace.data_layer.agent_custody.inputs import routing_reads

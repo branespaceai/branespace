@@ -6,9 +6,12 @@ import asyncio
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack, suppress
-from threading import Lock
 from typing import Any
 
+from branespace.app.server.features.agents.agent_sessions.polling import _QueuedTurnOffers
+from branespace.app.server.features.agents.agent_sessions.worker_evidence import (
+    _best_effort_activity_sink,
+)
 from branespace.app.services.agents.sessions import (
     AgentSessionActivityHub,
     AgentSessionConflict,
@@ -98,39 +101,6 @@ _SAFE_SEQUENTIAL_AGENT_RUN_FAILURE_REASONS: Mapping[str, str] = {
         "Memory collections, then retry."
     ),
 }
-
-
-class _QueuedTurnOffers:
-    """Coalesce committed local offers while the FIFO consumer is asleep or claiming."""
-
-    def __init__(self):
-        self._lock = Lock()
-        self._pending = {}
-        self._claimed = {}
-
-    def offer(self, turn_id, wake):
-        with self._lock:
-            if turn_id in self._claimed or turn_id in self._pending:
-                return
-            # An offer only requests a FIFO scan. One remaining offer suffices
-            # even after a burst, since the writer returns the remaining backlog.
-            if len(self._pending) >= 128:
-                self._pending.pop(next(iter(self._pending)))
-            self._pending[turn_id] = None
-            wake()
-
-    def take(self):
-        with self._lock:
-            offered = bool(self._pending)
-            self._pending.clear()
-            return offered
-
-    def claimed(self, turn_id):
-        with self._lock:
-            self._pending.pop(turn_id, None)
-            self._claimed[turn_id] = None
-            if len(self._claimed) > 128:
-                self._claimed.pop(next(iter(self._claimed)))
 
 
 class AgentSessionWorker:
@@ -989,31 +959,6 @@ class AgentSessionWorker:
             )
         except AgentSessionConflict, AgentSessionUnavailable:
             return
-
-
-def _best_effort_activity_sink(
-    hub: AgentSessionActivityHub,
-    *,
-    session_id: str,
-    turn_id: str,
-    default_source_class: str,
-) -> Callable[[str, Mapping[str, Any]], None]:
-    try:
-        sink = hub.sink_for(
-            session_id=session_id,
-            turn_id=turn_id,
-            default_source_class=default_source_class,
-        )
-    except BaseException:
-        sink = None
-
-    def emit(kind: str, payload: Mapping[str, Any]) -> None:
-        if not callable(sink):
-            return
-        with suppress(BaseException):
-            sink(kind, payload)
-
-    return emit
 
 
 def _agent_run_request_payload(

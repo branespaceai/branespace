@@ -3,7 +3,7 @@ CREATE PROCEDURE core_single_move(IN phase_name VARCHAR(12), IN command_doc JSON
 SQL SECURITY INVOKER MODIFIES SQL DATA
 BEGIN
     IF phase_name='allocate' THEN
-        INSERT INTO jobs (id,job_type,state,payload_json) VALUES (JSON_UNQUOTE(JSON_EXTRACT(command_doc,'$.job_id')),JSON_UNQUOTE(JSON_EXTRACT(command_doc,'$.job_type')),'queued',JSON_UNQUOTE(JSON_EXTRACT(command_doc,'$.job_payload')));
+        INSERT INTO jobs (id,job_type,job_type_key,state,payload_json) VALUES (JSON_UNQUOTE(JSON_EXTRACT(command_doc,'$.job_id')),JSON_UNQUOTE(JSON_EXTRACT(command_doc,'$.job_type')),UNHEX(JSON_UNQUOTE(JSON_EXTRACT(command_doc,'$.job_type_key'))),'queued',JSON_UNQUOTE(JSON_EXTRACT(command_doc,'$.job_payload')));
     IF ROW_COUNT()<>1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Runtime lifecycle receipt changed'; END IF;
     INSERT INTO runs (id,job_id,state) VALUES (JSON_UNQUOTE(JSON_EXTRACT(command_doc,'$.run_id')),JSON_UNQUOTE(JSON_EXTRACT(command_doc,'$.job_id')),'queued');
     IF ROW_COUNT()<>1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Runtime lifecycle receipt changed'; END IF;

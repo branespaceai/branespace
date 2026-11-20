@@ -2,7 +2,7 @@
 
 import json
 
-from branespace.data_layer.agent_custody.turns.intake_candidates import read_current_intake
+from branespace.data_layer.agent_custody.inputs.intake_candidates import read_current_intake
 from branespace.data_layer.postgresql.agents.inputs.managed import PostgreSQLPendingInputStore
 from branespace.data_layer.postgresql.agents.routing.attempts import PostgreSQLRoutingAttemptStore
 from branespace.data_layer.postgresql.agents.scheduling.store import PostgreSQLScheduleStore

@@ -38,7 +38,7 @@ from branespace.data_layer.sqlite.agents.pending_inputs.personal_queries import 
 )
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
 from branespace.data_layer.sqlite.substrate.relations.store import SQLiteRelationStore
-from branespace.data_layer.transactions.atomic import operation_fragment
+from branespace.data_layer.transactions import operation_fragment
 from branespace.data_layer.transactions.observations import prompt_domain_command
 from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.routing.attempts import (

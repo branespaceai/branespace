@@ -38,7 +38,7 @@ from tests.support.substrate.home import initialized_home, sqlite_storage_provid
 
 class CanonicalRelationCommandContract:
     def test_caught_fragment_failure_forces_rollback_of_the_indivisible_command(self):
-        from branespace.data_layer.transactions.atomic import operation_fragment
+        from branespace.data_layer.transactions import operation_fragment
         from branespace.kernel.ports.substrate.transactions import atomic_write_command
 
         provider, _ = self.graph_inputs()
@@ -471,7 +471,7 @@ class SQLiteCanonicalRelationCommandTests(CanonicalRelationCommandContract, unit
     def test_relation_documents_split_by_encoded_size_and_preserve_oversize_entries(self):
         import json
 
-        from branespace.data_layer.agent_custody.graph_sets.projection_document import (
+        from branespace.data_layer.agent_custody.graph_sets.write import (
             projection_documents,
         )
 

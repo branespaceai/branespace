@@ -6,9 +6,11 @@ The original native replay, graph and adjacency validators still decide validity
 """
 
 from contextlib import closing
+from hashlib import sha256
 from importlib import import_module
 
 from branespace.data_layer.transactions.observations import native_readers_match
+from branespace.kernel.domain.extensions.runtime import RuntimeValidationError, require_non_empty
 from branespace.kernel.domain.substrate.branes import Brane, Relation, RelationParticipant
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.remote.client_selections import (
@@ -17,9 +19,12 @@ from branespace.kernel.domain.tools.remote.client_selections import (
     REMOTE_CLIENT_SELECTION_RELATION,
     replay_remote_client_selection,
 )
+from branespace.kernel.ports.extensions.runtime import RuntimeReadError
 from branespace.kernel.ports.tools.remote_client_selections import (
     RemoteClientSelectionPersistenceError,
 )
+
+from .read import _equal, _rows
 
 _EVENT = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
 _FIELDS = {
@@ -216,3 +221,43 @@ def _decode_selection_rows(store, identity, reader, *, dialect, event):
     store._require_relation(current, relation_event.id, _graph=(related, relation, relation_event),
                             **({"_adjacency": adjacency} if dialect == "sqlite" else {}))
     return current
+
+
+def read_agent_jobs(connection, *, job_type, invocation_id, limit, offset, dialect):
+    job_type = require_non_empty("job_type", job_type)
+    invocation_id = require_non_empty("invocation_id", invocation_id)
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise RuntimeValidationError("runtime job page limit is invalid.")
+    if type(offset) is not int or not 0 <= offset < 2**63:
+        raise RuntimeValidationError("runtime job offset is invalid.")
+    if len(invocation_id.encode("utf-8")) > 512:
+        # Invalid oversized parent metadata keeps the original diagnostic path.
+        return NotImplemented
+    bind = (lambda key: ":" + key) if dialect in ("sqlite", "oracle") else lambda key: f"%({key})s"
+    parameters = dict(invocation_id=invocation_id, page_limit=limit, page_offset=offset)
+    if dialect in ("oracle", "mysql", "sqlserver"):
+        from hashlib import sha256
+
+        parameters["type_key"] = sha256(job_type.encode("utf-8")).digest()
+        kind_match = "j.job_type_key=" + bind("type_key")
+    else:
+        parameters["job_type"] = job_type
+        kind_match = _equal("j.job_type", bind("job_type"), dialect)
+    join = "CROSS JOIN" if dialect == "sqlite" else "JOIN"
+    query = (
+        "SELECT j.* FROM (SELECT DISTINCT job_id FROM agent_job_invocations WHERE "
+        + _equal("invocation_id", bind("invocation_id"), dialect)
+        + " OR invocation_id='?') wanted " + join + " jobs j ON j.id=wanted.job_id WHERE "
+        + kind_match + " ORDER BY j.created_at,j.id"
+    )
+    query += (" OFFSET " + bind("page_offset") + " ROWS FETCH NEXT " + bind("page_limit") + " ROWS ONLY"
+              if dialect in ("oracle", "sqlserver") else
+              " LIMIT " + bind("page_limit") + " OFFSET " + bind("page_offset"))
+    records = _rows(connection, query, parameters, dialect)
+    if any(record["job_type"] != job_type for record in records):
+        raise RuntimeReadError("runtime job type index is inconsistent.")
+    return records
+
+
+def job_type_key(job_type):
+    return sha256(job_type.encode("utf-8")).digest()

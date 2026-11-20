@@ -215,3 +215,16 @@ def _parts(principal, conversation_id, dialect, columns, operation_id, *, public
 
 _IMPLEMENTATIONS = capture_command_implementations(globals())
 _LINK_IMPLEMENTATIONS = capture_command_implementations(vars(operation_link))
+
+
+class NativeContextJournalReads:
+    """Read context evidence through the owning native conversation session."""
+
+    def read_recorded_generation_use(self, terminal_id, invocation_id):
+        from .generation_use import read_generation_use
+
+        return read_generation_use(self, terminal_id, invocation_id, dialect=type(self)._context_journal_dialect)
+
+    def read_owned_context_status(self, principal, conversation_id, operation_id):
+        return read_owned_status(self, principal, conversation_id, operation_id,
+                                 dialect=type(self)._context_journal_dialect)

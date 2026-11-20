@@ -76,7 +76,7 @@ class OraclePersonalTurnFixtureProvider:
     """Native private-turn participants; no complete Core startup is admitted."""
 
     def __init__(self, fixture, *, history=None):
-        from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkProof
+        from branespace.data_layer.agent_custody.availability.idle_proof import NoWorkProof
 
         self.fixture, self.history = fixture, history
         self._no_work_proof = NoWorkProof()

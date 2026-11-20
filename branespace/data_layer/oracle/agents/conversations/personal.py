@@ -4,7 +4,7 @@ import hashlib
 from contextlib import closing, contextmanager
 from itertools import groupby
 
-from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkWitness
+from branespace.data_layer.agent_custody.availability.idle_proof import NoWorkWitness
 from branespace.data_layer.agent_custody.turns.personal_reads import (
     PersonalTurnReadAdapter,
     acknowledge_personal_write,
@@ -565,7 +565,7 @@ class OraclePersonalTurnStore:
             )
 
     def append_queued_acceptance(self, events, fields, values, *, principal_scope, allowed_profiles, scope):
-        from branespace.data_layer.agent_custody.turns.acceptance import append_queued_acceptance
+        from branespace.data_layer.agent_custody.turns.transitions import append_queued_acceptance
 
         return append_queued_acceptance(self, events, fields, values, principal_scope=principal_scope,
                                         allowed_profiles=allowed_profiles, scope=scope)

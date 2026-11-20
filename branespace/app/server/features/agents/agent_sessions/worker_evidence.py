@@ -1,8 +1,11 @@
 """Validate worker result identities and bounded Core-owned failure evidence."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
+from contextlib import suppress
+from typing import Any
 from uuid import UUID
 
+from branespace.app.services.agents.sessions import AgentSessionActivityHub
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnRecord
 from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contracts import (
     AgentRunCommandProjection,
@@ -148,3 +151,28 @@ def _is_canonical_uuid(value: object) -> bool:
         return str(UUID(value)) == value
     except AttributeError, ValueError:
         return False
+
+
+def _best_effort_activity_sink(
+    hub: AgentSessionActivityHub,
+    *,
+    session_id: str,
+    turn_id: str,
+    default_source_class: str,
+) -> Callable[[str, Mapping[str, Any]], None]:
+    try:
+        sink = hub.sink_for(
+            session_id=session_id,
+            turn_id=turn_id,
+            default_source_class=default_source_class,
+        )
+    except BaseException:
+        sink = None
+
+    def emit(kind: str, payload: Mapping[str, Any]) -> None:
+        if not callable(sink):
+            return
+        with suppress(BaseException):
+            sink(kind, payload)
+
+    return emit

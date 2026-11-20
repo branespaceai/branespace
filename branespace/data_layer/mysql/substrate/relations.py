@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 from pymysql import Connection, Error
 
-from branespace.data_layer.agent_custody.graph_sets.pages import read_relation_page
+from branespace.data_layer.agent_custody.graph_sets.read import read_relation_page
 from branespace.data_layer.mysql.database.statements import rows
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.kernel.domain.substrate.branes import (

@@ -4,16 +4,18 @@ Canonical event creation and endpoint policy stay in the kernel service. This
 module only persists an already-owned relation set inside one atomic fragment.
 """
 
+import json
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from importlib import import_module
 
-from branespace.data_layer.transactions.atomic import operation_fragment
+from branespace.data_layer.transactions import operation_fragment
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
     Relation,
     RelationDraft,
     RelationParticipant,
+    relation_participants_payload,
 )
 from branespace.kernel.ports.substrate.relations import RelationProjection
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -173,7 +175,6 @@ def _project_large_relation(owner, item, event):
 
 def _project_headers_and_participants(owner, created, *, return_created=False, new_events=()):
     if owner.dialect in {"sqlite", "mysql"}:
-        from .projection_document import projection_documents
 
         for entries, large in projection_documents(created, new_events):
             if large is not None:
@@ -326,3 +327,27 @@ def _require_event_receipt(record, event_id, expected, previous_sequence):
             or event.payload != expected["payload"]):
         raise TransactionScopeError("Canonical relation event differs from its ordered command.")
     return event.sequence
+
+
+def projection_documents(created, new_events):
+    """Yield bounded ASCII envelopes, or the individual relation for scalar binding."""
+    events = {row[0]: row for row in new_events}
+    entries, size = [], 2
+    for identity, source_id, draft in created:
+        entry = dict(id=identity, source_event_id=source_id, relation_type=draft.relation_type,
+                     weight=draft.weight, schema_version=draft.schema_version,
+                     participants=relation_participants_payload(draft.participants))
+        if source_id in events:
+            _, _, actor, _, payload = events[source_id]
+            entry.update(actor=actor, event_payload=payload)
+        encoded = json.dumps(entry, ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+        if entries and size + 1 + len(encoded) > 256 * 1024:
+            yield "[" + ",".join(entries) + "]", None
+            entries, size = [], 2
+        if 2 + len(encoded) > 256 * 1024:
+            yield None, ((identity, source_id, draft), events.get(source_id))
+        else:
+            size += len(encoded) + bool(entries)
+            entries.append(encoded)
+    if entries:
+        yield "[" + ",".join(entries) + "]", None

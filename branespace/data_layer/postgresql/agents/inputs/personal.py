@@ -36,7 +36,7 @@ from branespace.data_layer.postgresql.governance.composition.reads import author
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
 from branespace.data_layer.postgresql.substrate.events import _event as event_from_row
 from branespace.data_layer.postgresql.substrate.graph import PostgreSQLRelationStore
-from branespace.data_layer.transactions.atomic import operation_fragment
+from branespace.data_layer.transactions import operation_fragment
 from branespace.data_layer.transactions.observations import prompt_domain_command
 from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.routing.attempts import (

@@ -6,7 +6,7 @@ from collections.abc import Sequence
 
 from oracledb import Connection, Error
 
-from branespace.data_layer.agent_custody.graph_sets.pages import read_relation_page
+from branespace.data_layer.agent_custody.graph_sets.read import read_relation_page
 from branespace.data_layer.agent_custody.graph_sets.write import create_native_relation
 from branespace.data_layer.oracle.database.statements import rows
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork

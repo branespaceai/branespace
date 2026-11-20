@@ -11,7 +11,7 @@ from psycopg import Connection, sql
 from psycopg.errors import LockNotAvailable
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.transactions.atomic import AtomicCommands
+from branespace.data_layer.transactions import AtomicCommands
 from branespace.data_layer.transactions.connections import publishes_storage_changes
 from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.kernel.ports.substrate.transactions import (

@@ -1,6 +1,6 @@
 """Two fixed native fact acquisitions and their selected-session lifetime."""
 
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import lru_cache, partial
 from importlib import import_module
@@ -10,7 +10,10 @@ from branespace.data_layer.agent_custody.turns.private_owner import (
     read_owned_records as read_owned_records,
 )
 from branespace.data_layer.transactions import ImplementationBindings
-from branespace.data_layer.transactions.admission import require_physical_schema
+from branespace.data_layer.transactions.admission import (
+    closed_fact_session,
+    require_physical_schema,
+)
 from branespace.data_layer.transactions.fact_retention import GRANT_KEYS, FactNamespace
 from branespace.data_layer.transactions.query_parts import (
     _authority_rename,
@@ -693,50 +696,6 @@ def closed_components(provider, dialect):
     if selected is None:
         return installed_fact_components(dialect)
     return selected.fact_retention.components(dialect, lambda: installed_fact_components(dialect))
-
-
-@contextmanager
-def closed_fact_session(provider, history, components):
-    """Lend a fresh, private native handle to one fixed data-layer reader until cleanup."""
-    from branespace.data_layer.transactions.phase import DeferredStorageSession
-
-    dialect = components.dialect
-    with closed_read_phase(provider, expected_history=history) as owner:
-        if (
-            type(owner) is not DeferredStorageSession or owner._closed
-            or owner._entered or owner._used or owner._refresh_only or owner._source_only
-            or owner._resource_only or owner._thread != get_ident()
-        ):
-            raise TransactionScopeError("Fixed read requires a fresh native owner.")
-        session, proof = owner._session, owner._session._idle_proof
-        if (
-            session.transactions._storage_phase is not None
-            or session._expected_history != history
-            or session._expected_revision != provider.expected_revision
-        ):
-            raise TransactionScopeError("Fixed read changed its native owner.")
-        owner._entered = owner._used = True
-        session._fact_components = components
-        try:
-            session._require_read_participants()
-            if proof is not None:
-                proof.begin_snapshot()
-            with closed_read_boundary(session, dialect):
-                yield session
-            session._require_read_participants()
-            if owner._closed:
-                raise TransactionScopeError("Fixed read lost its native owner.")
-            if proof is not None:
-                proof.settle_snapshot()
-        except BaseException:
-            if proof is not None:
-                proof.fail()
-            raise
-        finally:
-            owner._entered = False
-    cleanup = getattr(session, "_fact_cleanup_receipt", None)
-    if cleanup is not None and cleanup.confirmed is not True:
-        raise TransactionScopeError("Fixed read cleanup is unconfirmed.")
 
 
 def _closed_grant_admission(provider, request, *, dialect, context=None, graph_adapter=None):

@@ -12,7 +12,7 @@ from branespace.data_layer.sqlserver.database.change_tracking import change_trac
 from branespace.data_layer.sqlserver.database.connection import SQLServerConnection
 from branespace.data_layer.sqlserver.database.locks import admit_core_write, session_lock
 from branespace.data_layer.sqlserver.database.statements import execute, native_error_number, row
-from branespace.data_layer.transactions.atomic import AtomicCommands
+from branespace.data_layer.transactions import AtomicCommands
 from branespace.data_layer.transactions.connections import publishes_storage_changes
 from branespace.data_layer.transactions.leased_handles import LeaseConnection
 from branespace.data_layer.transactions.observations import TransactionObservations

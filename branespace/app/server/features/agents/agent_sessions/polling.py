@@ -7,7 +7,7 @@ There is no database lease or permission decision in the published value.
 
 from contextlib import suppress
 from datetime import UTC, datetime
-from threading import Condition, Event, Thread
+from threading import Condition, Event, Lock, Thread
 from time import monotonic
 
 from branespace.kernel.domain.agents.scheduling.contract import timestamp, utc_time
@@ -254,3 +254,36 @@ class _Subscription:
         if interrupted and not changed:
             return None
         return value
+
+
+class _QueuedTurnOffers:
+    """Coalesce committed local offers while the FIFO consumer is asleep or claiming."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self._pending = {}
+        self._claimed = {}
+
+    def offer(self, turn_id, wake):
+        with self._lock:
+            if turn_id in self._claimed or turn_id in self._pending:
+                return
+            # An offer only requests a FIFO scan. One remaining offer suffices
+            # even after a burst, since the writer returns the remaining backlog.
+            if len(self._pending) >= 128:
+                self._pending.pop(next(iter(self._pending)))
+            self._pending[turn_id] = None
+            wake()
+
+    def take(self):
+        with self._lock:
+            offered = bool(self._pending)
+            self._pending.clear()
+            return offered
+
+    def claimed(self, turn_id):
+        with self._lock:
+            self._pending.pop(turn_id, None)
+            self._claimed[turn_id] = None
+            if len(self._claimed) > 128:
+                self._claimed.pop(next(iter(self._claimed)))

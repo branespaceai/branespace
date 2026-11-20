@@ -192,6 +192,7 @@ class MySQLNativeRecoveryTests(MySQLRestoreFixture):
             self.assertEqual(first, snapshot.fingerprint())
             self.assertEqual({name for name, _ in first.table_counts}, _SUBSTRATE_TABLES)
             self.assertEqual(len(catalog["tables"]), len(_SUBSTRATE_TABLES))
+            self.assert_invoker_commands(catalog)
             with self.assertRaises(NamespaceAdmissionError):
                 namespace.start_service()
         with self.assertRaises((NamespaceAdmissionError, CoreStorageUnavailable)):

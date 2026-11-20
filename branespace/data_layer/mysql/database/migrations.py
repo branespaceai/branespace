@@ -59,11 +59,27 @@ _SOURCES = (
     "agents/0043_recovery_owner_lookup",
     "context/0044_generation_evidence_lookup",
     "agents/0045_routing_request_lookup",
-    "substrate/0046_relation_projection_batch",
-    "substrate/0047_pending_input_transition",
-    "substrate/0048_single_move_lifecycle",
-    "substrate/0049_pending_input_handoff",
+    "commands/0046_relation_projection_batch",
+    "commands/0047_pending_input_transition",
+    "commands/0048_single_move_lifecycle",
+    "commands/0049_pending_input_handoff",
+    "commands/0050_ordered_graph_command",
+    "commands/0051_personal_turn_transition",
+    "commands/0052_notification_publication",
+    "commands/0053_personal_turn_acceptance",
 )
+
+# The same migration inventory governs recovery inspection and runtime grants.
+COMMAND_PROCEDURES = {
+    "commands/0046_relation_projection_batch": "core_project_relations",
+    "commands/0047_pending_input_transition": "core_advance_personal_input",
+    "commands/0048_single_move_lifecycle": "core_single_move",
+    "commands/0049_pending_input_handoff": "core_link_personal_input",
+    "commands/0050_ordered_graph_command": "core_write_ordered_graph",
+    "commands/0051_personal_turn_transition": "core_transition_personal_turn",
+    "commands/0052_notification_publication": "core_publish_notification",
+    "commands/0053_personal_turn_acceptance": "core_accept_personal_turn",
+}
 
 
 @dataclass(frozen=True, slots=True)

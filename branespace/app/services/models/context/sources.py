@@ -2,16 +2,17 @@
 
 from contextlib import nullcontext
 from dataclasses import dataclass, field, fields, replace
-from inspect import getattr_static
 from itertools import groupby
-from types import MemberDescriptorType, MethodType
+from types import MethodType
 from uuid import NAMESPACE_URL, uuid5
 
+from branespace.app.runtime.storage.selection import _source_selection_key
 from branespace.app.services.agents.conversations.contracts.identities import (
     CORE_MESSAGE_BRANE_TYPE,
 )
 from branespace.app.services.agents.conversations.messages.storage import owned_message_parent
 from branespace.app.services.agents.sessions.lifecycle import personal_storage
+from branespace.app.services.models.context.readback import _require_private_owner
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnRecord,
     AgentSessionTurnSelection,
@@ -259,29 +260,6 @@ def _require_context_owner_facts(owner, facts, selector):
         raise ContextBudgetError("context private ownership changed")
     _require_private_owner(owner, facts.authority.identity, facts.ownership, facts.conversation,
                            facts.conversation_creation)
-
-
-def _require_private_owner(owner, identity, ownership, conversation, creation):
-    from branespace.kernel.services.branes.identity_facts import require_brane_fact
-
-    if (identity is None or (identity.principal_id, identity.private_space_id)
-        != (owner.principal.principal_id, owner.principal.private_space_id)
-        or ownership is None
-        or (
-            ownership.resource_id,
-            ownership.principal_id,
-            ownership.private_space_id,
-        )
-        != (owner.conversation_id, owner.principal.principal_id, owner.principal.private_space_id)
-        or conversation is None
-        or conversation.id != owner.conversation_id
-    ):
-        raise ContextBudgetError("context private ownership changed")
-    require_brane_fact(
-        conversation,
-        creation,
-        brane_type="core.conversation",
-    )
 
 
 def read_context_source(owner, session, source, *, scope=None):
@@ -661,42 +639,6 @@ def history_texts(units, *, refresh=True):
             text = next(materialized)
             result.append(replace(unit.text, reader=lambda text=text: text).read())
     return tuple(result)
-
-
-def _source_selection_key(provider):
-    """Recognize captured inert selection; unknown wrappers retain scalar reads."""
-    from branespace.app.runtime.storage.managed_history import HistoryBoundStorage
-    from branespace.bootstrap.storage.history import CoreHistoryBinding
-    from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageRevision
-
-    binding = None
-    if type(provider) is HistoryBoundStorage:
-        binding = provider.binding
-        if type(binding) is not CoreHistoryBinding:
-            return None
-        native = provider.native
-    else:
-        native = provider
-    values = []
-    for name in ("expected_history", "expected_revision"):
-        descriptor = getattr_static(native, name, None)
-        # Native selected providers own these frozen dataclass slots. Do not
-        # evaluate a supplied property or wrapper callback while classifying.
-        if type(descriptor) is not MemberDescriptorType:
-            return None
-        values.append(descriptor.__get__(native, type(native)))
-    history, revision = values
-    if (
-        type(history) not in (CoreHistoryAdmission, type(None))
-        or type(revision) is not CoreStorageRevision
-        or (history is not None and history.identity != revision.identity)
-        or (binding is not None and history is not None and binding.admission != history)
-    ):
-        return None
-    expected_history = history if binding is None else binding.admission
-    if expected_history is not None and expected_history.identity != revision.identity:
-        return None
-    return id(native), id(binding), id(history), id(revision), expected_history, revision
 
 
 def _message_source_owner_key(journal, sources, validator):

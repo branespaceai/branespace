@@ -453,3 +453,26 @@ def require_recorded_generation_use(
     if tuple(span.source_id for span in coverage) != source_message_ids:
         raise ContextBudgetError("prepared context does not cover the selected conversation")
     return True
+
+
+def _require_private_owner(owner, identity, ownership, conversation, creation):
+    from branespace.kernel.services.branes.identity_facts import require_brane_fact
+
+    if (identity is None or (identity.principal_id, identity.private_space_id)
+        != (owner.principal.principal_id, owner.principal.private_space_id)
+        or ownership is None
+        or (
+            ownership.resource_id,
+            ownership.principal_id,
+            ownership.private_space_id,
+        )
+        != (owner.conversation_id, owner.principal.principal_id, owner.principal.private_space_id)
+        or conversation is None
+        or conversation.id != owner.conversation_id
+    ):
+        raise ContextBudgetError("context private ownership changed")
+    require_brane_fact(
+        conversation,
+        creation,
+        brane_type="core.conversation",
+    )

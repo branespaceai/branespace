@@ -14,6 +14,15 @@ from tests.support.substrate.mysql import MYSQL_AVAILABLE, MYSQL_REQUIRED, initi
 
 @unittest.skipUnless(MYSQL_AVAILABLE, MYSQL_REQUIRED)
 class MySQLRestoreFixture(unittest.TestCase):
+    def assert_invoker_commands(self, catalog):
+        from branespace.data_layer.mysql.database.migrations import COMMAND_PROCEDURES
+
+        routines = {item["name"]: item for item in catalog["routines"]}
+        for name in COMMAND_PROCEDURES.values():
+            with self.subTest(procedure=name):
+                self.assertEqual(routines[name]["kind"], "PROCEDURE")
+                self.assertIn("SQL SECURITY INVOKER", routines[name]["definition"].upper())
+
     def setUp(self):
         self.native = initialize_fixture(self)
         self.operator, self.runtime = self.native.owner, self.native.runtime

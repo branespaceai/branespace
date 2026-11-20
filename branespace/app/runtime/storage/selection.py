@@ -6,8 +6,9 @@ import sys
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from functools import lru_cache
+from inspect import getattr_static
 from pathlib import Path
-from types import FunctionType
+from types import FunctionType, MemberDescriptorType
 from uuid import uuid4
 
 from branespace.bootstrap.home.paths import ensure_home, resolve_home
@@ -697,3 +698,50 @@ def selected_submission_writer(provider, session):
                 and provider_type is provider_pin[0]):
             return adapter.bind(session)
     return None
+
+
+def _source_selection_key(provider):
+    """Recognize captured inert selection; unknown wrappers retain scalar reads."""
+    from branespace.app.runtime.storage.managed_history import HistoryBoundStorage
+    from branespace.bootstrap.storage.history import CoreHistoryBinding
+    from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageRevision
+
+    binding = None
+    if type(provider) is HistoryBoundStorage:
+        binding = provider.binding
+        if type(binding) is not CoreHistoryBinding:
+            return None
+        native = provider.native
+    else:
+        native = provider
+    values = []
+    for name in ("expected_history", "expected_revision"):
+        descriptor = getattr_static(native, name, None)
+        # Native selected providers own these frozen dataclass slots. Do not
+        # evaluate a supplied property or wrapper callback while classifying.
+        if type(descriptor) is not MemberDescriptorType:
+            return None
+        values.append(descriptor.__get__(native, type(native)))
+    history, revision = values
+    if (
+        type(history) not in (CoreHistoryAdmission, type(None))
+        or type(revision) is not CoreStorageRevision
+        or (history is not None and history.identity != revision.identity)
+        or (binding is not None and history is not None and binding.admission != history)
+    ):
+        return None
+    expected_history = history if binding is None else binding.admission
+    if expected_history is not None and expected_history.identity != revision.identity:
+        return None
+    return id(native), id(binding), id(history), id(revision), expected_history, revision
+
+def prompt_read_cut(session, observer, changes):
+    from branespace.data_layer.transactions.admission import prompt_read_cut as acquire
+
+    return acquire(session, observer, changes)
+
+
+def confirm_prompt_read_cut(session, observer, changes, before, cut, checkpoint):
+    from branespace.data_layer.transactions.admission import confirm_prompt_read_cut as confirm
+
+    return confirm(session, observer, changes, before, cut, checkpoint)

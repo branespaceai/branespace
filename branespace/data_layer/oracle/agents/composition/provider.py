@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass, field
 from functools import partial
 
-from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkProof
+from branespace.data_layer.agent_custody.availability.idle_proof import NoWorkProof
 from branespace.data_layer.agent_custody.turns.submission_facts import SubmissionAdapter
 from branespace.data_layer.oracle.agents.composition import session as _submission_native
 from branespace.data_layer.oracle.agents.composition.session import OracleConversationSession

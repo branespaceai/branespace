@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from threading import get_ident
 
+from branespace.data_layer.transactions import poison_failed_fragment as poison_failed_fragment
 from branespace.data_layer.transactions.admission import (
     CurrentStorageObservation,
     _CurrentPhaseReads,
@@ -343,18 +344,6 @@ def observed_preparation_cursor(reader):
         if expected is not None and expected != actual:
             raise CoreStorageUnavailable("Preparation observation changed its storage admission.")
     return observation
-
-
-@contextmanager
-def poison_failed_fragment(phase):
-    """A fixed adapter fragment's failure permanently aborts its enclosing owner."""
-    phase.require_scope(phase.scope)
-    try:
-        yield
-    except BaseException:
-        phase.close()
-        raise
-    phase.require_scope(phase.scope)
 
 
 class _AdmittedReadCompletion:
