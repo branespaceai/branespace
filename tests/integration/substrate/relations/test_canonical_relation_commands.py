@@ -96,25 +96,40 @@ class CanonicalRelationCommandContract:
                       and call["method"] == "execute" and not call["driver_internal"]
                       and any(site.startswith("branespace/data_layer/agent_custody/graph_sets/write.py:")
                               and site.rsplit(":", 1)[-1] in {
-                                  "_graph_insert", "_graph_rows", "project_relations"
+                                  "_graph_insert", "_graph_rows", "_project_headers_and_participants",
+                                  "project_relations",
                               } for site in call["sites"])]
-            self.assertEqual(len(writes), 4 if writes[0]["engine"] == "sqlite" else 3)
+            self.assertTrue(writes)
+            expected = {"sqlite": 4, "postgresql": 3, "mysql": 3, "oracle": 2, "sqlserver": 2}
+            self.assertEqual(len(writes), expected[writes[0]["engine"]])
+
+    def interrupt_after_first_relation(self, reached):
+        project = graph_write._project_headers_and_participants
+
+        def interrupted(owner, created):
+            self.assertGreater(len(created), 1)
+            project(owner, created[:1])
+            relation_id, _, draft = created[0]
+            table = graph_write._graph_table(owner, "relation_participants")
+            bound_id = graph_write._graph_bind(owner, "id")
+            rows = graph_write._graph_rows(
+                owner, f"SELECT COUNT(*) AS members FROM {table} WHERE relation_id={bound_id}",
+                {"id": relation_id},
+            )
+            self.assertEqual(tuple(row["members"] for row in rows), (len(draft.participants),))
+            reached.append(True)
+            raise RuntimeError("synthetic relation projection failure")
+
+        return patch.object(graph_write, "_project_headers_and_participants", interrupted)
 
     def test_projection_fragment_failure_rolls_back_all_relations(self):
         provider, draft = self.graph_inputs()
         with provider.session() as session, session.transaction():
             event_id = session.branes.get_brane(draft.participants[0].target_id).source_event_id
             projections = tuple(RelationProjection(str(uuid4()), event_id, draft) for _ in range(3))
-            before, insert, reached = session.events.list_events(), graph_write._graph_insert, []
-
-            def fail_after_participants(owner, table, columns, values):
-                insert(owner, table, columns, values)
-                if table == "relation_participants":
-                    reached.append(True)
-                    raise RuntimeError("synthetic projection failure")
-
-            with (patch.object(graph_write, "_graph_insert", fail_after_participants),
-                  self.assertRaisesRegex(RuntimeError, "synthetic projection")):
+            before, reached = session.events.list_events(), []
+            with (self.interrupt_after_first_relation(reached),
+                  self.assertRaisesRegex(RuntimeError, "synthetic relation projection")):
                 session.relations.create_relations(projections)
             self.assertEqual(reached, [True])
             self.assertEqual(session.relations.get_relations(tuple(p.relation_id for p in projections)), {})
@@ -308,17 +323,11 @@ class CanonicalRelationCommandContract:
 
     def test_caught_partial_projection_failure_rolls_back_the_complete_set(self):
         provider, draft = self.graph_inputs()
-        before, insert = self.graph_state(provider), graph_write._graph_insert
+        before = self.graph_state(provider)
         reached = []
 
-        def fail_after_relations(owner, table, columns, values):
-            insert(owner, table, columns, values)
-            if table == "relations":
-                reached.append(True)
-                raise RuntimeError("synthetic relation projection failure")
-
         with (
-            patch.object(graph_write, "_graph_insert", fail_after_relations),
+            self.interrupt_after_first_relation(reached),
             provider.session() as session,
             session.transaction() as scope,
             self.assertRaisesRegex(RuntimeError, "synthetic relation"),
@@ -332,7 +341,7 @@ class CanonicalRelationCommandContract:
         self.assertEqual(self.graph_state(provider), before)
 
         with (
-            patch.object(graph_write, "_graph_insert", fail_after_relations),
+            self.interrupt_after_first_relation(reached),
             self.assertRaises(TransactionScopeError),
             provider.phase_session(expected_history=self.command_history) as owner,
             owner.admitted_transaction() as (session, scope, _),
