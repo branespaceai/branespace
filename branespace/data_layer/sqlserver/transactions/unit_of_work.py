@@ -12,6 +12,7 @@ from branespace.data_layer.sqlserver.database.change_tracking import change_trac
 from branespace.data_layer.sqlserver.database.connection import SQLServerConnection
 from branespace.data_layer.sqlserver.database.locks import admit_core_write, session_lock
 from branespace.data_layer.sqlserver.database.statements import execute, native_error_number, row
+from branespace.data_layer.transactions.atomic import AtomicCommands
 from branespace.data_layer.transactions.connections import publishes_storage_changes
 from branespace.data_layer.transactions.leased_handles import LeaseConnection
 from branespace.data_layer.transactions.observations import TransactionObservations
@@ -68,7 +69,7 @@ class _SQLServerScope(TransactionScope):
         self.mutation_profile = None
 
 
-class SQLServerUnitOfWork:
+class SQLServerUnitOfWork(AtomicCommands):
     def __init__(
         self, connection: Connection, *, readonly: bool = False, wait_for_locks: bool = True
     ) -> None:
@@ -478,6 +479,7 @@ class SQLServerUnitOfWork:
             self._write_generation += 1
             self._admission_step = self._native_step()
             yield scope
+            self.require_command_success(scope)
             self._validate_deferred_references()
         except BaseException as primary:
             try:

@@ -51,7 +51,9 @@ class MySQLRoutingProfileStore:
     def get(self, profile_id):
         validate_preset_id(profile_id)
         with authority_snapshot(self._connection, self._transactions):
-            return self._current.get(profile_id)
+            if iter_rows is not _ROUTING_ROWS:
+                return self._current.get(profile_id)
+            return self._current.read_in_session(self, profile_id, native_read=_ROUTING_READ)
 
     def audit(self, profile_id):
         """Validate full canonical history and its current normalized projection."""
@@ -146,3 +148,7 @@ class MySQLRoutingProfileStore:
             if record is None or self.record_at_event(record["id"]).revision != revision:
                 raise ValueError("Routing Profile receipt is unavailable.")
             return (record["id"], record["sequence"])
+
+
+_ROUTING_READ = MySQLRoutingProfileStore._read
+_ROUTING_ROWS = iter_rows

@@ -6,7 +6,6 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.kernel.domain.extensions.runtime import (
@@ -278,15 +277,25 @@ class InitialMoveContract:
         self.assertIs(result, True)
 
     def test_initial_lifecycle_writes_six_ordered_facts_and_independent_parents(self):
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
         provider, history = self.selected()
         allocated = RuntimeAllocation()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
         kinds = (JOB_CREATED_EVENT_TYPE, JOB_STATE_CHANGED_EVENT_TYPE, RUN_CREATED_EVENT_TYPE,
                  RUN_STATE_CHANGED_EVENT_TYPE, MOVE_CREATED_EVENT_TYPE, MOVE_STATE_CHANGED_EVENT_TYPE)
         with (
             provider.phase_session(expected_history=history) as owner,
             owner.admitted_transaction() as (session, scope, _),
+            meter.enabled(), meter.measure("open"),
         ):
             self.start(session, scope, allocated)
+        calls = [call for call in meter.calls if call["method"] == "execute" and not call["driver_internal"]
+                 and any("/terminal/runtime_batch.py:" in site for site in call["sites"])]
+        self.assertEqual(len(calls), 4)
+        self.assertTrue(meter.report()["valid"])
         with (
             provider.phase_session(readonly=True, expected_history=history) as owner,
             owner.admitted_read() as (session, _),
@@ -306,17 +315,16 @@ class InitialMoveContract:
                              ("fixture.submitter",) * 2 + ("fixture.worker",) * 4)
             self.assertEqual([event.sequence for event in events], sorted({event.sequence for event in events}))
 
-    def test_failed_event_batch_rolls_back_allocated_runtime_rows(self):
+    def test_aborted_owner_rolls_back_runtime_rows_and_written_events(self):
         provider, history = self.selected()
         allocated = RuntimeAllocation()
         with (
-            self.assertRaisesRegex(RuntimeError, "batch failed"),
+            self.assertRaisesRegex(RuntimeError, "owner failed"),
             provider.phase_session(expected_history=history) as owner,
             owner.admitted_transaction() as (session, scope, _),
-            patch("branespace.data_layer.agent_custody.terminal.lifecycle.append_runtime_events",
-                  side_effect=RuntimeError("batch failed")),
         ):
             self.start(session, scope, allocated)
+            raise RuntimeError("owner failed")
         self.assertIsNotNone(allocated.move)
         with (
             provider.phase_session(readonly=True, expected_history=history) as owner,
@@ -324,6 +332,8 @@ class InitialMoveContract:
         ):
             self.assertEqual(read_job_and_run(session.runtime, allocated.job.id, allocated.run.id), (None, None))
             self.assertIsNone(session.runtime.get_move(allocated.move.id))
+            self.assertFalse(session.events.list_events_for_job_or_run(
+                job_id=allocated.job.id, run_id=allocated.run.id))
 
     def test_terminal_batch_observes_fresh_parents_and_preserves_actor_and_order(self):
         provider, history = self.selected()
@@ -377,6 +387,40 @@ class SQLiteInitialMoveTests(InitialMoveContract, unittest.TestCase):
     def provider(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         return sqlite_storage_provider(initialized_home(Path(directory)))
+
+    def test_third_canonical_event_failure_rolls_back_parents_and_earlier_events(self):
+        import sqlite3
+
+        from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
+
+        provider, history = self.selected()
+        allocation = RuntimeAllocation()
+        from contextlib import closing
+
+        with closing(sqlite3.connect(provider.path)) as fixture, fixture:
+            fixture.execute(
+                "CREATE TRIGGER reject_third_event BEFORE INSERT ON events "
+                "WHEN NEW.event_type='kernel.run.created' BEGIN "
+                "SELECT RAISE(ABORT,'fixture middle event'); END")
+        rejected = False
+        with (
+            self.assertRaises(ConversationStorageError),
+            provider.phase_session(expected_history=history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
+            try:
+                self.start(session, scope, allocation)
+            except sqlite3.IntegrityError as exc:
+                self.assertIn("fixture middle event", str(exc))
+                rejected = True
+                raise
+        self.assertTrue(rejected)
+        with (provider.phase_session(readonly=True, expected_history=history) as owner,
+              owner.admitted_read() as (session, _)):
+            for table in ("jobs", "runs", "moves"):
+                self.assertEqual(session._connection.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+            self.assertFalse(session.events.list_events_by_type(event_types=(JOB_CREATED_EVENT_TYPE,)))
+
 
 
 class PostgreSQLInitialMoveTests(InitialMoveContract, PostgreSQLRestoreFixture):

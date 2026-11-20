@@ -203,8 +203,8 @@ def fixed_set_statement_budget(case):
     if type(case.provider) is SQLiteConversationStorageProvider:
         ordinary = report["windows"]["ordinary"]["product"]["execute"]
         fixed = report["windows"]["fixed"]["product"]["execute"]
-        case.assertEqual(ordinary - fixed, 5)
-        case.assertLessEqual(fixed, 17)
+        case.assertGreaterEqual(ordinary - fixed, 8)
+        case.assertLessEqual(fixed, 14)
 
 
 def fixed_set_rejects_changed_relation(case):

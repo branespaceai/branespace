@@ -110,15 +110,14 @@ class ToolSourceContract:
 
     def test_caught_projection_failure_cannot_commit_partial_sources(self):
         before = self.events()
-        insert = publication_graph._insert
+        insert = publication_graph.write_links
 
-        def broken(phase, dialect, table, columns, values):
-            insert(phase, dialect, table, columns, values)
-            if table == "relation_participants":
-                raise RuntimeError("synthetic projection failure")
+        def broken(phase, dialect, links):
+            insert(phase, dialect, links)
+            raise RuntimeError("synthetic projection failure")
 
         with (self.assertRaises(TransactionScopeError),  # noqa: SIM117 - separate command/close failures
-              patch.object(publication_graph, "_insert", broken),
+              patch.object(publication_graph, "write_links", broken),
               _journal_transaction(self.provider, admitted=True) as (session, scope)):
             with self.assertRaises(RuntimeError):
                 session.apply_context_tool_sources(self.command(), scope=scope)

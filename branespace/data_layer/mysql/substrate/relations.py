@@ -7,11 +7,7 @@ from collections.abc import Sequence
 from pymysql import Connection, Error
 
 from branespace.data_layer.agent_custody.graph_sets.pages import read_relation_page
-from branespace.data_layer.agent_custody.graph_sets.write import (
-    RelationProjectionWriter,
-    insert_participants,
-)
-from branespace.data_layer.mysql.database.statements import execute, row, rows
+from branespace.data_layer.mysql.database.statements import rows
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
@@ -19,9 +15,7 @@ from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
     require_non_empty,
     validate_relation_participants,
-    validate_relation_schema_version,
     validate_relation_target_type,
-    validate_relation_weight,
 )
 from branespace.kernel.ports.substrate.relations import (
     RELATION_READ_FAILED_REASON,
@@ -52,38 +46,12 @@ class MySQLRelationStore:
         schema_version: int = 1,
     ) -> Relation:
         self._transactions.require_writable(self._connection)
-        parameters = {
-            "id": require_non_empty("relation_id", relation_id),
-            "relation_type": require_non_empty("relation_type", relation_type),
-            "event_id": require_non_empty("source_event_id", source_event_id),
-            "weight": validate_relation_weight(weight),
-            "schema_version": validate_relation_schema_version(schema_version),
-        }
-        participants = tuple(participants)
-        validate_relation_participants(participants)
-        with self._transactions.savepoint():
-            execute(
-                self._connection,
-                (
-                    "INSERT INTO relations (id,relation_type,source_event_id,weight,schema_vers"
-                    "ion) VALUES (%(id)s,%(relation_type)s,%(event_id)s,%(weight)s,%(schema_ver"
-                    "sion)s)"
-                ),
-                parameters,
-            )
-            insert_participants(RelationProjectionWriter(self._connection, self._transactions, "mysql"),
-                                relation_id, participants)
-        # MySQL has no INSERT RETURNING: read generated metadata once, retaining
-        # the validated participants that this exact writer just persisted.
-        result = row(
-            self._connection,
-            "SELECT id, relation_type, source_event_id, created_at, weight, schema_version "
-            "FROM relations WHERE id = %(id)s",
-            {"id": parameters["id"]},
-        )
-        if result is None:
-            raise BraneValidationError("relation was not persisted.")
-        return Relation(**result, participants=participants)
+        from branespace.kernel.domain.substrate.branes import RelationDraft
+        from branespace.kernel.ports.substrate.relations import RelationProjection
+
+        projection = RelationProjection(relation_id, source_event_id,
+                                       RelationDraft(relation_type, tuple(participants), weight, schema_version))
+        return self.create_relations((projection,))[0]
 
     def read_matches(self, selectors):
         from branespace.data_layer.agent_custody.graph_sets.read import read_relation_matches
@@ -383,3 +351,11 @@ def _read_result(record: dict, participants: list[dict]) -> RelationReadResult:
         relation=relation,
         error=error,
     )
+
+
+_MODEL_RELATION_STORE = MySQLRelationStore
+_MODEL_RELATION_READERS = tuple(
+    (name, getattr(MySQLRelationStore, name)) for name in (
+        "read_matches", "list_relations_for_target_by_types",
+    )
+)

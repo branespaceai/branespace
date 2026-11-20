@@ -415,6 +415,34 @@ class ContextSourceObservationContract:
             for source in sources:
                 owner.validate_source(session, scope, source)
 
+    def test_conversation_sources_return_claim_graph_and_exact_bytes_in_one_acquisition(self):
+        from branespace.kernel.domain.substrate.message_content import (
+            message_content_payload_from_bytes,
+        )
+        from branespace.kernel.ports.models.currentness import ConversationContextRead
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        owner, sources, _, _ = self.prompt_source_fixture()
+        provider = owner.storage_provider
+        with provider.phase_session(readonly=True) as phase, phase.admitted_read() as (_, history):
+            request = ConversationContextRead(history, owner.principal, owner.currentness_selector())
+        # The first closed resource read also opens its read-only transport.
+        self.assertIsNot(provider.conversation_source_read_facts(request, sources), NotImplemented)
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with meter.enabled(), meter.measure("material"):
+            result = provider.conversation_source_read_facts(request, sources)
+        self.assertIsNot(result, NotImplemented)
+        self.assertEqual(owner.require_read_facts(request, result.conversation), owner.profile_record)
+        self.assertEqual(tuple(graph.message.id for graph in result.graphs), tuple(s.source_id for s in sources))
+        self.assertEqual(tuple(message_content_payload_from_bytes(body)["blocks"][0]["text"]
+                               for body in result.contents), ("first source", "second source"))
+        if self.dialect == "sqlite":
+            self.assertEqual(meter.report()["windows"]["material"]["product"]["execute"], 1)
+        self.assertIs(provider.conversation_source_read_facts(
+            request, (replace(sources[0], source_revision=sources[1].source_revision),)), NotImplemented)
+
     def test_history_render_uses_one_owned_snapshot_and_confirms_cleanup(self):
         import json
         from contextlib import contextmanager

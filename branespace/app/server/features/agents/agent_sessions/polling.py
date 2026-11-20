@@ -22,6 +22,8 @@ class AgentWorkPolling:
         self._thread = None
         self._sequence = 0
         self._pending_sequence = 0
+        self._queued_sequence = 0
+        self._reconciliation = 0
         self._value = None
         self._relevance_listeners = set()
         self._observing = False
@@ -30,10 +32,10 @@ class AgentWorkPolling:
         self._changes = (provider.local_changes
             if hasattr(type(provider), "local_changes") else None)
         self._unsubscribe = (None if self._changes is None
-            else self._changes.subscribe(self._wake.set))
+            else getattr(self._changes, "subscribe_agent_work", self._changes.subscribe)(self._wake.set))
 
     def subscribe(self, kind="all"):
-        if kind not in {"all", "pending"}:
+        if kind not in {"all", "pending", "queued"}:
             raise ValueError("Unknown work observation consumer.")
         return _Subscription(self, kind)
 
@@ -120,10 +122,16 @@ class AgentWorkPolling:
 
     def _publish(self, value, *, force=False):
         previous = self._value
+        if force or value is None:
+            self._reconciliation += 1
         if (force or value is None or previous is None or value.pending_revision is None
                 or value.pending_revision != previous.pending_revision
                 or value.pending_inputs != previous.pending_inputs):
             self._pending_sequence += 1
+        if (force or value is None or previous is None or value.queued_revision is None
+                or value.queued_revision != previous.queued_revision
+                or value.queued_turns != previous.queued_turns):
+            self._queued_sequence += 1
         self._value = value
         self._sequence += 1
         self._condition.notify_all()
@@ -170,6 +178,23 @@ class _Subscription:
     def __init__(self, owner, kind):
         self._owner, self._kind, self._sequence = owner, kind, 0
         self._interrupted = False
+        self._drained = None
+        self._last_reconciliation = None
+        self._incremental = None
+
+    def acknowledge_queued(self, accepted_sequence):
+        """The FIFO writer claimed this acceptance and found no second eligible turn."""
+        if self._kind == "queued" and type(accepted_sequence) is int:
+            with self._owner._condition:
+                self._drained = accepted_sequence, self._owner._reconciliation
+
+    def _consume_drained(self):
+        owner, value = self._owner, self._owner._value
+        if (self._drained is not None and not self._interrupted and value is not None
+                and value.queued_turns and self._drained == (value.queued_revision, owner._reconciliation)):
+            self._sequence = self._current_sequence()
+            return True
+        return False
 
     def wake(self):
         """Release this consumer for local custody work, without inventing facts."""
@@ -178,25 +203,40 @@ class _Subscription:
             self._owner._condition.notify_all()
 
     def _current_sequence(self):
-        return (self._owner._pending_sequence if self._kind == "pending"
-                else self._owner._sequence)
+        if self._kind == "pending":
+            return self._owner._pending_sequence
+        if self._kind == "queued":
+            return self._owner._queued_sequence
+        return self._owner._sequence
 
     def read(self):
         owner = self._owner
         with owner._condition:
-            owner._condition.wait_for(lambda: self._current_sequence() != self._sequence
-                or self._interrupted or owner._stop.is_set() or owner._hold is not None)
-            return self._consume()
+            while True:
+                owner._condition.wait_for(lambda: self._current_sequence() != self._sequence
+                    or self._interrupted or owner._stop.is_set() or owner._hold is not None)
+                if not self._consume_drained():
+                    return self._consume()
 
     def read_nowait(self):
         """Coalesce only an already published hint before an explicit command scan."""
         owner = self._owner
         with owner._condition:
+            if self._consume_drained():
+                return None
             if (not owner._stop.is_set() and owner._hold is None
                     and (self._current_sequence() == self._sequence and not self._interrupted
                          or owner._sequence == 0)):
                 return None
             return self._consume()
+
+    def incremental_pending_session(self, observation):
+        """One conversation selected by both inventories since our last full reconciliation."""
+        with self._owner._condition:
+            if (self._kind == "pending" and self._incremental is observation and observation is not None
+                    and self._last_reconciliation == self._owner._reconciliation):
+                return observation.pending_session
+            return None
 
     def _consume(self):
         # Both callers hold the observation condition. A publication after this
@@ -206,6 +246,9 @@ class _Subscription:
         changed = self._sequence != self._current_sequence()
         self._sequence = self._current_sequence()
         value = owner._value
+        self._incremental = (value if changed
+                             and self._last_reconciliation == owner._reconciliation else None)
+        self._last_reconciliation = owner._reconciliation
         if value is None or owner._stop.is_set() or owner._hold is not None:
             raise CoreStorageUnavailable("Agent work observation is unavailable.")
         if interrupted and not changed:

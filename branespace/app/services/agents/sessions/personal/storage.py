@@ -4,7 +4,7 @@ The legacy allowance belongs to the host's admitted selection. A partial test
 provider cannot grant it, and omission of a provider does not imply SQLite.
 """
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 
 from branespace.app.runtime.storage.selection import (
@@ -54,6 +54,7 @@ from branespace.kernel.ports.substrate.branes import BraneCommands
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
+    atomic_write_command,
 )
 
 SELECTED_SINGLE_MOVE_PROFILES = (
@@ -181,6 +182,16 @@ class PersonalTurnAccess:
     def next_queued(self):
         return self._store.next_queued(**self._arguments)
 
+    def queued_for_claim(self):
+        from branespace.kernel.ports.agents.personal_turns import PersonalTurnStore
+
+        select = getattr(type(self._store), "queued_for_claim", None)
+        if (not callable(select) or select is PersonalTurnStore.queued_for_claim
+                or "next_queued" in getattr(self._store, "__dict__", {})):
+            candidate = self.next_queued()
+            return candidate, candidate is not None
+        return select(self._store, **self._arguments)
+
     def list_running(self, *, limit=100):
         return self._store.list_running(limit=limit, **self._arguments)
 
@@ -191,6 +202,20 @@ class PersonalTurnAccess:
         return self._store.insert_queued(
             record, attachment_relation_ids=attachment_relation_ids, **self._arguments
         )
+
+    def append_queued_acceptance(self, *, scope, events, fields, values):
+        self._require_writer(scope)
+        append = getattr(type(self._store), "append_queued_acceptance", None)
+        if not callable(append):
+            return NotImplemented
+        return append(self._store, events, fields, values, **self._arguments)
+
+    def append_transition(self, *, scope, events, previous, fields, timestamp, reason=None):
+        self._require_writer(scope)
+        write = getattr(type(self._store), "append_transition", None)
+        if write is None:
+            return NotImplemented
+        return write(self._store, events, previous, fields, timestamp, reason=reason, **self._arguments)
 
     def mark_running(self, **kwargs):
         return self._store.mark_running(**kwargs, **self._arguments)
@@ -227,7 +252,8 @@ class PersonalTurnSession:
 
 
 @contextmanager
-def personal_turn_session(execution, *, readonly=False, profiles=None, wait_for_locks=True, admitted_writer=True):
+def personal_turn_session(execution, *, readonly=False, profiles=None, wait_for_locks=True,
+                          admitted_writer=True, atomic=False, observations=None):
     from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
         require_personal_scope,
     )
@@ -245,8 +271,20 @@ def personal_turn_session(execution, *, readonly=False, profiles=None, wait_for_
                     readonly=readonly, expected_history=execution.expected_history,
                     wait_for_locks=True,
                 ))
-                boundary = (owner.admitted_read() if readonly else
-                            owner.admitted_transaction(defer_unstarted=not wait_for_locks))
+                from branespace.app.services.agents.tools.preparation.observations import (
+                    PreparationObservations,
+                )
+
+                if (
+                    wait_for_locks
+                    and type(observations) is PreparationObservations
+                    and observations.provider is execution.provider
+                    and observations.history == execution.expected_history
+                ):
+                    boundary = observations.admission(owner, writer=not readonly)
+                else:
+                    boundary = (owner.admitted_read() if readonly else
+                                owner.admitted_transaction(defer_unstarted=not wait_for_locks))
             else:
                 session = stack.enter_context(execution.provider.session(readonly=readonly))
                 boundary = (
@@ -269,13 +307,14 @@ def personal_turn_session(execution, *, readonly=False, profiles=None, wait_for_
                     execution.allowed_profiles if profiles is None else profiles,
                     None if readonly else scope,
                 )
-                yield PersonalTurnSession(
-                    session,
-                    scope,
-                    principal_scope,
-                    turns,
-                    session.brane_commands,
-                )
+                with atomic_write_command(session.transactions, scope) if atomic and not readonly else nullcontext():
+                    yield PersonalTurnSession(
+                        session,
+                        scope,
+                        principal_scope,
+                        turns,
+                        session.brane_commands,
+                    )
             committed = not readonly
         if admitted_read or admitted_write:
             cleanup = getattr(session, "_fact_cleanup_receipt", None)

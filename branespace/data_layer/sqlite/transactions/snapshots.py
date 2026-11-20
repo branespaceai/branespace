@@ -88,7 +88,11 @@ def _admitted_writer(transactions, *, defer_unstarted, entry_clock=None):
                 finally:
                     transactions._pending_entry_clock = None
         except SQLiteWriteAdmissionBusy as error:
-            raise TransactionAdmissionBusy("Core write admission is busy.") from error
+            refusal = TransactionAdmissionBusy("Core write admission is busy.")
+            proof = getattr(getattr(transactions, "_prompt_session", None), "_idle_proof", None)
+            if proof is not None and error.__cause__ is not None:
+                proof.unstarted(refusal, previous=error.__cause__)
+            raise refusal from error
         try:
             yield scope
         except TransactionAdmissionBusy as error:
@@ -207,9 +211,9 @@ def sqlite_observation_phase(session, acquire, confirm, *, writer=False, defer_u
         if not writer and confirm is not None:
             # The owned snapshot has ended before fresh committed confirmation.
             confirmed(observation)
-    except BaseException:
+    except BaseException as error:
         if session._idle_proof is not None:
-            session._idle_proof.fail()
+            session._idle_proof.fail(error)
         raise
     else:
         if not writer and session._idle_proof is not None:

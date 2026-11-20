@@ -7,7 +7,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from branespace.app.runtime.storage.selection import initial_preparation_provider_original
+from branespace.app.runtime.storage.managed_history import has_native_scoped_reader
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_scope
 from branespace.app.services.governance.permissions.storage import permission_read_session
@@ -767,17 +767,19 @@ def invoke_bound_model_for_agent(
     except AgentRunContractValidationError:
         return incomplete_attempt("request_invalid")
 
-    selected = initial_preparation_provider_original(storage_provider)
+    selected = has_native_scoped_reader(storage_provider)
+    from branespace.app.services.models.inference.authority_queries import ModelAdmissionRead
+
     # Both steps prepare a detached request. The claim writer and the
     # actual provider dispatch each admit their own later authority.
     entered = prepared_child = False
     try:
-        with (permission_read_session(app_home, storage_provider, runtime_loading_result=runtime_loading_result)
-              if selected else nullcontext()) as session:
+        with (ModelAdmissionRead(provider_id=prepared.model_provider_id)
+              if selected else nullcontext()) as model_read:
             entered = True
             state, current = revalidate_agent_run_child_authority(
                 app_home=app_home, prepared=prepared, runtime_loading_result=runtime_loading_result,
-                storage_provider=storage_provider, storage_session=session,
+                storage_provider=storage_provider, preparation_read=model_read,
             )
             if current is None:
                 return incomplete_attempt(state)
@@ -787,7 +789,7 @@ def invoke_bound_model_for_agent(
                 command_origin=current.initiator.command_origin, payload=request.payload,
                 provider_id=current.model_provider_id, plugin_source_roots=source_roots, vault=vault,
                 runtime_loading_result=runtime_loading_result, storage_provider=storage_provider,
-                **({"_storage_session": session} if session is not None else {}),
+                **({"_admission_read": model_read} if model_read is not None else {}),
             )
     except PermissionGrantReadError:
         if not entered or not prepared_child:
@@ -829,6 +831,11 @@ def invoke_bound_model_for_agent(
         # Model, history and Context authority belong to this one fresh
         # disclosure boundary. No reader or permission result survives it.
         try:
+            if selected:
+                result = current_model_disclosure(None, home=app_home, runtime=runtime_loading_result,
+                    prepared=prepared, context_request=context_request, storage_provider=storage_provider)
+                if result is not NotImplemented:
+                    return result
             with permission_read_session(
                 app_home, storage_provider, runtime_loading_result=runtime_loading_result,
             ) as session:

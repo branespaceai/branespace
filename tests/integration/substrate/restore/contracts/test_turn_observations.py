@@ -333,9 +333,7 @@ class TurnObservationContract:
                 self.assertEqual(session.personal_turns.get(queued.turn_id, **self.args()), queued)
                 self.assertEqual(acquired.call_count, 1)
 
-    def test_personal_inventory_batch_preserves_all_selected_records_with_three_reads(self):
-        if self.dialect not in ("sqlite", "oracle"):
-            self.skipTest("Other native inventories retain scalar acquisition.")
+    def test_personal_inventory_batch_acquires_the_selected_records_in_one_statement(self):
         from types import SimpleNamespace
 
         first = self.create()
@@ -364,7 +362,10 @@ class TurnObservationContract:
                 self.assertEqual(actual, tuple(personal._read(
                     record.turn_id, self.principal, current,
                 ) for record in expected))
-                self.assertEqual(meter.report()["windows"]["inventory"]["product"]["execute"], 3)
+                self.assertTrue(meter.report()["valid"])
+                calls = [call for call in meter.calls if call["window"] == "inventory"
+                         and call["method"] == "execute" and not call["driver_internal"]]
+                self.assertEqual(len(calls), 1)
             with patch.object(personal_reads, "_inventory_rows", wraps=personal_reads._inventory_rows) as acquired:
                 self.assertEqual(personal.list_for_conversation(
                     conversation_id=expected[0].conversation_id, limit=10, **self.args(),
@@ -376,8 +377,6 @@ class TurnObservationContract:
                 self.assertEqual(acquired.call_count, 2)
 
     def test_personal_inventory_batch_preserves_custom_reader_and_lifecycle_overflow(self):
-        if self.dialect not in ("sqlite", "oracle"):
-            self.skipTest("Other native inventories retain scalar acquisition.")
         queued = self.create()
         selectors = dict(conversation_id=queued.conversation_id, limit=10, **self.args())
         with self.storage.session() as session, session.transaction():

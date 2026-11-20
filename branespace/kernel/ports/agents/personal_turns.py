@@ -33,6 +33,20 @@ from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, Cor
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class PersonalTurnViewFacts:
+    """Private transcript facts acquired together for one local turn inspection."""
+    turn: AgentSessionTurnRecord
+    session: AgentSessionRecord
+    principal: PrincipalScope
+    branes: tuple[Brane, ...]
+    relations: tuple[Relation, ...]
+    bodies: tuple[tuple[str, str, bytes], ...]
+    latest_turn_event: Event
+    context_start: Event | None
+    context_status: tuple[Event, ...]
+
+
 class ConversationMetadataStore(Protocol):
     def read_first_submission_content(
         self,
@@ -160,6 +174,8 @@ class AgentWorkAvailability:
     next_due_at: str | None = None
     pending_revision: int | None = None
     relevance_revision: tuple[int, ...] | None = None
+    queued_revision: int | None = None
+    pending_session: str | None = None
 
     def __post_init__(self):
         if (type(self.pending_inputs) is not bool or type(self.queued_turns) is not bool
@@ -176,6 +192,16 @@ class AgentWorkAvailability:
             type(self.pending_revision) is not int or self.pending_revision < 0
         ):
             raise CoreStorageUnavailable("Pending work revision is malformed.")
+        if self.pending_session is not None:
+            from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
+
+            validate_uuid("pending_session", self.pending_session)
+            if not self.pending_inputs:
+                raise CoreStorageUnavailable("Pending session hint contradicts availability.")
+        if self.queued_revision is not None and (
+            type(self.queued_revision) is not int or self.queued_revision < 0
+        ):
+            raise CoreStorageUnavailable("Queued work revision is malformed.")
         if self.relevance_revision is not None and (
             type(self.relevance_revision) is not tuple or len(self.relevance_revision) != 3
             or any(type(value) is not int or value < 0 for value in self.relevance_revision)
@@ -229,6 +255,16 @@ class PersonalTurnStore(Protocol):
         allowed_profiles: tuple[str, ...],
         scope: TransactionScope | None = None,
     ) -> AgentSessionTurnRecord | None: ...
+
+    def queued_for_claim(
+        self,
+        *,
+        principal_scope: PrincipalScope,
+        allowed_profiles: tuple[str, ...],
+        scope: TransactionScope,
+    ) -> tuple[AgentSessionTurnRecord | None, bool]:
+        """Select work in the claim writer. Further eligible work is a scheduling hint."""
+        ...
 
     def list_running(
         self,
@@ -307,6 +343,12 @@ class PersonalTurnStore(Protocol):
         scope: TransactionScope | None = None,
     ) -> frozenset[str]:
         """Return exact sealed inputs without earlier origins in this conversation."""
+        ...
+
+    def append_transition(
+        self, events, previous, fields, timestamp, *, reason, principal_scope, allowed_profiles, scope
+    ):
+        """Advance an exact owned revision with its canonical event and return the persisted turn."""
         ...
 
     def mark_running(

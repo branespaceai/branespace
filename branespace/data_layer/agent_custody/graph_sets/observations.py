@@ -17,7 +17,41 @@ from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
-def read_canonical_inventory(store, key, read, *, participant, implementations,
+def _quarantine_present(connection, dialect):
+    from branespace.data_layer.agent_custody.currentness.parents import _read
+    from branespace.data_layer.agent_custody.turns.graph import _Native
+    from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
+        SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
+        SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
+    )
+    from branespace.kernel.domain.computer.executions.execution_fact_primitives import (
+        COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE,
+        COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
+    )
+
+    native = _Native(dialect)
+    kinds = (COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE, COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
+             SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE, SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE)
+    values = {f"kind{i}": kind for i, kind in enumerate(kinds)}
+    # Include rows in every evidence source, even malformed/orphaned projections.
+    # The absence of a reservation alone never proves that a resource is free.
+    evidence = [
+        "EXISTS (SELECT 1 FROM " + native.table("events") + " WHERE event_type IN ("
+        + ",".join(native.bind(key) for key in values) + "))"
+    ]
+    evidence.extend("EXISTS (SELECT 1 FROM " + native.table(table) + ")" for table in (
+        "computer_execution_operations", "agent_run_sequential_computer_operations",
+        "computer_execution_physical_resource_reservations",
+    ))
+    query = ("SELECT CASE WHEN " + " OR ".join(evidence) + " THEN 1 ELSE 0 END AS inventory_present"
+             + (" FROM dual" if dialect == "oracle" else ""))
+    rows = _read(connection, query, values, dialect=dialect, bound=1)
+    if len(rows) != 1 or rows[0]["inventory_present"] not in (0, 1):
+        raise TransactionScopeError("Computer quarantine inventory witness is unavailable.")
+    return rows[0]["inventory_present"] == 1
+
+
+def read_canonical_inventory(store, key, read, *, dialect, participant, implementations,
                              dependencies, additional_readers=()):
     """Reuse a complete canonical inventory under its original selected owner.
 
@@ -42,6 +76,9 @@ def read_canonical_inventory(store, key, read, *, participant, implementations,
                    for owner in owners)):
         raise TransactionScopeError("Canonical inventory belongs to another native owner.")
     phase.require_scope(phase.scope)
+    def acquire():
+        return read() if _quarantine_present(store._connection, dialect) else ()
+
     records = phase._read_records if phase.scope is None else transactions.observations
     fact_key = (type(store), key)
     observation = getattr(session, "_prompt_observations", None)
@@ -50,14 +87,14 @@ def read_canonical_inventory(store, key, read, *, participant, implementations,
         # raw writes. Only an immutable snapshot or the existing protected
         # all-writer interval may reuse this absence-sensitive inventory.
         if phase.scope is not None and not fixed_writer_reads_excluded(session):
-            return read()
-        return records.read(fact_key, read)
+            return acquire()
+        return records.read(fact_key, acquire)
     # None deliberately selects the complete counter, not a finite domain that
     # can bridge a classified local writer. Inventory contains current absence
     # facts as well as historical provenance. Do not nest the phase memo here:
     # explicit prompt discard must force acquisition even if its phase survives.
     return detached(observation.read_in_session(
-        session, ("canonical_inventory", fact_key), read, dependency=None,
+        session, ("canonical_inventory", fact_key), acquire, dependency=None,
         retain=lambda value: type(value) is tuple and len(value) <= 4096))
 
 

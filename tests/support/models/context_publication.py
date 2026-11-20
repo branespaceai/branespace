@@ -5,7 +5,7 @@ from importlib import import_module
 from unittest.mock import patch
 
 from branespace.app.services.models.context import readback
-from branespace.data_layer.agent_custody.context_journal import publication_graph
+from branespace.data_layer.agent_custody.context_journal import publication, publication_graph
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
 from branespace.kernel.domain.model_context.compaction import ContextUnit, SummaryDerivation
 from branespace.kernel.domain.model_context.persistence import CONTEXT_OPERATION_STATUS
@@ -98,17 +98,18 @@ def unit_batches_preserve_lineage_and_atomic_failure(case):
         (result.generation_id, units, {}),
     )
     denied = case.begin()
-    before, append, calls = denied.read_status(), publication_graph.PublicationGraph.append, []
+    before, append, calls = denied.read_status(), publication.append_context_events, []
 
-    def fail_after_written_generation(self, kind, *args):
-        result = append(self, kind, *args)
-        if kind == "kernel.context.generation.published":
+    def fail_after_written_generation(phase, dialect, actor, facts):
+        facts = tuple(facts)
+        result = append(phase, dialect, actor, facts)
+        if any(kind == "kernel.context.generation.published" for kind, _, _ in facts):
             calls.append(None)
             raise RuntimeError("synthetic generation write failure")
         return result
 
     with (
-        patch.object(publication_graph.PublicationGraph, "append", fail_after_written_generation),
+        patch.object(publication, "append_context_events", fail_after_written_generation),
         case.assertRaises(RuntimeError),
     ):
         denied.publish(
@@ -288,12 +289,11 @@ def original_acquisition_is_required(case):
 def caught_projection_failure_cannot_commit(case):
     journal = case.begin()
     command = _command(case, journal)
-    insert = publication_graph._insert
+    links = publication_graph.write_links
 
-    def failed(phase, dialect, table, columns, values):
-        insert(phase, dialect, table, columns, values)
-        if table == "relation_participants":
-            raise RuntimeError("publication projection failed")
+    def failed(phase, dialect, values):
+        links(phase, dialect, values)
+        raise RuntimeError("publication projection failed")
 
     with (
         case.assertRaises(TransactionScopeError),
@@ -301,7 +301,7 @@ def caught_projection_failure_cannot_commit(case):
         owner.admitted_transaction() as (session, scope, _),
     ):
         session.prepare_context_publication(command.request, scope=scope)
-        with patch.object(publication_graph, "_insert", failed), case.assertRaises(RuntimeError):
+        with patch.object(publication_graph, "write_links", failed), case.assertRaises(RuntimeError):
             session.apply_context_publication(command, scope=scope)
     case.assertEqual(journal.read_status().phase, "measuring")
     case.assertIsNone(readback.read_generation(journal, read_source=case.read_source))

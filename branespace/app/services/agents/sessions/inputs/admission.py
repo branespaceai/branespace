@@ -30,6 +30,13 @@ def accepted_submission(result, claim, linked):
     return _LinkedSubmission(result, claim)
 
 
+def link_accepted_turn(store, record, turn):
+    link = getattr(store, "link_accepted_turn", None)
+    if callable(link):
+        return link(record, turn)
+    return store.advance(record, state="running", turn_id=turn.turn_id)
+
+
 def _claim_command(store, expected):
     composed = getattr(store, "claim_command", None)
     if callable(composed):

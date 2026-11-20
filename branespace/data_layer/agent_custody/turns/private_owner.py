@@ -91,7 +91,7 @@ def private_session_readers_current(store, configuration):
     )
 
 
-def read_private_session(store, conversation_id, principal, *, dialect, selector):
+def read_private_session(store, conversation_id, principal, *, dialect, selector, queue_heads=None):
     """Read the private metadata, canonical ownership graph and exclusion witness together."""
     from branespace.data_layer.agent_custody.currentness.parents import _read
     from branespace.data_layer.agent_custody.turns.graph import _Native
@@ -134,19 +134,41 @@ def read_private_session(store, conversation_id, principal, *, dialect, selector
                 + ") OR EXISTS (SELECT 1 FROM " + table("events") + " WHERE event_type="
                 + bind("exclusion_kind") + ") THEN 1 ELSE 0 END AS orphan_exclusion"
                 + (" FROM dual" if dialect == "oracle" else ""))
-    query = (
-        f"WITH ownership_candidates AS ({candidates}), owned_graph AS ({graph}), "
-        f"private_metadata AS ({selector} AND b.id={bind('resource_id')} "
-        f"AND own.principal_id={bind('principal_id')} AND own.private_space_id={bind('private_space_id')}) "
-        f"SELECT x.has_transition,x.orphan_exclusion,m.*,g.* FROM ({sentinel}) x LEFT JOIN private_metadata m ON 1=1 "
-        "LEFT JOIN owned_graph g ON g.owned_resource_id=m.conversation_id ORDER BY g.p_position"
-    )
-    rows = _read(store._connection, query, {
+    parameters = {
         "resource_id": validate_uuid("conversation_id", conversation_id),
         "principal_id": principal.principal_id, "private_space_id": principal.private_space_id,
         "kind": RESOURCE_OWNERSHIP_RELATION_TYPE, "exclusion_kind": RESTORED_DELETION_EVENT,
         "transition_kind": CORE_HISTORY_TRANSITION_EVENT,
-    }, dialect=dialect, bound=4)
+    }
+    columns, extra, order, bound = "", "", "g.p_position", 4
+    if queue_heads is not None and share:
+        from branespace.data_layer.agent_custody.context_currentness.parts import EVENT_FIELDS
+        from branespace.data_layer.agent_custody.inputs.snapshot import (
+            QueueSessionHeads,
+            queue_heads_query,
+        )
+
+        if type(queue_heads) is not QueueSessionHeads:
+            raise TransactionScopeError("Queue metadata requires its native read owner.")
+        heads, selectors = queue_heads_query(
+            native, conversation_id, principal, queue_heads.inventory, "(SELECT source_event_id FROM private_metadata)"
+        )
+        head_fields = (*EVENT_FIELDS, "wf_sequence", "wf_id", "wf_revision", "wf_active")
+        if queue_heads.inventory:
+            head_fields += ("has_control", "has_route", "has_deletion")
+        columns = "".join(f",q.{field} AS q_{field}" for field in head_fields)
+        extra = f" LEFT JOIN ({heads}) q ON 1=1"
+        order, bound = "g.p_position,q.sequence", 16
+        parameters.update(selectors)
+    query = (
+        f"WITH ownership_candidates AS ({candidates}), owned_graph AS ({graph}), "
+        f"private_metadata AS ({selector} AND b.id={bind('resource_id')} "
+        f"AND own.principal_id={bind('principal_id')} AND own.private_space_id={bind('private_space_id')}) "
+        f"SELECT x.has_transition,x.orphan_exclusion,m.*,g.*{columns} FROM ({sentinel}) x "
+        f"LEFT JOIN private_metadata m ON 1=1 LEFT JOIN owned_graph g ON g.owned_resource_id=m.conversation_id"
+        f"{extra} ORDER BY {order}"
+    )
+    rows = _read(store._connection, query, parameters, dialect=dialect, bound=bound)
     if rows and rows[0]["has_transition"] != 0:
         # A writer may have published a restore transition since admission.
         # The restored-history owner authenticates its receipts and exclusions.
@@ -156,6 +178,14 @@ def read_private_session(store, conversation_id, principal, *, dialect, selector
     first = rows[0]
     result = None
     if first["conversation_id"] is not None:
+        if columns:
+            # Each metadata event joins every ownership participant. Keep the
+            # original multiplicity in each proof, including contradictory rows.
+            queue_heads.rows = tuple(
+                {field: row["q_" + field] for field in head_fields}
+                for row in rows if row["p_position"] == first["p_position"] and row["q_id"] is not None
+            )
+            rows = tuple(row for row in rows if row["q_id"] == first["q_id"])
         ownership = store._ownership_record(first, principal)
         owner = store._ownership
         resource = owner._require_ownership_records(ownership, rows if first["n_id"] is not None else ())
@@ -177,9 +207,12 @@ def owned_resource_key(owner, resource_id, principal):
     return (*key, owner.restored_exclusions) if hasattr(owner, "restored_exclusions") else key
 
 
-def read_owned_records(store, resource_ids, principal, *, dialect):
+def read_owned_records(store, resource_ids, principal, *, dialect, resources=False):
     """Exact ownership set in its original caller-owned native observation."""
-    from branespace.data_layer.transactions.phase import StorageObservationPhase
+    from branespace.data_layer.transactions.phase import (
+        StorageObservationPhase,
+        _ClosedCommandPhase,
+    )
     from branespace.kernel.domain.governance.identity import (
         PrincipalScope,
         ResourceAuthorityError,
@@ -198,6 +231,11 @@ def read_owned_records(store, resource_ids, principal, *, dialect):
         raise TransactionScopeError("Private ownership set belongs to another native connection.")
     scope = transactions._scope
     phase = getattr(transactions, "_storage_phase", None)
+    if (resources and type(phase) is _ClosedCommandPhase and scope is not None
+            and phase.session.ownership is store and phase.session.transactions is transactions):
+        phase.require_scope(scope)
+        return tuple(None if (pair := store._get_owned(identity, principal)) is None else pair[1]
+                     for identity in resource_ids)
     if phase is not None and type(phase) is not StorageObservationPhase:
         raise TransactionScopeError("Private ownership set has a foreign observation owner.")
     if phase is not None:
@@ -211,6 +249,9 @@ def read_owned_records(store, resource_ids, principal, *, dialect):
             raise TransactionScopeError("Private ownership set requires an active read owner.")
         # Generic SQLite reads deliberately have no native transaction identity.
         # Preserve the original fresh scalar path; never retain or invent a proof.
+        if resources:
+            return tuple(None if (pair := store._get_owned(identity, principal)) is None else pair[1]
+                         for identity in resource_ids)
         return tuple(store.get_owned(identity, principal) for identity in resource_ids)
     metadata = None if phase is None else getattr(phase.session, "conversations", None)
     configuration = None if metadata is None else getattr(
@@ -256,7 +297,9 @@ def read_owned_records(store, resource_ids, principal, *, dialect):
                 raise ResourceAuthorityError("Private ownership set is contradictory.")
             found[fact.resource_id] = fact
         if found:
-            store._require_ownership_facts(tuple(found.values()))
+            branes = store._require_ownership_facts(tuple(found.values()))
+            if resources:
+                found = dict(zip(found, branes, strict=True))
     if (store._connection is not connection or store._transactions is not transactions
             or transactions._connection is not connection
             or (principal.principal_id, principal.private_space_id) != coordinates

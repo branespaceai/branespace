@@ -20,7 +20,7 @@ from branespace.kernel.domain.model_context.persistence import (
 from branespace.kernel.ports.models.context_journal import ContextToolSourcesCommand
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
-from .publication_graph import ContextGraph, preserved_context_domains
+from .publication_graph import ContextGraph, classify_context_commit, preserved_context_domains
 
 
 def apply_tool_sources(session, command, *, scope, dialect):
@@ -46,12 +46,13 @@ def apply_tool_sources(session, command, *, scope, dialect):
         fixed = _ClosedCommandPhase(session, scope, admitted.observation, dialect)
         fixed._event_appenders = (session.events,)
         session.transactions._storage_phase = fixed
+        domains = preserved_context_domains(session, dialect, _COMMAND_IMPLEMENTATIONS, content=True)
         with prompt_domain_command(
-            session.transactions, preserved=preserved_context_domains(
-                session, dialect, _COMMAND_IMPLEMENTATIONS, content=True),
+            session.transactions, preserved=domains,
             fragments=(session.structured_content,),
         ):
             result = _write(fixed, command, dialect=dialect)
+        classify_context_commit(fixed, dialect, admitted._initial[1], domains)
         session._require_read_participants()
         witness = fixed.witness()
         fixed.close()
@@ -78,10 +79,11 @@ def _write(phase, command, *, dialect):
             content=source.content, scope=phase.scope,
         )
         content_id = str(content.object_id)
-        graph.link(CONVERSATION_TOOL_SOURCE,
-                   ("conversation", "brane", command.conversation_id), ("source", "brane", source_id))
-        graph.link(TOOL_SOURCE_CONTENT,
-                   ("source", "brane", source_id), ("content", "object", content_id))
+        graph.links((
+            (CONVERSATION_TOOL_SOURCE, (("conversation", "brane", command.conversation_id),
+                                        ("source", "brane", source_id))),
+            (TOOL_SOURCE_CONTENT, (("source", "brane", source_id), ("content", "object", content_id))),
+        ))
         fact = graph.append(CONTEXT_TOOL_SOURCE_RECORDED, CONTEXT_EVENT_SOURCE, {
             "source_id": source_id, "source_revision": content_id,
             "run_id": command.run_id, "turn_id": command.turn_id,

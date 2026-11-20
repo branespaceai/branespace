@@ -669,7 +669,7 @@ class SQLiteComputerExecutionStore:
         return read_canonical_inventory(
             self, ("computer_quarantine", _EVENT_EVIDENCE_PAGE_SIZE),
             lambda: self._evidence_reader().list_quarantining_physical_resource_lock_ids(),
-            participant="computer_quarantine", implementations=_QUARANTINE_READERS,
+            dialect="sqlite", participant="computer_quarantine", implementations=_QUARANTINE_READERS,
             dependencies=_QUARANTINE_PROGRAM,
         )
 

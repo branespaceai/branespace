@@ -33,6 +33,7 @@ from . import prompt_observation as _preparation_prompt
 from .runtime_observation import _catalog_read_session
 
 _PUBLIC_REUSE_UNAVAILABLE = object()
+_READ_OAUTH = _preparation_authority.RemoteCatalogAuthority._oauth
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -49,6 +50,7 @@ class _SavedBindingObservation:
     expires_at_epoch_ms: int
     observed_at_epoch_ms: int
     credential_window: tuple[int, int] | None = None
+    ready_credential_expires_at_ms: int | None = None
 
 
 def saved_binding_observation(
@@ -321,6 +323,10 @@ def saved_binding_observation(
                     fact["observed_at_epoch_ms"],
                     (resource.metadata.payload["issued_at_epoch_ms"], resource.metadata.payload["expires_at_epoch_ms"])
                     if oauth and not maintenance else None,
+                    (resource.metadata.payload["expires_at_epoch_ms"]
+                     if oauth and maintenance and resource.snapshot.lifecycle.state == "ready"
+                     and type(owner._authority) is _preparation_authority.RemoteCatalogAuthority
+                     and getattr(owner._authority._oauth, "__func__", None) is _READ_OAUTH else None),
                 ), fact["observed_at_epoch_ms"]
 
             observation, observed_at = scope._run_while_active(lambda: read(storage_session))

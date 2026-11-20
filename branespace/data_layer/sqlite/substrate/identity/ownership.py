@@ -135,6 +135,11 @@ class SQLiteResourceOwnershipStore:
 
         return read_owned_records(self, resource_ids, principal_scope, dialect='sqlite')
 
+    def get_owned_branes(self, resource_ids, principal_scope):
+        from branespace.data_layer.transactions.fact_readers import read_owned_records
+
+        return read_owned_records(self, resource_ids, principal_scope, dialect='sqlite', resources=True)
+
     def get_owned(
         self, resource_id: str, principal_scope: PrincipalScope, *, brane_type: str | None = None
     ) -> ResourceOwnership | None:
@@ -178,7 +183,7 @@ class SQLiteResourceOwnershipStore:
         )
         return ownership, resource
 
-    def _require_ownership_facts(self, ownerships: tuple[ResourceOwnership, ...]) -> None:
+    def _require_ownership_facts(self, ownerships: tuple[ResourceOwnership, ...]) -> tuple[Brane, ...]:
         if (
             type(ownerships) is not tuple
             or len(ownerships) > 101
@@ -187,7 +192,7 @@ class SQLiteResourceOwnershipStore:
         ):
             raise ResourceAuthorityError("Resource ownership page is invalid.")
         if not ownerships:
-            return
+            return ()
         parameters = {
             "kind": RESOURCE_OWNERSHIP_RELATION_TYPE,
             "wanted": json.dumps(
@@ -215,8 +220,8 @@ class SQLiteResourceOwnershipStore:
             if resource_id not in grouped or len(grouped[resource_id]) >= 8:
                 raise ResourceAuthorityError("Resource ownership evidence exceeds its bound.")
             grouped[resource_id].append(record)
-        for ownership in ownerships:
-            self._require_ownership_records(ownership, grouped[ownership.resource_id])
+        return tuple(self._require_ownership_records(ownership, grouped[ownership.resource_id])
+                     for ownership in ownerships)
 
     def _require_ownership_fact(self, ownership: ResourceOwnership) -> Brane:
         parameters = {

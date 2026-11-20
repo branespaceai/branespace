@@ -1,7 +1,7 @@
 """Bounded Core ownership of pending handoffs, independent of browser visibility."""
 
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext, suppress
+from contextlib import nullcontext
 from pathlib import Path
 from threading import Condition, Event, Thread
 from typing import NamedTuple
@@ -12,6 +12,9 @@ from branespace.app.services.agents.sessions.inputs.admission import (
 from branespace.app.services.agents.sessions.inputs.service import TERMINAL, PendingInputs
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.inputs.ordinary import selected_text_command
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    TERMINAL_AGENT_SESSION_TURN_STATES,
+)
 from branespace.kernel.ports.agents.personal_turns import AgentWorkAvailability
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionAttachmentSelection,
@@ -47,12 +50,16 @@ class AppPendingInputEndpoint:
         self._retry_offered_work = False
         self._inventory_requested = False
         self._claim_requested = False
+        self._linked_turns = {}
+        self._terminal_inputs = {}
+        self._offered_sessions = {}
+        self._scan_all_sessions = False
         self._last_pending_revision = None
         self._wake = Event()
         provider = self.service.execution.provider
         changes = provider.local_changes if hasattr(type(provider), "local_changes") else None
         self._command_needs_wake = changes is None
-        self._unsubscribe = (changes.subscribe(self._signal)
+        self._unsubscribe = (getattr(changes, "subscribe_agent_work", changes.subscribe)(self._signal)
                              if work_poll is None and changes is not None else None)
 
     def _signal(self):
@@ -60,13 +67,18 @@ class AppPendingInputEndpoint:
         if self._work_poll is not None:
             self._work_poll.wake()
 
-    def _wake_after_command(self, *, claim=False):
+    def _wake_after_command(self, *, claim=False, session_id=None):
         # Shared owners already publish their commits. Standalone providers
         # still need a local hint; claiming and authority remain fresh reads.
         if claim or self._command_needs_wake:
             with self._condition:
                 self._inventory_requested = True
                 self._claim_requested |= claim
+                if claim:
+                    if session_id is None or len(self._offered_sessions) >= 32:
+                        self._scan_all_sessions = True
+                    else:
+                        self._offered_sessions[session_id] = None
             self._signal()
 
     def start(self):
@@ -141,7 +153,7 @@ class AppPendingInputEndpoint:
             command=dict(family=family, submission=submission, surface=surface),
             _return_snapshot=True,
         )
-        self._wake_after_command(claim=mode == "queue")
+        self._wake_after_command(claim=mode == "queue", session_id=session_id)
         return result
 
     def edit(self, **kwargs):
@@ -154,7 +166,7 @@ class AppPendingInputEndpoint:
         # replace the exact captured submission selection or grant new authority.
         verified = self.require_surface(**surface)
         self.service.control(**kwargs, presenter_surface=verified)
-        self._wake_after_command(claim=not kwargs["paused"])
+        self._wake_after_command(claim=not kwargs["paused"], session_id=kwargs["session_id"])
         return self.snapshot(session_id=kwargs["session_id"])
 
     def _run(self):
@@ -195,12 +207,22 @@ class AppPendingInputEndpoint:
                 )
                 for key, _ in completed:
                     del self._futures[key]
-            for _, future in completed:
-                with suppress(Exception):
-                    future.result()
+            for session_id, future in completed:
+                try:
+                    linked = future.result()
+                except Exception:
+                    continue
+                if linked is True:
+                    # The accepting writer acknowledged this exact dispatch.
+                    # Terminal input settlement still runs on its own revision wake.
+                    with self._condition:
+                        self._owned_sessions.discard(session_id)
+            incremental = getattr(type(self._work_poll), "incremental_pending_session", None)
+            locator = incremental(self._work_poll, observed) if callable(incremental) else None
             with self._condition:
                 draining = self._stop.is_set() or self._update_pause is not None
                 requested, self._inventory_requested = self._inventory_requested, False
+                busy_hint = False
                 if type(observed) is AgentWorkAvailability and observed.pending_revision is not None:
                     previous = self._last_pending_revision
                     self._last_pending_revision = observed.pending_revision
@@ -208,7 +230,22 @@ class AppPendingInputEndpoint:
                             and observed.pending_revision > previous and len(self._futures) < 4):
                         # A committed input, terminal turn or other queue-relevant change
                         # already offers a scan. Settle and select in one fresh writer.
-                        self._claim_requested = True
+                        # All current candidate heads and projections identify one
+                        # conversation. Its running handoff already owns the slot.
+                        busy_hint = (locator is not None and locator in self._futures
+                                     and self._owned_sessions.issubset(self._futures)
+                                     and not requested and not self._retry_offered_work)
+                        if not busy_hint:
+                            self._claim_requested = True
+                            if locator is not None and not self._retry_offered_work:
+                                if len(self._offered_sessions) < 32:
+                                    self._offered_sessions[locator] = None
+                                else:
+                                    self._scan_all_sessions = True
+                            elif not requested:
+                                self._scan_all_sessions = True
+            if busy_hint:
+                return
             if draining:
                 self._settle_owned_handoffs()
                 return
@@ -284,6 +321,9 @@ class AppPendingInputEndpoint:
         sessions = ()
         with self._condition:
             offered, self._claim_requested = self._claim_requested, False
+            hints = tuple(self._offered_sessions)
+            self._offered_sessions.clear()
+            scan_all, self._scan_all_sessions = self._scan_all_sessions, False
         try:
             try:
                 # An acknowledged enqueue/resume already offers possible work.
@@ -312,14 +352,18 @@ class AppPendingInputEndpoint:
                     # New work retains its ordinary revision wake; claims
                     # still require the current writer.
                     return (), None, None
-            with self.service.content_transaction(wait_for_locks=False) as current:
+            with self.service.content_transaction(wait_for_locks=False, atomic=True) as current:
                 with self._condition:
                     owned = tuple(key for key in self._owned_sessions if key not in self._futures)
                 readbacks = {key: self._settle_routing(key, _current=current, _return_readback=True)
                              for key in owned}
                 settled = tuple(key for key, value in readbacks.items() if value.release)
                 busy = {key for key, value in readbacks.items() if value.busy}
-                sessions = tuple(key for key in current[1].sessions() if key not in busy)
+                # An acknowledged command supplies the conversation locator only.
+                # The writer below still acquires the current queue and makes the claim.
+                # Unclassified revisions, recovery and periodic reconciliation enumerate all.
+                candidates = hints if offered and hints and not owned and not scan_all else current[1].sessions()
+                sessions = tuple(key for key in candidates if key not in busy)
                 first = next((key for key in sessions
                               if self._take_custody(key, settled_in_writer=settled)), None)
                 claimed = (None if first is None else
@@ -328,6 +372,7 @@ class AppPendingInputEndpoint:
             if offered:
                 with self._condition:
                     self._claim_requested = True
+                    self._scan_all_sessions = True
             if not sessions:
                 raise
             # The first claim retains custody, including an uncertain commit.
@@ -413,6 +458,30 @@ class AppPendingInputEndpoint:
                 return _HandoffReadback(True, False, False)
         return _HandoffReadback(False, False, True)
 
+    def _acknowledge(self, item, result):
+        if not acknowledge_submission(self.service, item, result):
+            return False
+        key = item.session_id, result.turn.turn_id
+        with self._condition:
+            self._linked_turns[key] = (item.input_id, item.revision + 1)
+            if len(self._linked_turns) > 128:
+                del self._linked_turns[next(iter(self._linked_turns))]
+        if result.turn.state in TERMINAL_AGENT_SESSION_TURN_STATES:
+            self.offer_terminal_turn(*key)
+        return True
+
+    def offer_terminal_turn(self, session_id, turn_id):
+        """Schedule the exact linked input's ordinary reconciliation after terminal commit."""
+        with self._condition:
+            key = session_id, turn_id
+            if key not in self._linked_turns or self._stop.is_set():
+                return
+            identity, revision = self._linked_turns.pop(key)
+            self._terminal_inputs[session_id] = (identity, revision, turn_id)
+            if len(self._terminal_inputs) > 128:
+                del self._terminal_inputs[next(iter(self._terminal_inputs))]
+        self._wake_after_command(claim=True, session_id=session_id)
+
     def _dispatch(self, item, *, command=None):
         try:
             if command is None:
@@ -432,14 +501,14 @@ class AppPendingInputEndpoint:
                                                              _storage_session=storage),
                     ))
                 if result["state"] == "submitted":
-                    acknowledge_submission(self.service, item, result["submission"])
+                    return self._acknowledge(item, result["submission"])
                 elif result["state"] in {"failed", "cancelled", "outcome_unknown"}:
                     self.service.hold(item, self.service.routing_hold_reason(
                         result["state"], result.get("reason_code")
                     ))
             elif command["family"] == "function_tools":
                 result = self.tools.submit(**common, **surface, **body)
-                acknowledge_submission(self.service, item, result)
+                return self._acknowledge(item, result)
             else:
                 body.setdefault("model_id", None)
                 attachments = tuple(
@@ -468,7 +537,7 @@ class AppPendingInputEndpoint:
                         else {}
                     ),
                 )
-                acknowledge_submission(self.service, item, result)
+                return self._acknowledge(item, result)
         except Exception:
             # A turn accepted before a lost response is already linked atomically
             # by the ordinary admission transaction. Never replay an uncertain call.
@@ -478,15 +547,17 @@ class AppPendingInputEndpoint:
         # A poll may defer before admission. Waiting on the writer while owning
         # a scarce storage slot can otherwise starve the active turn's reads.
         # Existing custody/readback keeps an uncertain handoff from replaying.
-        with (self.service.content_transaction(wait_for_locks=False) if _current is None
+        with (self.service.content_transaction(wait_for_locks=False, atomic=True) if _current is None
               else nullcontext(_current)) as (context, store):
             if claim:
                 # Carry detached intent after this writer acknowledges the claim.
                 # The accepting owner still rereads its exact claim and command
                 # in its own fresh admission; this is never effect authority.
+                with self._condition:
+                    terminal = self._terminal_inputs.pop(session_id, None)
                 return self.service.claim(session_id, store=store, _return_command=True,
                                           content=context.session.structured_content,
-                                          _settle_routing=True)
+                                          _settle_routing=True, **({"_terminal_offer": terminal} if terminal else {}))
             items = self.service.settle_routing(
                 session_id, store=store, content=context.session.structured_content)
             pending = any(item.state == "dispatching" for item in items)

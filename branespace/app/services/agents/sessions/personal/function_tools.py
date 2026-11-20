@@ -25,7 +25,10 @@ from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionConflict,
     AgentSessionUnavailable,
 )
-from branespace.app.services.agents.sessions.inputs.admission import accepted_submission
+from branespace.app.services.agents.sessions.inputs.admission import (
+    accepted_submission,
+    link_accepted_turn,
+)
 from branespace.app.services.agents.sessions.lifecycle.command_support import (
     AGENT_SESSION_ACTOR_ID,
     AGENT_SESSION_TURN_PROFILE_NAMESPACE,
@@ -224,7 +227,8 @@ def submit_turn(
             # command program; they retain their original ordinary writer.
             (
                 personal_turn_session(service._execution, profiles=(execution_profile,),
-                                      admitted_writer=not remote)
+                                      admitted_writer=not remote, atomic=not remote,
+                                      observations=None if web_roles is None else web_roles._observations)
                 if owner is None else owner.transaction(execution_profile=execution_profile)
             ) as context,
         ):
@@ -388,6 +392,9 @@ def submit_turn(
                 remote_admission.record_in_session(
                     session, scope, now=now, result_event_id=record.accepted_event_id
                 )
+            linked = None
+            if queue_store is not None and route is None:
+                linked = link_accepted_turn(queue_store, queue_record, record)
             session.idempotency.complete(
                 expected_reservation=reservation.record,
                 scope=receipt_scope,
@@ -399,9 +406,8 @@ def submit_turn(
                 now=receipt_now,
             )
             complete_scheduled_submission(context, scheduled, record.turn_id)
-            linked = None
-            if queue_store is not None:
-                linked = queue_store.advance(queue_record, state="running", turn_id=record.turn_id)
+            if queue_store is not None and route is not None:
+                linked = link_accepted_turn(queue_store, queue_record, record)
             if route is not None:
                 session.routing_attempts.advance(
                     route, state="submitted", turn_id=record.turn_id, scope=scope
@@ -420,9 +426,12 @@ def submit_turn(
                     "_storage_session": session, "_transaction_scope": scope,
                 }))
             session.require_participants(scope)
-            result = AgentSessionTurnSubmissionResult(
-                turn=turn_view(service, context, record), duplicate=False
-            )
+            view = (_submission_command.new_text_turn_view(record, raw_input)
+                    if not remote and owner is not None and not record.attachments
+                    and record.submitted_content_object_id == content_id.value
+                    and _submission_command.original_submission_program(globals(), _SUBMISSION_ORIGINALS)
+                    else turn_view(service, context, record))
+            result = AgentSessionTurnSubmissionResult(turn=view, duplicate=False)
     return accepted_submission(result, queue_record, linked), record
 
 

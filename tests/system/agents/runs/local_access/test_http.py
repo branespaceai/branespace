@@ -78,9 +78,15 @@ class LocalHttpAgentRunTests(unittest.TestCase):
                     def __getattr__(self, name):
                         return getattr(self.wrapped, name)
 
-                    @contextmanager
                     def session(self, *, readonly=False):
-                        with self.wrapped.session(readonly=readonly) as session:
+                        return self._visit(self.wrapped.session(readonly=readonly), readonly)
+
+                    def phase_session(self, *, readonly=False, **options):
+                        return self._visit(self.wrapped.phase_session(readonly=readonly, **options), readonly)
+
+                    @contextmanager
+                    def _visit(self, boundary, readonly):
+                        with boundary as session:
                             yield session
                         if not readonly:
                             self.writes += 1
@@ -117,11 +123,11 @@ class LocalHttpAgentRunTests(unittest.TestCase):
 
                 @contextmanager
                 def unknown_acknowledgement(
-                    owner, attempts=attempts, outcome=outcome, original=original
+                    owner, *args, attempts=attempts, outcome=outcome, original=original, **kwargs
                 ):
                     attempts.append(outcome)
                     try:
-                        with original(owner) as scope:
+                        with original(owner, *args, **kwargs) as scope:
                             yield scope
                             if outcome == "rollback":
                                 raise ValueError("controlled rollback")
@@ -162,7 +168,7 @@ class LocalHttpAgentRunTests(unittest.TestCase):
                     return getattr(delegate, name)
 
             with patch(
-                "branespace.app.services.governance.permissions.storage.select_core_storage",
+                "branespace.app.runtime.storage.selection.select_core_storage",
                 side_effect=AssertionError("pinned provider must not be reselected"),
             ):
                 result = invoke_fixture(

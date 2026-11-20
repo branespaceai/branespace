@@ -2,6 +2,7 @@
 
 from branespace.app.services.agents.conversations.messages.message_graph import (
     record_message_graph_with_links,
+    supports_message_graph,
 )
 from branespace.app.services.agents.sessions.lifecycle.completion_graph import (
     _attachment_event_payload,
@@ -41,24 +42,28 @@ def record_queued_turn(
     web_presenter_session_id=None,
     run_limits=None,
 ):
-    turn_brane = registry.create_brane_in_current_transaction(
-        scope=transaction_scope,
-        brane_type=CORE_CONVERSATION_TURN_BRANE_TYPE,
-        actor_id=actor_id,
-    )
+    preceding = ()
+    if supports_message_graph(registry, transaction_scope):
+        from branespace.kernel.services.branes.service import new_id
+
+        turn_id = new_id()
+        preceding = ((turn_id, CORE_CONVERSATION_TURN_BRANE_TYPE),)
+    else:
+        turn_id = registry.create_brane_in_current_transaction(
+            scope=transaction_scope, brane_type=CORE_CONVERSATION_TURN_BRANE_TYPE, actor_id=actor_id,
+        ).id
     message, attachment_relation_ids = record_submission_message(
         registry=registry, scope=transaction_scope, conversation_id=session_id,
-        turn_id=turn_brane.id, content=stored_input, content_store=content_store,
-        actor_id=actor_id, attachments=normalized_attachments,
+        turn_id=turn_id, content=stored_input, content_store=content_store,
+        actor_id=actor_id, attachments=normalized_attachments, preceding_branes=preceding,
     )
-    accepted_event = events.append_in_current_transaction(
-        scope=transaction_scope,
+    fields = dict(
         event_type=AGENT_SESSION_TURN_ACCEPTED_EVENT_TYPE,
         actor_id=actor_id,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,
         payload=accepted_turn_event_payload(
             {
-                "turn_id": turn_brane.id,
+                "turn_id": turn_id,
                 "conversation_id": session_id,
                 "submitted_message_id": message.message_id,
                 "submitted_content_object_id": message.content_object_id,
@@ -84,43 +89,46 @@ def record_queued_turn(
             run_limits=run_limits,
         ),
     )
-    record = turns.insert_queued(
-        AgentSessionTurnRecord(
-            turn_id=turn_brane.id,
-            conversation_id=session_id,
-            submitted_message_id=message.message_id,
-            submitted_content_object_id=message.content_object_id,
-            selection=selection,
-            execution_profile=execution_profile,
-            state=AgentSessionTurnState.QUEUED,
-            revision=1,
-            command_origin=origin,
-            accepted_event_id=accepted_event.id,
-            accepted_event_sequence=accepted_event.sequence,
-            latest_event_id=accepted_event.id,
-            latest_event_sequence=accepted_event.sequence,
-            reason_code="accepted",
-            reason="Core durably accepted the turn for execution.",
-            created_at=timestamp,
-            updated_at=timestamp,
-            attachments=normalized_attachments,
-            attachment_egress_confirmed=attachment_egress_confirmed,
-            conversation_authority_agent_provider_id=(
-                conversation_authority_selection.agent_provider_id
-            ),
-            conversation_authority_agent_provider_plugin_id=(
-                conversation_authority_selection.agent_provider_plugin_id
-            ),
-            web_presenter_session_id=web_presenter_session_id,
+    values = dict(
+        turn_id=turn_id,
+        conversation_id=session_id,
+        submitted_message_id=message.message_id,
+        submitted_content_object_id=message.content_object_id,
+        selection=selection,
+        execution_profile=execution_profile,
+        state=AgentSessionTurnState.QUEUED,
+        revision=1,
+        command_origin=origin,
+        reason_code="accepted",
+        reason="Core durably accepted the turn for execution.",
+        created_at=timestamp,
+        updated_at=timestamp,
+        attachments=normalized_attachments,
+        attachment_egress_confirmed=attachment_egress_confirmed,
+        conversation_authority_agent_provider_id=(
+            conversation_authority_selection.agent_provider_id
         ),
-        attachment_relation_ids=attachment_relation_ids,
+        conversation_authority_agent_provider_plugin_id=(
+            conversation_authority_selection.agent_provider_plugin_id
+        ),
+        web_presenter_session_id=web_presenter_session_id,
     )
+    append = getattr(type(turns), "append_queued_acceptance", None)
+    if callable(append) and not attachment_relation_ids:
+        result = append(turns, scope=transaction_scope, events=events, fields=fields, values=values)
+        if result is not NotImplemented:
+            return result
+    event = events.append_in_current_transaction(scope=transaction_scope, **fields)
+    record = turns.insert_queued(AgentSessionTurnRecord(
+        **values, accepted_event_id=event.id, accepted_event_sequence=event.sequence,
+        latest_event_id=event.id, latest_event_sequence=event.sequence,
+    ), attachment_relation_ids=attachment_relation_ids)
 
     return record
 
 
 def record_submission_message(
-    *, registry, scope, conversation_id, turn_id, content, content_store, actor_id, attachments,
+    *, registry, scope, conversation_id, turn_id, content, content_store, actor_id, attachments, preceding_branes=(),
 ):
     def links(message_id):
         brane = RelationTargetType.BRANE
@@ -140,7 +148,14 @@ def record_submission_message(
         )
 
     message, relations = record_message_graph_with_links(
-        registry=registry, scope=scope, conversation_id=conversation_id, content=content,
-        content_store=content_store, actor_id=actor_id, links_for_message=links,
+        registry=registry,
+        scope=scope,
+        conversation_id=conversation_id,
+        content=content,
+        content_store=content_store,
+        actor_id=actor_id,
+        links_for_message=links,
+        planned_links=True,
+        preceding_branes=preceding_branes,
     )
     return message, tuple(relation.id for relation in relations[2:])

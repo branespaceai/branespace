@@ -451,6 +451,22 @@ class ContextPromptDomainTests(unittest.TestCase):
     def test_context_begin_preserves_catalog_and_authorization(self):
         self.assert_domains_preserved(lambda: self.provider.begin_context_operation(context_begin.command(self)))
 
+    def test_context_wakes_change_listeners_and_omits_an_unrelated_agent_work_read(self):
+        changes = self.provider.local_changes
+        commits, work = [], []
+        self.addCleanup(changes.subscribe(lambda: commits.append(True)))
+        self.addCleanup(changes.subscribe_agent_work(lambda: work.append(True)))
+        self.provider.begin_context_operation(context_begin.command(self))
+        self.assertEqual(commits, [True])
+        self.assertEqual(work, [])
+        original = begin._write
+        def substituted(*args, **options):
+            return original(*args, **options)
+        with patch.object(begin, "_write", substituted):
+            self.provider.begin_context_operation(context_begin.command(self))
+        self.assertEqual(commits, [True, True])
+        self.assertEqual(work, [True])
+
     def test_context_progress_preserves_catalog_and_authorization(self):
         journal = self.begin()
         self.assert_domains_preserved(lambda: journal.record_progress(
@@ -479,14 +495,13 @@ class ContextPromptDomainTests(unittest.TestCase):
         self.assert_domains_preserved(publish)
 
     def test_failed_projection_invalidates_all_domains_and_rolls_back(self):
-        before, original = self.observations(), publication_graph._insert
+        before, original = self.observations(), publication_graph.write_links
 
-        def broken(phase, dialect, table, columns, values):
-            original(phase, dialect, table, columns, values)
-            if table == "relation_participants":
-                raise RuntimeError("synthetic projection failure")
+        def broken(phase, dialect, links):
+            original(phase, dialect, links)
+            raise RuntimeError("synthetic projection failure")
 
-        with (patch.object(publication_graph, "_insert", broken), self.assertRaises(RuntimeError),
+        with (patch.object(publication_graph, "write_links", broken), self.assertRaises(RuntimeError),
               _journal_transaction(self.provider, admitted=True) as (session, scope)):
             session.apply_context_tool_sources(self.command(), scope=scope)
         after = self.observations()

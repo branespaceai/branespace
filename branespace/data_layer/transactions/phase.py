@@ -434,14 +434,18 @@ class DeferredStorageSession:
             self._entered = False
 
     @contextmanager
-    def admitted_read(self, *, runtime_hint=None):
+    def admitted_read(self, *, runtime_hint=None, profile_hint=None):
         """Share one current admission inside one fresh coherent read snapshot.
 
         Only the adapter supplies acquisition. Every call opens a fresh phase;
         no observed fact is retained between calls or claimed current at release.
         Observed history never replaces a pin; native guards and cleanup remain.
         """
-        with self._admitted_phase(writer=False, runtime_hint=runtime_hint) as (session, _, history):
+        with self._admitted_phase(writer=False, runtime_hint=runtime_hint, profile_hint=profile_hint) as (
+            session,
+            _,
+            history,
+        ):
             yield session, history
 
     @contextmanager
@@ -476,14 +480,15 @@ class DeferredStorageSession:
             yield session, history, completion
 
     @contextmanager
-    def admitted_transaction(self, *, defer_unstarted=False, runtime_hint=None):
+    def admitted_transaction(self, *, defer_unstarted=False, runtime_hint=None, profile_hint=None):
         """Admit one writer; owned commands acknowledge only their own changes.
 
         Serialized writer custody protects admission through commit. Final
         storage validation stays in that writer, without a second transport.
         The phase rejects unacknowledged writes, including callback savepoint DML.
         """
-        with self._admitted_phase(writer=True, defer_unstarted=defer_unstarted, runtime_hint=runtime_hint) as result:
+        with self._admitted_phase(writer=True, defer_unstarted=defer_unstarted, runtime_hint=runtime_hint,
+                                  profile_hint=profile_hint) as result:
             yield result
 
     @contextmanager
@@ -507,7 +512,7 @@ class DeferredStorageSession:
 
     @contextmanager
     def _admitted_phase(self, *, writer, defer_unstarted=False, completion=None,
-                        runtime_cursor=None, runtime_hint=None):
+                        runtime_cursor=None, runtime_hint=None, profile_hint=None):
         from branespace.kernel.domain.extensions.preparation_changes import (
             ProfilePreparationChangeCursor,
         )
@@ -515,6 +520,7 @@ class DeferredStorageSession:
         if (
             type(defer_unstarted) is not bool
             or runtime_hint is not None and type(runtime_hint) is not ProfilePreparationChangeCursor
+            or profile_hint is not None and type(profile_hint) is not ProfilePreparationChangeCursor
             or self._closed
             or self._entered
             or self._refresh_only
@@ -536,7 +542,8 @@ class DeferredStorageSession:
                 raise
             self._current_confirmation = reader
 
-        current = _CurrentPhaseReads(self, writer, cursor=runtime_cursor, runtime_hint=runtime_hint)
+        current = _CurrentPhaseReads(self, writer, cursor=runtime_cursor, runtime_hint=runtime_hint,
+                                     profile_hint=profile_hint)
         with self.observation_phase(
             current,
             current.confirm if writer or completion is not None else None,
@@ -987,9 +994,9 @@ def native_observation_phase(
                 phase.close()
         if not writer and confirm is not None:
             confirmed(observation)
-    except BaseException:
+    except BaseException as error:
         if session._idle_proof is not None:
-            session._idle_proof.fail()
+            session._idle_proof.fail(error)
         raise
     else:
         if not writer and session._idle_proof is not None:

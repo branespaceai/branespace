@@ -146,17 +146,24 @@ class InputRecordDecoder:
             raise
 
 
-def load_current_inputs(roots, *, read, event, bind, dialect="sqlite"):
+def load_current_inputs(roots, *, read, event, bind, dialect="sqlite", catalog_coordinate=None):
     """Standalone form of the exact fragments used by a larger phase acquisition."""
     from branespace.data_layer.transactions.query_parts import oracle_keyed_hint
 
-    from .input_query import current_input_query_parts
+    from .input_query import catalog_coordinate_parts, current_input_query_parts
 
     ctes, keys, columns, joins, parameters = current_input_query_parts(
         roots,
         bind=bind,
         dialect=dialect,
     )
+    if catalog_coordinate is not None:
+        additional = catalog_coordinate_parts(bind, dialect)
+        ctes, keys, columns, joins = (
+            (*original, *added)
+            for original, added in zip((ctes, keys, columns, joins), additional[:4], strict=True)
+        )
+        parameters = parameters | additional[4]
     statement = (
         "WITH "
         + ",".join((*ctes, "input_records AS (" + " UNION ALL ".join(keys) + ")"))
@@ -168,7 +175,22 @@ def load_current_inputs(roots, *, read, event, bind, dialect="sqlite"):
         + " FROM input_records k "
         + " ".join(joins)
     )
-    records = read(statement, parameters, 96)
+    records = read(statement, parameters, 96 if catalog_coordinate is None else 129)
+    if catalog_coordinate is not None:
+        from branespace.data_layer.authorization_journal.ceremony.acquisition.connection_lookup import (
+            authorization_coordinate,
+        )
+
+        profile_id, expected = catalog_coordinate
+        reservations = [
+            {key.removeprefix("catalog_ev_"): value for key, value in row.items()
+             if key.startswith("catalog_ev_")}
+            for row in records if row["record_role"] == "catalog_coordinate"
+        ]
+        if (len(reservations) > 32
+                or authorization_coordinate(reservations, profile_id, event) != expected):
+            _invalid()
+        records = [row for row in records if row["record_role"] != "catalog_coordinate"]
     return decode_current_input_records(records, roots=roots, event=event, dialect=dialect)
 
 

@@ -2,7 +2,7 @@ from contextlib import contextmanager
 from datetime import date, timedelta
 from pathlib import Path
 
-from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
+from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader, read_current_admission
 from branespace.data_layer.sqlite.runtime.initialization import require_core_store_identity
 from branespace.data_layer.sqlite.runtime.provider_selection import (
     migration_manifest_digest,
@@ -50,6 +50,10 @@ class SQLiteNativeStatsRepository:
         )
 
     def _require_selection(self, connection) -> None:
+        if self._connection_owner is not None and self._revision is not None:
+            read_current_admission(connection, expected_identity=self._identity,
+                                   expected_revision=self._revision, expected_history=self._history)
+            return
         if self._identity is not None:
             require_core_store_identity(connection, self._identity)
         if self._revision is not None:

@@ -310,8 +310,8 @@ def _require_history_candidate_state(candidate):
         raise AgentSessionUnavailable("unfinished assistant context is forbidden.")
 
 
-def _require_turn_content_graph(*, branes, relations, conversation_id, candidate):
-    _require_history_graphs(branes, relations, conversation_id, (candidate,))
+def _require_turn_content_graph(*, branes, relations, conversation_id, candidate, read_graph_counts=None):
+    _require_history_graphs(branes, relations, conversation_id, (candidate,), read_graph_counts)
 
 
 def _history_graph_selectors(conversation_id, candidate):
@@ -439,6 +439,26 @@ def _history_graph_selectors(conversation_id, candidate):
     return required_branes, tuple(selectors), tuple(expected)
 
 
+def matches_turn_view_graph(conversation_id, turn, nodes, edges):
+    """Verify the ordinary history selectors against the complete bounded local turn graph."""
+    required, selectors, expected = _history_graph_selectors(conversation_id, turn)
+    found = {node.id: node.brane_type for node in nodes}
+    if any(found.get(identity) != kind for identity, kind in required):
+        return False
+    for selector, (count, _, participants) in zip(selectors, expected, strict=True):
+        if type(selector) is RelationMatch:
+            matching = tuple(edge for edge in edges if edge.relation_type == selector.relation_type
+                             and edge.participants == selector.participants)
+        else:
+            matching = tuple(edge for edge in edges if edge.relation_type in selector.relation_types
+                             and any(p.target_type.value == selector.target_type and p.target_id == selector.target_id
+                                     for p in edge.participants))
+        if (len(matching) != count or any(edge.weight != 1 or edge.schema_version != 1 for edge in matching)
+                or participants is not None and matching[0].participants != participants):
+            return False
+    return True
+
+
 def _require_history_graphs(branes, relations, conversation_id, candidates, read_graph_counts=None,
                             creation_events=None):
     plans = tuple(_history_graph_selectors(conversation_id, candidate) for candidate in candidates)
@@ -455,7 +475,7 @@ def _require_history_graphs(branes, relations, conversation_id, candidates, read
         selectors = tuple(RelationTargetWindow("brane", selector.participants[-1].target_id,
                                                (selector.relation_type,), 2)
                           if type(selector) is RelationMatch else selector for selector in selectors)
-    elif len(plans) > 1:
+    elif plans:
         session = getattr(read_graph_counts, "__self__", None)
         if (session is not None and getattr(session, "branes", None) is branes
                 and getattr(session, "relations", None) is relations):

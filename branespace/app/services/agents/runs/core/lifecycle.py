@@ -47,6 +47,7 @@ from branespace.kernel.ports.extensions.runtime import RuntimeAllocation, Runtim
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
+    atomic_write_command,
 )
 from branespace.kernel.services.extensions.runtime.service import (
     finish_single_move,
@@ -229,7 +230,10 @@ def _initialize_agent_run_lifecycle_with_payloads(
             ) as provider,
             provider.phase_session() as owner,
         ):
-            with owner.admitted_transaction() as (session, scope, _):
+            with (
+                owner.admitted_transaction() as (session, scope, _),
+                atomic_write_command(session.transactions, scope),
+            ):
                 initialize_agent_run_lifecycle_in_current_transaction(
                     session=session,
                     scope=scope,

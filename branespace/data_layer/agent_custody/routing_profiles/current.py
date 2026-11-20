@@ -21,6 +21,38 @@ class RoutingCurrentProjection:
         found, _, _ = records(self._acquire(profile_id=profile_id))
         return found[profile_id]
 
+    def read_in_session(self, store, profile_id, *, native_read=None):
+        """Share the checked profile within the selected owner's unchanged cut."""
+        from branespace.data_layer.agent_custody.routing_profiles.access import (
+            RoutingAccess,
+            _types,
+        )
+        from branespace.data_layer.transactions.admission_rows import read_observed_record
+
+        validate_preset_id(profile_id)
+        phase = getattr(store._transactions, "_storage_phase", None)
+        read = self._read
+        owner = getattr(read, "__self__", None)
+        native = (
+            type(owner) is RoutingAccess and owner.connection is self._connection and owner.dialect == self._dialect
+            and getattr(read, "__func__", None) is RoutingAccess.read
+        ) if native_read is None else (
+            owner is store and getattr(read, "__func__", None) is native_read
+            and getattr(type(store), "_read", None) is native_read
+        )
+        if (phase is None or phase.session.routing_profiles is not store or store._current is not self
+                or self._connection is not store._connection
+                or type(self) is not RoutingCurrentProjection
+                or self._event is not _types(self._dialect)[2]
+                or getattr(self.get, "__func__", None) is not _CURRENT_GET
+                or getattr(self._acquire, "__func__", None) is not _CURRENT_ACQUIRE
+                or not native
+                or any(globals()[name] is not value for name, value in _PROFILE_READERS)):
+            return self.get(profile_id)
+        return read_observed_record(
+            store, participant="routing_profiles", key=profile_id, read=lambda: self.get(profile_id)
+        )
+
     def list_records(self, *, limit, after_profile_id=None, include_deleted=False):
         if type(limit) is not int or not 1 <= limit <= 101 or type(include_deleted) is not bool:
             raise ValueError("Invalid routing Profile page size.")
@@ -102,6 +134,11 @@ class RoutingCurrentProjection:
             raise ValueError("Routing current frontier was not atomically advanced.")
         if self.get(record.profile_id) != record:
             raise ValueError("Routing current publication readback differs.")
+
+
+_CURRENT_GET = RoutingCurrentProjection.get
+_CURRENT_ACQUIRE = RoutingCurrentProjection._acquire
+_PROFILE_READERS = (("records", records), ("query", query), ("split", split))
 
 
 def project_event(connection, event, *, dialect):

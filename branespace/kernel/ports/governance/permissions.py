@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Any, Protocol
 
 from branespace.kernel.domain.governance.permissions import (
@@ -150,6 +150,25 @@ class ScopedPermissionGrantCurrentReader(Protocol):
         discovery, not proof that a missing projection's authority never existed.
         """
         ...
+
+
+_GRANT_FIELDS = tuple(field.name for field in fields(ScopedPermissionGrant))
+
+
+def validate_current_grant_records(unique, result):
+    """Verify the canonical row and revision for each requested grant."""
+    if type(result) is not tuple or len(result) != len(unique):
+        raise ScopedPermissionGrantReadError("Scoped grant set is incomplete.")
+    for grant, pair in zip(unique, result, strict=True):
+        if type(pair) is not tuple or len(pair) != 2:
+            raise ScopedPermissionGrantReadError("Scoped grant set is invalid.")
+        record, revision = pair
+        if record is None and revision is None:
+            continue
+        if (type(record) is not ScopedPermissionGrantRecord
+                or any(getattr(record, name) != getattr(grant, name) for name in _GRANT_FIELDS)
+                or type(revision) is not int or not 0 < revision < 2**63):
+            raise ScopedPermissionGrantReadError("Scoped grant set has inconsistent evidence.")
 
 
 class ScopedPermissionGrantSetReader(Protocol):

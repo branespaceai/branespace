@@ -46,7 +46,10 @@ CORE_PROTECTED_TABLES = (
     "mysql_storage_changes",
 )
 MANAGED_PROTECTED_TABLES = CORE_PROTECTED_TABLES
-RUNTIME_ROUTINES = frozenset({"core_acquire_writer", "core_trigger_inventory"})
+RUNTIME_ROUTINES = frozenset({
+    "core_acquire_writer", "core_advance_personal_input", "core_link_personal_input",
+    "core_project_relations", "core_single_move", "core_trigger_inventory",
+})
 
 
 def _account(destination):

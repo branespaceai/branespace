@@ -16,6 +16,7 @@ from branespace.data_layer.oracle.database.locks import (
     session_lock,
 )
 from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.data_layer.transactions.atomic import AtomicCommands
 from branespace.data_layer.transactions.connections import publishes_storage_changes
 from branespace.data_layer.transactions.leased_handles import LeaseConnection
 from branespace.data_layer.transactions.observations import TransactionObservations
@@ -48,7 +49,7 @@ class _OracleScope(TransactionScope):
         self._storage_changed = None
 
 
-class OracleUnitOfWork:
+class OracleUnitOfWork(AtomicCommands):
     def __init__(
         self, connection: Connection, *, readonly: bool = False, wait_for_locks: bool = True,
         local_changes=None,
@@ -288,9 +289,14 @@ class OracleUnitOfWork:
             if closed:
                 from branespace.data_layer.transactions.phase import consume_closed_writer_exit
 
+                receipt = getattr(scope, "_closed_writer_exit", None)
                 if consume_closed_writer_exit(self, scope):
+                    self._agent_work_exit = receipt.native_witness
                     return
-            if self._callback_witness() is None:
+            witness = self._callback_witness()
+            if closed:
+                self._agent_work_exit = witness
+            if witness is None:
                 raise TransactionScopeError("Oracle writer identity is unavailable.")
         except BaseException:
             scope.native_transaction_replaced = True
@@ -348,6 +354,7 @@ class OracleUnitOfWork:
             scope.native_transaction_id, self._admission_step = witness
             body_started = True
             yield scope
+            self.require_command_success(scope)
             if not self._uncertain:
                 self._verify_writer_exit(scope, closed=True)
         except BaseException as primary:

@@ -63,6 +63,7 @@ class LocalStorageChanges:
         self._lock = Lock()
         self._all = self._serial = self._sequence = 0
         self._versions, self._writers, self._listeners = {}, set(), set()
+        self._agent_work_listeners = set()
         self._reconciliation_listeners = set()
         self._reconciled_clock = None
         self._structure_generation = 0
@@ -101,7 +102,7 @@ class LocalStorageChanges:
             self._serial += 1
             return token
 
-    def settle(self, token, *, outcome, dependencies=None, changed=True, prompt_interval=None):
+    def settle(self, token, *, outcome, dependencies=None, changed=True, prompt_interval=None, agent_work=True):
         with self._lock:
             if token not in self._writers:
                 raise RuntimeError("Storage mutation signal lost its owner.")
@@ -135,6 +136,8 @@ class LocalStorageChanges:
                         self._versions.clear()
                 self._sequence += 1
             callbacks = tuple(self._listeners) if changed else ()
+            if changed and (agent_work or outcome != "committed"):
+                callbacks += tuple(self._agent_work_listeners)
             prompt_callbacks = tuple(self._prompt_listeners) if prompt_changed else ()
         self._notify(callbacks)
         self._notify(lambda callback=callback: callback(prompt_changed) for callback in prompt_callbacks)
@@ -218,6 +221,16 @@ class LocalStorageChanges:
         def remove():
             with self._lock:
                 self._listeners.discard(callback)
+        return remove
+
+    def subscribe_agent_work(self, callback):
+        """A scheduling hint for affected or unclassified commits, with periodic reconciliation."""
+        with self._lock:
+            self._agent_work_listeners.add(callback)
+
+        def remove():
+            with self._lock:
+                self._agent_work_listeners.discard(callback)
         return remove
 
     def subscribe_reconciliation(self, callback):
@@ -323,6 +336,8 @@ def publishes_storage_changes(transaction):
                 yield scope
             return
         token, scope = changes.begin(), None
+        manager._context_work_receipt = None
+        manager._agent_work_exit = None
         manager._unstarted_refusal = None
         manager._prompt_writer_token = token
         manager._prompt_write_interval = None
@@ -347,6 +362,10 @@ def publishes_storage_changes(transaction):
             if (scope is None and kwargs.get("defer_unstarted") is True
                     and error is manager._unstarted_refusal):
                 entry_outcome = "unstarted"
+                session = getattr(manager, "_prompt_session", None)
+                proof = getattr(session, "_idle_proof", None)
+                if proof is not None:
+                    proof.unstarted(error)
             raise
         finally:
             outcome = (entry_outcome if scope is None else
@@ -361,7 +380,17 @@ def publishes_storage_changes(transaction):
                         changed = manager._connection.total_changes != initial
                     elif getattr(scope, "_storage_changed", None) is False:
                         changed = False
-            changes.settle(token, outcome=outcome, changed=changed, prompt_interval=interval)
+            work = True
+            receipt = manager._context_work_receipt
+            if receipt is not None and receipt[0] is scope and outcome == "committed":
+                dialect, witness = receipt[1:]
+                if dialect == "sqlite":
+                    with suppress(Exception):
+                        work = manager._connection.total_changes != witness[0]
+                elif dialect == "oracle":
+                    work = manager._agent_work_exit != witness
+            changes.settle(token, outcome=outcome, changed=changed, prompt_interval=interval, agent_work=work)
+            manager._context_work_receipt = manager._agent_work_exit = None
             manager._prompt_write_interval = manager._prompt_writer_token = None
     return observed
 

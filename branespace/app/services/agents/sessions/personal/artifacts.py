@@ -141,8 +141,9 @@ def read_private_attachment_blocks(*, home, storage, principal_scope, record):
     )
 
 
-def read_submitted_request_blocks(service, *, claimed, generation_id, authority_revalidator=None):
-    from .projections import require_session, submitted_text_in_snapshot
+def read_submitted_request_blocks(service, *, claimed, generation_id, authority_revalidator=None,
+                                  include_cancellation=False):
+    from .projections import inspected_turn_text, require_session, submitted_text_in_snapshot
 
     _require_claimed_record(claimed, generation_id=generation_id)
     contextual = (
@@ -150,12 +151,35 @@ def read_submitted_request_blocks(service, *, claimed, generation_id, authority_
     )
     if contextual and not callable(authority_revalidator):
         raise AgentSessionUnavailable("Contextual input authority is unavailable.")
+    if not contextual and not claimed.attachments:
+        with personal_operation("Submitted contextual content could not be read."):
+            selected = inspected_turn_text(service, claimed.conversation_id, claimed.turn_id, include_progress=False)
+        if selected is not NotImplemented:
+            facts, blocks = selected
+            if include_cancellation and facts.turn.state is AgentSessionTurnState.CANCELLATION_REQUESTED:
+                from branespace.app.services.agents.sessions.lifecycle.command_support import (
+                    _require_current_generation,
+                )
+
+                _require_current_generation(facts.turn, claimed=claimed, generation_id=generation_id)
+                return (), True
+            _require_current_claim(facts.turn, claimed=claimed, generation_id=generation_id)
+            material = tuple({"type": "text", "text": text} for text in blocks[0])
+            return (material, False) if include_cancellation else material
     with (
         personal_operation("Submitted contextual content could not be read."),
         personal_turn_session(service._execution, readonly=not contextual) as context,
     ):
         require_session(context, claimed.conversation_id)
         current = context.turns.require(claimed.turn_id)
+        if (include_cancellation and current.conversation_id == claimed.conversation_id
+                and current.state is AgentSessionTurnState.CANCELLATION_REQUESTED):
+            from branespace.app.services.agents.sessions.lifecycle.command_support import (
+                _require_current_generation,
+            )
+
+            _require_current_generation(current, claimed=claimed, generation_id=generation_id)
+            return (), True
         _require_current_claim(current, claimed=claimed, generation_id=generation_id)
         if current.conversation_id != claimed.conversation_id:
             raise AgentSessionConflict("Submitted content belongs to another conversation.")
@@ -176,13 +200,27 @@ def read_submitted_request_blocks(service, *, claimed, generation_id, authority_
                 record=current,
             )
         )
-        return tuple(material)
+        return (tuple(material), False) if include_cancellation else tuple(material)
 
 
 def read_output_artifacts(context, record):
     if record.state is not AgentSessionTurnState.COMPLETED:
         return ()
     event = context.session.events.get_event(record.latest_event_id)
+    artifacts = completion_artifact_facts(record, event)
+    for artifact in artifacts:
+        require_owned_generated_artifact(
+            context.session,
+            context.principal_scope,
+            artifact=artifact,
+            turn_id=record.turn_id,
+            completion_sequence=event.sequence,
+        )
+    return artifacts
+
+
+def completion_artifact_facts(record, event):
+    """Decode completion metadata before its independently owned artifacts are released."""
     identities = {
         "turn_id": record.turn_id,
         "conversation_id": record.conversation_id,
@@ -217,14 +255,6 @@ def read_output_artifacts(context, record):
         > AGENT_RUN_ARTIFACT_PUBLICATION_MAX_AGGREGATE_CONTENT_BYTES
     ):
         raise AgentSessionUnavailable("Generated artifact bounds are unavailable.")
-    for artifact in artifacts:
-        require_owned_generated_artifact(
-            context.session,
-            context.principal_scope,
-            artifact=artifact,
-            turn_id=record.turn_id,
-            completion_sequence=event.sequence,
-        )
     return artifacts
 
 

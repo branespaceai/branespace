@@ -17,6 +17,7 @@ from branespace.data_layer.transactions.event_commands import (
     StoredEventDecodeMemo,
     bind_stored_event_decoding,
 )
+from branespace.data_layer.transactions.observations import confirm_prompt_read_cut, prompt_read_cut
 from branespace.kernel.ports.substrate.transactions import (
     CorePromptReadObservation,
     TransactionScopeError,
@@ -39,6 +40,7 @@ class PreparationObservations:
     def __init__(self, *, provider, history, require_local, read_cancellation=None, runtime_cursor=None):
         self.provider, self.history = provider, history
         self._runtime_cursor = runtime_cursor
+        self._profile_cursor = None
         self._local = require_local
         self._changes = provider.local_changes if hasattr(type(provider), "local_changes") else None
         self._thread, self._closed, self._stage = get_ident(), False, None
@@ -66,15 +68,36 @@ class PreparationObservations:
     @classmethod
     def for_profile(cls, profile, *, read_cancellation=None):
         publication = profile.agent.generation._publication_metadata
-        return cls(provider=publication.storage_provider, history=publication.history,
-                   require_local=profile._require_configuration_identity,
-                   read_cancellation=read_cancellation, runtime_cursor=publication.cursor)
+        owner = cls(provider=publication.storage_provider, history=publication.history,
+                    require_local=profile._require_configuration_identity,
+                    read_cancellation=read_cancellation, runtime_cursor=publication.cursor)
+        owner.select_profile(profile)
+        return owner
+
+    def select_profile(self, profile):
+        """Supply query coordinates to the next storage visit. It acquires both proofs afresh."""
+        from branespace.app.services.agents.tools.authority.binding_observation import (
+            original_profile_configuration,
+        )
+        from branespace.kernel.domain.extensions.preparation_changes import (
+            ProfilePreparationChangeCursor,
+        )
+
+        publication = profile.agent.generation._publication_metadata
+        if (publication is not None and publication.history == self.history
+                and publication.storage_provider is self.provider):
+            self._runtime_cursor = publication.cursor
+            if original_profile_configuration(profile, consumer_local=True):
+                cursor = profile._configuration.lease._owner._cursor
+                if type(cursor) is ProfilePreparationChangeCursor:
+                    self._profile_cursor = cursor
 
     def admission(self, owner, *, writer=False, runtime_cursor=None):
         from branespace.app.runtime.storage.selection import preparation_admission
 
         cursor = self._runtime_cursor if runtime_cursor is None else runtime_cursor
-        return preparation_admission(self.provider, owner, writer=writer, runtime_hint=cursor)
+        return preparation_admission(self.provider, owner, writer=writer,
+                                     runtime_hint=cursor, profile_hint=self._profile_cursor)
 
     def close(self):
         self._closed = True
@@ -150,6 +173,8 @@ class PreparationObservations:
     def retained_in_session(self, session, key, *, dependency):
         """Look up a proven answer without opening a callback on a cache miss."""
         with self.bind_session(session):
+            if key not in self._prompt_answers:
+                return NotImplemented
             return self._read_in_session(session, key, _LOOKUP_ONLY, dependency=dependency)
 
     def history_bodies(self, session, conversation_id, selectors, read, *, refresh=False):
@@ -174,6 +199,7 @@ class PreparationObservations:
             raise ValueError("prompt_observation_invalid_skip_result")
         discard_revision = self._discard_revision
         observe = getattr(session, "observe_prompt_reads", None)
+        cut = prompt_read_cut(session, observe, self._changes)
         before = None if observe is None else observe(dependency=dependency)
         if before is not None and (type(before) is not CorePromptReadObservation
                                    or before.history != self.history):
@@ -220,7 +246,13 @@ class PreparationObservations:
                         raise TransactionScopeError("Prompt retention changed its transaction owner.")
                     require_unchanged(scope, checkpoint)
             self.require_open()
-            after = None if before is None else observe(dependency=dependency)
+            eligible = retained and (skip_result is _KEEP_ALL_RESULTS or result is not skip_result)
+            after = None
+            if eligible and before is not None:
+                if confirm_prompt_read_cut(session, observe, self._changes, before, cut, checkpoint):
+                    after = before
+                else:
+                    after = observe(dependency=dependency)
             if discard_revision != self._discard_revision:
                 raise ValueError("host_preparation_observation_discarded")
         except BaseException:

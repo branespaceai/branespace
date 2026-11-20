@@ -1,6 +1,7 @@
 from typing import Protocol
 
 from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceOwnership
+from branespace.kernel.domain.substrate.branes import Brane
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
 
@@ -14,6 +15,12 @@ class ResourceOwnershipStore(Protocol):
         IDs return None; malformed present canonical evidence denies the set.
         An empty tuple performs no I/O. No observation survives this call.
         """
+        ...
+
+    def get_owned_branes(
+        self, resource_ids: tuple[str, ...], principal_scope: PrincipalScope
+    ) -> tuple[Brane | None, ...]:
+        """Return each resource's validated brane from the same private ownership graph."""
         ...
 
     def require_private_scope(self, principal_scope: PrincipalScope) -> None:

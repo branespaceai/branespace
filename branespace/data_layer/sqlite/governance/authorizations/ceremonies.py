@@ -5,6 +5,10 @@ from __future__ import annotations
 from contextlib import contextmanager, nullcontext
 from itertools import islice
 
+from branespace.data_layer.authorization_journal.ceremony.acquisition.connection_lookup import (
+    authorization_coordinate,
+    reservation_sql,
+)
 from branespace.data_layer.authorization_journal.ceremony.commands.ceremonies import (
     AuthorizationCeremonyJournal,
 )
@@ -43,13 +47,10 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals
     EFFECT_RESERVED_EVENT,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
-    OPERATION_EVENT_SOURCE,
     OPERATION_RESERVED_EVENT,
-    replay_operation_event,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     digest,
-    parse_protocol_json,
 )
 
 from .ceremony_graph import prefetch_graph
@@ -112,32 +113,10 @@ class SQLiteAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
             return lookup_unchanged(self, connection_id, authorization_profile_id)
 
     def _lookup_authorization_id(self, connection_id, authorization_profile_id):
-        identities = set()
-        rows = self._db.execute(
-            "SELECT * FROM events WHERE event_type = ? AND "
-            "(json_extract(payload_json, '$.connection_id') = ? OR "
-            "json_extract(payload_json, '$.operation_record.connection_id') = ?)",
-            (OPERATION_RESERVED_EVENT, connection_id, connection_id),
-        )
-        for row in rows:
-            fact = event_from_row(row)
-            if (fact.source, fact.actor_id) != (
-                OPERATION_EVENT_SOURCE,
-                "ai.branespace.core.connections"
-                if fact.payload.get("operation_kind") == "refresh"
-                else "local.node.operator",
-            ):
-                raise AuthorizationCeremonyUnavailable
-            value = replay_operation_event(
-                None,
-                OPERATION_RESERVED_EVENT,
-                parse_protocol_json(row["payload_json"].encode(), maximum_bytes=16384),
-            ).record.payload
-            if value["authorization_profile_id"] == authorization_profile_id:
-                identities.add(value["authorization_id"])
-        if len(identities) > 1:
-            raise AuthorizationCeremonyUnavailable
-        return None if not identities else identities.pop()
+        query = reservation_sql("sqlite", "?", "?", "?")
+        parameters = (OPERATION_RESERVED_EVENT, connection_id, connection_id)
+        rows = self._db.execute(query, parameters)
+        return authorization_coordinate(rows, authorization_profile_id, event_from_row)
 
     def find_pending_callback(self, state_digest):
         """State hash locates an attempt only; the caller still must prove issuer and state."""

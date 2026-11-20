@@ -18,7 +18,8 @@ from branespace.data_layer.transactions.canonical_commands import (
     read_phase_authority,
     read_prompt_authorization,
 )
-from branespace.data_layer.transactions.observations import detached
+from branespace.data_layer.transactions.observations import detached, fixed_writer_reads_excluded
+from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.kernel.ports.external_authorizations.ceremonies import (
     AuthorizationCeremonyUnavailable,
 )
@@ -148,6 +149,17 @@ def decode_closure(rows, events, graph, *, bind, dialect):
                            prepare_guard(rows, bind=bind, dialect=dialect))
 
 
+def _stable_guard_cut(session):
+    # Both statements ran through the original registered reader. A fixed
+    # snapshot or all-writer exclusion makes the direct guard's visibility cut
+    # identical to the one that supplied its canonical provenance.
+    phase = getattr(session.transactions, "_storage_phase", None)
+    if type(phase) is not StorageObservationPhase or phase.session is not session:
+        return False
+    phase.require_scope(phase.scope)
+    return phase.scope is None or fixed_writer_reads_excluded(session)
+
+
 def read_prompt_current(projection, session, observations, authorization_id, operation_id, selectors):
     """Share provenance below temporary journal instances, never authority decisions."""
     loaded = False
@@ -177,7 +189,7 @@ def read_prompt_current(projection, session, observations, authorization_id, ope
         if not guard_current(closure.guard, read=read_guard):
             observations.discard_prompt_facts()
             closure = acquire()
-        else:
+        elif not _stable_guard_cut(session):
             # READ COMMITTED native writers can observe another commit between
             # the initial clock and the direct guard. Confirm the dependency
             # after that guard; changed/absent proof takes ordinary acquisition.

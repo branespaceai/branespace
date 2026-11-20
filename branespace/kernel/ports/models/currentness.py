@@ -20,9 +20,14 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnRecord,
     validate_uuid,
 )
-from branespace.kernel.domain.governance.identity import PrincipalScope, ResourceOwnership
+from branespace.kernel.domain.governance.identity import (
+    LocalIdentity,
+    PrincipalScope,
+    ResourceOwnership,
+)
 from branespace.kernel.domain.substrate.branes import Brane, Relation
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.agents.personal_turns import FunctionToolTurnRows
 from branespace.kernel.ports.governance.authority_storage import (
     RuntimeAuthorityFacts,
@@ -51,6 +56,42 @@ class ConversationContextSelector:
         self.claimed.__post_init__()
         if type(self.generation_id) is not str or not self.generation_id:
             raise ValueError("Context process generation is invalid.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ConversationContextRead:
+    """The conversation and claim whose source material the host is reading."""
+
+    history: CoreHistoryAdmission
+    principal: PrincipalScope
+    owner: ConversationContextSelector
+
+    def __post_init__(self):
+        if (type(self.history) is not CoreHistoryAdmission or type(self.principal) is not PrincipalScope
+                or type(self.owner) is not ConversationContextSelector):
+            raise ValueError("Invalid conversation Context read.")
+        self.owner.__post_init__()
+
+    @property
+    def conversation_id(self):
+        return self.owner.claimed.conversation_id
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ConversationContextReadFacts:
+    request: ConversationContextRead
+    identity: LocalIdentity
+    ownership: ResourceOwnership
+    conversation: Brane
+    creation: Event
+    owner: ConversationContextFacts
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ConversationSourceReadFacts:
+    conversation: ConversationContextReadFacts
+    graphs: tuple[ContextMessageGraphFacts, ...]
+    contents: tuple[bytes, ...]
 
 
 @dataclass(frozen=True, slots=True, repr=False)

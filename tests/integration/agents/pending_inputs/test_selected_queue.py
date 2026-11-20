@@ -70,7 +70,8 @@ class SelectedQueueContract:
     def client(self, provider):
         with provider.session(readonly=True) as session, session.read_snapshot():
             history = session.history.current()
-        provider = replace(provider, expected_history=history)
+        if provider.expected_history != history:
+            provider = replace(provider, expected_history=history)
         authority = f"app_home:{self.home.resolve()}"
         generation = new_worker_generation_id()
         registry = InMemoryWebShellPresenterRegistry(
@@ -567,6 +568,7 @@ class SQLiteQueueSnapshotObservationTests(unittest.TestCase):
         import sys
 
         from branespace.app.services.agents.sessions.personal.storage import personal_turn_session
+        from branespace.data_layer.agent_custody.graph_sets.command import write_graph
         from branespace.data_layer.agent_custody.graph_sets.write import create_relation_projections
         from tests.integration.agents.pending_inputs.test_http_queue import QueuePromptDomainTests
 
@@ -579,6 +581,8 @@ class SQLiteQueueSnapshotObservationTests(unittest.TestCase):
         def trace(frame, event, arg):
             if event == "call" and frame.f_code is create_relation_projections.__code__:
                 batches.append(tuple(item.draft.relation_type for item in frame.f_locals["projections"]))
+            elif event == "return" and frame.f_code is write_graph.__code__ and isinstance(arg, tuple):
+                batches.append(tuple(draft.relation_type for _, draft, _ in frame.f_locals["links"]))
 
         execution = PersonalExecutionStorage(fixture.storage, expected_history=fixture.storage.expected_history)
         with personal_turn_session(execution) as current:

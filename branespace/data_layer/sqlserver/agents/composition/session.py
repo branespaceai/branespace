@@ -737,6 +737,13 @@ class SQLServerConversationSession(SessionAuthorityReaders):
 
         return history_graph_counts(self, required, selectors, expected, adapter=_CONTEXT_GRAPH)
 
+    def conversation_context_owner_facts(self, request):
+        from branespace.data_layer.agent_custody.context_currentness.conversation import (
+            current_conversation,
+        )
+
+        return current_conversation(self, request, adapter=_CONTEXT_GRAPH)
+
     def context_message_graphs(self, sources, *, conversation_id):
         from branespace.data_layer.agent_custody.context_currentness.sources import (
             read_source_graphs,
@@ -744,12 +751,34 @@ class SQLServerConversationSession(SessionAuthorityReaders):
 
         return read_source_graphs(self, sources, conversation_id=conversation_id, adapter=_CONTEXT_GRAPH)
 
+    def context_message_material(self, sources, *, conversation_id):
+        from branespace.data_layer.agent_custody.context_currentness.sources import (
+            read_source_material,
+        )
+
+        return read_source_material(self, sources, conversation_id=conversation_id, adapter=_CONTEXT_GRAPH,
+                                    graph_reader=_CONTEXT_MESSAGE_GRAPHS)
+
     def context_currentness_facts(self, request, *, scope):
         from branespace.data_layer.agent_custody.context_currentness.read import (
             read_context_writer_facts,
         )
 
         return read_context_writer_facts(self, request, scope=scope, dialect="sqlserver", graph_adapter=_CONTEXT_GRAPH)
+
+    def read_recorded_generation_use(self, terminal_id, invocation_id):
+        from branespace.data_layer.agent_custody.context_journal.generation_use import (
+            read_generation_use,
+        )
+
+        return read_generation_use(self, terminal_id, invocation_id, dialect="sqlserver")
+
+    def read_owned_context_status(self, principal, conversation_id, operation_id):
+        from branespace.data_layer.agent_custody.context_journal.progress_reads import (
+            read_owned_status,
+        )
+
+        return read_owned_status(self, principal, conversation_id, operation_id, dialect="sqlserver")
 
     def apply_context_begin(self, command, *, scope):
         return context_begin.apply_context_begin(self, command, scope=scope, dialect="sqlserver")
@@ -975,3 +1004,5 @@ _MODEL_CLAIM_INPUTS = ModelClaimInputAdapter(
     SQLServerRuntimeStore,
     SQLServerSequentialRunDelegationStore,
 )
+
+_CONTEXT_MESSAGE_GRAPHS = SQLServerConversationSession.context_message_graphs

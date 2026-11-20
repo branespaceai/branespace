@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from typing import Protocol
 
@@ -100,6 +100,12 @@ class TransactionScope:
     """Opaque evidence issued for the active body of one transaction."""
 
     __slots__ = ()
+
+
+def atomic_write_command(manager, scope):
+    """Join an indivisible application command on supporting storage managers."""
+    operation = getattr(type(manager), "atomic_write_command", None)
+    return nullcontext() if operation is None else operation(manager, scope)
 
 
 class TransactionManager(Protocol):

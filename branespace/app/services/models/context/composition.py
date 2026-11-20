@@ -7,8 +7,7 @@ from branespace.app.services.governance.capabilities.invocations.handler_selecti
 )
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
 
-from .cache import reusable_context
-from .journal import ContextJournal
+from .cache import start_context_journal
 from .measurement import ModelMeasurementSession
 from .preparation import NativeRequestBudget, prepare_context_request
 from .provider import BoundCompactionProvider
@@ -97,26 +96,9 @@ def prepare_conversation_request(
     # Discover the exact model constraints with protected input first. Avoid
     # disclosing the original full history merely to rediscover known limits.
     model_budget = NativeRequestBudget(measurement, layout.render(()))
-    units, summary_sources = reusable_context(
-            owner,
-            layout.units,
-            target=model_budget.target,
-            compactor=compactor,
-            profile_revision=record.revision,
-            inspect_cache=mode == "compact",
-        )
-    journal = ContextJournal.begin(
-        storage_provider=owner.storage_provider,
-        principal=owner.principal,
-        conversation_id=owner.conversation_id,
-        actor_id=request.caller_plugin_id,
-        require_authority=compactor.require_in_session,
-        model_target=model_budget.target,
-        compaction_provider_id=document.compaction_provider_id,
-        profile_revision=record.revision,
-        **owner.journal_parent,
-        process_generation=owner.generation_id,
-        compaction_revision=compactor.configuration_revision,
+    units, summary_sources, journal = start_context_journal(
+        owner, layout.units, target=model_budget.target, compactor=compactor, profile=record,
+        actor_id=request.caller_plugin_id, inspect_cache=mode == "compact",
     )
 
     def summary_factory():

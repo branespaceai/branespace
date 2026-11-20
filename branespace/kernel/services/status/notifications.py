@@ -32,7 +32,7 @@ from branespace.kernel.domain.substrate.notifications import (
     identity,
     validate_attention_batch,
 )
-from branespace.kernel.ports.substrate.branes import BraneStore
+from branespace.kernel.ports.substrate.branes import BraneCommands, BraneStore
 from branespace.kernel.ports.substrate.events import EventAppender
 from branespace.kernel.ports.substrate.notifications import NotificationRepository
 from branespace.kernel.ports.substrate.relations import RelationProjection, RelationStore
@@ -49,6 +49,7 @@ class NotificationService:
     branes: BraneStore
     relations: RelationStore
     transactions: ScopedTransactionManager
+    commands: BraneCommands | None = None
 
     def publish(self, draft: NotificationDraft, *, scope: TransactionScope) -> Notification:
         self.transactions.require_active(scope)
@@ -60,6 +61,12 @@ class NotificationService:
             if current.draft != draft:
                 raise NotificationConflict("notification identity has different immutable facts")
             return current
+        publish = getattr(type(self.store), "publish_new", None)
+        if callable(publish) and self.commands is not None:
+            notice = publish(self.store, draft, scope=scope, events=self.events, branes=self.branes,
+                             relations=self.relations, transactions=self.transactions, commands=self.commands)
+            if notice is not NotImplemented:
+                return notice
         return self._record(PUBLISHED, draft, None, actor_id=draft.source_id)
 
     def mark_read(
@@ -140,13 +147,7 @@ class NotificationService:
             event_type=event_type,
             actor_id=actor_id,
             source=NOTIFICATION_SOURCE,
-            payload={
-                "schema_version": 1,
-                "notification_id": draft.notification_id,
-                "scope": NOTIFICATION_SCOPE,
-                "revision": 1 if current is None else current.revision + 1,
-                **({"notice": draft.payload()} if event_type == PUBLISHED else {}),
-            },
+            payload=notification_event_payload(event_type, draft, current),
         )
         result = notification_from_event(event, current)
         if event_type == PUBLISHED:
@@ -171,6 +172,16 @@ class NotificationService:
             include_dismissed=include_dismissed,
             attention_filter=attention_filter,
         )
+
+
+def notification_event_payload(event_type, draft, current):
+    return {
+        "schema_version": 1,
+        "notification_id": draft.notification_id,
+        "scope": NOTIFICATION_SCOPE,
+        "revision": 1 if current is None else current.revision + 1,
+        **({"notice": draft.payload()} if event_type == PUBLISHED else {}),
+    }
 
 
 def notification_from_event(event: Event, current: Notification | None) -> Notification:

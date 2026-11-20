@@ -17,6 +17,8 @@ from branespace.kernel.domain.model_context.preparation import (
     ModelRequestMeasurement,
     TokenCountKind,
 )
+from branespace.kernel.domain.substrate.branes import Brane, Relation
+from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.models.currentness import (
     ContextCurrentnessFacts,
     ContextCurrentnessRequest,
@@ -247,8 +249,29 @@ class ContextToolSourcesCommand:
             raise ContextBudgetError("tool source command repeats a model call")
 
 
+@dataclass(frozen=True, slots=True)
+class RecordedGenerationUse:
+    """Projection and canonical facts for one terminal model event in the current snapshot."""
+
+    link: Relation | None
+    generation: Brane | None
+    link_source: Event | None
+    generation_source: Event | None
+    uses: tuple[Event, ...]
+    lifecycle: tuple[Event, ...]
+    has_legacy_units: bool
+
+
 class ContextStorageSession(Protocol):
     """Context facts and fixed commands in their caller-owned transaction."""
+
+    def read_recorded_generation_use(self, terminal_id: str, invocation_id: str):
+        """Read the model input link, its sources and Context lifecycle together when supported."""
+        return NotImplemented
+
+    def read_owned_context_status(self, principal: PrincipalScope, conversation_id: str, operation_id: str):
+        """Return the operation's private, ordered status events in this snapshot, if supported."""
+        return NotImplemented
 
     def context_currentness_facts(
         self, request: ContextCurrentnessRequest, *, scope: TransactionScope,

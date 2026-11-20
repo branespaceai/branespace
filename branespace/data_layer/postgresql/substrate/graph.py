@@ -8,10 +8,6 @@ from collections.abc import Sequence
 from psycopg import Connection, Error
 
 from branespace.data_layer.agent_custody.graph_sets.pages import read_relation_page
-from branespace.data_layer.agent_custody.graph_sets.write import (
-    RelationProjectionWriter,
-    insert_participants,
-)
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
 from branespace.kernel.domain.substrate.branes import (
     Brane,
@@ -208,24 +204,16 @@ class PostgreSQLRelationStore:
         schema_version: int = 1,
     ) -> Relation:
         self._transactions.require_writable(self._connection)
-        relation_id = require_non_empty("relation_id", relation_id)
-        relation_type = require_non_empty("relation_type", relation_type)
-        source_event_id = require_non_empty("source_event_id", source_event_id)
-        participants = tuple(participants)
-        validate_relation_participants(participants)
-        weight = validate_relation_weight(weight)
-        schema_version = validate_relation_schema_version(schema_version)
-        # A savepoint preserves statement-level graph atomicity if a caller
-        # handles a rejected relation inside its larger command transaction.
-        with self._transactions.savepoint():
-            row = self._connection.execute(
-                "INSERT INTO relations (id, relation_type, source_event_id, weight, schema_version) "
-                "VALUES (%s, %s, %s, %s, %s) RETURNING *",
-                (relation_id, relation_type, source_event_id, weight, schema_version),
-            ).fetchone()
-            insert_participants(RelationProjectionWriter(self._connection, self._transactions, "postgresql"),
-                                relation_id, participants)
-        return Relation(**row, participants=participants)
+        from branespace.data_layer.agent_custody.graph_sets.write import create_native_relation
+
+        parameters = dict(id=require_non_empty("relation_id", relation_id),
+                          event_id=require_non_empty("source_event_id", source_event_id),
+                          relation_type=require_non_empty("relation_type", relation_type),
+                          weight=validate_relation_weight(weight),
+                          schema_version=validate_relation_schema_version(schema_version))
+        members = tuple(participants)
+        validate_relation_participants(members)
+        return create_native_relation(self, parameters, members, dialect="postgresql")
 
     def read_matches(self, selectors):
         from branespace.data_layer.agent_custody.graph_sets.read import read_relation_matches
@@ -381,3 +369,11 @@ def _relation_read_result(row, participants) -> RelationReadResult:
 
 
 _SCALAR_BRANE_READ = PostgreSQLBraneStore.get_brane
+
+
+_MODEL_RELATION_STORE = PostgreSQLRelationStore
+_MODEL_RELATION_READERS = tuple(
+    (name, getattr(PostgreSQLRelationStore, name)) for name in (
+        "read_matches", "list_relations_for_target_by_types",
+    )
+)

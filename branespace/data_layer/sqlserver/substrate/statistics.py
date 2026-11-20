@@ -21,7 +21,10 @@ from branespace.data_layer.sqlserver.database.statements import (
 from branespace.data_layer.sqlserver.database.statements import (
     rows as native_rows,
 )
-from branespace.data_layer.sqlserver.runtime.history import SQLServerHistoryReader
+from branespace.data_layer.sqlserver.runtime.history import (
+    SQLServerHistoryReader,
+    read_current_admission,
+)
 from branespace.data_layer.sqlserver.runtime.identity import inspect_core_identity
 from branespace.data_layer.sqlserver.runtime.provider_selection import require_selected_revision
 from branespace.data_layer.sqlserver.substrate.events import SQLServerEventStore, _event
@@ -83,6 +86,10 @@ class SQLServerNativeStatsRepository:
         owner = transactions if transactions is not None else SQLServerUnitOfWork(connection)
         with owner.coherent_read():
             owner.require_readable(connection)
+            if self._connections is not None and self._revision is not None:
+                read_current_admission(connection, owner, expected_identity=self._identity,
+                                       expected_revision=self._revision, expected_history=self._history)
+                return
             if self._revision is not None:
                 require_selected_revision(connection, self._revision, transactions=owner)
             else:

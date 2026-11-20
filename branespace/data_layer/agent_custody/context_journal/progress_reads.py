@@ -4,16 +4,19 @@ from importlib import import_module
 from sys import modules as loaded_modules
 
 from branespace.data_layer.agent_custody.context_currentness.graph import ContextGraphAdapter
+from branespace.data_layer.agent_custody.context_journal import operation_link
 from branespace.data_layer.agent_custody.graph_sets.read import _rows
 from branespace.data_layer.transactions.canonical_commands import (
     capture_command_implementations,
     command_implementations_current,
 )
 from branespace.data_layer.transactions.observations import native_readers_match
+from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.data_layer.transactions.query_parts import statement
 from branespace.kernel.domain.agents.sessions.deletion import RESTORED_DELETION_EVENT
 from branespace.kernel.domain.governance.identity import (
     RESOURCE_OWNERSHIP_RELATION_TYPE,
+    PrincipalScope,
     ResourceAuthorityError,
     ResourceOwnership,
 )
@@ -28,17 +31,38 @@ _OWNERSHIP_FIELDS = tuple(ResourceOwnership.__dataclass_fields__)
 _EVENT_FIELDS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
 
 
-def _eligible(session, dialect, observation, implementations):
+def read_owned_status(session, principal, conversation_id, operation_id, *, dialect):
+    """Use the public view's existing, admitted private read snapshot."""
+    session.require_coherent_read()
+    phase = session.transactions._storage_phase
+    if (type(phase) is not StorageObservationPhase or phase.session is not session or phase.scope is not None
+            or type(principal) is not PrincipalScope or type(conversation_id) is not str
+            or type(operation_id) is not str):
+        return NotImplemented
+    if conversation_id == operation_id:
+        raise ResourceAuthorityError("Context operation is unavailable.")
+    cut = phase.read_checkpoint(None)
+    events = read_progress_events(session, principal, conversation_id, operation_id, phase.observation,
+                                  dialect=dialect, implementations=_IMPLEMENTATIONS)
+    phase.require_read_unchanged(None, cut)
+    return events
+
+
+def _eligible(session, dialect, history, implementations, *, selected_adapter=None):
     module = loaded_modules.get(type(session).__module__)
-    adapter = getattr(module, "_CONTEXT_GRAPH", None)
+    adapter = getattr(module, "_CONTEXT_GRAPH", None) if selected_adapter is None else selected_adapter
     if (type(adapter) is not ContextGraphAdapter or adapter.dialect != dialect
-            or observation.history.transition_event_id is not None
+            or history.transition_event_id is not None
             or not command_implementations_current(_IMPLEMENTATIONS)
             or not command_implementations_current(implementations)):
         return None
     owners = (session.personal_turns, session.turns, session.local_identity, session.history,
               session.ownership, session.branes, session.events, session.function_tool_turns)
     if (not native_readers_match(owners, adapter.readers, session._connection)
+            or not native_readers_match((session.branes, session.events, session.relations),
+                                        adapter.source_readers, session._connection)
+            or getattr(session.relations, "_transactions", session.transactions) is not session.transactions
+            or not command_implementations_current(_LINK_IMPLEMENTATIONS)
             or any(getattr(module, name) is not original for module, name, original in adapter.functions)
             or any(getattr(owner, "_transactions", session.transactions) is not session.transactions
                    for owner in owners)
@@ -47,27 +71,33 @@ def _eligible(session, dialect, observation, implementations):
     return adapter
 
 
-def read_progress_events(session, command, observation, *, dialect, implementations, publication=False):
+def read_progress_events(session, principal, conversation_id, operation_id, observation, *,
+                         dialect, implementations, publication=False):
     """Read fresh rows in this serialized writer, or retain every supplied reader.
 
     Overflow or restored-history evidence uses the ordinary unbounded path.
     No read is retained and this helper cannot acknowledge any mutation.
     """
-    adapter = _eligible(session, dialect, observation, implementations)
+    adapter = _eligible(session, dialect, observation.history, implementations)
     if adapter is None:
         return NotImplemented
-    session.ownership.require_private_scope(command.principal)
-    operation_id = command.operation_id if publication else command.progress.operation_id
-    parts = _parts(command, dialect, adapter.ownership._FACT_COLUMNS, operation_id, publication=publication)
+    session.ownership.require_private_scope(principal)
+    parts = _parts(principal, conversation_id, dialect, adapter.ownership._FACT_COLUMNS,
+                   operation_id, publication=publication)
     sql, parameters = statement(parts, dialect=dialect, maximum_rows=_MAXIMUM_ROWS)
     rows = _rows(session._connection, sql, parameters, dialect)
     if len(rows) > _MAXIMUM_ROWS:
         return NotImplemented
+    return decode_progress_events(session, principal, conversation_id, operation_id, adapter, rows)
+
+
+def decode_progress_events(session, principal, conversation_id, operation_id, adapter, rows):
+    """Apply the original ownership, operation-link and canonical event checks to acquired rows."""
     flags = tuple(row for row in rows if row["record_role"] == "progress_exclusions")
     if len(flags) != 1 or flags[0]["progress_excluded"] != 0:
         return NotImplemented
     for ordinal, resource_id, kind in (
-        (0, command.conversation_id, "core.conversation"),
+        (0, conversation_id, "core.conversation"),
         (1, operation_id, CONTEXT_OPERATION_BRANE),
     ):
         records = sorted((row for row in rows if row["record_role"] == f"progress_owned_{ordinal}"),
@@ -85,13 +115,14 @@ def read_progress_events(session, command, observation, *, dialect, implementati
         ) if records[0][f"owned{ordinal}_n_id"] is not None else ())
         if resource.brane_type != kind:
             raise ResourceAuthorityError("Private resource has a different brane type.")
+    operation_link.require_link(rows, conversation_id, operation_id, adapter.ownership._event)
     events = sorted((row for row in rows if row["record_role"] == "progress_status"),
                     key=lambda row: row["record_position"])
     return tuple(adapter.ownership._event({name: row["progress_event_" + name] for name in _EVENT_FIELDS})
                  for row in events)
 
 
-def _parts(command, dialect, columns, operation_id, *, publication):
+def _parts(principal, conversation_id, dialect, columns, operation_id, *, publication, turn_lookup=False):
     def table(name):
         return f"[__core__].[{name}]" if dialect == "sqlserver" else name
     def bind(name):
@@ -99,8 +130,8 @@ def _parts(command, dialect, columns, operation_id, *, publication):
     def bounded(sql, count):
         return (sql.replace("SELECT ", f"SELECT TOP ({count}) ", 1) if dialect == "sqlserver"
                 else sql + (f" FETCH FIRST {count} ROWS ONLY" if dialect == "oracle" else f" LIMIT {count}"))
-    parts = []
-    for ordinal, resource_id in enumerate((command.conversation_id, operation_id)):
+    parts = [operation_link.query_part(operation_id, dialect=dialect, table=table, bind=bind, bounded=bounded)]
+    for ordinal, resource_id in enumerate((conversation_id, operation_id)):
         prefix = f"owned{ordinal}"
         candidate = bounded(f"SELECT r.id FROM {table('relation_participants')} p "
             + ("CROSS JOIN" if dialect == "sqlite" else "JOIN") + f" {table('relations')} r ON r.id=p.relation_id "
@@ -129,8 +160,9 @@ def _parts(command, dialect, columns, operation_id, *, publication):
             [f"LEFT JOIN {prefix}_graph {prefix} ON k.record_role='progress_owned_{ordinal}' "
              f"AND {prefix}.{prefix}_resource_id=k.record_key "
              f"AND COALESCE({prefix}.{prefix}_p_position,0)=k.record_position"],
-            {prefix + "_id": resource_id, prefix + "_principal": command.principal.principal_id,
-             prefix + "_space": command.principal.private_space_id, prefix + "_kind": RESOURCE_OWNERSHIP_RELATION_TYPE},
+            {prefix + "_id": resource_id, prefix + "_principal": None if turn_lookup else principal.principal_id,
+             prefix + "_space": None if turn_lookup else principal.private_space_id,
+             prefix + "_kind": RESOURCE_OWNERSHIP_RELATION_TYPE},
         ))
     if dialect == "sqlite":
         matching = ("json_type(payload_json,'$.operation_id')='text' AND "
@@ -159,7 +191,27 @@ def _parts(command, dialect, columns, operation_id, *, publication):
         [f"CASE WHEN EXISTS (SELECT 1 FROM {table('core_history_deletion_exclusions')}) "
          f"OR EXISTS (SELECT 1 FROM {table('events')} WHERE event_type={bind('progress_exclusion_kind')}) "
          "THEN 1 ELSE 0 END AS progress_excluded"], [], {"progress_exclusion_kind": RESTORED_DELETION_EVENT}))
-    return tuple(parts)
+    if not turn_lookup:
+        return tuple(parts)
+    # Both identities are acquired in the same statement as the private turn.
+    # The decoder validates the actual local identity, the selected operation's
+    # start event and both complete ownership graphs before returning its status.
+    keys = dict.fromkeys(("operation_anchor", "operation_id", "owned1_id"),
+                         "(SELECT operation_id FROM view_starts WHERE ordinal=1)")
+    for index in (0, 1):
+        keys[f"owned{index}_principal"] = "(SELECT principal_id FROM iv_ownership)"
+        keys[f"owned{index}_space"] = "(SELECT private_space_id FROM iv_ownership)"
+    result = []
+    for *fragments, values in parts:
+        replacements = {bind(name): source for name, source in keys.items() if name in values}
+        def resolve(sql, replacements=replacements):
+            for key, source in replacements.items():
+                sql = sql.replace(key, source)
+            return sql
+        result.append((*([resolve(sql) for sql in group] for group in fragments),
+                       {name: value for name, value in values.items() if name not in keys}))
+    return tuple(result)
 
 
 _IMPLEMENTATIONS = capture_command_implementations(globals())
+_LINK_IMPLEMENTATIONS = capture_command_implementations(vars(operation_link))

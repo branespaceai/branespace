@@ -2,7 +2,10 @@
 
 import json
 
-from branespace.data_layer.agent_custody.inputs.command_reads import read_command_set
+from branespace.data_layer.agent_custody.inputs.command_reads import (
+    capture_published_command,
+    read_command_set,
+)
 from branespace.data_layer.oracle.agents.inputs.execution_commands import ExecutionCommandStore
 from branespace.data_layer.oracle.database.records import insert
 from branespace.data_layer.oracle.database.statements import execute, row, rows
@@ -63,10 +66,13 @@ class PersonalCommandContentStore:
             content=raw,
             scope=scope,
         )
-        self.capture_fields(stored.object_id.value, raw, scope=scope)
+        capture_published_command(self, brane_id, stored, raw, scope, _CAPTURE_IMPLEMENTATIONS)
         return stored
 
     def capture_fields(self, identity, raw, *, scope):
+        return self._capture_fields(identity, raw, scope=scope, known_new=False)
+
+    def _capture_fields(self, identity, raw, *, scope, known_new):
         """Project the command inside its owning immutable content envelope."""
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         identity = str.__str__(ObjectId(identity).value)
@@ -90,7 +96,7 @@ class PersonalCommandContentStore:
             if command is not None:
                 self._capture_context(command)
             choices = None if controlled is None else self._execution.capture(kind, controlled)
-            if self._kind(identity) is not None:
+            if not known_new and self._kind(identity) is not None:
                 if self.read_fields(identity) != value:
                     raise ObjectStoreIntegrityError("Captured command identity conflicts.")
                 return
@@ -136,9 +142,9 @@ class PersonalCommandContentStore:
             raise ObjectStoreIntegrityError("Execution fields differ from captured intent.")
         return value
 
-    def _read_command_batch(self, selectors):
+    def _read_command_batch(self, selectors, *, allow_uncaptured=False):
         self._require_readable()
-        return read_command_set(self, selectors=selectors,
+        return read_command_set(self, selectors=selectors, allow_uncaptured=allow_uncaptured,
             dialect="oracle", classes=(PersonalCommandContentStore, ExecutionCommandStore,
                 native_content.OracleStructuredContentStore,
                 captured_models.OracleManagedInputContentStore, native_events.OracleEventStore),

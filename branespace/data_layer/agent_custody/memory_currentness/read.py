@@ -11,6 +11,8 @@ from branespace.data_layer.transactions.fact_readers import (
     MAX_FACT_ROWS,
     FactComponents,
     _runtime_authority_records,
+    closed_components,
+    closed_fact_session,
     closed_read_boundary,
     closed_read_phase,
     decode_runtime_authority_records,
@@ -58,12 +60,26 @@ def _require_pair_request(request):
     return request
 
 
-def read_memory_pair_authority(session, request, *, dialect, scope=None):
-    """Acquire the pair's exact fresh grants, settings and oldest cursor together."""
+def _pair_parts(session, request, components):
     from branespace.data_layer.transactions.canonical_commands import (
         command_implementations_current,
     )
 
+    stores = (session.preparation_changes, session.scoped_permissions, session.settings)
+    if (not fixed_fact_program(components) or tuple(map(type, stores)) != components.pair_readers
+            or any(store._connection is not session._connection for store in stores)
+            or not command_implementations_current((), participants=stores)):
+        return NotImplemented
+    parts = runtime_authority_payload_parts(request, components=components)
+    if len(parts) > 15:
+        return NotImplemented
+    frontier = preparation_frontier_part(request.runtime_cursors[0], 0, runtime_only=True,
+                                         dialect=components.dialect, namespace="memory_pair_frontier", full_event=True)
+    return (frontier, *parts)
+
+
+def read_memory_pair_authority(session, request, *, dialect, scope=None):
+    """Acquire the pair's exact fresh grants, settings and oldest cursor together."""
     request = _require_pair_request(request)
     transactions, phase = session.transactions, session.transactions._storage_phase
     if type(phase) is not StorageObservationPhase:
@@ -72,47 +88,62 @@ def read_memory_pair_authority(session, request, *, dialect, scope=None):
             or phase.observation.history != request.history):
         raise TransactionScopeError("Memory pair facts belong to another storage observation.")
     components = getattr(session, "_fact_components", None) or installed_fact_components(dialect)
-    stores = (session.preparation_changes, session.scoped_permissions, session.settings)
-    if (not fixed_fact_program(components) or components.dialect != dialect
-            or tuple(map(type, stores)) != components.pair_readers
-            or any(store._connection is not session._connection for store in stores)
-            or not command_implementations_current((), participants=stores)):
-        return NotImplemented
-    parts = runtime_authority_payload_parts(request, components=components)
-    if len(parts) > 15:
+    parts = _pair_parts(session, request, components)
+    if parts is NotImplemented or components.dialect != dialect:
         return NotImplemented
     session.require_coherent_read()
     checkpoint = phase.checkpoint(scope)
     observation = observed_preparation_cursor(session.preparation_changes)
     if observation is None:
         return NotImplemented
-    cursor, = request.runtime_cursors
-    frontier = preparation_frontier_part(cursor, 0, runtime_only=True, dialect=dialect,
-                                         namespace="memory_pair_frontier", full_event=True)
-    sql, values = statement((frontier, *parts), dialect=dialect, maximum_rows=MAX_FACT_ROWS)
-    rows = components.read(session._connection, sql, values)
-    frontier_rows = tuple(row for row in rows if row["record_role"].startswith("memory_pair_frontier_"))
-    ready = unchanged_preparation_frontiers(((cursor, True),), frontier_rows, observation,
-                                           namespace="memory_pair_frontier")
-    result = NotImplemented
-    if ready:
-        from branespace.data_layer.transactions.event_commands import read_stored_event
-
-        evidence, = frontier_rows
-        prefix = "memory_pair_frontier_0_"
-        if evidence[prefix + "sequence"] is not None:
-            read_stored_event({name: evidence[prefix + name] for name in
-                               ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")})
-        records = tuple(row for row in rows if not row["record_role"].startswith("memory_pair_frontier_"))
-        result = decode_runtime_authority_records(request, records, (observation,), components=components)
+    if (phase.scope is None and phase._entry_visit is observation and request.runtime_cursors[0] in
+            (observation.visit_runtime, observation.visit_profile)):
+        result = _runtime_authority_records(session, request, dialect=dialect)
+    else:
+        sql, values = statement(parts, dialect=dialect, maximum_rows=MAX_FACT_ROWS)
+        result = _decode_pair(request, components.read(session._connection, sql, values), observation, components)
     session._require_read_participants()
     phase.require_unchanged(scope, checkpoint)
     return result if result is NotImplemented else detached(result)
 
 
+def _decode_pair(request, rows, observation, components):
+    from branespace.data_layer.transactions.event_commands import read_stored_event
+
+    cursor, = request.runtime_cursors
+    frontier_rows = tuple(row for row in rows if row["record_role"].startswith("memory_pair_frontier_"))
+    if not unchanged_preparation_frontiers(
+        ((cursor, True),), frontier_rows, observation, namespace="memory_pair_frontier"
+    ):
+        return NotImplemented
+    evidence, = frontier_rows
+    prefix = "memory_pair_frontier_0_"
+    if evidence[prefix + "sequence"] is not None:
+        read_stored_event({name: evidence[prefix + name] for name in
+                           ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")})
+    records = tuple(row for row in rows if not row["record_role"].startswith(("memory_pair_frontier_", "storage_")))
+    return decode_runtime_authority_records(request, records, (observation,), components=components)
+
+
 def acquire_memory_pair_authority(provider, request, *, dialect):
     request = _require_pair_request(request)
     history = read_history_pin(provider.expected_history, request.history)
+    components = closed_components(provider, dialect)
+    if fixed_fact_program(components):
+        with closed_fact_session(provider, history, components) as session:
+            parts = _pair_parts(session, request, components)
+            if parts is not NotImplemented:
+                rows = admitted_records(components, history=history, parts=parts, maximum_rows=MAX_FACT_ROWS,
+                                        read=lambda sql, values: components.read(session._connection, sql, values))
+                observation = components.storage_decode(rows, expected_identity=history.identity,
+                    expected_revision=session._expected_revision, expected_history=history, cursor=None)
+                require_observation(
+                    observation, identity=history.identity, revision=session._expected_revision, history=history
+                )
+                require_physical_schema(session._connection, observation)
+                result = _decode_pair(request, rows, observation, components)
+                if result is not NotImplemented:
+                    return detached(result)
     with (provider.phase_session(readonly=True, expected_history=history) as owner,
           owner.admitted_read() as (session, _)):
         # The pair owns selected dependencies, not the whole plugin namespace.

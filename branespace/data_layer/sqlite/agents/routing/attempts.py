@@ -294,11 +294,14 @@ class SQLiteRoutingAttemptStore:
 
     def advance(self, expected, *, scope=None, **changes):
         self._writer(scope)
+        # Read the caller's expected revision in the original writer cut before
+        # entering the mutation. A concurrent change still has to satisfy the
+        # projection CAS and the canonical post-write receipt.
+        if self.get(expected.attempt_id) != expected:
+            raise RoutingAttemptConflict("routing_attempt_revision_changed")
+        if not self._is_current(expected):
+            raise RoutingAttemptConflict("routing_attempt_history_changed")
         with repository_write(self, scope):
-            if self.get(expected.attempt_id) != expected:
-                raise RoutingAttemptConflict("routing_attempt_revision_changed")
-            if not self._is_current(expected):
-                raise RoutingAttemptConflict("routing_attempt_history_changed")
             current = expected.advance(**changes)
             event = self._append(current)
             self._db.execute(

@@ -10,7 +10,10 @@ from branespace.data_layer.postgresql.database.connection import (
 )
 from branespace.data_layer.postgresql.database.migrations import require_migration_history
 from branespace.data_layer.postgresql.database.schema import inspect_core_identity
-from branespace.data_layer.postgresql.runtime.history import PostgreSQLHistoryReader
+from branespace.data_layer.postgresql.runtime.history import (
+    PostgreSQLHistoryReader,
+    read_current_admission,
+)
 from branespace.data_layer.postgresql.runtime.provider_selection import require_selected_revision
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore, _event
 from branespace.data_layer.postgresql.transactions.unit_of_work import (
@@ -65,6 +68,10 @@ class PostgreSQLNativeStatsRepository:
         self._history = expected_history
 
     def _require_identity(self, connection, *, transactions=None, scope=None):
+        if self._connection_owner is not None and self._revision is not None:
+            read_current_admission(connection, expected_identity=self._identity,
+                                   expected_revision=self._revision, expected_history=self._history)
+            return
         if self._revision is not None:
             require_selected_revision(connection, self._revision)
         else:

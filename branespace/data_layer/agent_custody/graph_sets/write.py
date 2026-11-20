@@ -8,6 +8,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from importlib import import_module
 
+from branespace.data_layer.transactions.atomic import operation_fragment
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
     Relation,
@@ -52,8 +53,12 @@ def create_relation_projections(store, projections, *, dialect):
         return project_relations(owner, created)
 
 
-@contextmanager
 def relation_set_savepoint(owner):
+    return operation_fragment(owner.transactions, lambda: _relation_set_savepoint(owner))
+
+
+@contextmanager
+def _relation_set_savepoint(owner):
     connection, dialect = owner.connection, owner.dialect
     if dialect == "sqlite":
         from branespace.data_layer.sqlite.substrate.relations.store import rollback_savepoint
@@ -135,19 +140,63 @@ def _graph_insert(owner, table, columns, values):
             raise TransactionScopeError("Canonical graph projection has an incomplete row set.")
 
 
-def insert_participants(owner, relation_id, participants):
-    _graph_insert(owner, "relation_participants", ("relation_id", "position", "role", "target_type", "target_id"),
-        tuple((relation_id, p.position, p.role, p.target_type.value, p.target_id) for p in participants))
-
-
-def _project_headers_and_participants(owner, created, *, return_created=False):
+def _projection_rows(created):
     headers = tuple((key, draft.relation_type, event_id, draft.weight, draft.schema_version)
                     for key, event_id, draft in created)
     members = tuple((key, p.position, p.role, p.target_type.value, p.target_id)
                     for key, _, draft in created for p in draft.participants)
-    parts = (("relations", ("id", "relation_type", "source_event_id", "weight", "schema_version"), headers),
-             ("relation_participants", ("relation_id", "position", "role", "target_type", "target_id"), members))
-    if owner.dialect not in {"oracle", "sqlserver"} or len(members) > 100:
+    return (("relations", ("id", "relation_type", "source_event_id", "weight", "schema_version"), headers),
+            ("relation_participants", ("relation_id", "position", "role", "target_type", "target_id"), members))
+
+
+def _project_large_relation(owner, item, event):
+    if event is not None:
+        from .ordered_events import write_ordered_values
+
+        write_ordered_values(owner, (event,))
+    for table, columns, values in _projection_rows((item,)):
+        _graph_insert(owner, table, columns, values)
+    if owner.dialect == "sqlite":
+        with closing(owner.connection.execute(
+            "INSERT INTO relation_adjacency (anchor_target_type,anchor_target_id,relation_type,"
+            "source_event_sequence,relation_id,peer_role,peer_target_type,peer_target_id,"
+            "relation_created_at,source_event_id) SELECT a.target_type,a.target_id,r.relation_type,"
+            "e.sequence,r.id,b.role,b.target_type,b.target_id,r.created_at,e.id FROM relations r "
+            "JOIN events e ON e.id=r.source_event_id JOIN relation_participants a ON a.relation_id=r.id "
+            "JOIN relation_participants b ON b.relation_id=r.id AND b.position<>a.position WHERE r.id=?",
+            (item[0],),
+        )) as cursor:
+            count = len(item[2].participants)
+            if cursor.rowcount != count * (count - 1):
+                raise TransactionScopeError("Canonical graph adjacency is incomplete.")
+
+
+def _project_headers_and_participants(owner, created, *, return_created=False, new_events=()):
+    if owner.dialect in {"sqlite", "mysql"}:
+        from .projection_document import projection_documents
+
+        for entries, large in projection_documents(created, new_events):
+            if large is not None:
+                _project_large_relation(owner, *large)
+            elif owner.dialect == "sqlite":
+                owner.connection.execute("INSERT INTO relation_projection_batches (entries) VALUES (?)",
+                                         (entries,)).close()
+            else:
+                from branespace.data_layer.mysql.database.statements import execute
+
+                execute(owner.connection, "CALL core_project_relations(%s)", (entries,))
+        return None
+    parts = _projection_rows(created)
+    headers, members = (values for _, _, values in parts)
+    if owner.dialect == "postgresql" and len(members) <= 1000:
+        from branespace.data_layer.postgresql.substrate.relation_batch import project
+
+        return project(owner, parts, new_events, return_created=return_created)
+    if len(members) > 100:
+        if new_events:
+            from .ordered_events import write_ordered_values
+
+            write_ordered_values(owner, new_events)
         for table, columns, values in parts:
             _graph_insert(owner, table, columns, values)
         if return_created:
@@ -170,6 +219,17 @@ def _project_headers_and_participants(owner, created, *, return_created=False):
         statements.append(insert + source)
         parameters.update(binds)
     header, member = statements
+    event_sql = ""
+    if new_events:
+        from .ordered_events import ordered_server_statements
+
+        event_statements, event_parameters, clobs = ordered_server_statements(owner, new_events)
+        event_sql = " ".join(event_statements) + " "
+        if owner.dialect == "oracle":
+            from branespace.data_layer.oracle.database.statements import _read_parameters
+
+            event_parameters = _read_parameters(owner.connection, event_parameters, clobs)
+        parameters.update(event_parameters)
     if owner.dialect == "oracle":
         # Both tables and their triggers run in order inside the calling writer.
         with owner.connection.cursor() as cursor:
@@ -177,13 +237,13 @@ def _project_headers_and_participants(owner, created, *, return_created=False):
             receipt = cursor.var(str, size=64) if return_created else None
             if receipt is not None:
                 parameters["created"] = receipt
-            cursor.execute("BEGIN " + header + "; :nh := SQL%ROWCOUNT; " + member
+            cursor.execute("BEGIN " + event_sql + header + "; :nh := SQL%ROWCOUNT; " + member
                            + "; :np := SQL%ROWCOUNT; END;", dict(parameters, nh=nh, np=np))
             counts = nh.getvalue(), np.getvalue()
             created_at = None if receipt is None else receipt.getvalue()
     else:
         sql = ("DECLARE @h TABLE(id nvarchar(512),created_at nvarchar(24)); DECLARE @p TABLE(id nvarchar(512)); "
-               + header + "; " + member + "; SELECT (SELECT COUNT(*) FROM @h) AS headers,"
+               + event_sql + header + "; " + member + "; SELECT (SELECT COUNT(*) FROM @h) AS headers,"
                "(SELECT COUNT(*) FROM @p) AS members,(SELECT MIN(created_at) FROM @h) AS created_at")
         result = _graph_rows(owner, sql, parameters)
         counts = (result[0]["headers"], result[0]["members"]) if len(result) == 1 else None
@@ -208,30 +268,22 @@ def create_native_relation(store, parameters, participants, *, dialect):
                         participants=participants)
 
 
-def project_relations(owner, created, *, source_fields=()):
-    drafts = tuple(row[2] for row in created)
-    _project_headers_and_participants(owner, created)
+def project_relations(owner, created, *, source_fields=(), new_events=()):
+    if new_events:
+        if owner.dialect != "sqlite":
+            owner.transactions.require_writable(owner.connection)
+        start, size = 0, 0
+        for index, event in enumerate(new_events):
+            length = len(event[-1].encode("utf-8"))
+            if size and size + length > 256 * 1024:
+                _project_headers_and_participants(owner, created[start:index], new_events=new_events[start:index])
+                start, size = index, 0
+            size += length
+        _project_headers_and_participants(owner, created[start:], new_events=new_events[start:])
+    else:
+        _project_headers_and_participants(owner, created)
     parameters = {f"id{i}": row[0] for i, row in enumerate(created)}
     selected = ",".join(_graph_bind(owner, key) for key in parameters)
-    if owner.dialect == "sqlite":
-        with closing(
-            owner.connection.execute(
-                "INSERT INTO relation_adjacency (anchor_target_type,anchor_target_id,relation_type,"
-                "source_event_sequence,relation_id,peer_role,peer_target_type,peer_target_id,"
-                "relation_created_at,source_event_id) "
-                "SELECT a.target_type,a.target_id,r.relation_type,e.sequence,r.id,b.role,"
-                "b.target_type,b.target_id,r.created_at,e.id FROM relations r "
-                "JOIN events e ON e.id=r.source_event_id "
-                "JOIN relation_participants a ON a.relation_id=r.id "
-                "JOIN relation_participants b ON b.relation_id=r.id AND b.position<>a.position "
-                "WHERE r.id IN (" + selected + ")",
-                parameters,
-            )
-        ) as cursor:
-            if cursor.rowcount != sum(
-                len(d.participants) * (len(d.participants) - 1) for d in drafts
-            ):
-                raise TransactionScopeError("Canonical graph adjacency is incomplete.")
     fields = "r.id,r.relation_type,r.source_event_id,r.created_at,r.weight,r.schema_version"
     tables = _graph_table(owner, "relations") + " r"
     if source_fields:

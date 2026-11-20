@@ -13,7 +13,7 @@ from branespace.app.services.agents.runs.sequential.execution.currentness.transa
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
 )
-from branespace.app.services.agents.sessions.lifecycle import submission
+from branespace.app.services.agents.sessions.personal import function_tools
 from branespace.data_layer.sqlite.database.manager import (
     connect_existing_database,
     database_path,
@@ -64,7 +64,7 @@ class FunctionToolSubmissionLockOrderTests(unittest.TestCase):
         failures, committed = [], []
         original_gate = snapshot_imports._PLUGIN_RUNTIME_IMPORT_LOCK
         original_transaction = SQLiteUnitOfWork.transaction
-        original_registry = submission._brane_registry
+        original_prepare = function_tools.prepare_submission_owner
 
         class Gate:
             def __enter__(self):
@@ -76,8 +76,8 @@ class FunctionToolSubmissionLockOrderTests(unittest.TestCase):
                 original_gate.release()
 
         @contextmanager
-        def observe_transaction(manager):
-            with original_transaction(manager) as scope:
+        def observe_transaction(manager, *args, **kwargs):
+            with original_transaction(manager, *args, **kwargs) as scope:
                 if threading.get_ident() == main_thread and ready.is_set():
                     # Old acceptance acquires the writer without the runtime
                     # gate. Let the competing callback expose that inversion.
@@ -85,11 +85,11 @@ class FunctionToolSubmissionLockOrderTests(unittest.TestCase):
                 yield scope
 
         def before_acceptance(*args, **kwargs):
-            registry = original_registry(*args, **kwargs)
+            owner = original_prepare(*args, **kwargs)
             ready.set()
             if not presenter_owned.wait(3):
                 raise AssertionError("presenter callback did not enter")
-            return registry
+            return owner
 
         def competing_admission():
             try:
@@ -129,7 +129,7 @@ class FunctionToolSubmissionLockOrderTests(unittest.TestCase):
         with (
             patch.object(snapshot_imports, "_PLUGIN_RUNTIME_IMPORT_LOCK", Gate()),
             patch.object(SQLiteUnitOfWork, "transaction", observe_transaction),
-            patch.object(submission, "_brane_registry", before_acceptance),
+            patch.object(function_tools, "prepare_submission_owner", before_acceptance),
         ):
             thread.start()
             try:

@@ -72,7 +72,7 @@ def conversation_candidate_query(
 
 
 def conversation_inventory_parts(
-    conversation_id, *, dialect, after_sequence, before_sequence, limit, terminal,
+    conversation_id, *, dialect, after_sequence, before_sequence, limit, terminal, include_sequence=False,
 ):
     """The original canonical/projection inventory, also composable in a closed read.
 
@@ -125,7 +125,8 @@ def conversation_inventory_parts(
         where = "turn_id IS NULL OR (" + where + ")"
         order = "CASE WHEN turn_id IS NULL THEN 0 ELSE 1 END," + order
     parameters["pi_limit"] = limit
-    query = "SELECT turn_id FROM pi_inventory WHERE " + where + " ORDER BY " + order
+    columns = "turn_id,accepted_sequence" if include_sequence else "turn_id"
+    query = "SELECT " + columns + " FROM pi_inventory WHERE " + where + " ORDER BY " + order
     query += (
         " OFFSET 0 ROWS FETCH NEXT " + bind("pi_limit") + " ROWS ONLY" if dialect == "sqlserver" else
         " FETCH FIRST " + bind("pi_limit") + " ROWS ONLY" if dialect == "oracle" else
@@ -137,6 +138,28 @@ def conversation_inventory_parts(
 def conversation_inventory_query(conversation_id, **selectors):
     ctes, query, parameters = conversation_inventory_parts(conversation_id, **selectors)
     return "WITH " + ",".join(ctes) + " " + query, parameters
+
+
+def worker_frontier_query(native):
+    kinds = ",".join("'" + kind + "'" for kind in TURN_EVENT_TYPES)
+    return (f"SELECT h.sequence,e.id,w.turn_projection_revision,CASE WHEN EXISTS (SELECT 1 FROM "
+            f"{native.table('conversation_agent_turns')} WHERE state IN ('queued','running','cancellation_requested')) "
+            f"THEN 1 ELSE 0 END AS has_active FROM {native.table('worker_wake_state')} w "
+            f"LEFT JOIN (SELECT MAX(sequence) AS sequence FROM {native.table('event_type_heads')} "
+            f"WHERE event_type IN ({kinds})) h ON 1=1 "
+            f"LEFT JOIN {native.table('events')} e ON e.sequence=h.sequence WHERE w.singleton=1")
+
+
+def observed_worker_frontier(personal, read):
+    from branespace.data_layer.transactions.admission_rows import read_observed_record
+    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    phase = getattr(personal._transactions, "_storage_phase", None)
+    if (type(phase) is not StorageObservationPhase or phase.session.personal_turns is not personal
+            or phase.scope is not None and not fixed_writer_reads_excluded(phase.session)):
+        return read()
+    return read_observed_record(personal, participant="personal_turns", key=("worker_frontier",), read=read)
 
 
 def worker_frontier(personal, current, scope, *, dialect):
@@ -155,15 +178,10 @@ def worker_frontier(personal, current, scope, *, dialect):
                 "_active_candidates", "_candidate_records", "_idle_selection", "_facts",
                 "_require_terminal_closure",
             ))):
-        return None, None
+        return None, None, False
     native = _Native(dialect)
-    kinds = ",".join("'" + kind + "'" for kind in TURN_EVENT_TYPES)
-    records = _read(personal._connection,
-        f"SELECT h.sequence,e.id,w.turn_projection_revision FROM {native.table('worker_wake_state')} w "
-        f"LEFT JOIN (SELECT MAX(sequence) AS sequence FROM {native.table('event_type_heads')} "
-        f"WHERE event_type IN ({kinds})) h ON 1=1 "
-        f"LEFT JOIN {native.table('events')} e ON e.sequence=h.sequence WHERE w.singleton=1",
-        {}, dialect=dialect, bound=1)
+    records = observed_worker_frontier(personal, lambda: _read(personal._connection,
+        worker_frontier_query(native), {}, dialect=dialect, bound=1))
     if len(records) != 1:
         raise AgentSessionTurnValidationError("Worker change evidence is unavailable.")
     row = records[0]
@@ -180,7 +198,10 @@ def worker_frontier(personal, current, scope, *, dialect):
             raise AgentSessionTurnValidationError("Worker change evidence regressed.")
     else:
         prior = None
-    return observed, prior
+    has_active = row["has_active"]
+    if type(has_active) is not int or has_active not in (0, 1):
+        raise AgentSessionTurnValidationError("Worker active-turn evidence is invalid.")
+    return observed, prior, prior == observed and has_active == 0
 
 
 def changed_worker_candidates(personal, principal, current, prior, *, dialect):
@@ -218,30 +239,22 @@ def changed_worker_candidates(personal, principal, current, prior, *, dialect):
             column = turn_key if index == 0 else "turn_id"
             if cursor is not None:
                 branch += f" AND ({column}>{bind('cursor')} OR {column} IS NULL)"
+            if index == 0:
+                branch += f" GROUP BY {column}"
             branch += f" ORDER BY CASE WHEN {column} IS NULL THEN 0 ELSE 1 END,{column}"
             branch += " OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY" if dialect == "sqlserver" else (
                 " FETCH FIRST 100 ROWS ONLY" if dialect == "oracle" else " LIMIT 100")
             pages.append(f"SELECT turn_id FROM ({branch}) page_{index}")
         query = ("WITH candidates AS (" + " UNION ".join(pages)
-                 + ") SELECT turn_id FROM candidates ORDER BY CASE WHEN turn_id IS NULL THEN 0 ELSE 1 END,turn_id")
+                 + "), requested AS (SELECT turn_id FROM candidates "
+                   "ORDER BY CASE WHEN turn_id IS NULL THEN 0 ELSE 1 END,turn_id")
         query += " OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY" if dialect == "sqlserver" else (
             " FETCH FIRST 100 ROWS ONLY" if dialect == "oracle" else " LIMIT 100")
-        ids = _read(personal._connection, query, parameters, dialect=dialect, bound=100)
-        if not ids:
-            return
-        identities = tuple(validate_uuid("turn_id", row["turn_id"]) for row in ids)
-        if (len(set(identities)) != len(identities)
-                or cursor is not None and any(identity <= cursor for identity in identities)):
-            raise AgentSessionTurnValidationError("Worker change cursor did not advance.")
-        parameters = {f"turn_{index}": identity for index, identity in enumerate(identities)}
-        dual = " FROM dual" if dialect == "oracle" else ""
-        requested = "requested AS (" + " UNION ALL ".join(
-            f"SELECT {bind(name)} AS turn_id{dual}" for name in parameters) + ")"
         history = ("p.history_transition_id AS candidate_history_transition_id," if dialect == "sqlite"
                    else "p.history_id AS candidate_history_id,")
         join = "CROSS JOIN" if dialect == "sqlite" else "JOIN"
         match = native.match("turn_id", value="+q.turn_id" if dialect == "sqlite" else "q.turn_id")
-        query = ("WITH " + requested + ",facts AS (SELECT q.turn_id AS candidate_turn_id,e.*,"
+        query += ("),facts AS (SELECT q.turn_id AS candidate_turn_id,e.*,"
             "ROW_NUMBER() OVER(PARTITION BY q.turn_id ORDER BY e.sequence) AS first_rank "
             f"FROM requested q {join} {table('events')} e ON ({match}) "
             f"WHERE e.event_type IN ({kinds})) SELECT q.turn_id AS selected_turn_id,"
@@ -251,8 +264,14 @@ def changed_worker_candidates(personal, principal, current, prior, *, dialect):
             "LEFT JOIN facts f ON f.candidate_turn_id=q.turn_id AND f.first_rank<=9 "
             "AND (p.turn_id IS NULL OR p.state IN ('completed','failed','cancelled','outcome_unknown')) "
             "ORDER BY q.turn_id,f.sequence")
-        rows = _read(personal._connection, query, parameters, dialect=dialect, bound=9 * len(identities))
+        rows = _read(personal._connection, query, parameters, dialect=dialect, bound=900)
+        identities = tuple(dict.fromkeys(validate_uuid("turn_id", row["selected_turn_id"]) for row in rows))
+        if (len(identities) > 100
+                or cursor is not None and any(identity <= cursor for identity in identities)):
+            raise AgentSessionTurnValidationError("Worker change cursor did not advance.")
         yield from personal._candidate_records(iter(rows), principal, current)
+        if len(identities) < 100:
+            return
         cursor = identities[-1]
 
 
@@ -264,10 +283,33 @@ def active_conversation_candidates(personal, principal, current, scope, conversa
     validated before filtering. A writer consumes the prefix but never publishes
     its uncommitted extension. Cold owners keep the complete canonical audit.
     """
-    observed, prior = worker_frontier(personal, current, scope, dialect=dialect)
+    observed, prior, empty = worker_frontier(personal, current, scope, dialect=dialect)
+    if empty:
+        return ()
+    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    proof = personal._no_work_proof
+    phase = getattr(personal._transactions, "_storage_phase", None)
+    local_key = None
+    if (observed is not None and type(phase) is StorageObservationPhase
+            and phase.session.personal_turns is personal
+            and (scope is None or fixed_writer_reads_excluded(phase.session))
+            and personal._read_adapter._current_readers(personal, current)):
+        local_key = (conversation_id, principal.principal_id, principal.private_space_id, observed)
+        if proof.conversation_is_empty(local_key):
+            return ()
     if prior is not None:
         return tuple(changed_worker_candidates(personal, principal, current, prior, dialect=dialect))
-    # A scoped cold audit cannot establish a global prefix. Only the ordinary
-    # full worker inventory may publish that proof after read cleanup.
+    # A complete conversation scan certifies only this conversation. In a
+    # pristine serialized writer its input was already committed before entry.
+    # A later caller compares both fresh heads after checking current ownership.
+    pristine = (local_key is not None and scope is not None and dialect == "sqlite"
+                and personal._transactions.pristine_writer(scope))
     with personal._active_candidates(principal, current, conversation_id=conversation_id) as records:
-        return tuple(records)
+        result = tuple(records)
+    if local_key is not None and not result and (
+        scope is None or pristine and personal._transactions.pristine_writer(scope)
+    ):
+        proof.stage_empty_conversation(local_key, pristine_scope=scope)
+    return result

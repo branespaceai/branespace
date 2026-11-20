@@ -1,6 +1,6 @@
 """Two fixed native fact acquisitions and their selected-session lifetime."""
 
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from functools import lru_cache, partial
 from importlib import import_module
@@ -559,8 +559,9 @@ def runtime_authority_inputs(session, request, components, parts):
     phase = session.transactions._storage_phase
     if observation is not None and type(phase) is StorageObservationPhase and phase._entry_visit is observation:
         entry = getattr(phase, "_runtime_cursor", None)
-        if observation.visit_runtime is not None:
-            cursors = tuple(cursor for cursor in cursors if cursor != observation.visit_runtime)
+        if observation.visit_runtime is not None or observation.visit_profile is not None:
+            cursors = tuple(cursor for cursor in cursors
+                           if cursor not in (observation.visit_runtime, observation.visit_profile))
         if (entry is not None and phase.scope is None and entry[0] is session.preparation_changes
                 and entry[1] is observation):
             cursors = tuple(cursor for cursor in cursors if cursor != entry[2])
@@ -669,38 +670,51 @@ def acquire_permission_admission(provider, request, *, dialect):
     admission shapes. The broader authority acquisition keeps its original
     snapshot requirement; this statement profile cannot admit its other shapes.
     """
-    from branespace.data_layer.transactions.admission import read_history_pin
-    from branespace.data_layer.transactions.observations import detached
-    from branespace.data_layer.transactions.phase import DeferredStorageSession
     from branespace.kernel.ports.governance.authority_storage import RuntimeAuthorityRequest
 
-    if (
-        type(request) is not RuntimeAuthorityRequest or len(request.runtime_cursors) != 1
-        or request.permission_request is None or request.settings_plugin_ids
-        or request.scoped_grants or request.include_identity
-    ):
+    if (type(request) is not RuntimeAuthorityRequest or request.permission_request is None
+            or request.scoped_grants):
         raise ValueError("Permission admission requires exact bounded selectors.")
-    request = detached(request)
-    request.__post_init__()
-    history = read_history_pin(provider.expected_history, request.history)
-    attribute = {"mysql": "resources", "sqlserver": "connections"}.get(dialect, "connection_owner")
-    selected = getattr(provider, attribute)
-    components = (installed_fact_components(dialect) if selected is None else
-        selected.fact_retention.components(dialect, lambda: installed_fact_components(dialect)))
+    return _closed_grant_admission(provider, request, dialect=dialect)
+
+
+def acquire_scoped_admission(provider, request, *, dialect):
+    """Read one bounded set of canonical grants and its publication on the same snapshot."""
+    from branespace.kernel.ports.governance.authority_storage import RuntimeAuthorityRequest
+
+    if type(request) is not RuntimeAuthorityRequest or not 1 <= len(request.scoped_grants) <= 4:
+        raise ValueError("Scoped admission requires exact bounded selectors.")
+    return _closed_grant_admission(provider, request, dialect=dialect)
+
+
+def closed_components(provider, dialect):
+    owner_name = {"mysql": "resources", "sqlserver": "connections"}.get(dialect, "connection_owner")
+    selected = getattr(provider, owner_name)
+    if selected is None:
+        return installed_fact_components(dialect)
+    return selected.fact_retention.components(dialect, lambda: installed_fact_components(dialect))
+
+
+@contextmanager
+def closed_fact_session(provider, history, components):
+    """Lend a fresh, private native handle to one fixed data-layer reader until cleanup."""
+    from branespace.data_layer.transactions.phase import DeferredStorageSession
+
+    dialect = components.dialect
     with closed_read_phase(provider, expected_history=history) as owner:
         if (
             type(owner) is not DeferredStorageSession or owner._closed
             or owner._entered or owner._used or owner._refresh_only or owner._source_only
             or owner._resource_only or owner._thread != get_ident()
         ):
-            raise TransactionScopeError("Permission admission requires a fresh native owner.")
+            raise TransactionScopeError("Fixed read requires a fresh native owner.")
         session, proof = owner._session, owner._session._idle_proof
         if (
             session.transactions._storage_phase is not None
             or session._expected_history != history
             or session._expected_revision != provider.expected_revision
         ):
-            raise TransactionScopeError("Permission admission changed its native owner.")
+            raise TransactionScopeError("Fixed read changed its native owner.")
         owner._entered = owner._used = True
         session._fact_components = components
         try:
@@ -708,10 +722,10 @@ def acquire_permission_admission(provider, request, *, dialect):
             if proof is not None:
                 proof.begin_snapshot()
             with closed_read_boundary(session, dialect):
-                result = _runtime_authority_records(session, request, dialect=dialect)
+                yield session
             session._require_read_participants()
             if owner._closed:
-                raise TransactionScopeError("Permission admission lost its native owner.")
+                raise TransactionScopeError("Fixed read lost its native owner.")
             if proof is not None:
                 proof.settle_snapshot()
         except BaseException:
@@ -722,8 +736,31 @@ def acquire_permission_admission(provider, request, *, dialect):
             owner._entered = False
     cleanup = getattr(session, "_fact_cleanup_receipt", None)
     if cleanup is not None and cleanup.confirmed is not True:
-        raise TransactionScopeError("Permission admission cleanup is unconfirmed.")
-    return result
+        raise TransactionScopeError("Fixed read cleanup is unconfirmed.")
+
+
+def _closed_grant_admission(provider, request, *, dialect, context=None, graph_adapter=None):
+    from branespace.data_layer.transactions.admission import read_history_pin
+    from branespace.data_layer.transactions.observations import detached
+
+    if len(request.runtime_cursors) != 1 or request.settings_plugin_ids or request.include_identity:
+        raise ValueError("Permission admission requires exact bounded selectors.")
+    request = detached(request)
+    request.__post_init__()
+    history = read_history_pin(provider.expected_history, request.history)
+    components = closed_components(provider, dialect)
+    if request.scoped_grants and not fixed_fact_program(components):
+        return NotImplemented
+    with closed_fact_session(provider, history, components) as session:
+        if request.scoped_grants and type(session.scoped_permissions) is not components.pair_readers[1]:
+            return NotImplemented
+        if context is None:
+            return _runtime_authority_records(session, request, dialect=dialect)
+        from branespace.data_layer.agent_custody.context_currentness.disclosure import (
+            read_disclosure,
+        )
+
+        return read_disclosure(session, request, context, components, graph_adapter)
 
 
 def decode_heads(records, *, identity=False, grant=None):
@@ -974,10 +1011,11 @@ def read_retained_settings(store, plugin_id, *, read_head, read):
             if type(phase) is not StorageObservationPhase or phase.session is not session:
                 raise TransactionScopeError("Settings observation belongs to another phase.")
             phase.require_scope(phase.scope)
-        observations = (
-            phase._read_records if phase is not None and phase.scope is None
-            else session.transactions.observations
-        )
+        from .admission_rows import phase_record_observations
+
+        observations = phase_record_observations(phase) if phase is not None else None
+        if observations is None:
+            observations = session.transactions.observations
         head, value = observations.read(("plugin_settings", key), acquire)
     # A failed snapshot close must not leave even a private publish candidate.
     scope.remember(key, head, value)

@@ -11,6 +11,7 @@ from psycopg import Connection, sql
 from psycopg.errors import LockNotAvailable
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.transactions.atomic import AtomicCommands
 from branespace.data_layer.transactions.connections import publishes_storage_changes
 from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.kernel.ports.substrate.transactions import (
@@ -34,7 +35,7 @@ class _PostgreSQLTransactionScope(TransactionScope):
         self.rollback_savepoint = None
 
 
-class PostgreSQLUnitOfWork:
+class PostgreSQLUnitOfWork(AtomicCommands):
     def __init__(self, connection: Connection, *, namespace_pin=None) -> None:
         if namespace_pin is not None:
             from branespace.data_layer.postgresql.database.connection import RefreshNamespacePin
@@ -232,6 +233,7 @@ class PostgreSQLUnitOfWork:
             self._connection.execute(f"SAVEPOINT {scope.rollback_savepoint}")
             body_started = True
             yield scope
+            self.require_command_success(scope)
             if not self._uncertain:
                 if self._connection.info.transaction_status == TransactionStatus.INERROR:
                     raise TransactionError(

@@ -94,8 +94,13 @@ def open_oauth_callback(
 
 def saved_source(selections, approval):
     selection = selections.get_selection(approval.payload["parents"]["registration_selection_id"])
+    return saved_source_record(selection, approval)
+
+
+def saved_source_record(selection, approval):
     if (
         selection is None
+        or selection.payload["selection_id"] != approval.payload["parents"]["registration_selection_id"]
         or selection.digest != approval.payload["parents"]["registration_selection_digest"]
     ):
         raise OAuthDiscoveryUnavailable

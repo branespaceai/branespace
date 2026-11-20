@@ -233,6 +233,27 @@ class ContextFactsContract(SelectedWorkerFixture):
         )
         return owner, request
 
+    def test_model_disclosure_reads_scoped_grants_context_and_admission_together(self):
+        owner, context = self.context_request()
+        selected = replace(context.authority, scoped_grants=context.authority.scoped_grants[:1], include_identity=False)
+        provider = owner.storage_provider
+        expected = provider.context_currentness_facts(context)
+        self.assertTrue(selected.scoped_grants)
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with meter.enabled(), meter.measure("disclosure"):
+            grants, current = provider.model_disclosure_facts(selected, context)
+        self.assertEqual(current, expected)
+        self.assertEqual(grants.scoped_grants, expected.authority.scoped_grants[:1])
+        self.assertEqual(grants.runtime_changes, expected.authority.runtime_changes)
+        self.assertIsNone(grants.identity)
+        self.assertEqual(grants.request, selected)
+        if self.dialect in ("sqlite", "postgresql"):
+            self.assertEqual(meter.report()["windows"]["disclosure"]["product"]["execute"], 1)
+        self.revoke_model()
+        after, current = provider.model_disclosure_facts(selected, context)
+        self.assertEqual(after.scoped_grants, current.authority.scoped_grants[:1])
+        self.assertNotEqual(current.authority.scoped_grants, expected.authority.scoped_grants)
+
     def test_context_graph_matches_original_readers_in_one_statement(self):
         from branespace.data_layer.agent_custody.context_currentness.read import _owner_facts
 

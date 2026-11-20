@@ -59,6 +59,16 @@ class RoutingReadAdapter:
             return ()
         for digest in digests:
             require_digest(digest)
+        if queue:
+            return self._by_requests(store, digests, queue=True)
+        from branespace.data_layer.transactions.admission_rows import read_observed_set
+
+        return read_observed_set(
+            store, participant="routing_attempts", keys=tuple(("request", digest) for digest in digests),
+            read=lambda missing: self._by_requests(store, tuple(key[1] for key in missing), queue=False),
+        )
+
+    def _by_requests(self, store, digests, *, queue):
         native = _Native(self.dialect)
         unique = tuple(dict.fromkeys(digests))
         cte, params = selector_table("requests", tuple(enumerate(unique)),
@@ -100,6 +110,25 @@ class RoutingReadAdapter:
     def get_many(self, store, identities, *, queue):
         if not identities:
             return ()
+        if queue:
+            return self._get_many(store, identities, queue=True)
+        from branespace.data_layer.transactions.admission_rows import read_observed_set
+
+        return read_observed_set(
+            store, participant="routing_attempts", keys=tuple(("attempt", identity) for identity in identities),
+            read=lambda missing: self._get_many(store, tuple(key[1] for key in missing), queue=False),
+        )
+
+    def _get_many(self, store, identities, *, queue):
+        ctes, select, _, params, selectors = self._attempt_query(identities)
+        query = "WITH " + ",".join(ctes) + " " + select + " ORDER BY q.selector_index"
+        rows = _read(store._connection, query, params, dialect=self.dialect, bound=len(identities))
+        if tuple(int(row["selector_index"]) for row in rows) != tuple(range(len(identities))):
+            raise RoutingAttemptConflict("routing_attempt_lineage_invalid")
+        return tuple(self._decode(store, row, identity, turn_relation, queue=queue)
+                     for row, (_, identity, _, turn_relation) in zip(rows, selectors, strict=True))
+
+    def _attempt_query(self, identities):
         native, dialect = _Native(self.dialect), self.dialect
         table = native.table
         selectors = tuple((i, identity, str(uuid5(UUID(identity), "conversation")),
@@ -118,23 +147,32 @@ class RoutingReadAdapter:
         relations = packed_rows(
             tuple((field, "r." + field) for field in _RELATION) + (("participant_rows", members),),
             table("relations") + " r", "r.id IN (q.conversation_relation,q.turn_relation)", dialect=dialect)
-        query = (
-            f"WITH {cte}, ranked_facts AS (SELECT q.selector_index, e.*, ROW_NUMBER() OVER "
+        ranked = (
+            f"ranked_facts AS (SELECT q.selector_index, e.*, ROW_NUMBER() OVER "
             f"(PARTITION BY q.selector_index ORDER BY e.sequence) AS route_pos FROM rel_set_routes q "
             f"JOIN {table('events')} e ON e.event_type={native.bind('kind')} "
-            f"AND ({native.match('attempt_id', value='q.selected_id')})) "
+            f"AND ({native.match('attempt_id', value='q.selected_id')}))"
+        )
+        select = (
             "SELECT q.selector_index," + ",".join("p." + field for field in fields)
             + f",b.id AS brane_id,b.brane_type,b.source_event_id,{packed} AS facts,{relations} AS graph_rows "
             f"FROM rel_set_routes q LEFT JOIN {table('conversation_routing_attempts')} p ON p.attempt_id=q.selected_id "
-            f"LEFT JOIN {table('branes')} b ON b.id=q.selected_id ORDER BY q.selector_index"
+            f"LEFT JOIN {table('branes')} b ON b.id=q.selected_id"
         )
-        rows = _read(store._connection, query, params, dialect=dialect, bound=len(identities))
-        if tuple(int(row["selector_index"]) for row in rows) != tuple(range(len(identities))):
-            raise RoutingAttemptConflict("routing_attempt_lineage_invalid")
-        return tuple(self._decode(store, row, identity, turn_relation, queue=queue)
-                     for row, (_, identity, _, turn_relation) in zip(rows, selectors, strict=True))
+        names = (*fields, "brane_id", "brane_type", "source_event_id", "facts", "graph_rows")
+        return (cte, ranked), select, names, params, selectors
 
-    def _decode(self, store, row, attempt_id, turn_relation, *, queue):
+    def context_part(self, attempt_id):
+        ctes, select, names, params, selectors = self._attempt_query((attempt_id,))
+        params["ctx_route_id"] = attempt_id
+        part = ((*ctes, "ctx_route_rows AS (" + select + ")"),
+                ["SELECT 'ctx_route_attempt' AS record_role," + _Native(self.dialect).bind("ctx_route_id")
+                 + " AS record_key,0 AS record_position FROM ctx_route_rows"],
+                ["cr." + name + " AS ra_" + name for name in names],
+                ["LEFT JOIN ctx_route_rows cr ON k.record_role='ctx_route_attempt' AND cr.selector_index=0"], params)
+        return part, names, selectors[0][3]
+
+    def _decode(self, store, row, attempt_id, turn_relation, *, queue, admitted_history=None):
         events = tuple(
             self.decode(value)
             for value in sorted(unpack(row["facts"]), key=lambda value: value["sequence"])
@@ -165,7 +203,7 @@ class RoutingReadAdapter:
             from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
 
             reader = SQLiteHistoryReader(store._connection, store._transactions)
-            history = reader.current()
+            history = reader.current() if admitted_history is None else admitted_history
             if (
                 history.transition_sequence is not None
                 and events[0].sequence < history.transition_sequence

@@ -99,9 +99,14 @@ def try_submission(owner, profile, *, caller, originals, session_id, selection, 
             raise AgentSessionConflict("function-tool submission program changed during acceptance.")
     # The result and exact content are released only after owner commit and
     # native cleanup. This is the new turn's own immutable input, not a later read.
-    submitted_blocks = tuple(block["text"] for block in message_content_payload_from_bytes(request.content)["blocks"])
-    view = materialize_turn_view(record=result.turn, selection=_selection_view(result.turn.selection),
-        usage={}, submitted_blocks=submitted_blocks, submitted_error=None, output_blocks=(), output_error=None,
+    view = new_text_turn_view(result.turn, request.content)
+    return AgentSessionTurnSubmissionResult(turn=view, duplicate=False), result.turn
+
+
+def new_text_turn_view(record, raw):
+    """Project only the newly accepted turn and the exact text published by this command."""
+    submitted = tuple(block["text"] for block in message_content_payload_from_bytes(raw)["blocks"])
+    return materialize_turn_view(record=record, selection=_selection_view(record.selection),
+        usage={}, submitted_blocks=submitted, submitted_error=None, output_blocks=(), output_error=None,
         output_artifacts=(), output_artifacts_error=None, acquired_artifacts=(),
         acquired_artifacts_error=None, first_versions=frozenset(), context_compaction=None)
-    return AgentSessionTurnSubmissionResult(turn=view, duplicate=False), result.turn

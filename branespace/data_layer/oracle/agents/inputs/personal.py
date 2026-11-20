@@ -6,11 +6,11 @@ from copy import copy
 from functools import partial
 from itertools import groupby
 from threading import get_ident
-from uuid import UUID, uuid5
 
 from branespace.data_layer.agent_custody.inputs.inventory import (
     candidate_inputs as worker_candidates,
 )
+from branespace.data_layer.agent_custody.inputs.personal_facts import relation_fields
 from branespace.data_layer.agent_custody.inputs.personal_reads import (
     PersonalInputReadAdapter,
     PersonalInputReceiptReads,
@@ -19,6 +19,11 @@ from branespace.data_layer.agent_custody.inputs.personal_reads import (
     native_operation as _native_operation,
 )
 from branespace.data_layer.agent_custody.inputs.recovery_lookup import locator as recovery_locator
+from branespace.data_layer.agent_custody.inputs.transitions import (
+    acknowledge_state,
+    prepare_state_write,
+    write_state,
+)
 from branespace.data_layer.oracle.agents.conversations.metadata import (
     OracleConversationMetadataStore,
 )
@@ -36,13 +41,14 @@ from branespace.data_layer.oracle.database.event_queries import (
     identity_key,
     identity_match,
 )
-from branespace.data_layer.oracle.database.records import project
+from branespace.data_layer.oracle.database.records import insert, project, update_matching
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import row as native_row
 from branespace.data_layer.oracle.database.statements import rows as native_rows
 from branespace.data_layer.oracle.substrate.events import OracleEventStore
 from branespace.data_layer.oracle.substrate.events import _event as event_from_row
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
+from branespace.data_layer.transactions.atomic import operation_fragment
 from branespace.data_layer.transactions.observations import prompt_domain_command
 from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.routing.attempts import (
@@ -80,8 +86,6 @@ from branespace.kernel.domain.governance.identity import (
 from branespace.kernel.domain.substrate.branes import (
     RELATION_CREATED_EVENT_TYPE,
     RELATION_EVENT_SOURCE,
-    RelationParticipant,
-    RelationTargetType,
 )
 from branespace.kernel.domain.substrate.json_values import freeze_json_like, to_json_compatible
 from branespace.kernel.domain.tools.agent.values.primitives import require_digest
@@ -281,26 +285,7 @@ class OraclePersonalPendingInputStore(PersonalInputReceiptReads):
         if capture is not None or first is not None:
             raise PendingInputConflict("Managed intent is outside personal queue authority.")
 
-    def _relation_fields(self, identity, role, target, event_id, *, routing=False):
-        object_target = role.startswith("content:")
-        actual_role = "content" if object_target else role
-        prefix = "routing_attempt" if routing else "pending_input"
-        return dict(
-            relation_id=str(uuid5(UUID(identity), role)),
-            relation_type="core.conversation." + prefix + "." + actual_role,
-            source_event_id=event_id,
-            participants=(
-                RelationParticipant(
-                    "routing_attempt" if routing else "input", RelationTargetType.BRANE, identity, 1
-                ),
-                RelationParticipant(
-                    actual_role,
-                    RelationTargetType.OBJECT if object_target else RelationTargetType.BRANE,
-                    target,
-                    2,
-                ),
-            ),
-        )
+    _relation_fields = staticmethod(relation_fields)
 
     def _require_relation(self, *args, **kwargs):
         expected = self._relation_fields(*args, **kwargs)
@@ -663,20 +648,14 @@ class OraclePersonalPendingInputStore(PersonalInputReceiptReads):
                 raise PendingInputConflict("Steering target belongs to another conversation.")
         preserved = capture_preserved_domains(self)
         group_links = previous is None and bool(preserved) and self._input_reads.group_creation_links(self)
-        with self._atomic():
+        state_event = prepare_state_write(self, record, previous, content, preserved)
+        with operation_fragment(self._transactions, self._atomic):
+            if state_event is not None:
+                with repository_write(self, self._scope, prompt_unchanged=preserved):
+                    write_state(self, record, previous, state_event)
+                return acknowledge_state(self, record, previous, state_event)
             with repository_write(self, self._scope, prompt_unchanged=preserved):
-                event = self._events.append(
-                    event_type=INPUT_EVENT,
-                    source=INPUT_SOURCE,
-                    actor_id="local.node.operator",
-                    payload=record.payload(),
-                )
-                if previous is None:
-                    self._branes.create_brane(
-                        brane_id=record.input_id, brane_type=INPUT_BRANE, source_event_id=event.id
-                    )
-                    if not group_links:
-                        self._create_relation(record.input_id, "conversation", record.session_id, event.id)
+                event, graph_written = self._append_input_graph(record, previous, grouped=group_links)
             if content is not None:
                 # This exact personal envelope was detached and checked above.
                 # Only its fixed content/snapshot writers inherit these domains.
@@ -689,16 +668,20 @@ class OraclePersonalPendingInputStore(PersonalInputReceiptReads):
                     else:
                         self._commands.publish(brane_id=record.input_id, raw=content, scope=self._scope)
             with repository_write(self, self._scope, prompt_unchanged=preserved):
-                self._write_input_links(record, previous, event.id, grouped=group_links)
-                project(
-                    self._connection,
-                    self._transactions,
-                    "conversation_pending_inputs",
-                    {field: getattr(record, field) for field in _FIELDS}
-                    | {"latest_event_id": event.id},
-                    keys=("input_id",),
-                    clob_parameters=("reason",),
-                )
+                if not graph_written:
+                    self._write_input_links(record, previous, event.id, grouped=group_links)
+                values = record.payload() | {"latest_event_id": event.id}
+                if previous is None:
+                    insert(self._connection, "conversation_pending_inputs", values, clob_parameters=("reason",))
+                else:
+                    values.pop("input_id")
+                    changed = update_matching(
+                        self._connection, "conversation_pending_inputs", values,
+                        expected={"input_id": record.input_id, "revision": previous.revision,
+                                  "state": previous.state}, clob_parameters=("reason",),
+                    )
+                    if changed != 1:
+                        raise PendingInputConflict("Personal input changed. Refresh before editing.")
             return self.get(record.input_id)
 
     @_native_operation

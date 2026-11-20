@@ -98,7 +98,7 @@ def _correlation(field, parameter, dialect, content=None):
     return predicate.replace(placeholder, parameter)
 
 
-def _query(windows, dialect):
+def event_window_parts(windows, dialect):
     bind = (
         (lambda name: ":" + name)
         if dialect in ("sqlite", "oracle")
@@ -137,6 +137,11 @@ def _query(windows, dialect):
         ctes.append(f"event_window_{index} AS ({selected})")
         selections.append(f"SELECT {index} AS window_index,sequence FROM event_window_{index}")
     ctes.append("event_windows AS (" + " UNION ALL ".join(selections) + ")")
+    return ctes, parameters
+
+
+def _query(windows, dialect):
+    ctes, parameters = event_window_parts(windows, dialect)
     # Union only bounded sequence keys; do not union/cast Oracle CLOB payloads.
     return (
         "WITH "

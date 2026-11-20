@@ -113,13 +113,26 @@ class OracleAgentRunCompositionPresetStore:
             )
             return None if value is None else _record(value)
 
+    def get_with_latest_event(self, preset_id):
+        from branespace.data_layer.agent_custody.currentness.profiles import model_preset_with_event
+
+        with self._snapshot():
+            return model_preset_with_event(
+                self,
+                preset_id,
+                dialect="oracle",
+                head=_LATEST_PRESET_EVENT,
+                kinds=(_KINDS["created"], _KINDS["replaced"], _KINDS["deleted"]),
+                projection=_record,
+                event=_event,
+                readers=_MODEL_PRESET_READERS,
+            )
+
     def latest_event(self, preset_id):
         with self._snapshot():
             value = row(
                 self._connection,
-                "SELECT * FROM events WHERE event_type IN (:created,:replaced,:deleted) "
-                "AND JSON_EXISTS(payload_json, '$?(@.preset_id.type() == \"string\" && @.preset_id == $identity)' "
-                'PASSING :preset_id AS "identity") ORDER BY sequence DESC FETCH FIRST 1 ROW ONLY',
+                _LATEST_PRESET_EVENT,
                 _KINDS | {"preset_id": validate_preset_id(preset_id)},
             )
             return None if value is None else _event(value)
@@ -243,3 +256,11 @@ def _record(value):
 def _limit(value):
     if type(value) is not int or not 1 <= value <= 101:
         raise AgentRunCompositionPresetValidationError("Limit must be between 1 and 101.")
+
+
+_MODEL_PRESET_READERS = (OracleAgentRunCompositionPresetStore.get, OracleAgentRunCompositionPresetStore.latest_event)
+_LATEST_PRESET_EVENT = (
+    "SELECT * FROM events WHERE event_type IN (:created,:replaced,:deleted) "
+    "AND JSON_EXISTS(payload_json, '$?(@.preset_id.type() == \"string\" && @.preset_id == $identity)' "
+    'PASSING :preset_id AS "identity") ORDER BY sequence DESC FETCH FIRST 1 ROW ONLY'
+)

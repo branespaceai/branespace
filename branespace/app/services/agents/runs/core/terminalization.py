@@ -49,6 +49,7 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
     TransactionScope,
     TransactionScopeError,
+    atomic_write_command,
 )
 from branespace.kernel.services.agent_runs import (
     BOUND_MODEL_PROVENANCE_INVALID_REASON,
@@ -160,7 +161,10 @@ def _write_success_terminal_for_profile(
             provider.phase_session() as owner,
         ):
             try:
-                with owner.admitted_transaction() as (session, active_scope, _):
+                with (
+                    owner.admitted_transaction() as (session, active_scope, _),
+                    atomic_write_command(session.transactions, active_scope),
+                ):
                     transactions = session.transactions
                     scope = active_scope
                     trace = _write_success_terminal_for_profile_in_current_transaction(

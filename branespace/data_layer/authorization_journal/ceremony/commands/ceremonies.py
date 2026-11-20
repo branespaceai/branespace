@@ -202,6 +202,12 @@ class AuthorizationCeremonyJournal:
     def get_current_source_inputs(self, **selectors):
         return current_projection(self).source_inputs(**selectors)
 
+    def get_catalog_source_inputs(self, *, authorization_profile_id, expected_authorization_id, **selectors):
+        identity(expected_authorization_id)
+        return current_projection(self).source_inputs(
+            **selectors, catalog_coordinate=(authorization_profile_id, expected_authorization_id),
+        )
+
     def observe_source_facts(self, facts):
         return current_projection(self).observed_source_facts(facts)
 

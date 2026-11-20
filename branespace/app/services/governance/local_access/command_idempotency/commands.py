@@ -31,11 +31,14 @@ class CommandIdempotencyOutcomeUnknown(CommandIdempotencyCommandError):
 
 @contextmanager
 def _registry_owner(provider, *, readonly, expected_history):
-    from branespace.app.runtime.storage.selection import initial_preparation_provider_original
+    from branespace.app.runtime.storage.managed_history import has_native_phase_reader
 
-    if initial_preparation_provider_original(provider):
-        # Establish the pin inside the receipt's actual transaction. Opening an
-        # ordinary session first would open and close a second admission snapshot.
+    if has_native_phase_reader(provider) and (
+        expected_history is not None or provider.expected_history is not None
+        or provider.expected_revision is not None or getattr(provider, "expected_identity", None) is not None
+    ):
+        # A deferred visit needs a captured identity. An unpinned provider's
+        # ordinary session discovers it before the receipt operation.
         with provider.phase_session(readonly=readonly, expected_history=expected_history) as owner:
             yield owner, True
     else:

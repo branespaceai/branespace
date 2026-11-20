@@ -107,8 +107,8 @@ def ownership_and_history(case):
 
 def failures_abort_complete_graph(case):
     before = _events(case)
-    project, insert = begin.project_operation, graph._insert
-    for failure in ("branes", "relations", "relation_participants", "resource_ownerships", "finished"):
+    project, insert, links = begin.project_operation, graph._insert, graph.write_links
+    for failure in ("branes", "before_links", "after_links", "resource_ownerships", "finished"):
         def broken_insert(phase, dialect, table, columns, values, *, _failure=failure):
             insert(phase, dialect, table, columns, values)
             if table == _failure:
@@ -119,7 +119,15 @@ def failures_abort_complete_graph(case):
             if _failure == "finished":
                 raise RuntimeError("synthetic final projection failure")
 
-        with (patch.object(graph, "_insert", broken_insert), patch.object(begin, "project_operation", broken_project),
+        def broken_links(*args, _failure=failure, **kwargs):
+            if _failure == "before_links":
+                raise RuntimeError("synthetic relation failure")
+            links(*args, **kwargs)
+            if _failure == "after_links":
+                raise RuntimeError("synthetic relation write failure")
+
+        with (patch.object(graph, "_insert", broken_insert), patch.object(graph, "write_links", broken_links),
+              patch.object(begin, "project_operation", broken_project),
               case.assertRaises(RuntimeError)):
             case.provider.begin_context_operation(command(case))
         case.assertEqual(_events(case), before)
@@ -194,3 +202,40 @@ def caller_values_precede_native_entry(case):
             compaction_provider_id="compaction.provider", profile_revision="p1", turn_id="turn-1",
             process_generation="process-1", require_authority=denied)
     case.assertEqual(_events(case), before)
+
+
+def bounded_event_groups_rollback(case):
+    """Exercise the real ordered writer and scalar tail on the selected backend."""
+    import sys
+
+    from branespace.data_layer.agent_custody.context_journal.event_sets import append_context_events
+    from branespace.data_layer.agent_custody.graph_sets import ordered_events
+    from branespace.kernel.domain.substrate.branes import BRANE_EVENT_SOURCE
+
+    class RollBack(Exception):
+        pass
+
+    original = _events(case)
+    def write(phase, command, *, dialect):
+        for size, wanted in ((1, ()), (4, (4,)), (101, (100,))):
+            payloads = tuple({"brane_id": str(uuid4()), "brane_type": "core.context.operation"} for _ in range(size))
+            group_sizes = []
+            def observe(frame, signal, _value, *, sizes=group_sizes):
+                if signal == "call" and frame.f_code is ordered_events._append_ordered.__code__:
+                    sizes.append(len(frame.f_locals["events"]))
+            previous = sys.getprofile()
+            try:
+                sys.setprofile(observe)
+                received = append_context_events(phase, dialect, command.actor_id, (
+                    (BRANE_CREATED_EVENT_TYPE, BRANE_EVENT_SOURCE, payload) for payload in payloads))
+            finally:
+                sys.setprofile(previous)
+            case.assertEqual(tuple(group_sizes), wanted)
+            case.assertEqual(tuple(event.payload for event in received), payloads)
+            sequences = [event.sequence for event in received]
+            case.assertEqual(sequences, sorted(set(sequences)))
+        raise RollBack
+
+    with patch.object(begin, "_write", write), case.assertRaises(RollBack):
+        case.provider.begin_context_operation(command(case))
+    case.assertEqual(_events(case), original)

@@ -37,6 +37,52 @@ from tests.support.substrate.home import initialized_home, sqlite_storage_provid
 
 
 class CanonicalRelationCommandContract:
+    def test_caught_fragment_failure_forces_rollback_of_the_indivisible_command(self):
+        from branespace.data_layer.transactions.atomic import operation_fragment
+        from branespace.kernel.ports.substrate.transactions import atomic_write_command
+
+        provider, _ = self.graph_inputs()
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            before = session.events.list_events()
+        with (
+            self.assertRaisesRegex(TransactionScopeError, "indivisible command"),
+            provider.session() as session,
+            session.transaction() as scope,
+            atomic_write_command(session.transactions, scope),
+        ):
+            try:
+                with operation_fragment(session.transactions, self.fail):
+                    session.events.append(
+                        event_type="fixture.atomic.write", source="fixture", actor_id=None, payload={}
+                    )
+                    raise ValueError("fragment failed after writing")
+            except ValueError:
+                pass
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.events.list_events(), before)
+
+    def test_native_notification_publishes_one_complete_inbox_for_one_or_many_links(self):
+        from branespace.app.services.governance.notifications.storage import notification_service
+
+        provider, _ = self.graph_inputs()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        for count in (1, 8):
+            draft = NotificationDraft(source_kind="kernel", source_id="fixture.graph",
+                source_key=str(uuid4()), title="Fixture notice", body="", severity="info",
+                evidence=tuple(NotificationEvidence(RelationTargetType.JOB, str(uuid4())) for _ in range(count)))
+            with (provider.phase_session(expected_history=self.command_history) as owner,
+                  owner.transaction() as (session, scope), meter.enabled(), meter.measure(str(count))):
+                service = notification_service(session)
+                published = service.publish(draft, scope=scope)
+                self.assertEqual(service.publish(draft, scope=scope), published)
+                self.assertEqual(session.notifications.get(published.notification_id), published)
+            projections = [call for call in meter.calls if call["window"] == str(count)
+                           and call["method"] == "execute" and not call["driver_internal"]
+                           and any(site.endswith(":_insert_notice") for site in call["sites"])]
+            self.assertEqual(len(projections), 1)
+            with provider.session(readonly=True) as session, session.read_snapshot():
+                self.assertEqual(session.notifications.get(draft.notification_id).evidence, draft.evidence)
+
     def test_notification_projection_set_preserves_publication_attention_and_missing_evidence(self):
         provider, _ = self.graph_inputs()
         draft = NotificationDraft(
@@ -100,15 +146,14 @@ class CanonicalRelationCommandContract:
                                   "project_relations",
                               } for site in call["sites"])]
             self.assertTrue(writes)
-            expected = {"sqlite": 4, "postgresql": 3, "mysql": 3, "oracle": 2, "sqlserver": 2}
-            self.assertEqual(len(writes), expected[writes[0]["engine"]])
+            self.assertEqual(len(writes), 2)
 
     def interrupt_after_first_relation(self, reached):
         project = graph_write._project_headers_and_participants
 
-        def interrupted(owner, created):
+        def interrupted(owner, created, *, new_events=()):
             self.assertGreater(len(created), 1)
-            project(owner, created[:1])
+            project(owner, created[:1], new_events=new_events[:1])
             relation_id, _, draft = created[0]
             table = graph_write._graph_table(owner, "relation_participants")
             bound_id = graph_write._graph_bind(owner, "id")
@@ -234,6 +279,47 @@ class CanonicalRelationCommandContract:
                 actor_id="local.node.operator",
             )
         self.assert_graph(provider, drafts, written)
+
+    def test_single_and_many_canonical_relations_share_one_native_graph_write(self):
+        provider, draft = self.graph_inputs()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        for size in (1, 20):
+            example = replace(draft, relation_type=f"fixture.graph.related.{size}")
+            with (provider.phase_session(expected_history=self.command_history) as owner,
+                  owner.admitted_transaction() as (session, scope, _), meter.enabled(), meter.measure(str(size))):
+                written = session.brane_commands.create_relations_in_current_transaction(
+                        scope=scope, relations=(example,) * size, actor_id=None)
+            self.assert_graph(provider, (example,) * size, written)
+            calls = [call for call in meter.calls if call["window"] == str(size) and call["method"] == "execute"
+                     and not call["driver_internal"] and any(
+                         site.endswith(":_project_headers_and_participants") for site in call["sites"])]
+            self.assertEqual(len(calls), 1)
+        self.assertTrue(meter.report()["valid"])
+
+    def test_linked_brane_command_writes_once_and_returns_the_committed_graph(self):
+        provider, template = self.graph_inputs()
+        parent = template.participants[0].target_id
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        for size in (1, 12):
+            nodes = tuple((str(uuid4()), "fixture.graph.child") for _ in range(min(2, size)))
+            links = tuple(replace(template, participants=(
+                template.participants[0], replace(template.participants[1], target_id=nodes[i % len(nodes)][0]),
+            )) for i in range(size))
+            with (provider.phase_session(expected_history=self.command_history) as owner,
+                  owner.admitted_transaction() as (session, scope, _), meter.enabled(), meter.measure(str(size))):
+                self.assertTrue(session.brane_commands.supports_linked_brane_creation(scope))
+                branes, edges = session.brane_commands.create_linked_branes_in_current_transaction(
+                    scope=scope, nodes=nodes, relations=links, parent=(parent, "fixture.graph.endpoint"), actor_id=None)
+            with provider.session(readonly=True) as session, session.read_snapshot():
+                self.assertEqual(tuple(session.branes.get_brane(key) for key, _ in nodes), branes)
+                self.assertEqual(tuple(session.relations.get_relation(edge.id) for edge in edges), edges)
+                self.assertEqual(tuple(edge.participants for edge in edges), tuple(link.participants for link in links))
+                events = tuple(session.events.get_event(item.source_event_id) for item in (*branes, *edges))
+                self.assertTrue(all(a.sequence < b.sequence for a, b in zip(events, events[1:], strict=False)))
+            calls = [call for call in meter.calls if call["window"] == str(size) and call["method"] == "execute"
+                     and not call["driver_internal"] and any(site.endswith(":write_graph") for site in call["sites"])]
+            self.assertEqual(len(calls), 2)
+        self.assertTrue(meter.report()["valid"])
 
     def test_single_and_set_commands_preserve_mixed_target_semantics(self):
         provider, draft = self.graph_inputs()
@@ -382,6 +468,26 @@ class CanonicalRelationCommandContract:
 
 
 class SQLiteCanonicalRelationCommandTests(CanonicalRelationCommandContract, unittest.TestCase):
+    def test_relation_documents_split_by_encoded_size_and_preserve_oversize_entries(self):
+        import json
+
+        from branespace.data_layer.agent_custody.graph_sets.projection_document import (
+            projection_documents,
+        )
+
+        _, draft = self.graph_inputs()
+        created = [(str(uuid4()), str(uuid4()), replace(draft, relation_type="x" * length))
+                   for length in (100, 150_000, 150_000, 270_000, 100)]
+        decoded = []
+        for document, single in projection_documents(created, ()):
+            if single is None:
+                self.assertLessEqual(len(document.encode()), 256 * 1024)
+                decoded.extend(item["id"] for item in json.loads(document))
+            else:
+                self.assertEqual(single, (created[3], None))
+                decoded.append(single[0][0])
+        self.assertEqual(decoded, [row[0] for row in created])
+
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
         self.selected_provider = sqlite_storage_provider(initialized_home(Path(directory)))

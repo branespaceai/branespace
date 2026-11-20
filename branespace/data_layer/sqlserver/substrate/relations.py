@@ -361,3 +361,11 @@ def _read_result(record: dict, participants: list[dict]) -> RelationReadResult:
         relation=relation,
         error=error,
     )
+
+
+_MODEL_RELATION_STORE = SQLServerRelationStore
+_MODEL_RELATION_READERS = tuple(
+    (name, getattr(SQLServerRelationStore, name)) for name in (
+        "read_matches", "list_relations_for_target_by_types",
+    )
+)

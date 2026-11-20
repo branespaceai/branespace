@@ -7,8 +7,8 @@ from branespace.data_layer.postgresql.governance.composition.reads import (
     authority_snapshot,
     decode,
 )
-from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
+from branespace.data_layer.transactions.event_commands import read_stored_event
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
@@ -104,17 +104,20 @@ class PostgreSQLAgentRunCompositionPresetStore:
         ).fetchone()
         return None if row is None else _record(row)
 
+    def get_with_latest_event(self, preset_id):
+        from branespace.data_layer.agent_custody.currentness.profiles import model_preset_with_event
+
+        return model_preset_with_event(
+            self, preset_id, dialect="postgresql", head=_LATEST_PRESET_EVENT, kinds=_MUTATION_TYPES,
+            projection=_record, event=read_stored_event, readers=_MODEL_PRESET_READERS,
+        )
+
     def latest_event(self, preset_id):
         row = self._connection.execute(
-            "SELECT id FROM events WHERE event_type IN (%s, %s, %s) "
-            """AND (payload_json::jsonb->>'preset_id') COLLATE "C" = %s ORDER BY sequence DESC LIMIT 1""",
+            _LATEST_PRESET_EVENT,
             (*_MUTATION_TYPES, validate_preset_id(preset_id)),
         ).fetchone()
-        return (
-            None
-            if row is None
-            else PostgreSQLEventStore(self._connection, self._transactions).get_event(row["id"])
-        )
+        return None if row is None else read_stored_event(row)
 
     def list_latest_events(self, *, limit, after_preset_id):
         if type(limit) is not int or not 1 <= limit <= 101:
@@ -127,12 +130,11 @@ class PostgreSQLAgentRunCompositionPresetStore:
                         PARTITION BY (payload_json::jsonb->>'preset_id') COLLATE "C" ORDER BY sequence DESC
                     ) AS position
                 FROM events WHERE event_type IN (%s, %s, %s)
-            ) SELECT id FROM heads WHERE position = 1 AND preset_id > %s
-              ORDER BY preset_id LIMIT %s""",
+            ) SELECT e.* FROM heads h JOIN events e ON e.id=h.id
+              WHERE h.position=1 AND h.preset_id > %s ORDER BY h.preset_id LIMIT %s""",
             (*_MUTATION_TYPES, after, limit),
         ).fetchall()
-        events = PostgreSQLEventStore(self._connection, self._transactions)
-        return tuple(events.get_event(row["id"]) for row in rows)
+        return tuple(read_stored_event(row) for row in rows)
 
     def list_records(self, *, limit, after_preset_id, include_deleted):
         if type(limit) is not int or not 1 <= limit <= 101:
@@ -281,7 +283,7 @@ class PostgreSQLRoutingProfileStore:
 
     def get(self, profile_id):
         with authority_snapshot(self._connection, self._transactions):
-            return self._current.get(profile_id)
+            return self._current.read_in_session(self, profile_id)
 
     def audit(self, profile_id):
         """Explicitly validate all superseded revisions and current projection."""
@@ -353,3 +355,13 @@ class PostgreSQLRoutingProfileStore:
             if row is None or self.record_at_event(row["id"]).revision != revision:
                 raise ValueError("Routing Profile receipt is unavailable.")
             return row["id"], row["sequence"]
+
+
+_MODEL_PRESET_READERS = (
+    PostgreSQLAgentRunCompositionPresetStore.get,
+    PostgreSQLAgentRunCompositionPresetStore.latest_event,
+)
+_LATEST_PRESET_EVENT = (
+    "SELECT * FROM events WHERE event_type IN (%s, %s, %s) "
+    """AND (payload_json::jsonb->>'preset_id') COLLATE "C" = %s ORDER BY sequence DESC LIMIT 1"""
+)

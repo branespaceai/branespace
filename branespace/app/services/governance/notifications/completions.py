@@ -22,6 +22,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.domain.substrate.notifications import NotificationDraft, NotificationEvidence
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.substrate.transactions import atomic_write_command
 
 _TURN_NOTICES = {
     AgentSessionTurnState.COMPLETED: (
@@ -96,6 +97,7 @@ def publish_agent_turn_completion(
 
 
 def _publish_completion(storage, scope, **notice):
-    return notification_service(storage).publish(
-        NotificationDraft(source_kind="kernel", **notice), scope=scope,
-    )
+    with atomic_write_command(storage.transactions, scope):
+        return notification_service(storage).publish(
+            NotificationDraft(source_kind="kernel", **notice), scope=scope,
+        )

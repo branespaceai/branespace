@@ -204,7 +204,7 @@ class _RoutingContext:
             observed = source_owner.prompt_observations
             if observed is None:
                 observed = PreparationObservations(provider=storage_provider, history=publication.history,
-                                                   require_local=self._live)
+                                                   require_local=self._live, runtime_cursor=publication.cursor)
             elif (type(observed) is not PreparationObservations or observed.provider is not storage_provider
                   or observed.history != publication.history):
                 raise ValueError("Routing history observation belongs to another owner.")
@@ -254,24 +254,53 @@ class _RoutingContext:
             is not None
         ):
             self._fail("failed", "routing_runtime_changed")
-        with (runtime_authority_snapshot(
-            home=self.home,
-            runtime_loading_result=binding.runtime,
-            storage_provider=self.storage_provider,
-        ) if storage_session is None else nullcontext(storage_session)) as session:
-            session.require_coherent_read()
-            binding.require_runtime_current(self.home, self.roots, storage_session=session)
-            if session.routing_profiles.get(self.profile.profile_id) != self.profile:
-                self._fail("failed", "routing_profile_changed")
-            settings = session.settings.get(plugin_id=binding.plugin_id)
-            if (None if settings is None else settings.revision) != binding.settings_revision:
-                self._fail("failed", "routing_settings_changed")
-            binding.require_session_current(session)
-            require_routing_profile_authority(
-                session.scoped_permissions, record=self.profile, binding=binding
-            )
-            context_facts = (None if context_request is None else
-                             session.context_currentness_facts(context_request, scope=None))
+        from .context import RoutingContextOwner, read_routing_context_current
+
+        context_facts = NotImplemented
+        source_owner = getattr(self.context_source, "context_owner", None)
+        if (type(source_owner) is RoutingContextOwner and source_owner.profile == self.profile
+                and source_owner.binding is binding and source_owner.storage_provider is self.storage_provider
+                and binding.home == self.home and binding.source_roots == tuple(self.roots)):
+            request = context_request
+            if request is None:
+                from branespace.app.services.agents.routing_profiles.authority import (
+                    routing_profile_grant_requests,
+                )
+                from branespace.kernel.ports.governance.authority_storage import (
+                    RuntimeAuthorityRequest,
+                )
+                from branespace.kernel.ports.models.currentness import ContextCurrentnessRequest
+
+                publication = binding.runtime._publication_metadata
+                if publication is None:
+                    self._fail("failed", "routing_runtime_changed")
+                grants = routing_profile_grant_requests(record=self.profile, binding=binding)
+                request = ContextCurrentnessRequest(str(uuid4()), RuntimeAuthorityRequest(
+                    publication.history, (publication.cursor,), (binding.plugin_id,),
+                    tuple(value.grant for _, value, _, _ in grants), include_identity=True,
+                ), source_owner.principal, source_owner.conversation_id, source_owner.currentness_selector())
+            context_facts = read_routing_context_current(owner=source_owner, binding=binding, request=request,
+                                                        storage_session=storage_session, changes=self._fail)
+            self._live()
+        if context_facts is NotImplemented:
+            with (runtime_authority_snapshot(
+                home=self.home,
+                runtime_loading_result=binding.runtime,
+                storage_provider=self.storage_provider,
+            ) if storage_session is None else nullcontext(storage_session)) as session:
+                session.require_coherent_read()
+                binding.require_runtime_current(self.home, self.roots, storage_session=session)
+                if session.routing_profiles.get(self.profile.profile_id) != self.profile:
+                    self._fail("failed", "routing_profile_changed")
+                settings = session.settings.get(plugin_id=binding.plugin_id)
+                if (None if settings is None else settings.revision) != binding.settings_revision:
+                    self._fail("failed", "routing_settings_changed")
+                binding.require_session_current(session)
+                require_routing_profile_authority(
+                    session.scoped_permissions, record=self.profile, binding=binding
+                )
+                context_facts = (None if context_request is None else
+                                 session.context_currentness_facts(context_request, scope=None))
         # Dedicated host admission uses the original caller's exact disclosure
         # grant. Optional routing is not a dependency of ordinary conversations.
         decision = CapabilityRoutePolicy(binding.runtime.active_capabilities).decide(
@@ -280,7 +309,7 @@ class _RoutingContext:
         command = decide_capability_invocation_command(command_origin=LOCAL_HTTP_COMMAND_ORIGIN)
         if decision.selected_provider is None or not command.allowed:
             self._fail("failed", "routing_authority_denied")
-        return context_facts
+        return context_facts if context_request is not None else None
 
     def invoke_bound_classifier(self, prompt, /, *, layout=None, max_output_tokens=None):
         try:

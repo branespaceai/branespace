@@ -6,6 +6,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
+from branespace.app.runtime.storage.selection import initialize_selected_core, select_core_storage
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.computer_executions import (
     SQLiteComputerExecutionStore,
@@ -41,6 +42,36 @@ from tests.support.computer.persistence.sqlite import (
     _prepared_challenge,
     _uuid,
 )
+
+
+class SelectedQuarantineReadTests(_ComputerExecutionSQLiteFixtureMixin, unittest.TestCase):
+    initialize_storage = staticmethod(initialize_selected_core)
+
+    def test_selected_reader_observes_an_intent_after_a_proven_empty_inventory(self):
+        selected = select_core_storage(self.app_home)
+        self.addCleanup(selected.close)
+        provider = selected.conversation_storage()
+
+        def locks():
+            with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+                return session.computer_quarantine.list_quarantining_physical_resource_lock_ids()
+
+        self.assertEqual(locks(), ())
+        approved = self._approve(self._prepare(_prepared_challenge(695)), now=ONE_MINUTE_LATER)
+        _, _, operation, _ = self._record_intent(
+            approved, authority_id=_uuid(695_001), operation_id=_uuid(695_002),
+            recorded_at=ONE_MINUTE_LATER,
+        )
+        self.assertEqual(locks(), (operation.physical_resource_lock_id,))
+        # Reproduce an incomplete external restore with only canonical intent left.
+        self.connection.execute("PRAGMA foreign_keys = OFF")
+        try:
+            self.connection.execute(
+                "DELETE FROM computer_execution_operations WHERE operation_id = ?", (operation.operation_id,),
+            )
+        finally:
+            self.connection.execute("PRAGMA foreign_keys = ON")
+        self.assertEqual(locks(), (operation.physical_resource_lock_id,))
 
 
 class ComputerExecutionSQLiteTests(_ComputerExecutionSQLiteFixtureMixin, unittest.TestCase):

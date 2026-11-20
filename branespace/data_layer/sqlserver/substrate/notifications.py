@@ -191,6 +191,17 @@ class SQLServerNotificationRepository:
                 revision=marker["event_sequence"],
             )
 
+    def publish_new(self, draft, *, scope, events, branes, relations, transactions, commands):
+        from branespace.data_layer.agent_custody.graph_sets.notifications import publish_new
+
+        if type(self) is not SQLServerNotificationRepository or any(
+            getattr(getattr(self, name), "__func__", None) is not original
+            for name, original in _PUBLICATION_METHODS
+        ):
+            return NotImplemented
+        return publish_new(self, draft, scope=scope, events=events, branes=branes, relations=relations,
+                           transactions=transactions, commands=commands, dialect="sqlserver")
+
     def put(self, notification: Notification, *, event: Event) -> None:
         self._transactions.require_writable(self._connection)
         with self._transactions.savepoint():
@@ -354,3 +365,8 @@ def _event(row, prefix) -> Event:
     values = {name: row[f"{prefix}_{name}"] for name in _EVENT_COLUMNS}
     values["payload"] = json.loads(values.pop("payload_json"))
     return Event(**values)
+
+
+_PUBLICATION_METHODS = tuple(
+    (name, getattr(SQLServerNotificationRepository, name)) for name in ("require_ready", "get", "put")
+)

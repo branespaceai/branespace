@@ -615,20 +615,26 @@ def initial_preparation_provider_original(provider):
 
 def admitted_publication_read(provider, owner, publication):
     """Check the caller's runtime cursor in the native snapshot's admission query."""
-    if (publication is not None and initial_preparation_provider_original(provider)
-            and hasattr(type(owner), "admitted_read_for_runtime_cursor")):
+    from branespace.data_layer.transactions.phase import DeferredStorageSession
+
+    from .managed_history import has_native_phase_reader
+
+    if (publication is not None and type(owner) is DeferredStorageSession
+            and has_native_phase_reader(provider)):
         return owner.admitted_read_for_runtime_cursor(publication.cursor)
     return owner.admitted_read()
 
 
-def preparation_admission(provider, owner, *, writer, runtime_hint):
+def preparation_admission(provider, owner, *, writer, runtime_hint, profile_hint=None):
     """Supply an optional cursor only to the exact selected phase implementation."""
     from branespace.data_layer.transactions.phase import DeferredStorageSession
 
     method = owner.admitted_transaction if writer else owner.admitted_read
-    if (runtime_hint is not None and type(owner) is DeferredStorageSession
-            and initial_preparation_provider_original(provider)):
-        return method(runtime_hint=runtime_hint)
+    if (runtime_hint is not None or profile_hint is not None) and type(owner) is DeferredStorageSession:
+        from .managed_history import has_native_phase_reader
+
+        if has_native_phase_reader(provider):
+            return method(runtime_hint=runtime_hint, profile_hint=profile_hint)
     return method()
 
 
@@ -672,6 +678,15 @@ def selected_submission_writer(provider, session):
     """Use only the already loaded original provider's explicit adapter pin."""
     from branespace.data_layer.agent_custody.turns.submission_facts import SubmissionAdapter
 
+    from .managed_history import HistoryBoundStorage, has_native_phase_reader
+
+    if type(provider) is HistoryBoundStorage:
+        if not has_native_phase_reader(provider) or session.admitted_history != provider.expected_history:
+            return None
+        provider_type = type(provider.native)
+    else:
+        provider_type = type(provider)
+
     for dialect, suffix in (("sqlite", ".agents.conversation_turns.provider"),
             *((kind, ".agents.composition.provider") for kind in
               ("postgresql", "mysql", "oracle", "sqlserver"))):
@@ -679,6 +694,6 @@ def selected_submission_writer(provider, session):
         adapter = None if module is None else vars(module).get("_PERSONAL_SUBMISSION")
         provider_pin = None if module is None else vars(module).get("_INITIAL_PREPARATION_PROVIDER")
         if (type(adapter) is SubmissionAdapter and provider_pin is not None
-                and type(provider) is provider_pin[0]):
+                and provider_type is provider_pin[0]):
             return adapter.bind(session)
     return None

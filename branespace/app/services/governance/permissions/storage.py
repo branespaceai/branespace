@@ -162,6 +162,58 @@ def read_published_permission_grants(
         ) from None
 
 
+def read_published_scoped_admission(
+    home, *, storage_provider, runtime_loading_result, selectors, permission_request=None, context=None,
+):
+    """One fresh publication-bound acquisition, closed before the caller applies policy."""
+    from branespace.app.runtime.storage.managed_history import has_native_scoped_reader
+    from branespace.app.services.extensions.runtime.mounted.publication_metadata import (
+        RuntimePublicationMetadata,
+    )
+    from branespace.app.services.governance.capabilities.admissions.observations import (
+        require_permission_runtime_cursor,
+    )
+    from branespace.kernel.ports.governance.authority_storage import (
+        RuntimeAuthorityFacts,
+        RuntimeAuthorityRequest,
+        RuntimeScopedGrantFacts,
+    )
+    from branespace.kernel.ports.governance.permissions import validate_current_grant_records
+    from branespace.kernel.ports.models.currentness import ContextCurrentnessFacts
+
+    if not has_native_scoped_reader(storage_provider) or not 1 <= len(selectors) <= 4:
+        return NotImplemented
+    publication = _require_authority_publication(
+        home=home, runtime_loading_result=runtime_loading_result, storage_provider=storage_provider,
+    )
+    if type(publication) is not RuntimePublicationMetadata:
+        return NotImplemented
+    try:
+        request = RuntimeAuthorityRequest(publication.history, (publication.cursor,), (),
+                                          selectors, permission_request=permission_request)
+        result = (storage_provider.scoped_admission_facts(request) if context is None
+                  else storage_provider.model_disclosure_facts(request, context))
+        if result is NotImplemented:
+            return NotImplemented
+        if context is None:
+            facts = result
+        else:
+            facts, projection = result
+            if type(projection) is not ContextCurrentnessFacts or projection.request != context:
+                raise PermissionGrantReadError("Context disclosure changed its selectors.")
+        if (runtime_loading_result._publication_metadata is not publication
+                or type(facts) is not RuntimeAuthorityFacts or facts.request != request
+                or type(facts.scoped_grants) is not tuple
+                or any(type(fact) is not RuntimeScopedGrantFacts for fact in facts.scoped_grants)
+                or tuple(fact.selector for fact in facts.scoped_grants) != selectors):
+            raise PermissionGrantReadError("Exact grant acquisition changed its selectors.")
+        require_permission_runtime_cursor(facts, publication.cursor)
+        validate_current_grant_records(selectors, tuple((f.record, f.event_revision) for f in facts.scoped_grants))
+        return result
+    except Exception as exc:
+        raise ScopedPermissionGrantReadError("Exact authority is unavailable.") from exc
+
+
 @contextmanager
 def runtime_authority_transaction(
     *, home, runtime_loading_result, storage_provider: ConversationStorageProvider

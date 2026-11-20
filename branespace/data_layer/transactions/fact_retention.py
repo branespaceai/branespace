@@ -287,6 +287,15 @@ class SelectedFactRetention:
         self._pending_bytes = self._pending_count = 0
         self._closed = False
         self._components = None
+        self._frontier_namespace = None
+        self._frontiers = {}
+
+    def frontier_selectors(self, namespace):
+        """Only query coordinates. Every consuming visit reads its own canonical evidence."""
+        with self._lock:
+            if self._closed or self._frontier_namespace != namespace:
+                return None, None
+            return self._frontiers.get(True), self._frontiers.get(False)
 
     def components(self, dialect, factory):
         """Compile immutable installed adapter coordinates once per selected owner."""
@@ -361,6 +370,11 @@ class SelectedFactRetention:
             self._pending_bytes -= pending_bytes
             if self._closed:
                 return
+            if scope._frontiers:
+                if self._frontier_namespace != namespace:
+                    self._frontier_namespace = namespace
+                    self._frontiers.clear()
+                self._frontiers.update(scope._frontiers)
             for key, fact in candidates.items():
                 coordinate = namespace, key
                 previous = self._entries.get(coordinate)
@@ -396,6 +410,8 @@ class SelectedFactRetention:
             self._closed = True
             self._entries.clear()
             self._components = None
+            self._frontiers.clear()
+            self._frontier_namespace = None
             self._bytes = 0
 
 
@@ -406,11 +422,18 @@ class FactRetentionScope:
         self.owner, self.namespace, self.readonly = owner, namespace, readonly
         self._thread, self._active = get_ident(), True
         self._candidates = OrderedDict()
+        self._frontiers = {}
         self._bytes = 0
 
     def _require(self):
         if not self._active or self._thread != get_ident():
             raise TransactionScopeError("Retained fact scope is inactive or foreign.")
+
+    def select_frontier(self, cursor, runtime_only):
+        self._require()
+        if all(value is None or type(value) is str and len(value) <= 256 for value in
+               (cursor.store_id, cursor.history_id, cursor.event_id, cursor.event_type, cursor.event_source)):
+            self._frontiers[runtime_only] = cursor
 
     def known(self, key):
         self._require()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -415,13 +416,20 @@ def prepare_model_inference_provider_invocation(
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
     storage_provider=None,
     native_stats_repository=None,
-    _storage_session=None, _transaction_scope=None,
+    _storage_session=None, _transaction_scope=None, _admission_read=None,
 ) -> PreparedCapabilityProviderInvocation:
     prepared = None
     try:
-        with ModelAdmissionRead(
+        if _admission_read is not None and (
+            type(_admission_read) is not ModelAdmissionRead
+            or _storage_session is not None
+            or _transaction_scope is not None
+        ):
+            raise PermissionGrantReadError("Model preparation received conflicting read owners.")
+        with (nullcontext(_admission_read) if _admission_read is not None else ModelAdmissionRead(
             storage_session=_storage_session, transaction_scope=_transaction_scope,
-        ) as admission:
+            provider_id=provider_id,
+        )) as admission:
             prepared = _prepare_untyped_capability_provider_invocation(
                 _permission_reader=admission.read_grants,
                 native_stats_repository=native_stats_repository,
@@ -439,6 +447,7 @@ def prepare_model_inference_provider_invocation(
 
             return prepare_model_inference_provider_invocation_result(
                 storage_session=admission.session, transaction_scope=admission.scope,
+                admission_read=admission,
                 prepared=prepared,
                 original_payload=payload,
                 downstream_provider_id=downstream_provider_id,
@@ -546,7 +555,7 @@ def revalidate_prepared_model_inference_provider(
 
 def prepare_model_inference_provider_invocation_result(
     *,
-    storage_session, transaction_scope,
+    storage_session, transaction_scope, admission_read=None,
     prepared: PreparedCapabilityProviderInvocation,
     original_payload: Any,
     downstream_provider_id: str | None = None,
@@ -582,7 +591,7 @@ def prepare_model_inference_provider_invocation_result(
         return prepared
     request_payload = model_request_payload(prepared, original_payload)
     decision = decide_model_inference_authority(
-        storage_session=storage_session, transaction_scope=transaction_scope,
+        storage_session=storage_session, transaction_scope=transaction_scope, admission_read=admission_read,
         app_home=prepared.preparation.app_home,
         caller_plugin_id=prepared.preparation.caller_plugin_id,
         selected_provider_id=prepared.preparation.preflight.selected_provider_id,

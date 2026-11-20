@@ -9,9 +9,7 @@ Custom metadata dispatch and other intake owners keep their ordinary path.
 from contextlib import contextmanager
 from threading import get_ident
 
-from branespace.app.runtime.storage.selection import (
-    initial_preparation_provider_original,
-)
+from branespace.app.runtime.storage.managed_history import has_native_phase_reader
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_personal_scope,
 )
@@ -21,6 +19,8 @@ from branespace.app.services.agents.sessions.personal.storage import (
     PersonalTurnSession,
 )
 from branespace.app.services.agents.tools.authority.binding_observation import _plain_fields
+from branespace.app.services.agents.tools.preparation import profile as profile_module
+from branespace.app.services.agents.tools.preparation import services as tool_services
 from branespace.app.services.agents.tools.preparation.configuration import (
     _initial_profile_sources,
 )
@@ -39,6 +39,8 @@ from branespace.kernel.ports.substrate.transactions import (
     TransactionScopeError,
 )
 
+_CHECK_TYPED_AUTHORIZATIONS = tool_services._require_typed_authorizations
+
 
 def prepare_submission_owner(*, execution, profile, preparation, remote):
     """Select before invoking any replaceable metadata callback; never acquire."""
@@ -54,8 +56,10 @@ def _original_sources(execution, profile, provider):
     return (
         _plain_fields(execution, ("provider", "expected_history"))
         and execution.provider is provider
-        and initial_preparation_provider_original(provider)
-        and _initial_profile_sources(profile, provider, consumer_local=True)
+        and has_native_phase_reader(provider)
+        and _CHECK_TYPED_AUTHORIZATIONS is profile_module._require_typed_authorizations
+        and _CHECK_TYPED_AUTHORIZATIONS is tool_services._require_typed_authorizations
+        and _initial_profile_sources(profile, provider, consumer_local=True, native_metadata=True)
         and execution.expected_history in (None, profile.agent.generation._publication_metadata.history)
     )
 
@@ -109,6 +113,7 @@ class _PersonalSubmissionOwner:
             if runtime.invalidate_all or runtime.changed_keys:
                 raise FunctionToolProfileUnavailable("profile_runtime_publication_changed")
             configuration._require_profile_matches(profile)
+            _CHECK_TYPED_AUTHORIZATIONS(profile, storage_session=session, transaction_scope=scope)
             observations = {}
             for tool in profile.remote_tools:
                 tool._require_current_with_observations(
@@ -139,7 +144,8 @@ class _PersonalSubmissionOwner:
                 # Only the selected complete command requests observation custody.
                 # Its excluded/replay paths leave without writing and start a new
                 # ordinary owner; generic callbacks retain their original guards.
-                boundary = owner.admitted_transaction() if admitted else owner.transaction()
+                boundary = (owner.admitted_transaction(runtime_hint=self._publication.cursor,
+                                profile_hint=self._observations[0].cursor) if admitted else owner.transaction())
                 with boundary as acquired:
                     session, scope = acquired[:2]
                     self._require_current(session, scope, self._observations[0])

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -118,7 +119,9 @@ def prepare_capability_invocation_envelope(
         runtime_loading_result=runtime_loading_result,
         storage_provider=storage_provider,
         _permission_observation=_permission_observation,
-        _permission_reader=_permission_reader,
+        _permission_reader=(
+            None if _permission_reader is None else partial(_permission_reader, request_payload=frozen_payload)
+        ),
     )
 
     if preflight.preflight_state != "ready":

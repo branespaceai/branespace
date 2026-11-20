@@ -113,3 +113,43 @@ def owned_message_parent(session, message_id):
         brane_type=CORE_MESSAGE_BRANE_TYPE,
     )
     return owned_conversation(session, parents[0].target_id)
+
+
+def require_owned_messages(session, identities):
+    """Verify the exact parent, type and provenance of each selected message in this cut."""
+    from branespace.kernel.ports.substrate.relations import RelationTargetWindow
+
+    typed_owners = getattr(session.ownership, "get_owned_branes", None)
+    if not callable(typed_owners):
+        for identity in identities:
+            if owned_message_parent(session, identity) is None:
+                raise ResourceAuthorityError("Private message is unavailable.")
+        return
+    selectors = tuple(RelationTargetWindow("brane", identity, (CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE,), 2)
+                      for identity in identities)
+    windows = session.relations.read_matches(selectors)
+    messages = session.branes.get_branes(identities)
+    parents, links = [], []
+    for identity, message, window in zip(identities, messages, windows, strict=True):
+        if len(window) != 1 or message is None or message.id != identity:
+            raise ResourceAuthorityError("Private message is unavailable.")
+        link = window[0]
+        matches = tuple(p for p in link.participants if p.role == "message"
+                        and p.target_type is RelationTargetType.BRANE and p.target_id == identity)
+        parent = tuple(p.target_id for p in link.participants if p.role == "conversation"
+                       and p.target_type is RelationTargetType.BRANE)
+        if len(link.participants) != 2 or len(matches) != 1 or len(parent) != 1:
+            raise ResourceAuthorityError("Private message is unavailable.")
+        links.append(link)
+        parents.append(parent[0])
+    ids = tuple(dict.fromkeys(value.source_event_id for value in (*messages, *links)))
+    events = dict(zip(ids, session.events.get_events(ids), strict=True))
+    for message, link in zip(messages, links, strict=True):
+        require_brane_fact(message, events[message.source_event_id], brane_type=CORE_MESSAGE_BRANE_TYPE)
+        require_relation_fact(link, events[link.source_event_id],
+                              relation_type=CORE_CONVERSATION_HAS_MESSAGE_RELATION_TYPE, participants=link.participants)
+    ids = tuple(dict.fromkeys(parents))
+    principal = personal_scope(session)
+    for identity, brane in zip(ids, typed_owners(ids, principal), strict=True):
+        if brane is None or brane.id != identity or brane.brane_type != CORE_CONVERSATION_BRANE_TYPE:
+            raise ResourceAuthorityError("Private message is unavailable.")

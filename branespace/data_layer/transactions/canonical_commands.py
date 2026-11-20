@@ -3,7 +3,7 @@
 from contextlib import contextmanager
 from itertools import islice
 
-from branespace.data_layer.agent_custody.graph_sets.ordered_events import append_relation_events
+from branespace.data_layer.agent_custody.graph_sets.ordered_events import prepare_relation_events
 from branespace.data_layer.agent_custody.graph_sets.write import (
     RelationProjectionWriter,
     _graph_bind,
@@ -429,19 +429,117 @@ class ObservedBraneCommands:
         actor_id = _actor_id(actor_id)
         self._require_participants()
         preserved = self._prompt_relation_domains(relation_type, participants)
+        if len(participants) <= 1000 and self._native_graph_available():
+            from branespace.kernel.services.branes.service import existing_relation_brane_ids
+
+            self._transactions.require_active(scope)
+            draft = RelationDraft(relation_type, participants, weight, schema_version)
+            existing = existing_relation_brane_ids(self._branes, participants)
+            return self._write_relation_drafts(
+                scope, (draft,), actor_id, existing=existing, preserved=preserved,
+            )[0]
         with repository_write(self, scope, prompt_unchanged=preserved):
             return self._service.create_relation_in_current_transaction(
                 scope=scope, relation_type=relation_type, participants=participants,
                 actor_id=actor_id, weight=weight, schema_version=schema_version,
             )
 
-    def _prompt_relation_domains(self, kind, participants):
+    def supports_linked_brane_creation(self, scope):
+        from branespace.data_layer.agent_custody.graph_sets.command import original_graph_command
+
+        self._transactions.require_active(scope)
+        return self._native_graph_available() and original_graph_command()
+
+    def create_linked_branes_in_current_transaction(self, *, scope, nodes, relations, parent, actor_id):
+        """Create named branes and their adjacent relations in canonical order."""
+        from branespace.data_layer.agent_custody.graph_sets.command import write_graph
+        from branespace.kernel.domain.substrate.branes import (
+            BRANE_CREATED_EVENT_TYPE,
+            BRANE_EVENT_SOURCE,
+            RELATION_CREATED_EVENT_TYPE,
+            RELATION_EVENT_SOURCE,
+        )
+
+        self._require_participants()
+        if not self.supports_linked_brane_creation(scope):
+            raise TransactionScopeError("Linked graph changed its original writer.")
+        if (type(nodes) is not tuple or not 1 <= len(nodes) <= 2 or type(parent) is not tuple or len(parent) != 2
+                or type(relations) is not tuple or not 1 <= len(relations) <= 100):
+            raise BraneValidationError("Linked graph has invalid selectors.")
+        for key, kind in (*nodes, parent):
+            if type(key) is not str or type(kind) is not str or not key or not kind:
+                raise BraneValidationError("Linked graph branes require exact identities and types.")
+        node_ids = {key for key, _ in nodes}
+        if (
+            len(node_ids) != len(nodes)
+            or parent[0] in node_ids
+            or any(type(draft) is not RelationDraft for draft in relations)
+        ):
+            raise BraneValidationError("Linked graph branes or relation drafts are ambiguous.")
+        for draft in relations:
+            draft.__post_init__()
+        if sum(len(draft.participants) for draft in relations) > 1000:
+            raise BraneValidationError("Relation participant set exceeds its bound.")
+        # The mandatory parent and all preexisting brane endpoints are read
+        # together. Event/object/Run endpoints retain their normal kernel rules.
+        required = {target for draft in relations for target in relation_brane_target_ids(draft.participants)}
+        keys = tuple(sorted(({parent[0]} | required) - node_ids))
+        existing = {}
+        for offset in range(0, len(keys), 100):
+            requested = keys[offset:offset + 100]
+            for key, row in zip(requested, self._branes.get_branes(requested), strict=True):
+                if row is None or row.id != key:
+                    raise BraneValidationError(f"brane not found: {key}.")
+                existing[key] = row
+        if existing[parent[0]].brane_type != parent[1]:
+            raise BraneValidationError("Linked graph parent has a different brane type.")
+        actor_id = _actor_id(actor_id)
+        prepared = prepare_relation_creation_events(drafts=relations, existing_brane_ids=node_ids | existing.keys(),
+                                                   actor_id=actor_id)
+        creations = tuple(dict(event_type=BRANE_CREATED_EVENT_TYPE, source=BRANE_EVENT_SOURCE, actor_id=actor_id,
+                               payload={"brane_id": key, "brane_type": kind}) for key, kind in nodes)
+        writer = RelationProjectionWriter(self._transactions._connection, self._transactions, self._dialect)
+        with repository_write(self, scope), relation_set_savepoint(writer):
+            result = write_graph(
+                writer,
+                self._events,
+                (*creations, *(fields for _, fields in prepared)),
+                allowed={
+                    (BRANE_CREATED_EVENT_TYPE, BRANE_EVENT_SOURCE),
+                    (RELATION_CREATED_EVENT_TYPE, RELATION_EVENT_SOURCE),
+                },
+                nodes=tuple((key, kind, i) for i, (key, kind) in enumerate(nodes)),
+                links=tuple(
+                    (key, draft, i)
+                    for i, ((key, _), draft) in enumerate(zip(prepared, relations, strict=True), len(nodes))
+                ),
+            )
+            if result is not NotImplemented:
+                _, branes, links = result
+                return tuple(branes[key] for key, _ in nodes), tuple(links[key] for key, _ in prepared)
+            # Large valid envelopes keep the same assigned node IDs and kernel
+            # relation policy. No application link producer is invoked again.
+            branes = []
+            for (key, kind), fields in zip(nodes, creations, strict=True):
+                event = self._events.append(**fields)
+                branes.append(self._branes.create_brane(brane_id=key, brane_type=kind, source_event_id=event.id))
+            return tuple(branes), _create_relation_set(self, relations, actor_id, existing=node_ids | existing.keys())
+
+    def _native_graph_available(self, *, ordinary_writer=False):
         from branespace.data_layer.agent_custody.terminal.model_settlement import (
             ModelSettlementAdapter,
         )
 
         phase = getattr(self._transactions, "_storage_phase", None)
         session = getattr(phase, "session", None)
+        if phase is None and ordinary_writer and self._transactions._scope is not None:
+            session = getattr(self._transactions, "_prompt_session", None)
+        return (session is not None and session.brane_commands is self
+                and type(self._write_program) is ModelSettlementAdapter
+                and self._write_program.dialect == self._dialect and self._write_program.matches(session)
+                and command_implementations_current(_COMMAND_IMPLEMENTATIONS))
+
+    def _prompt_relation_domains(self, kind, participants):
         # Catalog/authorization graph closures follow BRANE anchors. The exact
         # Memory recall relation has only Move/event targets, so cannot add a
         # touching relation to either closure. A caller's generic BRANE target
@@ -450,17 +548,17 @@ class ObservedBraneCommands:
                 and tuple((item.role, item.target_type.value, item.position) for item in participants)
                     == (("move", "move", 1), ("memory_recall_intent_event", "event", 2),
                         ("memory_recall_outcome_event", "event", 3))
-                and session is not None and session.brane_commands is self
-                and type(self._write_program) is ModelSettlementAdapter
-                and self._write_program.dialect == self._dialect
-                and self._write_program.matches(session)
-                and command_implementations_current(_COMMAND_IMPLEMENTATIONS)):
+                and self._native_graph_available()):
             return ("catalog", "authorization")
         return ()
 
     def get_brane(self, brane_id):
         self._require_participants()
         return self._service.get_brane(brane_id)
+
+    def get_branes(self, brane_ids):
+        self._require_participants()
+        return self._branes.get_branes(brane_ids)
 
     def create_relations_in_current_transaction(self, *, scope, relations, actor_id):
         # Materialize and validate caller values before the fixed native command.
@@ -487,12 +585,14 @@ class ObservedBraneCommands:
         self._transactions.require_active(scope)
         if not drafts:
             return ()
+        return self._write_relation_drafts(scope, drafts, actor_id)
+
+    def _write_relation_drafts(self, scope, drafts, actor_id, *, existing=None, preserved=()):
         phase = self._transactions._storage_phase
         try:
-            with repository_write(self, scope), relation_set_savepoint(RelationProjectionWriter(
-                self._transactions._connection, self._transactions, self._dialect,
-            )):
-                return _create_relation_set(self, drafts, actor_id)
+            writer = RelationProjectionWriter(self._transactions._connection, self._transactions, self._dialect)
+            with repository_write(self, scope, prompt_unchanged=preserved), relation_set_savepoint(writer):
+                return _create_relation_set(self, drafts, actor_id, existing=existing)
         except BaseException:
             # A caught failure may not turn a partial/rolled-back command into
             # acknowledged phase writes. The enclosing admitted writer aborts.
@@ -595,8 +695,7 @@ def finish_prompt_write_interval(interval, *, sealed=None):
     return interval.before, clock[:2] if interval.dialect == "oracle" else clock, preserved
 
 
-def _create_relation_set(owner, drafts, actor_id):
-    writer = RelationProjectionWriter(owner._transactions._connection, owner._transactions, owner._dialect)
+def _existing_targets(writer, drafts):
     targets = tuple(
         sorted(
             {
@@ -620,18 +719,24 @@ def _create_relation_set(owner, drafts, actor_id):
             parameters,
         )
         existing.update(row["id"] for row in rows)
+    return existing
+
+
+def _create_relation_set(owner, drafts, actor_id, *, existing=None):
+    writer = RelationProjectionWriter(owner._transactions._connection, owner._transactions, owner._dialect)
     prepared = prepare_relation_creation_events(
-        drafts=drafts, existing_brane_ids=existing, actor_id=actor_id,
+        drafts=drafts, existing_brane_ids=_existing_targets(writer, drafts) if existing is None else existing,
+        actor_id=actor_id,
     )
-    event_ids = append_relation_events(writer, owner._events, prepared)
-    ordered = event_ids is not None
-    if event_ids is None:
-        event_ids = tuple(owner._events.append(**fields).id for _, fields in prepared)
+    values = prepare_relation_events(writer, owner._events, prepared)
+    event_ids = (tuple(row[0] for row in values) if values is not None else
+                 tuple(owner._events.append(**fields).id for _, fields in prepared))
     created = tuple(
         (identity, event_id, draft)
         for (identity, _), event_id, draft in zip(prepared, event_ids, drafts, strict=True)
     )
-    return project_relations(writer, created, source_fields=prepared if ordered else ())
+    return project_relations(writer, created, source_fields=prepared if values is not None else (),
+                             new_events=values or ())
 
 
 

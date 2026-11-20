@@ -30,7 +30,7 @@ from branespace.kernel.ports.substrate.transactions import (
 from branespace.kernel.services.branes.identity_facts import require_relation_fact
 
 from .progress_reads import read_progress_events
-from .publication_graph import preserved_context_domains
+from .publication_graph import classify_context_commit, preserved_context_domains
 
 
 def record_context_progress(provider, command, *, dialect, expected_history=None):
@@ -76,15 +76,13 @@ def _execute(owner, command, *, dialect):
             with initial_event_admission(transactions):
                 observation = owner._acquire_current()
                 remember_event_prefix(transactions, observation)
-            events = read_progress_events(session, command, observation, dialect=dialect,
-                                          implementations=_COMMAND_IMPLEMENTATIONS)
+            events = read_progress_events(session, command.principal, command.conversation_id,
+                command.progress.operation_id, observation, dialect=dialect, implementations=_COMMAND_IMPLEMENTATIONS)
             if events is NotImplemented:
                 _require_operation(session, command)
                 events = session.events.list_events_by_type(
                     event_types=(CONTEXT_OPERATION_STATUS,), operation_id=command.progress.operation_id,
                 )
-            else:
-                _require_operation_link(session, command.conversation_id, command.progress.operation_id)
             previous = context_operation_status(events, command.progress.operation_id)
             append = context_progress_needs_append(previous, command.progress)
             session._require_read_participants()
@@ -97,9 +95,8 @@ def _execute(owner, command, *, dialect):
                 if append:
                     payload = {key: value for key, value in asdict(command.progress).items()
                                if value is not None and key != "revision"}
-                    with prompt_domain_command(transactions, preserved=preserved_context_domains(
-                        session, dialect, _COMMAND_IMPLEMENTATIONS,
-                    )):
+                    domains = preserved_context_domains(session, dialect, _COMMAND_IMPLEMENTATIONS)
+                    with prompt_domain_command(transactions, preserved=domains):
                         event = session.events.append_in_current_transaction(
                             scope=scope, event_type=CONTEXT_OPERATION_STATUS, actor_id=command.actor_id,
                             source=CONTEXT_EVENT_SOURCE, payload=payload,
@@ -107,6 +104,8 @@ def _execute(owner, command, *, dialect):
                     result = replace(command.progress, revision=event.sequence)
                 else:
                     result = previous
+                if append:
+                    classify_context_commit(phase, dialect, original, domains)
                 session._require_read_participants()
                 witness = phase.witness()
                 if owner._closed:

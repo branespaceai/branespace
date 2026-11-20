@@ -44,7 +44,11 @@ from branespace.kernel.domain.extensions.runtime import (
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.ports.extensions.runtime import RuntimeStore, SingleMoveRows
 from branespace.kernel.ports.substrate.events import EventReadWindow
-from branespace.kernel.services.agent_runs.event_candidates import read_windows
+from branespace.kernel.services.agent_runs.event_candidates import (
+    agent_root_windows,
+    child_event_types,
+    read_windows,
+)
 from branespace.kernel.services.agent_runs.fact_contracts import (
     AgentRunEventReader,
     _AgentRunFactReadUnavailable,
@@ -75,6 +79,8 @@ class _ParentFacts:
     execution_profile: str
     durable_state: str
     lifecycle_events: tuple[Event, ...]
+    agent_events: tuple[Event, ...] | None = None
+    relation_evidence: tuple | None = None
 
     @property
     def move_running_event(self) -> Event:
@@ -90,6 +96,8 @@ def _read_parent_facts(
     runtime: RuntimeStore,
     events: AgentRunEventReader,
     job_id: str,
+    model_event_types=(),
+    relations=None,
 ) -> tuple[_ParentFacts | None, tuple[str, ...]]:
     try:
         grouped = (runtime.single_move_rows(job_id) if getattr(type(runtime), "single_move_rows", None)
@@ -196,7 +204,21 @@ def _read_parent_facts(
         errors.append("job, run, and move states do not form one accepted lifecycle state.")
 
     try:
-        runtime_events = _read_runtime_candidates(events, job=job, run=run, move=move)
+        combined = NotImplemented
+        read = getattr(type(events), "read_model_run_candidates", None)
+        if (not errors and callable(read) and model_event_types
+                and job_metadata["execution_profile"] != AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE):
+            roots, _ = agent_root_windows(
+                model_event_types, invocation=invocation_id, job_id=job.id,
+                run_id=run.id, move_id=move.id, relation_locators=True,
+            )
+            combined = read(events, _runtime_windows(job, run, move), roots,
+                            child_event_types(model_event_types), relations=relations, move_id=move.id)
+        if combined is NotImplemented:
+            runtime_events = _read_runtime_candidates(events, job=job, run=run, move=move)
+            agent_events = relation_evidence = None
+        else:
+            runtime_events, agent_events, relation_evidence = combined
     except Exception as exc:
         # A candidate acquisition failure cannot prove structural corruption
         # of this parent. Older readers may still acquire a global inventory.
@@ -229,6 +251,8 @@ def _read_parent_facts(
             execution_profile=job_metadata["execution_profile"],
             durable_state=durable_state,
             lifecycle_events=lifecycle_events,
+            agent_events=agent_events,
+            relation_evidence=relation_evidence,
         ),
         (),
     )
@@ -273,14 +297,17 @@ def _read_runtime_candidates(events, *, job, run, move):
     read = getattr(events, "read_event_windows", None)
     if read is None:
         return events.list_events_by_type(event_types=_RUNTIME_EVENT_TYPES)
-    windows = (
+    return read_windows(read, _runtime_windows(job, run, move))
+
+
+def _runtime_windows(job, run, move):
+    return (
         EventReadWindow(_RUNTIME_EVENT_TYPES[:2], 256, job_id=job.id),
         EventReadWindow(_RUNTIME_EVENT_TYPES[2:4], 256, job_id=job.id),
         EventReadWindow(_RUNTIME_EVENT_TYPES[2:4], 256, run_id=run.id),
         EventReadWindow(_RUNTIME_EVENT_TYPES[4:], 256, run_id=run.id),
         EventReadWindow(_RUNTIME_EVENT_TYPES[4:], 256, move_id=move.id),
     )
-    return read_windows(read, windows)
 
 
 def _parse_job_metadata_for_schema(payload: Mapping[str, Any]) -> Mapping[str, Any]:

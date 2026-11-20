@@ -160,7 +160,7 @@ class OracleDirectIntakeGuard:
         )
 
     def _facts(self, conversation_id, *, claims=None):
-        raw_events, rows = read_current_intake(
+        raw_events, rows, _ = read_current_intake(
             lambda sql, params: native_rows(self._connection, sql, params),
             conversation_id,
             dialect="oracle",

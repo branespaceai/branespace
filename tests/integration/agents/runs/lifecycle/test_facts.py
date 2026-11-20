@@ -109,6 +109,23 @@ class AgentRunFactValidationTests(unittest.TestCase):
                 validation = _validate(home, result.job_id)
         self.assertEqual(validation.validation_state, "completed")
 
+    def test_model_run_graph_matches_diagnostic_reader_in_two_native_statements(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home, run = _invoke(Path(tmpdir), behavior="success")
+            with closing(connect_readonly_database(database_path(home))) as connection:
+                traced = []
+                connection.execute("BEGIN")
+                connection.set_trace_callback(traced.append)
+                validation = validate_agent_run_facts(runtime=SQLiteRuntimeStore(connection),
+                    events=SQLiteEventStore(connection), relations=SQLiteRelationStore(connection), job_id=run.job_id)
+                connection.set_trace_callback(None)
+            with patch.object(SQLiteEventStore, "read_model_run_candidates", return_value=NotImplemented):
+                diagnostic = _validate(home, run.job_id)
+        self.assertEqual(validation, diagnostic)
+        self.assertEqual(validation.validation_state, "completed")
+        self.assertEqual(len(traced), 2)
+        self.assertTrue(any("run_roots AS" in query for query in traced))
+
     def test_job_candidates_keep_duplicates_after_the_first_page(self):
         with tempfile.TemporaryDirectory() as tmpdir:
             home, result = _invoke(Path(tmpdir), behavior="success")

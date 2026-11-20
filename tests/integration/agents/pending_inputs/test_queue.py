@@ -494,6 +494,20 @@ class PendingInputTests(unittest.TestCase):
 
 
 class PersonalPendingContract:
+    def test_direct_intake_acquires_routing_queue_and_schedule_in_a_single_call(self):
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        conversation = self.conversation()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with self.transaction() as (session, _store, scope), meter.enabled(), meter.measure("intake"):
+            session.intake.require_direct_submission_available(conversation, "new-turn", scope=scope)
+        calls = [call for call in meter.calls if call["method"] == "execute" and not call["driver_internal"]
+                 and any(site.endswith(":read_current_intake") for site in call["sites"])]
+        self.assertEqual(len(calls), 1)
+        self.assertTrue(meter.report()["valid"])
+
     test_checked_commands_preserve_order_across_batches_and_reject_stale_custody = assert_checked_command_batch
     test_idle_pending_work_observation_avoids_writer_and_sees_new_work = assert_idle_pending_work_observation
     test_pending_work_observation_cannot_hide_malformed_inventory = assert_pending_work_observation_rejects_corruption

@@ -1,12 +1,19 @@
 """Compound runtime writes inside one selected native writer."""
 
+from dataclasses import replace
 from importlib import import_module
 
-from branespace.data_layer.agent_custody.graph_sets.ordered_events import append_runtime_events
+from branespace.data_layer.agent_custody.graph_sets.ordered_events import (
+    _ordered_values,
+    append_runtime_events,
+    runtime_event_kinds,
+)
 from branespace.data_layer.agent_custody.graph_sets.write import (
     RelationProjectionWriter,
     relation_set_savepoint,
 )
+from branespace.data_layer.agent_custody.terminal import runtime_batch
+from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.kernel.domain.extensions.runtime import RUNTIME_EVENT_SOURCE
 from branespace.kernel.domain.substrate.events import (
     validate_event_payload,
@@ -63,6 +70,62 @@ class _RuntimeRows:
         return self.move if self.move.id == identity else None
 
 
+class _AllocatedRows:
+    """Run the existing domain transitions over the three rows acquired in this writer."""
+
+    def __init__(self, records):
+        self.job, self.run, self.move = records
+
+    def create_job(self, *, job_type, payload):
+        if (self.job.job_type != job_type or to_json_compatible(self.job.payload) != to_json_compatible(payload)
+                or self.job.state.value != "queued"):
+            raise TransactionScopeError("Job allocation differs from its command.")
+        return self.job
+
+    def create_run(self, *, job_id):
+        if self.run.job_id != job_id or self.run.state.value != "queued":
+            raise TransactionScopeError("Run allocation differs from its Job.")
+        return self.run
+
+    def create_move(self, *, run_id, move_type, payload):
+        if (self.move.run_id != run_id or self.move.move_type != move_type
+                or to_json_compatible(self.move.payload) != to_json_compatible(payload)
+                or self.move.sequence != 1 or self.move.state.value != "pending"):
+            raise TransactionScopeError("Move allocation differs from its Run.")
+        return self.move
+
+    get_job = _RuntimeRows.get_job
+    get_run = _RuntimeRows.get_run
+    get_move = _RuntimeRows.get_move
+
+    def update_job_state(self, *, job_id, state):
+        self.job = replace(self.job, state=state)
+        return self.job
+
+    def update_run_state(self, *, run_id, state):
+        self.run = replace(self.run, state=state)
+        return self.run
+
+    def update_move_state(self, *, move_id, state):
+        self.move = replace(self.move, state=state)
+        return self.move
+
+
+def _write_transitions(writer, records, plan, pending, *, opening):
+    allowed = runtime_event_kinds(pending.events, terminal=not opening)
+    values = _ordered_values(writer.dialect, pending.events, allowed)
+    if values is None:
+        raise TransactionScopeError("Runtime program exceeds its admitted event envelope.")
+    before = tuple(zip(("job", "run", "move"), records, strict=True))
+    runtime_batch.advance(writer, before, plan.job.state.value, values, opening=opening)
+    result = runtime_batch.read_receipt(writer, tuple(record.id for record in records),
+                                        events=values, expected=pending.events)
+    for actual, wanted in zip(result, (plan.job, plan.run, plan.move), strict=True):
+        if replace(actual, updated_at=wanted.updated_at) != wanted:
+            raise TransactionScopeError("Runtime state differs from its acknowledged command.")
+    return result
+
+
 class _RuntimeEvents:
     def __init__(self):
         self.events = []
@@ -99,6 +162,7 @@ def _runtime_writer(commands, scope, program):
     if (type(runtime) is not runtime_cls or type(events) is not event_type
             or type(commands._service) is not RuntimeService
             or not command_implementations_current(program, participants=(commands, commands._service))
+            or not all(command_implementations_current(bindings) for bindings in _LIFECYCLE_PROGRAMS)
             or not command_implementations_current(bindings, participants=(runtime,))
             or not command_implementations_current(
                 native_events._EVENT_COMMAND_IMPLEMENTATIONS, participants=(events,))):
@@ -123,6 +187,15 @@ def initialize_runtime(commands, allocation, *, scope, job_type, job_payload, mo
                    job_actor=validate_optional_actor_id(job_actor), run_actor=validate_optional_actor_id(run_actor))
     with (repository_write(commands, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")),
           relation_set_savepoint(writer)):
+        identities = runtime_batch.allocate(writer, job_type=options["job_type"], job_payload=options["job_payload"],
+                                            move_type=options["move_type"], move_payload=options["move_payload"])
+        if identities is not None:
+            records = runtime_batch.read_receipt(writer, identities)
+            rows, pending = _AllocatedRows(records), _RuntimeEvents()
+            service = RuntimeService(runtime=rows, events=pending, transactions=writer.transactions)
+            start_initial_move(service, allocation, **options)
+            _write_transitions(writer, records, rows, pending, opening=True)
+            return True
         rows, pending = _RuntimeRows(commands._runtime), _RuntimeEvents()
         service = RuntimeService(runtime=rows, events=pending, transactions=writer.transactions)
         start_initial_move(service, allocation, **options)
@@ -131,7 +204,6 @@ def initialize_runtime(commands, allocation, *, scope, job_type, job_payload, mo
 
 def settle_runtime(commands, *, scope, job_id, run_id, move_id, move_state, run_state, job_state,
                    job_actor, run_actor, program):
-    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
     from branespace.data_layer.transactions.phase import repository_write
     from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 
@@ -145,18 +217,22 @@ def settle_runtime(commands, *, scope, job_id, run_id, move_id, move_state, run_
         return NotImplemented
     actors = dict(job_actor=validate_optional_actor_id(job_actor), run_actor=validate_optional_actor_id(run_actor))
     runtime = commands._runtime
-    if fixed_writer_reads_excluded(writer.transactions._storage_phase.session):
-        current = runtime.single_move_rows(job_id)
-        if (current is NotImplemented or current.job is None or current.run is None or current.move is None
-                or (current.job.id, current.run.id, current.move.id) != (job_id, run_id, move_id)):
-            return NotImplemented
-        runtime = _RuntimeRows(runtime)
-        runtime.job, runtime.run, runtime.move = current.job, current.run, current.move
+    current = runtime.single_move_rows(job_id)
+    if (current is NotImplemented or current.job is None or current.run is None or current.move is None
+            or (current.job.id, current.run.id, current.move.id) != (job_id, run_id, move_id)):
+        return NotImplemented
+    runtime = _AllocatedRows((current.job, current.run, current.move))
     with (repository_write(commands, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")),
           relation_set_savepoint(writer)):
         pending = _RuntimeEvents()
         service = RuntimeService(runtime=runtime, events=pending, transactions=writer.transactions)
-        result = finish_single_move(service, scope=scope, job_id=job_id, run_id=run_id, move_id=move_id,
-                                    move_state=move_state, run_state=run_state, job_state=job_state, **actors)
-        append_runtime_events(writer, commands._events, pending.events, terminal=True)
-    return result
+        finish_single_move(service, scope=scope, job_id=job_id, run_id=run_id, move_id=move_id,
+                           move_state=move_state, run_state=run_state, job_state=job_state, **actors)
+        job, run, move = _write_transitions(writer, (current.job, current.run, current.move),
+                                            runtime, pending, opening=False)
+        return move, run, job
+
+
+_LIFECYCLE_PROGRAMS = tuple(capture_command_implementations(namespace) for namespace in (
+    globals(), vars(runtime_batch),
+))

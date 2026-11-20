@@ -4,6 +4,10 @@ from contextlib import closing, contextmanager
 
 from oracledb import Connection
 
+from branespace.data_layer.authorization_journal.ceremony.acquisition.connection_lookup import (
+    authorization_coordinate,
+    reservation_sql,
+)
 from branespace.data_layer.authorization_journal.ceremony.commands.ceremonies import (
     AuthorizationCeremonyJournal,
 )
@@ -48,13 +52,10 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals
     EFFECT_RESERVED_EVENT,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
-    OPERATION_EVENT_SOURCE,
     OPERATION_RESERVED_EVENT,
-    replay_operation_event,
 )
 from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol.values import (
     digest,
-    parse_protocol_json,
 )
 
 from .authorization_graph import OracleAuthorizationCeremonyGraph, prefetch_graph
@@ -95,34 +96,10 @@ class OracleAuthorizationCeremonyStore(TransactionCeremonyReads, AuthorizationCe
         return self._projection.current(binding_digest=binding_digest)
 
     def _lookup_authorization_id(self, connection_id, authorization_profile_id):
-        identities = set()
-        rows = iter_rows(
-            self._db,
-            "SELECT * FROM events WHERE event_type = :1 AND ((JSON_VALUE(payload_json, "
-            "'$.connection_id.stringOnly()' RETURNING VARCHAR2(4000))) = :2 OR (JSON_VALUE(payload_json, "
-            "'$.operation_record.connection_id.stringOnly()' RETURNING VARCHAR2(4000))) = :3)",
-            (OPERATION_RESERVED_EVENT, connection_id, connection_id),
-        )
-        with closing(rows):
-            for row in rows:
-                fact = _event(row)
-                if (fact.source, fact.actor_id) != (
-                    OPERATION_EVENT_SOURCE,
-                    "ai.branespace.core.connections"
-                    if fact.payload.get("operation_kind") == "refresh"
-                    else "local.node.operator",
-                ):
-                    raise AuthorizationCeremonyUnavailable
-                value = replay_operation_event(
-                    None,
-                    OPERATION_RESERVED_EVENT,
-                    parse_protocol_json(row["payload_json"].encode(), maximum_bytes=16384),
-                ).record.payload
-                if value["authorization_profile_id"] == authorization_profile_id:
-                    identities.add(value["authorization_id"])
-        if len(identities) > 1:
-            raise AuthorizationCeremonyUnavailable
-        return None if not identities else identities.pop()
+        query = reservation_sql("oracle", ":1", ":2", ":3")
+        parameters = (OPERATION_RESERVED_EVENT, connection_id, connection_id)
+        with closing(iter_rows(self._db, query, parameters)) as rows:
+            return authorization_coordinate(rows, authorization_profile_id, _event)
 
     def find_pending_callback(self, state_digest):
         """State hash locates an attempt only; the caller still must prove issuer and state."""

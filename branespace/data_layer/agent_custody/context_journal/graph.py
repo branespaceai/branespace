@@ -2,11 +2,14 @@
 
 from contextlib import closing
 from importlib import import_module
+from itertools import batched
 
+from branespace.data_layer.agent_custody.graph_sets import write
 from branespace.data_layer.transactions.canonical_commands import (
     capture_command_implementations,
 )
 from branespace.kernel.domain.model_context.persistence import CONTEXT_OPERATION_BRANE
+from branespace.kernel.domain.substrate.branes import RelationDraft
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
@@ -48,31 +51,22 @@ def project_operation(phase, command, operation_id, creation, relations, *, dial
     _insert(phase, dialect, "branes", ("id", "brane_type", "source_event_id"), (
         (operation_id, CONTEXT_OPERATION_BRANE, creation.id),
     ))
-    _insert(phase, dialect, "relations", ("id", "relation_type", "source_event_id", "weight", "schema_version"),
-        tuple((identity, kind, event.id, 1.0, 1) for identity, kind, event, _ in relations))
-    _insert(phase, dialect, "relation_participants", ("relation_id", "position", "role", "target_type", "target_id"),
-        tuple((identity, p.position, p.role, p.target_type.value, p.target_id)
-              for identity, _, _, participants in relations for p in participants))
+    write_links(phase, dialect, ((identity, kind, event.id, participants)
+                                for identity, kind, event, participants in relations))
     _insert(phase, dialect, "resource_ownerships", (
         "resource_id", "principal_id", "private_space_id", "ownership_relation_id", "source_event_id",
     ), ((operation_id, command.principal.principal_id, command.principal.private_space_id,
          relations[0][0], relations[0][2].id),))
-    if dialect == "sqlite":
-        # Native adapters derive adjacency from participants. SQLite maintains
-        # its existing projection in one statement for the two exact relations.
-        with closing(phase.session._connection.execute(
-            "INSERT INTO relation_adjacency (anchor_target_type,anchor_target_id,relation_type,"
-            "source_event_sequence,relation_id,peer_role,peer_target_type,peer_target_id,"
-            "relation_created_at,source_event_id) "
-            "SELECT a.target_type,a.target_id,r.relation_type,e.sequence,r.id,b.role,"
-            "b.target_type,b.target_id,r.created_at,e.id FROM relations r "
-            "JOIN events e ON e.id=r.source_event_id "
-            "JOIN relation_participants a ON a.relation_id=r.id "
-            "JOIN relation_participants b ON b.relation_id=r.id AND b.position<>a.position "
-            "WHERE r.id IN (?,?)", (relations[0][0], relations[1][0]),
-        )) as cursor:
-            if cursor.rowcount != 8:
-                raise TransactionScopeError("Context graph adjacency is incomplete.")
+
+
+def write_links(phase, dialect, links):
+    """The outer Context operation already owns rollback and its canonical source receipts."""
+    phase.require_scope(phase.scope)
+    writer = write.RelationProjectionWriter(phase.session._connection, phase.session.transactions, dialect)
+    for batch in batched(links, 100, strict=False):
+        rows = tuple((identity, source, RelationDraft(kind, participants))
+                     for identity, kind, source, participants in batch)
+        write._project_headers_and_participants(writer, rows)
 
 
 _GRAPH_IMPLEMENTATIONS = capture_command_implementations(globals())

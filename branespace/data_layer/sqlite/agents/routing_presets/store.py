@@ -39,7 +39,7 @@ class SQLiteRoutingProfileStore:
 
     def get(self, profile_id):
         with self._snapshot():
-            return self._current.get(profile_id)
+            return self._current.read_in_session(self, profile_id)
 
     def audit(self, profile_id):
         """Explicitly validate all superseded revisions and current projection."""

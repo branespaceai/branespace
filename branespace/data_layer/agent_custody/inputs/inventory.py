@@ -93,6 +93,8 @@ def _changed(connection, prior, native):
             column = identity if index == 0 else "input_id"
             if cursor is not None:
                 branch += f" AND ({column}>{bind('cursor')} OR {column} IS NULL)"
+            if index == 0:
+                branch += f" GROUP BY {column}"
             branch += f" ORDER BY CASE WHEN {column} IS NULL THEN 0 ELSE 1 END,{column}"
             branch += _limit(dialect)
             pages.append(f"SELECT input_id FROM ({branch}) page_{index}")
@@ -107,6 +109,8 @@ def _changed(connection, prior, native):
                 or cursor is not None and any(identity <= cursor for identity in identities)):
             raise PendingInputConflict("Queue change cursor did not advance.")
         yield identities
+        if len(identities) < 100:
+            return
         cursor = identities[-1]
 
 

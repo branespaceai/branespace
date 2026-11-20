@@ -15,6 +15,17 @@ from branespace.kernel.ports.substrate.transactions import TransactionScope
 class BraneCommands(Protocol):
     """Canonical graph writes owned by the caller's selected transaction."""
 
+    def supports_linked_brane_creation(self, scope: TransactionScope) -> bool:
+        """Whether this writer accepts a data-only ordered graph fragment."""
+        return False
+
+    def create_linked_branes_in_current_transaction(
+        self, *, scope: TransactionScope, nodes: tuple[tuple[str, str], ...], relations: tuple[RelationDraft, ...],
+        parent: tuple[str, str], actor_id: str | None,
+    ) -> tuple[tuple[Brane, ...], tuple[Relation, ...]]:
+        """Write each new brane, followed by its canonical ordered relation group."""
+        ...
+
     def create_brane_in_current_transaction(
         self, *, scope: TransactionScope, brane_type: str, actor_id: str | None,
     ) -> Brane: ...
@@ -26,6 +37,8 @@ class BraneCommands(Protocol):
     ) -> Relation: ...
 
     def get_brane(self, brane_id: str) -> Brane | None: ...
+
+    def get_branes(self, brane_ids: tuple[str, ...]) -> tuple[Brane | None, ...]: ...
 
     def create_relations_in_current_transaction(
         self, *, scope: TransactionScope, relations: Sequence[RelationDraft], actor_id: str | None,

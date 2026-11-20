@@ -60,6 +60,33 @@ class SavedCatalogConjunctiveReadTests(unittest.TestCase):
             self.revision, self.snapshot_id, **kwargs
         )
 
+    def test_catalog_source_and_unique_authorization_share_one_read(self):
+        from branespace.kernel.ports.external_authorizations.ceremonies import (
+            AuthorizationCeremonyUnavailable,
+        )
+
+        combined = SQLiteAuthorizationCeremonyStore.get_catalog_source_inputs
+        read_counts = []
+
+        def observe(store, **selectors):
+            owner = store._projection
+            with patch.object(owner, "_read", wraps=owner._read) as read:
+                result = combined(store, **selectors)
+                read_counts.append(read.call_count)
+                with self.assertRaises(AuthorizationCeremonyUnavailable):
+                    combined(store, **(selectors | {"expected_authorization_id": str(uuid4())}))
+                return result
+
+        with (
+            patch.object(SQLiteAuthorizationCeremonyStore, "get_catalog_source_inputs", observe),
+            patch.object(SQLiteAuthorizationCeremonyStore, "authorization_id_for_connection",
+                         side_effect=AssertionError("repeated connection authorization lookup")),
+        ):
+            observed = self.read(maintenance=True, readiness_revision=self.revision)
+        self.assertEqual(observed.journal, self.journal)
+        self.assertTrue(read_counts)
+        self.assertEqual(set(read_counts), {1})
+
     def test_oauth_selected_equivalence_retains_lineage_and_rejects_change_back(self):
         selected = (("saved", self.journal.terminal_fact["tool_definition_digests"][0]),)
         with fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool("saved"), tool("extra")]})):

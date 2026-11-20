@@ -126,13 +126,6 @@ def _brane(session, scope, principal, kind, actor):
     return value.id
 
 
-def _status(session, operation_id):
-    events = session.events.list_events_by_type(
-        event_types=(CONTEXT_OPERATION_STATUS,), operation_id=operation_id
-    )
-    return context_operation_status(events, operation_id)
-
-
 def _validate_sources(journal, session, scope, sources, validator):
     """Validate one original source boundary under its exact writer observation."""
     return _validate_sources_observed(journal, session, scope, sources, validator)
@@ -232,12 +225,34 @@ class ContextJournal:
 
     def read_status(self):
         with self.provider.session(readonly=True) as session, session.read_snapshot():
-            self._require_owned(session)
-            return _status(session, self.operation_id)
+            return context_operation_status(self.owned_status_events(session), self.operation_id)
+
+    def owned_status_events(self, session):
+        read = getattr(type(session), "read_owned_context_status", None)
+        if read is not None:
+            events = read(session, self.principal, self.conversation_id, self.operation_id)
+            if events is not NotImplemented:
+                return events
+        self._require_owned(session)
+        return session.events.list_events_by_type(
+            event_types=(CONTEXT_OPERATION_STATUS,), operation_id=self.operation_id,
+        )
 
     def _require_owned(self, session):
-        _require_owned(session, self.conversation_id, self.principal, "core.conversation")
-        _require_owned(session, self.operation_id, self.principal, CONTEXT_OPERATION_BRANE)
+        ids = self.conversation_id, self.operation_id
+        if len(set(ids)) != 2:
+            raise ResourceAuthorityError("Context operation is unavailable.")
+        kinds = "core.conversation", CONTEXT_OPERATION_BRANE
+        read = getattr(session.ownership, "get_owned_branes", None)
+        if not callable(read):
+            for identity, kind in zip(ids, kinds, strict=True):
+                _require_owned(session, identity, self.principal, kind)
+        else:
+            session.ownership.require_private_scope(self.principal)
+            resources = read(ids, self.principal)
+            if any(value is None or value.id != identity or value.brane_type != kind
+                   for value, identity, kind in zip(resources, ids, kinds, strict=True)):
+                raise ResourceAuthorityError("Context resource is unavailable.")
         entries = session.relations.read_adjacency_window(
             anchor_target_type="brane", anchor_target_id=self.operation_id,
             relation_type=CONVERSATION_CONTEXT_OPERATION, limit=2,

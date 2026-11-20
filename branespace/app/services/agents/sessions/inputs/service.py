@@ -1,6 +1,7 @@
 """Transport-neutral composition of durable operator intent and existing turn owners."""
 
 import hashlib
+import json
 from contextlib import contextmanager
 from dataclasses import replace
 from uuid import UUID
@@ -65,12 +66,12 @@ class PendingInputs:
             yield store
 
     @contextmanager
-    def content_transaction(self, *, readonly=False, wait_for_locks=True):
+    def content_transaction(self, *, readonly=False, wait_for_locks=True, atomic=False):
         """Bind private records and their content to one selected snapshot/writer."""
         if self._closed:
             raise PendingInputConflict("Pending input service is closed.")
         with personal_turn_session(self.execution, readonly=readonly, wait_for_locks=wait_for_locks,
-                                   admitted_writer=True) as context:
+                                   admitted_writer=True, atomic=atomic) as context:
             if readonly:
                 with context.session.personal_inputs.reader(context.principal_scope) as reader:
                     yield context, reader
@@ -131,7 +132,13 @@ class PendingInputs:
             facts = self._reconcile_facts(store, store.snapshot_facts(session_id))
             return self._snapshot(context, store, facts)
 
-    def _snapshot(self, context, store, facts):
+    def _snapshot(self, context, store, facts, *, published=None):
+        # A fresh enqueue can echo its own canonical bytes once. A duplicate
+        # reads the original command, including its originally captured surface.
+        known = {} if published is None else {published[0]: published[1]}
+        missing = tuple(record for record in facts.inputs if record not in known)
+        commands = self._commands_for(missing, store=store, content=context.session.structured_content)
+        known.update(zip(missing, commands, strict=True))
         active = dict(facts.turns).get(facts.session.active_turn_id)
         return dict(
             control=facts.control.payload(),
@@ -142,9 +149,8 @@ class PendingInputs:
                 and active.execution_profile in STEER_PROFILES
                 else None
             ),
-            items=[self._project_input(context, store, record, facts.latest_route, command=command)
-                   for record, command in zip(facts.inputs, self._commands_for(
-                       facts.inputs, store=store, content=context.session.structured_content), strict=True)],
+            items=[self._project_input(context, store, record, facts.latest_route, command=known[record])
+                   for record in facts.inputs],
         )
 
     @staticmethod
@@ -209,7 +215,8 @@ class PendingInputs:
             )
         ).hexdigest()
         raw = self._content(command)
-        with self.content_transaction() as (context, store):
+        content_id = ObjectId.from_bytes(raw).value
+        with self.content_transaction(atomic=True) as (context, store):
             facts = store.snapshot_facts(session_id)
             session = facts.session
             previous = store.get(input_id)
@@ -233,13 +240,16 @@ class PendingInputs:
                     revision=1,
                     state="pending",
                     position=max((r.position for r in records), default=0) + 1,
-                    command_object_id=ObjectId.from_bytes(raw).value,
+                    command_object_id=content_id,
                     request_digest=digest,
                     target_turn_id=target_turn_id,
                 ),
                 content=raw,
             )
             facts = replace(facts, inputs=(*facts.inputs, record))
+            if _return_snapshot and record.command_object_id == content_id and (
+                    getattr(self.command, "__func__", None) is _COMMAND_READER):
+                return self._snapshot(context, store, facts, published=(record, json.loads(raw)))
             return self._enqueue_result(context, store, record, _return_snapshot, facts=facts)
 
     def _enqueue_result(self, context, store, record, return_snapshot, *, facts):
@@ -429,15 +439,28 @@ class PendingInputs:
         return items
 
     def claim(self, session_id, *, wait_for_locks=True, store=None,
-              _return_command=False, content=None, _settle_routing=False):
+              _return_command=False, content=None, _settle_routing=False, _terminal_offer=None):
         if store is None:
-            with self.content_transaction(wait_for_locks=wait_for_locks) as (context, current):
+            with self.content_transaction(wait_for_locks=wait_for_locks, atomic=True) as (context, current):
                 return self.claim(session_id, store=current, _return_command=_return_command,
                                   content=context.session.structured_content,
-                                  _settle_routing=_settle_routing)
+                                  _settle_routing=_settle_routing, _terminal_offer=_terminal_offer)
         # A routing settlement may already own this principal-bound writer.
         # The store enforces its scope; no claim escapes before its owner commits.
         facts = store.snapshot_facts(session_id)
+        if _terminal_offer is not None and len(facts.inputs) == 1 and facts.latest_route is None:
+            item = facts.inputs[0]
+            turn = dict(facts.turns).get(item.turn_id)
+            if (item.mode == "queue" and item.state == "running" and item.session_id == session_id
+                    and (item.input_id, item.revision, item.turn_id) == _terminal_offer
+                    and facts.session.active_turn_id is None and facts.session.latest_turn_id == item.turn_id
+                    and turn is not None and turn.turn_id == item.turn_id and turn.state == "completed"):
+                # The independently admitted writer owns the whole inventory.
+                # Its only action is settlement of this exact acknowledged input.
+                expected = item.advance(state="completed", reason=None)
+                if store.advance(item, state="completed", reason=None) != expected:
+                    raise PendingInputConflict("Completed input receipt differs from its linked turn.")
+                return None
         if _settle_routing:
             items, control = self._settle_routing_inputs(
                 store, facts.inputs, content=content, control=facts.control)
@@ -451,12 +474,11 @@ class PendingInputs:
         if (
             session.active_turn_id
             or facts.control.paused
-            or store.active_route(session_id)
             or any(r.state in {"dispatching", "running"} for r in items)
         ):
             return None
         item = next((r for r in items if r.mode == "queue" and r.state == "pending"), None)
-        if item is None:
+        if item is None or store.active_route(session_id):
             return None
         # Capture the checked immutable intent in the same pre-write cut. The
         # transition changes only state/revision, and its canonical readback
@@ -496,8 +518,11 @@ class PendingInputs:
     def acknowledge(self, item, turn_id):
         with self.transaction() as store:
             current = store.get(item.input_id)
-            if current.state == "dispatching":
-                store.advance(current, state="running", turn_id=turn_id)
+            if current is None or current.session_id != item.session_id:
+                return False
+            if current == item and current.state == "dispatching":
+                current = store.advance(current, state="running", turn_id=turn_id)
+            return current.turn_id == turn_id and current.state in ({"running"} | TERMINAL)
 
     def sessions(self, *, wait_for_locks=True):
         # Inventory's managed-origin validation requires the current writer.

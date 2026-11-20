@@ -8,9 +8,44 @@ from branespace.kernel.domain.model_context.persistence import (
     CONTEXT_EVENT_SOURCE,
     CONTEXT_OPERATION_STARTED,
 )
+from branespace.kernel.ports.models.context_journal import ContextBeginCommand
 
 from . import readback
-from .journal import ContextJournal
+from .journal import ContextJournal, _journal_transaction
+
+
+def _candidates(session, owner, target, compactor, revision, before):
+    return session.conversations.read_context_operation_candidates(
+        conversation_id=owner.conversation_id, model_target=target,
+        compaction_provider_id=compactor.provider_id, compaction_revision=compactor.configuration_revision,
+        profile_revision=revision, limit=100, before_sequence=before, prefer_summary_candidates=True,
+    )
+
+
+def start_context_journal(owner, units, *, target, compactor, profile, actor_id, inspect_cache):
+    """The common empty lookup and journal start use the same current configuration."""
+    fields = dict(principal=owner.principal, conversation_id=owner.conversation_id, actor_id=actor_id,
+                  model_target=target, compaction_provider_id=profile.document.compaction_provider_id,
+                  profile_revision=profile.revision, process_generation=owner.generation_id, **owner.journal_parent)
+    with _journal_transaction(owner.storage_provider, admitted=True) as (session, scope):
+        session.require_participants(scope)
+        compactor.require_in_session(session, scope=scope)
+        if not units or not inspect_cache or not _candidates(session, owner, target, compactor, profile.revision, None):
+            command = ContextBeginCommand(**fields, compaction_revision=compactor.configuration_revision)
+            operation_id = session.apply_context_begin(command, scope=scope)
+        else:
+            operation_id = None
+    if operation_id is not None:
+        journal = ContextJournal(storage_provider=owner.storage_provider, principal=owner.principal,
+            conversation_id=owner.conversation_id, operation_id=operation_id, actor_id=actor_id)
+        return units, {}, journal
+    # A candidate may require reading and validating every covered source. Release
+    # the writer during that work and acquire fresh authority at the actual start.
+    selected, summaries = reusable_context(owner, units, target=target, compactor=compactor,
+                                           profile_revision=profile.revision)
+    journal = ContextJournal.begin(storage_provider=owner.storage_provider, **fields,
+        require_authority=compactor.require_in_session, compaction_revision=compactor.configuration_revision)
+    return selected, summaries, journal
 
 
 def reusable_context(owner, units, *, target, compactor, profile_revision, inspect_cache=True):
@@ -28,16 +63,7 @@ def reusable_context(owner, units, *, target, compactor, profile_revision, inspe
         current = canonical_coverage(span for unit in units for span in unit.sources)
         target_fields = asdict(target)
         while True:
-            page = session.conversations.read_context_operation_candidates(
-                conversation_id=owner.conversation_id,
-                model_target=target,
-                compaction_provider_id=compactor.provider_id,
-                compaction_revision=compactor.configuration_revision,
-                profile_revision=profile_revision,
-                limit=100,
-                before_sequence=before,
-                prefer_summary_candidates=True,
-            )
+            page = _candidates(session, owner, target, compactor, profile_revision, before)
             if not page:
                 return units, {}
             for candidate in page:

@@ -95,20 +95,20 @@ def private_invocation_parts(request, *, dialect, ownership_columns):
     )
 
 
-def decode_private_ownership(records, principal, *, reader, columns):
+def decode_private_ownership(records, principal, *, reader, columns, with_resource=False):
     selected = tuple(row for row in records if row["record_role"] == "iv_ownership")
     if len(selected) > 1:
         raise ResourceAuthorityError("Resource ownership is ambiguous.")
     if not selected or (
         selected[0]["iv_owner_principal_id"], selected[0]["iv_owner_private_space_id"]
     ) != (principal.principal_id, principal.private_space_id):
-        return None
+        return (None, None) if with_resource else None
     ownership = ResourceOwnership(**{name: selected[0]["iv_owner_" + name] for name in _OWNERSHIP_FIELDS})
     fields = tuple(f"{alias}_{name}" for alias, names in columns.items() for name in names)
     fields += ("candidate_count", "candidate_id")
     graph = sorted((row for row in records if row["record_role"] == "iv_ownership_graph"),
                    key=lambda row: row["record_position"])
-    reader._require_ownership_records(
+    resource = reader._require_ownership_records(
         ownership, [{name: row["iv_owner_graph_" + name] for name in fields} for row in graph],
     )
-    return ownership
+    return (ownership, resource) if with_resource else ownership

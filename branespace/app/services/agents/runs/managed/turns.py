@@ -77,6 +77,7 @@ from branespace.kernel.domain.governance.scoped_permissions import ScopedPermiss
 from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text_blocks,
 )
+from branespace.kernel.ports.agents.agent_run_composition_presets import read_preset_with_event
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
 from branespace.kernel.ports.agents.pending_inputs import PendingInputHead
 from branespace.kernel.ports.substrate.namespace import ManagedRuntimeHandle
@@ -250,9 +251,9 @@ def accept_managed_turn_in_transaction(
     )
     if conversation is None or conversation.archived:
         raise ManagedTurnUnavailable("Private conversation is unavailable.")
-    preset = session.presets.get(preset_id)
+    preset, latest = read_preset_with_event(session.presets, preset_id)
     try:
-        require_current_preset(preset, session.presets.latest_event(preset_id))
+        require_current_preset(preset, latest)
     except AgentRunCompositionPresetValidationError:
         raise ManagedTurnUnavailable("Selected preset canonical evidence is unavailable.") from None
     if (

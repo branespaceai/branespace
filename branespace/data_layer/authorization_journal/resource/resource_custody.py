@@ -293,6 +293,7 @@ def require_resource_state(
     read_selection,
     require_dispatch,
     require_recipient,
+    read_approved_selection=None,
 ):
     """Shared credential-generation policy over canonical adapter-owned reads."""
     key, authority_key = {
@@ -350,7 +351,8 @@ def require_resource_state(
     approval = next(
         a for a in snapshot.approvals if a.digest == snapshot.binding["ceremony_approval_digest"]
     )
-    selection = read_selection(approval.payload["parents"]["registration_selection_id"])
+    selection = (read_selection(approval.payload["parents"]["registration_selection_id"])
+                 if read_approved_selection is None else read_approved_selection(approval))
     if selection is None:
         raise OAuthResourceUseUnavailable
     commitments = resource_commitments(

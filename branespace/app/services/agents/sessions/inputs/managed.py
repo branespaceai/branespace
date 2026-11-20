@@ -56,6 +56,7 @@ from branespace.kernel.domain.substrate.json_values import (
     to_json_compatible,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.ports.agents.agent_run_composition_presets import read_preset_with_event
 from branespace.kernel.ports.agents.pending_inputs import PendingInputInspection
 from branespace.kernel.ports.governance.managed_access import (
     MANAGED_CONTEXTUAL_INPUT_CONTRACT,
@@ -334,8 +335,7 @@ class ManagedInputApplication:
             contextual=bool(command.get("attachments")) if contextual is None else contextual,
         )
         record = require_current_preset(
-            session.presets.get(command["preset_id"]),
-            session.presets.latest_event(command["preset_id"]),
+            *read_preset_with_event(session.presets, command["preset_id"]),
         )
         if (
             record.status is not AgentRunCompositionPresetStatus.ACTIVE

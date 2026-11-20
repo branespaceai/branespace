@@ -58,30 +58,18 @@ def read_agent_candidates(events, *, parent, event_types):
     read = getattr(events, "read_event_windows", None)
     if read is None:
         return events.list_events_by_type(event_types=event_types)
-    parent_types = tuple(kind for kind in _PARENT_TYPES if kind in event_types)
-    memory_types = tuple(kind for kind in _MEMORY_TYPES if kind in event_types)
-    invocation = parent.job_metadata["agent_run_invocation_id"]
-    roots = [EventReadWindow(parent_types, 256, **{field: value}) for field, value in (
-        ("agent_run_invocation_id", invocation), ("job_id", parent.job.id),
-        ("run_id", parent.run.id), ("move_id", parent.move.id),
-    )]
-    roots.append(EventReadWindow((CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,), 256, invocation_id=invocation))
-    if not callable(getattr(events, "read_agent_relation_events", None)):
-        # Compatibility readers without canonical participant locators retain
-        # the complete family. Native readers acquire it after child discovery.
-        roots.append(EventReadWindow((RELATION_CREATED_EVENT_TYPE,), 256,
-                                     relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE))
-    if memory_types:
-        roots.append(EventReadWindow(memory_types, 256, parent_operation_id=invocation))
+    roots, memory_types = agent_root_windows(
+        event_types, invocation=parent.job_metadata["agent_run_invocation_id"],
+        job_id=parent.job.id, run_id=parent.run.id, move_id=parent.move.id,
+        relation_locators=callable(getattr(events, "read_agent_relation_events", None)),
+    )
     initial = read_windows(read, tuple(roots))
     child_ids = {value for event in initial
                  if event.event_type == AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE
                  and isinstance((value := event.payload.get("child_model_invocation_id")), str) and value}
     operation_ids = {value for event in initial if event.event_type in memory_types
                      and isinstance((value := event.payload.get("operation_id")), str) and value}
-    child_types = tuple(kind for kind in event_types if kind not in (
-        *_PARENT_TYPES, *_MEMORY_TYPES, RELATION_CREATED_EVENT_TYPE,
-    ))
+    child_types = child_event_types(event_types)
     try:
         children = []
         for identity in sorted(child_ids):
@@ -102,3 +90,26 @@ def read_agent_candidates(events, *, parent, event_types):
             raise _AgentRunFactReadUnavailable
         found[event.id] = event
     return tuple(sorted(found.values(), key=lambda event: event.sequence))
+
+
+def agent_root_windows(event_types, *, invocation, job_id, run_id, move_id, relation_locators):
+    parent_types = tuple(kind for kind in _PARENT_TYPES if kind in event_types)
+    memory_types = tuple(kind for kind in _MEMORY_TYPES if kind in event_types)
+    roots = [EventReadWindow(parent_types, 256, **{field: value}) for field, value in (
+        ("agent_run_invocation_id", invocation), ("job_id", job_id),
+        ("run_id", run_id), ("move_id", move_id),
+    )]
+    roots.append(EventReadWindow((CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,), 256, invocation_id=invocation))
+    if not relation_locators:
+        # Compatibility readers without canonical participant locators retain
+        # the complete family. Native readers acquire it after child discovery.
+        roots.append(EventReadWindow((RELATION_CREATED_EVENT_TYPE,), 256,
+                                     relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE))
+    if memory_types:
+        roots.append(EventReadWindow(memory_types, 256, parent_operation_id=invocation))
+    return tuple(roots), memory_types
+
+
+def child_event_types(event_types):
+    return tuple(kind for kind in event_types
+                 if kind not in (*_PARENT_TYPES, *_MEMORY_TYPES, RELATION_CREATED_EVENT_TYPE))

@@ -53,7 +53,7 @@ def _same_callback(first, second):
 
 
 def read_command_set(owner, *, selectors, dialect, classes, implementations,
-                     content_program, event_program):
+                     content_program, event_program, allow_uncaptured=False):
     """Read only the exact native decoder and the caller's existing connection."""
     participants = (owner, owner._execution, owner._content, owner._models, owner._models._events)
     if (tuple(type(value) for value in participants) != classes
@@ -73,11 +73,11 @@ def read_command_set(owner, *, selectors, dialect, classes, implementations,
     for brane_id, _ in selectors:
         require_structured_content_reference(brane_id, PERSONAL_INPUT_CONTENT_SCHEMA_ID)
     data = command_rowsets.acquire_command_batch(owner._connection, selectors, dialect=dialect)
-    return tuple(_decode_command(owner, brane_id, object_id, rows, dialect=dialect)
+    return tuple(_decode_command(owner, brane_id, object_id, rows, dialect=dialect, allow_uncaptured=allow_uncaptured)
                  for (brane_id, object_id), rows in zip(selectors, data, strict=True))
 
 
-def _decode_command(owner, brane_id, object_id, rows, *, dialect):
+def _decode_command(owner, brane_id, object_id, rows, *, dialect, allow_uncaptured=False):
     references = unpack(rows["reference_rows"])
     if not references:
         raise ObjectNotFoundError("Referenced structured content is unavailable.")
@@ -87,7 +87,10 @@ def _decode_command(owner, brane_id, object_id, rows, *, dialect):
     ):
         raise ObjectStoreIntegrityError("Captured content reference differs.")
     stored = StoredObject(object_id, reference["size_bytes"])
-    kind = _one(unpack(rows["kind_rows"]), "Captured command kind is unavailable.")["command_kind"]
+    kinds = unpack(rows["kind_rows"])
+    if allow_uncaptured and not kinds:
+        return None
+    kind = _one(kinds, "Captured command kind is unavailable.")["command_kind"]
     bound = 131_072 if kind in {"ordinary", "ordinary_text"} else 2_000_000
     if stored.size_bytes > bound:
         raise ObjectStoreIntegrityError("Captured command exceeds its read bound.")
@@ -97,6 +100,24 @@ def _decode_command(owner, brane_id, object_id, rows, *, dialect):
     if len(raw) != stored.size_bytes or ObjectId.from_bytes(raw) != object_id:
         raise ObjectStoreIntegrityError("Execution fields differ from captured intent.")
     return value
+
+
+def capture_published_command(owner, brane_id, stored, raw, scope, implementations):
+    """Validate an existing immutable envelope in one read, or write its missing fields once."""
+    if command_implementations_current(implementations, participants=(owner,)):
+        try:
+            captured = owner._read_command_batch(((brane_id, stored.object_id),), allow_uncaptured=True)
+        except (ObjectNotFoundError, ObjectStoreIntegrityError):
+            # The original capture can reconstruct a missing profile reference.
+            # It still requires complete agreement with the immutable command.
+            captured = NotImplemented
+        if captured is not NotImplemented:
+            if captured[0] is None:
+                owner._capture_fields(stored.object_id.value, raw, scope=scope, known_new=True)
+            elif canonical_json_bytes(captured[0]) != raw:
+                raise ObjectStoreIntegrityError("Captured command identity conflicts.")
+            return
+    owner.capture_fields(stored.object_id.value, raw, scope=scope)
 
 
 def _one(values, message):

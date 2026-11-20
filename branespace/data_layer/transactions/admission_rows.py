@@ -72,6 +72,9 @@ class VisitInputs:
     clock: object
     runtime_cursor: object
     heads: bool = True
+    profile_cursor: object = None
+    optional_runtime: bool = False
+    optional_profile: bool = False
 
 
 def visit_parts(dialect, program):
@@ -85,6 +88,9 @@ def visit_parts(dialect, program):
     if type(program) is VisitInputs and program.runtime_cursor is not None:
         parts += (preparation_frontier_part(program.runtime_cursor, 0, runtime_only=True, dialect=dialect,
                                             namespace="visit_runtime", full_event=True),)
+    if type(program) is VisitInputs and program.profile_cursor is not None:
+        parts += (preparation_frontier_part(program.profile_cursor, 0, runtime_only=False, dialect=dialect,
+                                            namespace="visit_profile", full_event=True),)
     return parts
 
 
@@ -116,17 +122,30 @@ def with_visit_heads(observation, records, program):
     if type(clock_program) is ClockComponents:
         selected = tuple(row for row in records if row["record_role"] == "committed_change")
         clock = (clock_program, clock_program.decode(selected))
-    current = None
-    if type(program) is VisitInputs and program.runtime_cursor is not None:
-        prefix = "visit_runtime_0_"
+    def checked(cursor, namespace, runtime_only, optional):
+        if cursor is None:
+            return None
+        prefix = namespace + "_0_"
         found = tuple(row for row in records if row["record_role"] == prefix + "row")
-        if unchanged_preparation_frontiers(((program.runtime_cursor, True),), found, observation,
-                                          namespace="visit_runtime"):
+        if unchanged_preparation_frontiers(((cursor, runtime_only),), found, observation, namespace=namespace):
             if found[0][prefix + "sequence"] is not None:
-                read_stored_event({name: found[0][prefix + name] for name in
-                    ("id", "sequence", "source", "event_type", "actor_id", "payload_json", "created_at")})
-            current = program.runtime_cursor
-    return replace(observation, visit_heads=visit_heads, visit_clock=clock, visit_runtime=current)
+                try:
+                    read_stored_event({name: found[0][prefix + name] for name in
+                        ("id", "sequence", "source", "event_type", "actor_id", "payload_json", "created_at")})
+                except (TypeError, ValueError):
+                    if optional:
+                        return None
+                    raise
+            return cursor
+        return None
+
+    runtime = profile = None
+    if type(program) is VisitInputs:
+        runtime = checked(program.runtime_cursor, "visit_runtime", True, program.optional_runtime)
+        profile = checked(program.profile_cursor, "visit_profile", False, program.optional_profile)
+    return replace(
+        observation, visit_heads=visit_heads, visit_clock=clock, visit_runtime=runtime, visit_profile=profile
+    )
 
 
 def observed_visit_heads(reader, participant):
@@ -534,7 +553,7 @@ def read_current_preparation_frontier(
 
     if reader is None:
         return acquire()
-    return read_observed_record(
+    result = read_observed_record(
         reader,
         participant="preparation_changes",
         key=(
@@ -549,6 +568,13 @@ def read_current_preparation_frontier(
         ),
         read=acquire,
     )
+    phase = getattr(getattr(reader, "_transactions", None), "_storage_phase", None)
+    session = getattr(phase, "session", None)
+    retention = getattr(session, "_fact_retention_scope", None)
+    if (result[1] is not None and retention is not None and session.preparation_changes is reader
+            and retention.namespace.history == result[0].history):
+        retention.select_frontier(cursor, runtime_only)
+    return result
 
 
 def _acquire_current_preparation_frontier(
@@ -623,9 +649,10 @@ def _acquire_current_preparation_frontier(
             return observation, ProfilePreparationChanges(cursor, frozenset(), False, None)
         phase = None if reader is None else getattr(reader._transactions, "_storage_phase", None)
         initial = getattr(phase, "_runtime_cursor", None)
-        if (runtime_only and getattr(phase, "_entry_visit", None) is observation
-                and (observation.visit_runtime == cursor or initial is not None and phase.scope is None
-                     and initial[0] is reader and initial[1] is observation and initial[2] == cursor)):
+        if (getattr(phase, "_entry_visit", None) is observation and
+                (observation.visit_profile == cursor or runtime_only and (
+                    observation.visit_runtime == cursor or initial is not None and phase.scope is None
+                    and initial[0] is reader and initial[1] is observation and initial[2] == cursor))):
             return observation, ProfilePreparationChanges(observation.cursor, frozenset(), False, None)
         sql, values = statement((frontier,), dialect=dialect, maximum_rows=1)
         evidence = components.read(connection, sql, values)

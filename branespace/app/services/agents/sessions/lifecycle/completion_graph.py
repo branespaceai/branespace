@@ -156,7 +156,7 @@ def record_completed_message_graph(
                     run_id=run_id, move_id=move_id)
     output, _ = record_message_graph_with_links(
         registry=registry, scope=scope, conversation_id=conversation_id, content=content,
-        content_store=content_store, actor_id=actor_id, links_for_message=None if drafts else links,
+        content_store=content_store, actor_id=actor_id, links_for_message=None if drafts else links, planned_links=True,
     )
     if not drafts:
         return output, ()

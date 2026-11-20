@@ -37,6 +37,21 @@ class ModelTurnPublicationTests(unittest.TestCase):
     def test_known_publication_failure_settles_requested_cancellation(self):
         self._exercise("cancelled_failure", "cancelled")
 
+    def test_disclosed_basic_text_and_cancellation_share_the_current_claim(self):
+        with tempfile.TemporaryDirectory() as directory:
+            service, preset_id, revision = configured_service(Path(directory))
+            create_and_submit(service, preset_id=preset_id, preset_revision=revision, suffix="captured-claim")
+            generation = new_worker_generation_id()
+            claimed = service.claim_next_turn(generation_id=generation)
+            options = dict(claimed=claimed, generation_id=generation)
+            self.assertEqual(service.read_submitted_request_blocks(**options, _include_cancellation=True),
+                             (service.read_submitted_request_blocks(**options), False))
+            service.cancel_turn(session_id=claimed.conversation_id, turn_id=claimed.turn_id,
+                                command_origin="local.http", authority_scope=AUTHORITY_SCOPE,
+                                idempotency_key="cancel-captured-claim")
+            self.assertEqual(service.read_submitted_request_blocks(**options, _include_cancellation=True), ((), True))
+            self.assertEqual(service.settle_requested_cancellation(**options).state, "cancelled")
+
     def _exercise(self, failure, expected_state):
         with tempfile.TemporaryDirectory() as directory:
             service, preset_id, revision = configured_service(Path(directory))

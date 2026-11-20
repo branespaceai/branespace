@@ -97,6 +97,10 @@ class BoundPersonalPendingInputs(PersonalPendingInputReader, Protocol):
         previous: PendingInput | None = None,
         content: bytes | None = None,
     ) -> PendingInput: ...
+    def link_accepted_turn(self, record: PendingInput, accepted) -> PendingInput:
+        """Link the current private turn to its dispatching input in this writer."""
+        ...
+
     def advance(
         self, record: PendingInput, *, content: bytes | None = None, **changes
     ) -> PendingInput: ...

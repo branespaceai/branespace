@@ -94,7 +94,7 @@ def read_personal_turn_set(personal, turn_ids, *, conversation_id, principal_sco
         return tuple(result[identity] for identity in turn_ids)
 
 
-def _inventory_rows(connection, identities, *, dialect):
+def _inventory_rows(connection, identities, *, dialect, page=None):
     """One set of projections, bounded lifecycle facts and attachment witnesses."""
     from branespace.data_layer.agent_custody.graph_sets.rowsets import (
         oracle_packed_array,
@@ -105,10 +105,21 @@ def _inventory_rows(connection, identities, *, dialect):
     native = _Native(dialect)
     bind, table = native.bind, native.table
     dual = " FROM dual" if dialect == "oracle" else ""
-    parameters = {f"ptr_id_{i}": value for i, value in enumerate(identities)}
-    requested = "requested AS (" + " UNION ALL ".join(
-        f"SELECT {bind(name)} AS turn_id{dual}" for name in parameters
-    ) + ")"
+    if page is None:
+        parameters = {f"ptr_id_{i}": value for i, value in enumerate(identities)}
+        requested = ["requested AS (" + " UNION ALL ".join(
+            f"SELECT {bind(name)} AS turn_id{dual}" for name in parameters
+        ) + ")"]
+        bound, order = len(identities), ""
+    else:
+        from branespace.data_layer.agent_custody.turns.candidates import (
+            conversation_inventory_parts,
+        )
+
+        ctes, selection, parameters = conversation_inventory_parts(**page, dialect=dialect, include_sequence=True)
+        requested = [*ctes, "requested AS (" + selection + ")"]
+        bound = page["limit"]
+        order = " ORDER BY q.accepted_sequence " + ("DESC" if page["terminal"] else "ASC")
     cohort = "history_transition_id" if dialect == "sqlite" else "history_id"
     fields = (*TURN_FIELDS, *SELECTION_FIELDS, cohort)
     kinds = {f"ptr_kind_{i}": kind for i, kind in enumerate(TURN_EVENT_TYPES)}
@@ -129,7 +140,7 @@ def _inventory_rows(connection, identities, *, dialect):
         "JOIN requested q ON q.turn_id=a.turn_id)")
     event_fields = tuple((name, "e." + name) for name in (*EVENT_FIELDS, "ordinal"))
     packed_attachments = tuple((name, "a." + name) for name in (*attachment_fields, "ordinal"))
-    ctes, joins, hint = [requested, lifecycle, attachments], "", ""
+    ctes, joins, hint = [*requested, lifecycle, attachments], "", ""
     if dialect == "oracle":
         # Correlated packing and MIN/MAX reopened the complete lifecycle set
         # for each requested turn. Aggregate each set once; the full extents
@@ -171,8 +182,12 @@ def _inventory_rows(connection, identities, *, dialect):
         + f"LEFT JOIN {table('conversation_agent_turns')} t ON t.turn_id=q.turn_id" + joins)
     parameters.update(ptr_exclusion_kind=RESTORED_DELETION_EVENT,
         ptr_attachment_kind=CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE)
-    records = _read(connection, query, parameters, dialect=dialect, bound=len(identities))
-    if len(records) != len(identities) or {r["inventory_turn_id"] for r in records} != set(identities):
+    records = _read(connection, query + order, parameters, dialect=dialect, bound=bound)
+    if page is not None:
+        identities = tuple(validate_uuid("turn_id", row["inventory_turn_id"]) for row in records)
+    if len(records) != len(identities) or {r["inventory_turn_id"] for r in records} != set(identities) or (
+        len(set(identities)) != len(identities)
+    ):
         raise TransactionScopeError("Personal inventory differs from its selectors.")
     selected = {}
     for record in records:
@@ -191,7 +206,30 @@ def _inventory_rows(connection, identities, *, dialect):
     return tuple(selected[identity] for identity in identities)
 
 
-def _parts(turn_id, before_sequence, *, dialect, ownership_columns, include_ownership):
+def read_history_page(personal, conversation_id, before_sequence, limit, principal, profiles, current):
+    from branespace.data_layer.transactions.phase import read_observed_record
+
+    def key(cursor):
+        return "history_before", conversation_id, cursor, limit, principal, profiles
+
+    def complete_suffix(records):
+        adapter = personal._read_adapter
+        if (records and len(records) < limit and type(adapter) is PersonalTurnReadAdapter
+                and adapter._share_records(personal) and adapter._inventory_program(personal, current)
+                and getattr(adapter.acquire_page, "__func__", None) is _PAGE_ACQUIRE
+                and _inventory_rows is _INVENTORY_ROWS):
+            return {key(records[-1].accepted_event_sequence): ()}
+        return {}
+
+    return read_observed_record(
+        personal, participant="personal_turns", key=key(before_sequence),
+        read=lambda: personal._inventory(conversation_id, principal, current, after_sequence=None,
+                                         before_sequence=before_sequence, limit=limit, terminal=True),
+        related=complete_suffix,
+    )
+
+
+def _parts(turn_id, before_sequence, *, dialect, ownership_columns, include_ownership, new_conversation=None):
     native = _Native(dialect)
     bind, table = native.bind, native.table
     personal = _personal_parts(turn_id, native=native)
@@ -203,13 +241,14 @@ def _parts(turn_id, before_sequence, *, dialect, ownership_columns, include_owne
     parts = [personal]
     if include_ownership:
         for ctes, keys, fields, joins, parameters in private_ownership_parts(
-            None, dialect=dialect, ownership_columns=ownership_columns,
+            new_conversation, dialect=dialect, ownership_columns=ownership_columns,
         ):
             # The turn's stored conversation selector locates ownership; it is
             # checked against canonical lifecycle facts before release.
-            ctes = [sql.replace(bind("iv_private_conversation"),
-                               "(SELECT conversation_id FROM ctx_turn)") for sql in ctes]
-            parameters.pop("iv_private_conversation", None)
+            if new_conversation is None:
+                ctes = [sql.replace(bind("iv_private_conversation"),
+                                   "(SELECT conversation_id FROM ctx_turn)") for sql in ctes]
+                parameters.pop("iv_private_conversation", None)
             parts.append((ctes, keys, fields, joins, parameters))
     ordinal = "CAST(ordinal AS SIGNED)" if dialect == "mysql" else "ordinal"
     parts.append((
@@ -223,13 +262,15 @@ def _parts(turn_id, before_sequence, *, dialect, ownership_columns, include_owne
          "AND pa.turn_id=k.record_key AND pa.ordinal=k.record_position"],
         {},
     ))
+    history_lower_bound = ("AND e.sequence>(SELECT MIN(sequence) FROM ctx_lifecycle) "
+                           if new_conversation is None else "")
     flags = (
         f"CASE WHEN EXISTS (SELECT 1 FROM {table('core_history_deletion_exclusions')}) "
         f"OR EXISTS (SELECT 1 FROM {table('events')} WHERE event_type={bind('ptr_exclusion_kind')}) "
         "THEN 1 ELSE 0 END AS ptr_exclusions",
         f"CASE WHEN EXISTS (SELECT 1 FROM {table('events')} e "
         "WHERE e.event_type='kernel.storage.history_transitioned.v1' "
-        "AND e.sequence>(SELECT MIN(sequence) FROM ctx_lifecycle) "
+        f"{history_lower_bound}"
         "AND e.sequence<=(SELECT MAX(sequence) FROM ctx_lifecycle)) THEN 1 ELSE 0 END AS ptr_transition",
         f"CASE WHEN EXISTS (SELECT 1 FROM {table('relation_participants')} p "
         f"JOIN {table('relations')} r ON r.id=p.relation_id "
@@ -268,7 +309,7 @@ class PersonalTurnReadAdapter:
         self.functions = tuple((module, name, value) for module in modules
                               for name, value in vars(module).items() if type(value) is FunctionType)
 
-    def acquire(self, personal, turn_id, principal, current, *, before_sequence, ownership, local_inspection=False):
+    def _current_readers(self, personal, current):
         owners = (personal, personal._turns, personal._identities,
                   personal._ownership, personal._history)
         connection, transactions = personal._connection, personal._transactions
@@ -279,46 +320,105 @@ class PersonalTurnReadAdapter:
             or not native_readers_match(owners, self.readers, connection)
             or any(getattr(module, name) is not value for module, name, value in self.functions)
         ):
-            return NotImplemented
+            return False
         if any(getattr(owner, "_transactions", transactions) is not transactions for owner in owners):
             raise TransactionScopeError("Personal turn participants belong to another native owner.")
-        sql, parameters = statement(_parts(
-            validate_uuid("turn_id", turn_id), before_sequence, dialect=self.dialect,
-            ownership_columns=self.ownership._FACT_COLUMNS, include_ownership=ownership is None,
-        ), dialect=self.dialect, maximum_rows=_MAXIMUM_ROWS)
-        records = _read(connection, sql, parameters, dialect=self.dialect, bound=_MAXIMUM_ROWS)
-        if local_inspection and any(row["record_role"] == "ctx_turn"
-                                    and row["ctx_turn_command_origin"] == "remote.channel" for row in records):
-            return NotImplemented  # The remote channel keeps its own inventory validation.
-        return self._decode(personal, records, principal, current, ownership)
+        return True
+
+    def require_new_acceptance(self, personal, record, principal, current):
+        """Check the new event and its owner's actual graph before the turn projection exists."""
+        if (type(record) is not AgentSessionTurnRecord or record.attachments
+                or not self._current_readers(personal, current)):
+            return False
+        identity = validate_uuid("turn_id", record.turn_id)
+        parts = _parts(identity, None, dialect=self.dialect, ownership_columns=self.ownership._FACT_COLUMNS,
+                       include_ownership=True, new_conversation=record.conversation_id)
+        sql, parameters = statement(parts, dialect=self.dialect, maximum_rows=_MAXIMUM_ROWS)
+        records = _read(personal._connection, sql, parameters, dialect=self.dialect, bound=_MAXIMUM_ROWS + 1)
+        witness = tuple(r for r in records if r["record_role"] == "ptr_witness")
+        if (len(records) > _MAXIMUM_ROWS or len(witness) != 1
+                or any(witness[0][key] != 0 for key in ("ptr_transition", "ptr_exclusions", "ptr_attachment_graph"))
+                or any(r["record_role"] in ("ctx_turn", "ptr_attachment") for r in records)):
+            return False
+        events = tuple(event_decoder(self.dialect)({key: row["ctx_event_" + key] for key in EVENT_FIELDS})
+                       for row in sorted((r for r in records if r["record_role"] == "ctx_lifecycle"),
+                                         key=lambda r: r["record_position"]))
+        if require_turn_facts(record, events) is not None:
+            return False
+        owned = decode_private_ownership(records, principal, reader=personal._ownership,
+                                         columns=self.ownership._FACT_COLUMNS)
+        require_turn_ownership(record, principal, owned)
+        return True
+
+    def acquire(self, personal, turn_id, principal, current, *, before_sequence, ownership, local_inspection=False):
+        if not self._current_readers(personal, current):
+            return NotImplemented
+        connection = personal._connection
+        identity = validate_uuid("turn_id", turn_id)
+
+        def read():
+            sql, parameters = statement(_parts(
+                identity, before_sequence, dialect=self.dialect,
+                ownership_columns=self.ownership._FACT_COLUMNS, include_ownership=ownership is None,
+            ), dialect=self.dialect, maximum_rows=_MAXIMUM_ROWS)
+            records = _read(connection, sql, parameters, dialect=self.dialect, bound=_MAXIMUM_ROWS)
+            if local_inspection and any(row["record_role"] == "ctx_turn"
+                                        and row["ctx_turn_command_origin"] == "remote.channel" for row in records):
+                return NotImplemented
+            return self._decode(personal, records, principal, current, ownership)
+
+        if not self._share_records(personal):
+            return read()
+        from branespace.data_layer.transactions.admission_rows import read_observed_record
+
+        return read_observed_record(personal, participant="personal_turns",
+            key=(identity, principal, current, before_sequence, ownership, local_inspection), read=read)
+
+    def _share_records(self, personal):
+        from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+        from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+        phase = getattr(personal._transactions, "_storage_phase", None)
+        return (type(phase) is StorageObservationPhase and phase.session.personal_turns is personal
+                and (phase.scope is None or fixed_writer_reads_excluded(phase.session))
+                and getattr(self._decode, "__func__", None) is _SCALAR_DECODE)
 
     def acquire_inventory(self, personal, identities, principal, current, ownership):
         """Compose only the original native inventory, with its acquired owner."""
-        owners = (personal, personal._turns, personal._identities,
-                  personal._ownership, personal._history)
-        if (type(self) is not PersonalTurnReadAdapter
-                or getattr(self.acquire, "__func__", None) is not _SCALAR_ACQUIRE
-                or getattr(self._decode, "__func__", None) is not _SCALAR_DECODE
-                or type(current) is not CoreHistoryAdmission or current.transition_event_id is not None
-                or current.history_id != current.identity.history_id
-                or personal._expected_history is not None and personal._expected_history != current
-                or not native_readers_match(owners, self.readers, personal._connection)
-                or any(getattr(module, name) is not value for module, name, value in self.functions)):
+        if not self._inventory_program(personal, current):
             return NotImplemented
-        if any(getattr(owner, "_transactions", personal._transactions) is not personal._transactions
-               for owner in owners):
-            raise TransactionScopeError("Personal inventory belongs to another native owner.")
         if type(identities) is not tuple or not 0 <= len(identities) <= 101:
             raise AgentSessionTurnValidationError("Personal inventory selectors are invalid.")
         identities = tuple(validate_uuid("turn_id", value) for value in identities)
         if len(set(identities)) != len(identities):
             raise AgentSessionTurnValidationError("Personal inventory contains duplicate turns.")
-        selected = []
-        for offset in range(0, len(identities), 100):
-            facts = _inventory_rows(personal._connection, identities[offset:offset + 100],
-                                    dialect=self.dialect)
-            selected.extend(self._decode(personal, rows, principal, current, ownership) for rows in facts)
-        return tuple(selected)
+        def read(keys):
+            selected = []
+            requested = tuple(key[0] for key in keys)
+            for offset in range(0, len(requested), 100):
+                facts = _inventory_rows(personal._connection, requested[offset:offset + 100], dialect=self.dialect)
+                selected.extend(self._decode(personal, rows, principal, current, ownership) for rows in facts)
+            return tuple(selected)
+
+        keys = tuple((identity, principal, current, None, ownership, False) for identity in identities)
+        if not self._share_records(personal):
+            return read(keys)
+        from branespace.data_layer.transactions.admission_rows import read_observed_set
+
+        return read_observed_set(personal, participant="personal_turns", keys=keys, read=read)
+
+    def _inventory_program(self, personal, current):
+        return (type(self) is PersonalTurnReadAdapter
+                and getattr(self.acquire, "__func__", None) is _SCALAR_ACQUIRE
+                and getattr(self._decode, "__func__", None) is _SCALAR_DECODE
+                and self._current_readers(personal, current))
+
+    def acquire_page(self, personal, principal, current, ownership, **page):
+        """Select every candidate and its complete bounded evidence in the caller's snapshot."""
+        if not self._inventory_program(personal, current):
+            return NotImplemented
+        facts = _inventory_rows(personal._connection, (), dialect=self.dialect, page=page)
+        return tuple(self._decode(personal, rows, principal, current, ownership) for rows in facts)
 
     def _decode(self, personal, records, principal, current, ownership):
         def rows(role):
@@ -408,3 +508,6 @@ def acknowledge_personal_write(personal, result, principal, current):
 
 _SCALAR_ACQUIRE = PersonalTurnReadAdapter.acquire
 _SCALAR_DECODE = PersonalTurnReadAdapter._decode
+
+_PAGE_ACQUIRE = PersonalTurnReadAdapter.acquire_page
+_INVENTORY_ROWS = _inventory_rows

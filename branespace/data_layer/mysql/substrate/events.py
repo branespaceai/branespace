@@ -173,6 +173,20 @@ class MySQLEventStore(ObservedEventCommands):
 
         return read_agent_relation_events(self._connection, targets, dialect="mysql", decode=_event)
 
+    def read_model_run_candidates(self, runtime, roots, child_types, *, relations, move_id):
+        from branespace.data_layer.agent_custody.terminal.run_events import model_run_candidates
+
+        if type(self) is not MySQLEventStore or not all(
+            getattr(getattr(self, name), "__func__", None) is original
+            for name, original in _MODEL_EVENT_READERS
+        ):
+            return NotImplemented
+        self._transactions.require_readable(self._connection)
+        return model_run_candidates(
+            self._connection, runtime, roots, child_types, relations=relations, move_id=move_id,
+            dialect="mysql", decode=_event,
+        )
+
     def read_event_windows(self, windows):
         from branespace.data_layer.agent_custody.graph_sets.events import read_event_windows
 
@@ -386,3 +400,10 @@ _EVENT_COMMAND_IMPLEMENTATIONS = capture_event_implementations(globals(), dialec
 
 
 _SCALAR_EVENT_READ = MySQLEventStore.get_event
+
+
+_MODEL_EVENT_READERS = tuple(
+    (name, getattr(MySQLEventStore, name)) for name in (
+        "read_event_windows", "list_events_by_type", "get_event", "read_agent_relation_events",
+    )
+)

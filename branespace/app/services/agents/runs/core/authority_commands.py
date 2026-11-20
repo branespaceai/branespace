@@ -11,6 +11,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
 )
 from branespace.app.services.governance.permissions.storage import (
+    read_published_scoped_admission,
     runtime_authority_snapshot,
     runtime_authority_transaction,
 )
@@ -382,10 +383,17 @@ def read_required_with_review(store, derived):
 
 
 def read_required_snapshot(derived, *, runtime_snapshot, storage_provider):
+    runtime = current_runtime_loading_result(runtime_snapshot)
+    selectors = tuple(requirement.grant() for requirement in derived.requirements)
+    if len(set(selectors)) == len(selectors):
+        facts = read_published_scoped_admission(derived.app_home, storage_provider=storage_provider,
+                                                runtime_loading_result=runtime, selectors=selectors)
+        if facts is not NotImplemented:
+            records = tuple(f.record for f in facts.scoped_grants)
+            validate_record_scopes(records, requirements=derived.requirements)
+            return records
     with runtime_authority_snapshot(
-        home=derived.app_home,
-        storage_provider=storage_provider,
-        runtime_loading_result=current_runtime_loading_result(runtime_snapshot),
+        home=derived.app_home, storage_provider=storage_provider, runtime_loading_result=runtime,
     ) as session:
         return read_required_from_store(session.scoped_permissions, derived)
 

@@ -100,6 +100,37 @@ def profile_query_parts(identities, *, dialect, event_match):
     return tuple(parts)
 
 
+def model_preset_with_event(store, preset_id, *, dialect, head, kinds, projection, event, readers):
+    """Acquire independent projection and event rows, including either orphan."""
+    from branespace.data_layer.agent_custody.context_currentness.parts import (
+        EVENT_FIELDS,
+        MODEL_PRESET_FIELDS,
+    )
+    from branespace.data_layer.agent_custody.turns.graph import _Native
+
+    if (getattr(store.get, "__func__", None) is not readers[0]
+            or getattr(store.latest_event, "__func__", None) is not readers[1]):
+        return store.get(preset_id), store.latest_event(preset_id)
+    native = _Native(dialect)
+    values = dict(zip(("created", "replaced", "deleted"), kinds, strict=True), preset_id=validate_preset_id(preset_id))
+    if dialect in ("sqlite", "postgresql"):
+        marker = "?" if dialect == "sqlite" else "%s"
+        for name in values:
+            head = head.replace(marker, native.bind(name), 1)
+    columns = [f"p.{field} AS preset_{field}" for field in MODEL_PRESET_FIELDS]
+    columns.extend(f"e.{field} AS event_{field}" for field in EVENT_FIELDS)
+    seed = "SELECT 1 AS marker" + (" FROM DUAL" if dialect == "oracle" else "")
+    sql = ("WITH preset_event AS (" + head + ") SELECT " + ",".join(columns) + " FROM (" + seed + ") a "
+           "LEFT JOIN " + native.table("agent_run_model_only_composition_presets")
+           + " p ON p.preset_id=" + native.bind("preset_id") + " LEFT JOIN preset_event e ON 1=1")
+    (row,) = _read(store._connection, sql, values, dialect)
+    selected = (
+        None if row["preset_preset_id"] is None else projection({f: row["preset_" + f] for f in MODEL_PRESET_FIELDS})
+    )
+    latest = None if row["event_id"] is None else event({f: row["event_" + f] for f in EVENT_FIELDS})
+    return selected, latest
+
+
 def _read(connection, sql, parameters, dialect):
     if dialect in {"sqlite", "postgresql"}:
         cursor = connection.execute(sql, parameters)

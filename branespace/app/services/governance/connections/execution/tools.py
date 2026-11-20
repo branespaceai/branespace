@@ -578,8 +578,13 @@ class RemoteFunctionToolExecutor:
                     observed.discard_prompt_facts()
             return
 
-        observed = PreparationObservations(provider=admission._storage.provider,
-            history=admission._history, require_local=require_local)
+        publication = prepared._route._runtime_snapshot._publication_metadata
+        observed = PreparationObservations(
+            provider=admission._storage.provider, history=admission._history, require_local=require_local,
+            runtime_cursor=publication.cursor if publication is not None
+            and publication.storage_provider is admission._storage.provider
+            and publication.history == admission._history else None,
+        )
         admission._prompt_observations = observed
         try:
             with admission._storage.observe_prompt(observed):
@@ -638,6 +643,9 @@ class RemoteFunctionToolExecutor:
         from branespace.app.services.governance.authorizations.lifecycle.refresh import (
             refresh_oauth_authorization,
         )
+        from branespace.app.services.governance.connections.catalog.saved_observations import (
+            _SavedBindingObservation,
+        )
         from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization.credentials import (
             POINTER_SCHEMA_ID,
         )
@@ -649,6 +657,12 @@ class RemoteFunctionToolExecutor:
         with self._admission._storage.read("remote_tool_refresh_readiness") as phase:
             item = prepared._binding_observation(maintenance=True, admitted_run=True,
                 _storage_session=phase.session, _prompt_observations=self._admission._prompt_observations)
+            # The saved catalog owner already checked the current OAuth operation,
+            # recipient, source and credential in this read. Only a refresh needs
+            # the pointer. Reservation and bearer release each admit their own use.
+            if (type(item) is _SavedBindingObservation and item.ready_credential_expires_at_ms is not None
+                    and item.ready_credential_expires_at_ms > deadline + 60_000):
+                return
             oauth = catalog._authority._oauth(item.selection, maintenance=True, storage_session=phase.session)
         if oauth.snapshot.lifecycle.state == "refreshing" or (
             oauth.metadata.payload["refresh_available"]

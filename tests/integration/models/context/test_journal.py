@@ -84,6 +84,9 @@ class ContextJournalTests(unittest.TestCase):
     def test_begin_preserves_canonical_graph_without_intermediate_reads(self):
         context_begin.canonical_graph_without_intermediate_reads(self)
 
+    def test_context_event_sets_keep_native_order_and_rollback_across_chunks(self):
+        context_begin.bounded_event_groups_rollback(self)
+
     def test_begin_preserves_ownership_and_original_history(self):
         context_begin.ownership_and_history(self)
 

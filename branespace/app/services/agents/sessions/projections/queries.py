@@ -206,6 +206,8 @@ def _token_usage(
         and record.job_id is not None
         and record.run_id is not None
     )
+    if not scopes:
+        return {}
     try:
         return agent_run_token_usage(repository, scopes)
     except Exception:

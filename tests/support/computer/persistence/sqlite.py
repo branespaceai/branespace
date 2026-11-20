@@ -61,11 +61,13 @@ from .scenarios import ComputerExecutionScenario
 
 
 class _ComputerExecutionSQLiteFixtureMixin(ComputerExecutionScenario):
+    initialize_storage = staticmethod(initialize_database)
+
     def setUp(self) -> None:
         _PROVENANCE_BY_CHALLENGE_ID.clear()
         self._tmpdir = tempfile.TemporaryDirectory()
         self.app_home = ensure_home(Path(self._tmpdir.name) / ".branespace")
-        initialize_database(self.app_home)
+        self.initialize_storage(self.app_home)
         self.connection = connect_existing_database(database_path(self.app_home))
         self.transactions = SQLiteUnitOfWork(self.connection)
         self.store = SQLiteComputerExecutionStore(

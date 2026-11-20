@@ -11,22 +11,16 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     PendingInputConflict,
     require_personal_input_facts,
 )
-from branespace.kernel.domain.substrate.storage import CORE_HISTORY_TRANSITION_EVENT
 
 
-def current_personal_inputs(connection, transactions, events, rows):
+def current_personal_inputs(connection, transactions, events, rows, *, boundary):
     """Validate retained personal facts before omitting their old intake ownership.
 
     Managed captures retain their existing owner validation. Unknown/orphan rows
     remain visible to the ordinary intake validator; SQL never drops them merely
     because a projection claims an older state or points at an older event.
     """
-    if (
-        connection.execute(
-            "SELECT 1 FROM events WHERE event_type = ? LIMIT 1", (CORE_HISTORY_TRANSITION_EVENT,)
-        ).fetchone()
-        is None
-    ):
+    if boundary == 0:
         return events, rows
     history = SQLiteHistoryReader(connection, transactions)
     current = history.current()

@@ -137,22 +137,42 @@ def _read_relation_facts(
             *memory_prefix.selection_candidates,
         )
     )
-    found: dict[str, Relation] = {}
-    try:
-        for page in agent_run_relation_windows(relations, sorted(targets), limit=_RELATION_READ_LIMIT):
-            for relation in page:
-                found[relation.id] = relation
-    except BraneValidationError:
-        return _RelationFacts((), (), ("agent model relation rows are malformed.",))
-    except Exception as exc:
-        raise _AgentRunFactReadUnavailable from exc
+    evidence = parent.relation_evidence
+    if evidence is None:
+        found: dict[str, Relation] = {}
+        try:
+            for page in agent_run_relation_windows(relations, sorted(targets), limit=_RELATION_READ_LIMIT):
+                for relation in page:
+                    found[relation.id] = relation
+        except BraneValidationError:
+            return _RelationFacts((), (), ("agent model relation rows are malformed.",))
+        except Exception as exc:
+            raise _AgentRunFactReadUnavailable from exc
 
-    relation_values = tuple(sorted(found.values(), key=lambda relation: relation.id))
+        relation_values = tuple(sorted(found.values(), key=lambda relation: relation.id))
+        reader = getattr(events, "read_agent_relation_events", None)
+        acquired = {}
+        if callable(reader):
+            try:
+                all_events = reader(tuple(sorted(targets)))
+                acquired = {event.id: event for event in all_events}
+            except Exception as exc:
+                raise _AgentRunFactReadUnavailable from exc
+    else:
+        candidates, all_events = evidence
+        relation_values = tuple(relation for relation in candidates
+                                if any((p.target_type.value, p.target_id) in targets
+                                       for p in relation.participants))
+        acquired = {event.id: event for event in all_events}
     source_events: list[Event] = []
     errors: list[str] = []
     for relation in relation_values:
         try:
-            source_event = events.get_event(relation.source_event_id)
+            source_event = acquired.get(relation.source_event_id)
+            if source_event is None and evidence is None:
+                # A contradictory projection can name an unrelated event outside
+                # the canonical target set. Preserve its exact diagnostic.
+                source_event = events.get_event(relation.source_event_id)
         except EventValidationError:
             source_event = None
         except Exception as exc:
@@ -163,12 +183,6 @@ def _read_relation_facts(
             source_events.append(source_event)
 
     source_ids = {event.id for event in source_events}
-    reader = getattr(events, "read_agent_relation_events", None)
-    if callable(reader):
-        try:
-            all_events = reader(tuple(sorted(targets)))
-        except Exception as exc:
-            raise _AgentRunFactReadUnavailable from exc
     orphan_events = tuple(
         event
         for event in all_events

@@ -533,7 +533,14 @@ class AppAgentSessionEndpoint:
         except AgentSessionUnavailable as exc:
             raise AgentSessionEndpointUnavailable(str(exc)) from None
         if self._worker is not None:
-            self._worker.wake()
+            notify = getattr(self._worker, "notify_queued", None)
+            if result.turn.state == "queued" and notify is not None:
+                if getattr(notify, "__func__", None) is AgentSessionWorker.notify_queued:
+                    notify(result.turn.turn_id)
+                else:
+                    notify()
+            else:
+                self._worker.wake()
         return _submission_projection(
             result,
             provider_failure_code=self._read_provider_failure_code(result.turn),
@@ -563,6 +570,12 @@ class AppAgentSessionEndpoint:
             raise AgentSessionEndpointRejected(str(exc)) from None
         except AgentSessionUnavailable as exc:
             raise AgentSessionEndpointUnavailable(str(exc)) from None
+        if self._worker is not None:
+            notify = getattr(self._worker, "notify_cancellation", None)
+            if notify is None:
+                self._worker.wake()
+            else:
+                notify(session_id=session_id, turn_id=turn_id)
         if self._function_tool_control is not None:
             # The durable request remains accepted; the owning Run publishes
             # cancellation uncertainty through its canonical terminal state.
@@ -730,8 +743,8 @@ class _LinkedSubmissionProjection(AgentSessionTurnSubmissionProjection):
 def acknowledge_submission(service, item, result):
     if (type(result) is _LinkedSubmissionProjection
             and result._claim == (item.session_id, item.input_id, item.revision, result.turn.turn_id)):
-        return
-    service.acknowledge(item, result.turn.turn_id)
+        return True
+    return service.acknowledge(item, result.turn.turn_id)
 
 
 def _submission_projection(

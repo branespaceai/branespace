@@ -49,6 +49,29 @@ ACTOR_ID = "local.node.operator"
 
 
 class AgentRunCompositionPresetPersistenceTests(unittest.TestCase):
+    def test_model_preset_and_its_latest_event_share_one_read_and_preserve_orphans(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = initialized_home(Path(tmpdir))
+            create_agent_run_composition_preset(
+                home=home, **document_values("Starter"), command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+                preset_id_factory=lambda: PRESET_ID,
+            )
+            with closing(connect_database(database_path(home))) as connection:
+                store = SQLiteAgentRunCompositionPresetStore(connection)
+                expected = store.get(PRESET_ID), store.latest_event(PRESET_ID)
+                statements = []
+                connection.set_trace_callback(statements.append)
+                self.assertEqual(store.get_with_latest_event(PRESET_ID), expected)
+                self.assertEqual(len(statements), 1)
+                connection.set_trace_callback(None)
+                connection.execute(
+                    "DELETE FROM agent_run_model_only_composition_presets WHERE preset_id=?", (PRESET_ID,)
+                )
+                self.assertEqual(store.get_with_latest_event(PRESET_ID), (None, expected[1]))
+                with patch.object(store, "get", return_value=expected[0]) as get:
+                    self.assertEqual(store.get_with_latest_event(PRESET_ID), expected)
+                get.assert_called_once_with(PRESET_ID)
+
     def test_acknowledged_native_write_survives_owned_close_failure(self):
         from branespace.app.runtime.storage import selection
         from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable

@@ -14,6 +14,9 @@ from branespace.data_layer.authorization_journal.source.provenance import (
     provenance_readers_match,
     read_provenance,
     registration_for_pair,
+    selection_for_approval,
+    selection_readers,
+    selection_readers_current,
 )
 from branespace.data_layer.authorization_journal.source.selection_history import (
     parent_facts,
@@ -37,7 +40,6 @@ from branespace.data_layer.sqlserver.tools.registrations import (
 from branespace.data_layer.sqlserver.transactions.unit_of_work import SQLServerUnitOfWork
 from branespace.data_layer.transactions.observations import (
     graph_reader_implementations,
-    native_readers_match,
     read_graph_observation,
 )
 from branespace.kernel.domain.external_authorizations.registrations import (
@@ -114,13 +116,9 @@ class SQLServerAuthorizationRegistrationSelectionStore:
             return None if slot.current is None else records[slot.current.registration_id][0]
 
     def get_current_with_registration(self, *, registration_slot_digest, selection_slot_digest):
-        owners = (self, self._events, self._branes, self._relations, self._registrations,
-                  self._registrations._events, self._registrations._branes, self._registrations._relations)
+        owners = selection_readers(self)
         if (type(registration_slot_digest) is not str or type(selection_slot_digest) is not str
-                or not provenance_readers_match(_PROVENANCE_READERS)
-                or not native_readers_match(owners, _GRAPH_READERS, self._connection)
-                or any(getattr(owner, "_transactions", None) is not None
-                       and owner._transactions is not self._transactions for owner in owners)):
+                or not selection_readers_current(self, owners, _GRAPH_READERS, _PROVENANCE_READERS)):
             return (self._registrations.get_current(registration_slot_digest),
                     self.get_current(selection_slot_digest))
         with self._snapshot():
@@ -143,6 +141,9 @@ class SQLServerAuthorizationRegistrationSelectionStore:
             selection_slot_digest, _current=selection, **registration_for_pair(self, current_registration))
         current_selection = None if slot.current is None else records[slot.current.registration_id][0]
         return current_registration, current_selection
+
+    def get_approved_selection(self, journal, approval):
+        return selection_for_approval(self, journal, approval, _GRAPH_READERS, _PROVENANCE_READERS)
 
     def get_selection(self, selection_id):
         verified = self._validated_record(selection_id)

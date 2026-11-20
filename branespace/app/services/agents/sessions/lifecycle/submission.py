@@ -860,9 +860,7 @@ def claim_turn_in_current_transaction(
     actor_id=AGENT_SESSION_ACTOR_ID,
     transaction_scope=None,
 ):
-    append = events.append if transaction_scope is None else events.append_in_current_transaction
-    event = append(
-        **({} if transaction_scope is None else {"scope": transaction_scope}),
+    fields = dict(
         event_type=AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
         actor_id=actor_id,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,
@@ -875,6 +873,14 @@ def claim_turn_in_current_transaction(
             }
         ),
     )
+    write = getattr(type(turns), "append_transition", None)
+    if write is not None and transaction_scope is not None:
+        selected = write(turns, scope=transaction_scope, events=events, previous=record, fields=fields,
+                         timestamp=timestamp)
+        if selected is not NotImplemented:
+            return selected
+    event = (events.append(**fields) if transaction_scope is None
+             else events.append_in_current_transaction(scope=transaction_scope, **fields))
     return turns.mark_running(
         turn_id=record.turn_id,
         expected_revision=record.revision,

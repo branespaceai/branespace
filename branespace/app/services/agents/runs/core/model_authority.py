@@ -633,6 +633,9 @@ def require_prepared_agent_run_conversation_history_authority(
         raise AgentRunModelAuthorityRejected(AUTHORITY_MISSING_REASON)
 
 
+_HISTORY_AUTHORITY_READER = require_prepared_agent_run_conversation_history_authority
+
+
 def _require_command_allowed(
     command_name: str,
     *,

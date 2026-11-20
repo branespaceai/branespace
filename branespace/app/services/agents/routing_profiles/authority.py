@@ -78,6 +78,10 @@ def routing_profile_grant_requests(*, record, binding):
 def routing_grant_states(store, requests):
     requests = tuple(requests)
     result = read_current_grant_set(store, tuple(request.grant for _, request, _, _ in requests))
+    return checked_routing_grant_states(requests, result)
+
+
+def checked_routing_grant_states(requests, result):
     for (_, request, _, _), (record, _) in zip(requests, result, strict=True):
         if record is not None and record.authority_scope != request.authority_scope:
             raise RoutingProfileUnavailable("routing_permission_evidence_unavailable")
@@ -87,9 +91,13 @@ def routing_grant_states(store, requests):
 def require_routing_profile_authority(store, *, record, binding):
     requests = routing_profile_grant_requests(record=record, binding=binding)
     states = routing_grant_states(store, requests)
+    require_active_routing_grants(states)
+    return requests
+
+
+def require_active_routing_grants(states):
     if any(item is None or item.status.value != "active" for item, _ in states):
         raise RoutingProfileUnavailable("routing_permission_required")
-    return requests
 
 
 def compaction_record(record, binding):

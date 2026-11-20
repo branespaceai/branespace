@@ -142,7 +142,7 @@ class SQLitePrivateConversationMetadataStore(SQLiteAgentSessionTurnStore):
         return tuple(row["id"] for row in rows)
 
     def get_private_session(
-        self, conversation_id: str, principal_scope: PrincipalScope
+        self, conversation_id: str, principal_scope: PrincipalScope, *, _queue_heads=None
     ) -> AgentSessionRecord | None:
         if not private_session_readers_current(self, _PRIVATE_SESSION_READERS):
             return self._get_private_session(conversation_id, principal_scope)
@@ -150,6 +150,7 @@ class SQLitePrivateConversationMetadataStore(SQLiteAgentSessionTurnStore):
             self, participant="conversations", key=("private_session", conversation_id, principal_scope),
             read=lambda: read_private_session(
                 self, conversation_id, principal_scope, dialect="sqlite", selector=_PRIVATE_SESSION_SELECT,
+                queue_heads=_queue_heads,
             ),
         )
 

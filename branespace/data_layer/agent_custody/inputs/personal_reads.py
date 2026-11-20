@@ -7,10 +7,11 @@ only its endpoints and the earliest provenance for its current content/turn.
 from contextlib import closing, contextmanager
 from functools import wraps
 from importlib import import_module
-from itertools import groupby
+from itertools import chain, groupby
 from types import FunctionType, MethodType
 
 from branespace.data_layer.agent_custody.graph_sets.rowsets import event_decoder, selector_table
+from branespace.data_layer.agent_custody.inputs.personal_facts import decode_input, input_relations
 from branespace.data_layer.agent_custody.inputs.routing_reads import RoutingReadAdapter
 from branespace.data_layer.agent_custody.turns.graph import _Native
 from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
@@ -25,7 +26,6 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
     MAX_PENDING_INPUTS,
     PendingInput,
     PendingInputConflict,
-    require_personal_input_facts,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
 from branespace.kernel.domain.substrate.branes import Brane
@@ -33,6 +33,37 @@ from branespace.kernel.domain.substrate.branes import Brane
 _FIELDS = tuple(PendingInput.__dataclass_fields__)
 _EVENT = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
 _BRANE = ("id", "brane_type", "source_event_id", "created_at")
+
+
+def input_link_rows(native, *, active_only):
+    from branespace.data_layer.agent_custody.graph_sets.rowsets import packed_rows
+    from branespace.data_layer.agent_custody.inputs.personal_facts import _HEADER, _MEMBER
+
+    columns = (*_HEADER, *_MEMBER)
+    members = native.table("relation_participants")
+    # An input has two or three current links. Reused content after edits or
+    # additional graph edges can produce more candidates; the seventh row
+    # selects the ordinary exact-ID lookup instead of trusting a truncated set.
+    active = (f" JOIN {native.table('conversation_pending_inputs')} ip ON ip.input_id=s.input_id "
+              "AND ip.state NOT IN ('completed','removed') " if active_only else " ")
+    cte = ("input_links AS (SELECT s.selector_index," + ",".join("r." + k for k in _HEADER)
+           + "," + ",".join("m." + k for k in _MEMBER)
+           + ",ROW_NUMBER() OVER (PARTITION BY s.selector_index ORDER BY r.id,m.position) AS link_rank "
+           + f"FROM rel_set_inputs s{active}JOIN {members} a ON a.target_type='brane' AND a.target_id=s.input_id "
+           + f"AND a.role='input' JOIN {native.table('relations')} r ON r.id=a.relation_id "
+           + "AND r.relation_type IN ('core.conversation.pending_input.conversation',"
+             "'core.conversation.pending_input.content','core.conversation.pending_input.turn') "
+           + f"JOIN {members} m ON m.relation_id=r.id)")
+    packed = packed_rows(tuple((k, "l." + k) for k in columns), "input_links l",
+                         "l.selector_index=s.selector_index AND l.link_rank<=7", dialect=native.dialect)
+    return cte, "CASE WHEN e.id=b.source_event_id THEN " + packed + " END AS graph_rows"
+
+
+
+def deletion_presence(native, session):
+    return (f"CASE WHEN EXISTS (SELECT 1 FROM {native.table('private_conversation_deletions')} d "
+            f"WHERE d.conversation_id={session} AND d.principal_id={native.bind('deletion_principal')} "
+            f"AND d.private_space_id={native.bind('deletion_space')}) THEN 1 ELSE 0 END")
 
 
 def native_operation(method):
@@ -55,8 +86,14 @@ def native_operation(method):
 
 
 @contextmanager
-def _rows(connection, query, parameters, dialect):
-    if dialect in ("sqlite", "postgresql"):
+def _rows(connection, query, parameters, dialect, *, inventory=False):
+    if dialect == "postgresql" and inventory:
+        from uuid import uuid4
+
+        with connection.cursor(name="personal_input_facts_" + uuid4().hex) as cursor:
+            cursor.execute(query, parameters)
+            yield iter(cursor)
+    elif dialect in ("sqlite", "postgresql"):
         with closing(connection.execute(query, parameters)) as cursor:
             yield iter(cursor)
     else:
@@ -78,6 +115,69 @@ def _rows(connection, query, parameters, dialect):
 
 class PersonalInputReceiptReads:
     """Read detached handoff facts in the existing native operation on each backend."""
+
+    @native_operation
+    def link_accepted_turn(self, record, accepted):
+        """Use the accepting writer's checked private turn for the input handoff."""
+        from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
+        from branespace.kernel.domain.agents.sessions.session_turns import (
+            AgentSessionTurnRecord,
+            AgentSessionTurnState,
+        )
+
+        personal = self._personal_turns
+        adapter = getattr(personal, "_read_adapter", None)
+        if (type(record) is not PendingInput or record.mode != "queue" or record.state != "dispatching"
+                or record.turn_id is not None or type(accepted) is not AgentSessionTurnRecord
+                or accepted.state is not AgentSessionTurnState.QUEUED or accepted.attachments
+                or accepted.command_origin != "local.http" or accepted.conversation_id != record.session_id
+                or type(adapter) is not PersonalTurnReadAdapter or not self._input_reads.eligible(self)
+                or not adapter._current_readers(personal, self._require()) or not adapter._share_records(personal)
+                or "require_personal_turn" in vars(personal)
+                or not getattr(personal.require_personal_turn, "__module__", "").startswith(
+                    "branespace.data_layer." + adapter.dialect + ".")):
+            return self.advance(record, state="running", turn_id=accepted.turn_id)
+        self._require_writer()
+        # The record itself conveys no authority. The selected reader validates
+        # its history, principal, complete ownership graph and current revision.
+        current = personal.require_personal_turn(accepted.turn_id, **self._turn_args())
+        if current != accepted:
+            raise PendingInputConflict("Accepted turn changed before the input handoff.")
+        self._operation_admission[1].add(current.conversation_id)
+        return self.advance(record, state="running", turn_id=current.turn_id)
+
+    def _append_input_graph(self, record, previous, *, grouped):
+        from branespace.data_layer.agent_custody.graph_sets.command import write_graph
+        from branespace.data_layer.agent_custody.graph_sets.write import RelationProjectionWriter
+        from branespace.kernel.domain.substrate.branes import RelationDraft
+
+        fields = dict(event_type=INPUT_EVENT, source=INPUT_SOURCE, actor_id="local.node.operator",
+                      payload=record.payload())
+        if grouped:
+            session = self._transactions._storage_phase.session
+            if (session.branes is self._branes and session.events is self._events
+                    and session.brane_commands.supports_linked_brane_creation(self._scope)):
+                # All three projections cite the same canonical input event.
+                # The fixed content writer reads the brane and content tables only.
+                targets = [("conversation", record.session_id),
+                           (f"content:{record.revision}", record.command_object_id)]
+                if record.turn_id is not None:
+                    targets.append(("turn", record.turn_id))
+                links = []
+                for role, target in targets:
+                    edge = self._relation_fields(record.input_id, role, target, None)
+                    links.append((edge["relation_id"], RelationDraft(edge["relation_type"], edge["participants"]), 0))
+                writer = RelationProjectionWriter(self._connection, self._transactions, self._input_reads.dialect)
+                result = write_graph(writer, self._events, (fields,), allowed={(INPUT_EVENT, INPUT_SOURCE)},
+                                     nodes=((record.input_id, INPUT_BRANE, 0),), links=tuple(links))
+                if result is not NotImplemented:
+                    return result[0][0], True
+        event = self._events.append(**fields)
+        if previous is None:
+            self._branes.create_brane(brane_id=record.input_id, brane_type=INPUT_BRANE, source_event_id=event.id)
+            if not grouped:
+                self._create_relation(record.input_id, "conversation", record.session_id, event.id)
+        return event, False
 
     def _write_input_links(self, record, previous, event_id, *, grouped):
         from branespace.kernel.domain.substrate.branes import RelationDraft
@@ -161,6 +261,7 @@ class PersonalInputReadAdapter:
         self.cls, self.dialect, self.decode = cls, dialect, event_decoder(dialect)
         self.routing = RoutingReadAdapter(cls, dialect)
         self.relations = relations
+        self.relation_reader = relations.get_relations
         self.relation_writers = tuple((name, getattr(self.relations, name))
                                       for name in ("create_relation", "create_relations"))
         self.session_readers = (
@@ -210,10 +311,10 @@ class PersonalInputReadAdapter:
         for name, methods in (
             ("_branes", ("get_brane",)),
             ("_relations", ("get_relation", "get_relations")),
-            ("_ownership", ("get_owned", "require_private_scope")),
+            ("_ownership", ("get_owned", "get_owned_many", "require_private_scope")),
             ("_deletions", ("get_owned",)),
             ("_identities", ("read",)),
-            ("_personal_turns", ("get", "get_many")),
+            ("_personal_turns", ("get", "get_many", "active_for_conversation", "_require_selected")),
             (
                 "_history",
                 ("require_current", "fact_history")
@@ -232,7 +333,7 @@ class PersonalInputReadAdapter:
                 return False
         return True
 
-    def read(self, store, identities, *, recovery=False):
+    def read(self, store, identities, *, recovery=False, known_turns=None):
         store._require()
         identities = tuple(dict.fromkeys(validate_uuid("input_id", value) for value in identities))
         if not identities:
@@ -249,11 +350,20 @@ class PersonalInputReadAdapter:
                       if not recovery or value[0] is not None}
             if recovery and all(value[0] is not None for value in values):
                 result[(*key, False)] = values
+            if recovery:
+                sessions = {}
+                for record, current in values:
+                    if record is not None and current:
+                        sessions.setdefault(record.session_id, []).append((record, current))
+                for items in sessions.values():
+                    items.sort(key=lambda item: item[0].input_id)
+                    result[("canonical_input_set", tuple(item[0].input_id for item in items), False)] = tuple(items)
             result.pop((*key, recovery), None)
             return result
 
         return self.observe(store, (*key, recovery),
-                            lambda: self._read(store, identities, recovery=recovery), related=individual)
+                            lambda: self._read(store, identities, recovery=recovery, known_turns=known_turns),
+                            related=individual)
 
     def observe(self, store, key, read, *, related=None):
         phase = getattr(store._transactions, "_storage_phase", None)
@@ -271,14 +381,24 @@ class PersonalInputReadAdapter:
         except RoutingAttemptConflict as error:
             raise PendingInputConflict("Personal route contradicts canonical facts.") from error
 
-    def _read(self, store, identities, *, recovery):
+    def _read(self, store, identities, *, recovery, known_turns=None, inventory=None):
         native, dialect = _Native(self.dialect), self.dialect
-        cte, parameters = selector_table(
-            "inputs",
-            [(i, value) for i, value in enumerate(identities)],
-            ("selector_index", "input_id"),
-            dialect=dialect,
-        )
+        if inventory is None:
+            cte, parameters = selector_table(
+                "inputs", [(i, value) for i, value in enumerate(identities)],
+                ("selector_index", "input_id"), dialect=dialect,
+            )
+        else:
+            session_key = native.bind("queue_session")
+            # Canonical and projected memberships both participate. Reacquire
+            # the complete lifecycle by identity even if a later event moved it.
+            cte = (f"input_members AS (SELECT {native.identity('input_id')} AS input_id "
+                   f"FROM {native.table('events')} e WHERE e.event_type={native.bind('input_kind')} AND ("
+                   + native.match("session_id", value=session_key) + ") UNION SELECT input_id FROM "
+                   + native.table("conversation_pending_inputs") + " WHERE session_id=" + session_key
+                   + "), rel_set_inputs AS (SELECT ROW_NUMBER() OVER (ORDER BY CASE WHEN input_id IS NULL "
+                     "THEN 0 ELSE 1 END,input_id)-1 AS selector_index,input_id FROM input_members)")
+            parameters = {"queue_session": inventory}
         parameters.update(input_kind=INPUT_EVENT, capture_kind=CAPTURE_EVENT)
         match = native.match(
             "input_id", value="+s.input_id" if dialect == "sqlite" else "s.input_id"
@@ -287,15 +407,25 @@ class PersonalInputReadAdapter:
         def projection(field):
             return 'p."' + field.upper() + '"' if dialect == "oracle" else "p." + field
 
+        principal = store._principal_scope
+        parameters.update(deletion_principal=principal.principal_id, deletion_space=principal.private_space_id)
+        deletion = deletion_presence(native, projection("session_id"))
         fields = (
             [
-                "s.selector_index",
+                "s.selector_index", "s.input_id AS selector_identity",
                 *(projection(field) + " AS input_" + field for field in _FIELDS),
                 "p.latest_event_id AS input_latest_event_id",
+                deletion + " AS has_deletion",
             ]
             + ["b." + field + " AS brane_" + field for field in _BRANE]
             + ["e." + field + " AS fact_" + field for field in _EVENT]
         )
+        joined_links = (type(store._relations) is self.relations
+                        and getattr(store._relations.get_relations, "__func__", None) is self.relation_reader)
+        if joined_links:
+            link_cte, link_column = input_link_rows(native, active_only=inventory is not None)
+            cte += "," + link_cte
+            fields.append(link_column)
         captured = (
             f"EXISTS (SELECT 1 FROM {native.table('managed_pending_input_origins')} m "
             "WHERE m.input_id=s.input_id) OR EXISTS (SELECT 1 FROM "
@@ -332,44 +462,97 @@ class PersonalInputReadAdapter:
             + " ORDER BY s.selector_index,e.sequence"
         )
         found, expected_relations, expected_turns, owners = [], [], [], {}
-        with _rows(store._connection, query, parameters, dialect) as rows:
-            for index, group in groupby(rows, key=lambda row: row["selector_index"]):
-                if type(index) is not int or index != len(found):
+        relations, separate_links = {}, []
+        checked_foreign = set()
+        required_owners = set()
+        current = store._require()
+        with _rows(store._connection, query, parameters, dialect, inventory=inventory is not None) as rows:
+            for ordinal, (index, group) in enumerate(groupby(rows, key=lambda row: row["selector_index"])):
+                if type(index) is not int or index != ordinal:
                     raise PendingInputConflict("Personal input set differs from its selectors.")
                 first = next(group)
-                if recovery:
-                    # Managed custody has its own canonical capture validator.
-                    # Keep that original path for a mixed recovery inventory.
-                    if first["captured"] != 0:
-                        return NotImplemented
-                    if first["fact_id"] is None:
-                        raise PendingInputConflict(
-                            "Personal recovery input provenance is unavailable."
-                        )
-                    event = self.decode({field: first["fact_" + field] for field in _EVENT})
-                    session_id = event.payload.get("session_id")
-                    if session_id not in owners:
-                        owner = store._recovery_owner(session_id)
-                        if store._deleted(session_id, owner):
-                            owners[session_id] = None
-                        else:
-                            store._ownership.require_private_scope(owner)
-                            if store._ownership.get_owned(session_id, owner) is None:
-                                raise PendingInputConflict(
-                                    "Recovery ownership projection is unavailable."
-                                )
-                            owners[session_id] = owner
-                    if owners[session_id] != store._principal_scope:
+                if (inventory is not None and first["input_state"] in {"completed", "removed"}
+                        and first["fact_source"] == INPUT_SOURCE and first["fact_actor_id"] == "local.node.operator"):
+                    from branespace.data_layer.agent_custody.inputs.personal_facts import (
+                        require_omitted_input,
+                    )
+
+                    start, end = require_omitted_input(first, chain((first,), group), self.decode, inventory)  # noqa: B031
+                    if dialect == "sqlite" and start < (current.transition_sequence or 0):
+                        store._history.fact_history(start, last_sequence=end, scope=store._scope)
+                    continue
+                captured = first["captured"] != 0
+                if captured and recovery:
+                    return NotImplemented
+                if captured:
+                    raise PendingInputConflict("Managed intent is outside personal queue authority.")
+                event = (None if first["fact_id"] is None else
+                         self.decode({field: first["fact_" + field] for field in _EVENT}))
+                if first["brane_id"] is not None:
+                    Brane(**{field: first["brane_" + field] for field in _BRANE})
+                if event is None:
+                    if (inventory is None and not recovery and first["input_input_id"] is None
+                            and first["brane_id"] is None):
                         found.append((None, False))
                         continue
-                # next(group) consumed only the first row. The validator streams
-                # the remaining rows once; it does not iterate the group twice.
-                found.append(self._decode(store, first, group, expected_relations, expected_turns))  # noqa: B031
-        if len(found) != len(identities):
+                    raise PendingInputConflict("Personal input projection or provenance is unavailable.")
+                session_id = event.payload.get("session_id")
+                if recovery and session_id not in owners:
+                    owners[session_id] = store._recovery_owner(session_id)
+                owner = owners[session_id] if recovery else principal
+                check_deletion = (first["has_deletion"] != 0 or first["input_session_id"] != session_id
+                                  or owner != principal)
+                if check_deletion and store._deleted(session_id, owner):
+                    found.append((None, False))
+                    continue
+                if recovery and owner != principal:
+                    # Even a foreign candidate must have a valid ownership graph.
+                    if (session_id, owner) not in checked_foreign:
+                        store._ownership.require_private_scope(owner)
+                        if store._ownership.get_owned(session_id, owner) is None:
+                            raise PendingInputConflict("Recovery ownership projection is unavailable.")
+                        checked_foreign.add((session_id, owner))
+                    found.append((None, False))
+                    continue
+                if first["input_input_id"] is None:
+                    raise PendingInputConflict("Personal input projection is unavailable.")
+                required_owners.add(validate_uuid("session_id", session_id))
+                record, start, end, links, turn_sequence = decode_input(first, event, group, self.decode)  # noqa: B031
+                if inventory is not None and (record.input_id != first["selector_identity"]
+                        or record.session_id != inventory or record.state not in ACTIVE_INPUT_STATES):
+                    raise PendingInputConflict("Personal input inventory contradicts canonical facts.")
+                historical = current if dialect == "sqlite" else None
+                if current.transition_sequence is not None and start < current.transition_sequence:
+                    if dialect == "sqlite":
+                        historical = store._history.fact_history(start, last_sequence=end, scope=store._scope)
+                    else:
+                        store._history.require_fact_history(
+                            current.history_id, start, last_sequence=end, scope=store._scope)
+                expected_relations.extend(links)
+                selected = input_relations(first["graph_rows"], links) if joined_links else None
+                if selected is None:
+                    separate_links.extend(item["relation_id"] for item in links)
+                else:
+                    relations.update(selected)
+                if turn_sequence is not None:
+                    expected_turns.append((record.turn_id, record.session_id, historical, turn_sequence))
+                found.append((record, historical is None or historical.history_id == current.history_id))
+        admitted = store._operation_admission
+        missing = tuple(sorted(required_owners.difference(admitted[1] if admitted is not None else ())))
+        if len(missing) == 1:
+            store._owner(missing[0])
+        elif missing:
+            store._ownership.require_private_scope(principal)
+            for offset in range(0, len(missing), 100):
+                batch = missing[offset:offset + 100]
+                if any(owned is None for owned in store._ownership.get_owned_many(batch, principal)):
+                    raise PendingInputConflict("Personal conversation is unavailable.")
+            if admitted is not None:
+                admitted[1].update(missing)
+        if inventory is None and len(found) != len(identities):
             raise PendingInputConflict("Personal input set is incomplete.")
-        relations = store._relations.get_relations(
-            tuple(item["relation_id"] for item in expected_relations)
-        )
+        if separate_links:
+            relations.update(store._relations.get_relations(tuple(separate_links)))
         for fields in expected_relations:
             relation = relations.get(fields["relation_id"])
             if relation is None or any(
@@ -383,14 +566,14 @@ class PersonalInputReadAdapter:
         for conversation, checks in by_conversation.items():
             for offset in range(0, len(checks), 101):
                 selected = checks[offset : offset + 101]
-                turns = store._personal_turns.get_many(
-                    tuple(item[0] for item in selected),
-                    conversation_id=conversation,
-                    **store._turn_args(),
-                )
-                for turn, (identity, _conversation, historical, sequence) in zip(
-                    turns, selected, strict=True
-                ):
+                acquired = {} if known_turns is None else dict(known_turns)
+                missing = tuple(dict.fromkeys(item[0] for item in selected if item[0] not in acquired))
+                if missing:
+                    acquired.update(zip(missing, store._personal_turns.get_many(
+                        missing, conversation_id=conversation, **store._turn_args(),
+                    ), strict=True))
+                for identity, _conversation, historical, sequence in selected:
+                    turn = acquired[identity]
                     if (
                         turn is None
                         or turn.turn_id != identity
@@ -425,128 +608,49 @@ class PersonalInputReadAdapter:
                 raise PendingInputConflict("Personal recovery inventory is incomplete.")
             if current:
                 sessions.add(record.session_id)
+        phase = getattr(store._transactions, "_storage_phase", None)
+        if type(phase) is StorageObservationPhase and len(sessions) <= 128:
+            # A choice of read plan only. The ordinary session membership
+            # selector still checks held inputs and canonical-only members.
+            store._recovery_list_cut = phase.read_checkpoint(phase.scope), frozenset(sessions)
         return tuple(sorted(sessions))
 
-    def _decode(self, store, row, rest, expected_relations, expected_turns):
-        if row["captured"] != 0:
-            raise PendingInputConflict("Managed intent is outside personal queue authority.")
-        first = (
-            None
-            if row["fact_id"] is None
-            else self.decode({field: row["fact_" + field] for field in _EVENT})
-        )
-        brane = (
-            None
-            if row["brane_id"] is None
-            else Brane(**{field: row["brane_" + field] for field in _BRANE})
-        )
-        if row["input_input_id"] is None and first is None and brane is None:
-            return None, False
-        if first is not None and store._deleted(first.payload.get("session_id")):
-            return None, False
-        if row["input_input_id"] is None or first is None:
-            raise PendingInputConflict("Personal input projection is unavailable.")
-        store._owner(first.payload.get("session_id"))
-        record = PendingInput(**{field: row["input_" + field] for field in _FIELDS})
-        provenance = {}
 
-        def events():
-            event = first
-            while True:
-                for key in ("command_object_id", "turn_id"):
-                    if (
-                        key not in provenance
-                        and getattr(record, key) is not None
-                        and event.payload.get(key) == getattr(record, key)
-                    ):
-                        provenance[key] = event
-                yield event
-                value = next(rest, None)
-                if value is None:
-                    break
-                event = self.decode({field: value["fact_" + field] for field in _EVENT})
-
-        first, latest = require_personal_input_facts(record, events())
-        if (
-            row["input_latest_event_id"] != latest.id
-            or row["brane_id"] != record.input_id
-            or row["brane_brane_type"] != INPUT_BRANE
-            or row["brane_source_event_id"] != first.id
-        ):
-            raise PendingInputConflict("Personal input graph differs from canonical facts.")
-        current = store._require()
-        # Both endpoints came from this very native stream. The stage's admitted
-        # history already proves there is no later transition; no second pair
-        # of existence/transition queries is needed for its current interval.
-        historical = current if self.dialect == "sqlite" else None
-        current_interval = (
-            current.transition_sequence is None or first.sequence >= current.transition_sequence
-        )
-        if not current_interval and self.dialect == "sqlite":
-            historical = store._history.fact_history(
-                first.sequence, last_sequence=latest.sequence, scope=store._scope
-            )
-        elif not current_interval:
-            store._history.require_fact_history(
-                store._require().history_id,
-                first.sequence,
-                last_sequence=latest.sequence,
-                scope=store._scope,
-            )
-        expected = [
-            store._relation_fields(record.input_id, "conversation", record.session_id, first.id)
-        ]
-        for key, role in (("command_object_id", "content"), ("turn_id", "turn")):
-            value = getattr(record, key)
-            if value is None:
-                continue
-            source = provenance.get(key)
-            if (
-                source is None
-                or source.source != INPUT_SOURCE
-                or source.actor_id != "local.node.operator"
-                or source.sequence > latest.sequence
-                or source.payload.get("session_id") != record.session_id
-            ):
-                raise PendingInputConflict("Personal input content provenance is unavailable.")
-            source_record = PendingInput(**dict(source.payload))
-            if role == "turn" and source_record.state not in {"running", "applied"}:
-                raise PendingInputConflict("Personal input turn provenance is unavailable.")
-            relation_role = "content:" + str(source_record.revision) if role == "content" else role
-            expected.append(
-                store._relation_fields(record.input_id, relation_role, value, source.id)
-            )
-            if role == "turn":
-                expected_turns.append((value, record.session_id, historical, source.sequence))
-        expected_relations.extend(expected)
-        return record, historical is None or historical.history_id == store._require().history_id
-
-
-def read_personal_list(store, session_id, *, active, adapter):
+def read_personal_list(store, session_id, *, active, adapter, known_turns=None):
     if type(session_id) is not str or type(active) is not bool:
         return _read_personal_list(store, session_id, active=active, adapter=adapter)
     return adapter.observe(store, ("input_inventory", session_id, active),
-        lambda: _read_personal_list(store, session_id, active=active, adapter=adapter))
+        lambda: _read_personal_list(store, session_id, active=active, adapter=adapter, known_turns=known_turns),
+        related=(lambda values: {("canonical_input_set", (row.input_id,), False): ((row, True),)
+                                 for row in values}) if active else None)
 
 
-def _read_personal_list(store, session_id, *, active, adapter):
+def _read_personal_list(store, session_id, *, active, adapter, known_turns=None):
     if store._deleted(session_id):
         return ()
     store._owner(session_id)
     if type(active) is not bool:
         raise PendingInputConflict("Invalid personal input inventory.")
-    with closing(store._input_ids(session_id, active)) as candidates:
-        identities = tuple(candidates)
-    if adapter.eligible(store):
-        values = adapter.read(store, identities)
+    native = adapter.eligible(store)
+    cut = getattr(store, "_recovery_list_cut", None)
+    phase = getattr(store._transactions, "_storage_phase", None)
+    checked = (cut is not None and type(phase) is StorageObservationPhase and session_id in cut[1]
+               and phase.read_checkpoint(phase.scope) == cut[0])
+    if active and native and not checked:
+        values = adapter._read(store, (), recovery=False, known_turns=known_turns, inventory=session_id)
     else:
-        values = []
-        for identity in identities:
-            record = store.get(identity)
-            current = record is not None and (
-                not active or adapter.dialect != "sqlite" or store._current_input(record)
-            )
-            values.append((record, current))
+        with closing(store._input_ids(session_id, active)) as candidates:
+            identities = tuple(candidates)
+        if native:
+            values = adapter.read(store, identities, known_turns=known_turns)
+        else:
+            values = []
+            for identity in identities:
+                record = store.get(identity)
+                current = record is not None and (
+                    not active or adapter.dialect != "sqlite" or store._current_input(record)
+                )
+                values.append((record, current))
     records = []
     for record, current in values:
         if (

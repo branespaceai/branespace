@@ -31,6 +31,7 @@ def notification_service(storage):
         branes=storage.branes,
         relations=storage.relations,
         transactions=storage.transactions,
+        commands=getattr(storage, "brane_commands", None),
     )
 
 

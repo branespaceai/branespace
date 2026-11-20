@@ -115,7 +115,9 @@ def read_bounded_conversation_history(
                     claimed,
                     generation_id,
                     context_activity_sink,
-                    profile_record=profile, prompt_observations=observed,
+                    profile_record=profile,
+                    prompt_observations=observed,
+                    history_pin=service._execution.expected_history,
                 ),
             )
         record_context_selection(

@@ -25,8 +25,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from .write import _graph_bind, _graph_insert, _graph_rows, _graph_table
 
 
-def append_relation_events(writer, store, prepared):
-    """Return IDs for the existing projection readback. Substituted appenders keep scalar dispatch."""
+def original_event_store(writer, store):
     from branespace.data_layer.transactions.canonical_commands import (
         command_implementations_current,
     )
@@ -36,21 +35,38 @@ def append_relation_events(writer, store, prepared):
                            (".store" if dialect == "sqlite" else ""))
     name = {"sqlite": "SQLite", "postgresql": "PostgreSQL", "mysql": "MySQL",
             "oracle": "Oracle", "sqlserver": "SQLServer"}[dialect]
-    if (len(prepared) < 2 or type(store) is not getattr(native, name + "EventStore")
-            or not command_implementations_current(native._EVENT_COMMAND_IMPLEMENTATIONS, participants=(store,))):
+    return (type(store) is getattr(native, name + "EventStore")
+            and store._connection is writer.connection
+            and command_implementations_current(native._EVENT_COMMAND_IMPLEMENTATIONS, participants=(store,)))
+
+
+def prepare_relation_events(writer, store, prepared):
+    """Detach the canonical event envelopes for the original native projection writer."""
+    if not original_event_store(writer, store):
         return None
-    return _append_ordered(writer, store, tuple(fields for _, fields in prepared),
-                           allowed={(RELATION_CREATED_EVENT_TYPE, RELATION_EVENT_SOURCE)})
+    allowed = {(RELATION_CREATED_EVENT_TYPE, RELATION_EVENT_SOURCE)}
+    values = []
+    for _, fields in prepared:
+        row = _ordered_values(writer.dialect, (fields,), allowed)
+        if row is None:
+            return None
+        values.append(row[0])
+    return tuple(values)
 
 
-def append_runtime_events(writer, store, events, *, terminal=False):
+def runtime_event_kinds(events, *, terminal=False):
     expected = (JOB_CREATED_EVENT_TYPE, JOB_STATE_CHANGED_EVENT_TYPE, RUN_CREATED_EVENT_TYPE,
                 RUN_STATE_CHANGED_EVENT_TYPE, MOVE_CREATED_EVENT_TYPE, MOVE_STATE_CHANGED_EVENT_TYPE)
     if terminal:
         expected = (MOVE_STATE_CHANGED_EVENT_TYPE, RUN_STATE_CHANGED_EVENT_TYPE, JOB_STATE_CHANGED_EVENT_TYPE)
     if tuple(event["event_type"] for event in events) != expected:
         raise TransactionScopeError("Runtime lifecycle event order is incomplete.")
-    ids = _append_ordered(writer, store, events, allowed={(kind, RUNTIME_EVENT_SOURCE) for kind in expected})
+    return {(kind, RUNTIME_EVENT_SOURCE) for kind in expected}
+
+
+def append_runtime_events(writer, store, events, *, terminal=False):
+    allowed = runtime_event_kinds(events, terminal=terminal)
+    ids = _append_ordered(writer, store, events, allowed=allowed)
     if ids is None:
         for event in events:
             store.append(**event)
@@ -71,8 +87,7 @@ def append_runtime_events(writer, store, events, *, terminal=False):
         sequence = _require_event_receipt(row, identity, expected_event, sequence)
 
 
-def _append_ordered(writer, store, events, *, allowed):
-    dialect = writer.dialect
+def _ordered_values(dialect, events, allowed):
     values = []
     size = 0
     for fields in events:
@@ -87,6 +102,14 @@ def _append_ordered(writer, store, events, *, allowed):
             # Large valid individual events keep their adapter's existing binding path.
             return None
         values.append((str(uuid4()), kind, fields["actor_id"], source, encoded))
+    return tuple(values)
+
+
+def _append_ordered(writer, store, events, *, allowed):
+    dialect = writer.dialect
+    values = _ordered_values(dialect, events, allowed)
+    if values is None:
+        return None
     if dialect != "sqlite":
         writer.transactions.require_writable(writer.connection)
     # An enclosing classified command may lend these fragments its own domains.
@@ -95,14 +118,18 @@ def _append_ordered(writer, store, events, *, allowed):
         fields["event_type"], fields["source"], fields["payload"],
     )) for fields in events))
     with prompt_domain_command(writer.transactions, preserved=preserved):
-        if dialect in {"oracle", "sqlserver"}:
-            _ordered_server_batch(writer, values)
-        else:
-            _graph_insert(writer, "events", ("id", "event_type", "actor_id", "source", "payload_json"), values)
+        write_ordered_values(writer, values)
     return tuple(row[0] for row in values)
 
 
-def _ordered_server_batch(writer, values):
+def write_ordered_values(writer, values):
+    if writer.dialect in {"oracle", "sqlserver"}:
+        _ordered_server_batch(writer, values)
+    else:
+        _graph_insert(writer, "events", ("id", "event_type", "actor_id", "source", "payload_json"), values)
+
+
+def ordered_server_statements(writer, values):
     # SQL Server's INSTEAD OF trigger allocates event sequences. Each row traverses
     # that allocator in input order. Oracle uses the same order in its PL/SQL block.
     columns = ("id", "event_type", "actor_id", "source", "payload_json")
@@ -113,6 +140,11 @@ def _ordered_server_batch(writer, values):
         parameters.update(zip(keys, row, strict=True))
         statements.append(prefix + ",".join(_graph_bind(writer, key) for key in keys) + ");")
         payloads.append(keys[-1])
+    return statements, parameters, tuple(payloads)
+
+
+def _ordered_server_batch(writer, values):
+    statements, parameters, payloads = ordered_server_statements(writer, values)
     if writer.dialect == "oracle":
         from branespace.data_layer.oracle.database.statements import execute
 

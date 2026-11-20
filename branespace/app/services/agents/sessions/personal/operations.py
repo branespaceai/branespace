@@ -40,17 +40,20 @@ def prepare_worker_inventory(service):
         context.turns.next_queued()
 
 
-def claim_next_turn(service, *, generation_id, work_observed=False):
+def claim_next_turn(service, *, generation_id, work_observed=False, return_backlog=False):
     with personal_operation("next durable turn could not be claimed."):
         if not work_observed:
             with personal_turn_session(service._execution, readonly=True) as context:
                 if context.turns.next_queued() is None:
-                    return None
-        with personal_turn_session(service._execution) as context:
-            queued = context.turns.next_queued()
+                    return (None, False) if return_backlog else None
+        with personal_turn_session(service._execution, atomic=True) as context:
+            if return_backlog:
+                queued, more = context.turns.queued_for_claim()
+            else:
+                queued = context.turns.next_queued()
             if queued is None:
-                return None
-            return claim_turn_in_current_transaction(
+                return (None, False) if return_backlog else None
+            claimed = claim_turn_in_current_transaction(
                 transaction_scope=context.scope,
                 turns=context.turns,
                 events=context.session.events,
@@ -58,6 +61,7 @@ def claim_next_turn(service, *, generation_id, work_observed=False):
                 generation_id=generation_id,
                 timestamp=_timestamp_milliseconds(service._clock()),
             )
+        return (claimed, more) if return_backlog else claimed
 
 
 def poll_next_turn(service, *, generation_id):
@@ -147,7 +151,7 @@ def run_turn_phase(
             expected_history=expected_history,
         )
         if sequential
-        else personal_turn_session(service._execution)
+        else personal_turn_session(service._execution, atomic=True)
     )
     with (
         personal_operation("durable personal turn could not be settled."),
@@ -189,6 +193,7 @@ def run_turn_phase(
                 branes=session.branes,
                 relations=session.relations,
                 read_graph_counts=getattr(session, "history_graph_counts", None),
+                read_generation_use=getattr(session, "read_recorded_generation_use", None),
             )
         return phase(
             events=session.events,

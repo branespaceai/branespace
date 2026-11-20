@@ -4,16 +4,18 @@ from dataclasses import dataclass, field
 
 from branespace.app.services.agents.routing.inspection import RouterBinding
 from branespace.app.services.agents.routing_profiles.authority import (
+    checked_routing_grant_states,
     compaction_grants,
     compaction_grants_for_selection,
     compaction_record,
+    require_active_routing_grants,
     require_routing_profile_authority,
-    routing_grant_states,
     routing_profile_grant_requests,
 )
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_personal_scope,
 )
+from branespace.app.services.agents.tools.authority.grants import read_current_grant_set
 from branespace.app.services.models.context.journal import _require_owned
 from branespace.app.services.models.context.sources import read_context_source
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
@@ -63,17 +65,20 @@ class RoutingContextOwner:
         ):
             raise ContextBudgetError("routing context binding changed")
         self.binding.require_session_current(session, scope=scope)
-        require_routing_profile_authority(
-            session.scoped_permissions, record=self.profile, binding=self.binding
-        )
-        record = compaction_record(self.profile, self.binding)
-        if record is None:
-            raise ContextBudgetError("deterministic routing has no model context")
-        grants, _ = compaction_grants(record, self.binding.runtime, session)
-        if any(
-            grant is None or grant.status.value != "active"
-            for grant, _ in routing_grant_states(session.scoped_permissions, grants)
-        ):
+        store = session.scoped_permissions
+        route = routing_profile_grant_requests(record=self.profile, binding=self.binding)
+        try:
+            record = self.compaction_record()
+            grants, _ = compaction_grants(record, self.binding.runtime, session)
+        except Exception:
+            # Preserve the route owner's preceding refusal if selecting the
+            # compactor also failed. No model or tool has been released.
+            require_routing_profile_authority(store, record=self.profile, binding=self.binding)
+            raise
+        states = read_current_grant_set(store, tuple(request.grant for _, request, _, _ in (*route, *grants)))
+        require_active_routing_grants(checked_routing_grant_states(route, states[:len(route)]))
+        if any(grant is None or grant.status.value != "active"
+               for grant, _ in checked_routing_grant_states(grants, states[len(route):])):
             raise ContextBudgetError("routing context permission required")
         return record
 
@@ -166,7 +171,7 @@ _ROUTING_BINDING_METHODS = tuple((name, getattr(RouterBinding, name)) for name i
 _ROUTING_CLOSED_FACTS = RoutingContextOwner.require_closed_facts
 
 
-def read_routing_context_current(*, owner, binding, request):
+def read_routing_context_current(*, owner, binding, request, storage_session=None, changes=None):
     """One fresh closed acquisition for the original routing and Context owners.
 
     The existing Context contract already includes routing Profile, settings,
@@ -185,6 +190,7 @@ def read_routing_context_current(*, owner, binding, request):
     from branespace.kernel.ports.models.currentness import (
         ContextCurrentnessFacts,
         ContextCurrentnessRequest,
+        RoutingContextFacts,
     )
 
     if (type(owner) is not RoutingContextOwner or type(binding) is not RouterBinding
@@ -217,7 +223,21 @@ def read_routing_context_current(*, owner, binding, request):
         )
 
     require_local()
-    facts = owner.storage_provider.context_currentness_facts(request)
+    if storage_session is None:
+        from branespace.app.services.governance.permissions.storage import (
+            read_published_scoped_admission,
+        )
+
+        joined = read_published_scoped_admission(
+            binding.home, storage_provider=owner.storage_provider, runtime_loading_result=binding.runtime,
+            selectors=tuple(grant.grant for _, grant, _, _ in grants), context=request,
+        )
+        if joined is NotImplemented:
+            facts = owner.storage_provider.context_currentness_facts(request)
+        else:
+            _, facts = joined
+    else:
+        facts = storage_session.context_currentness_facts(request, scope=None)
     require_local()
     if (type(facts) is not ContextCurrentnessFacts or facts.request != request
             or type(facts.authority) is not RuntimeAuthorityFacts
@@ -231,7 +251,13 @@ def read_routing_context_current(*, owner, binding, request):
         _require_publication_changes(cursor, change)
         if change.invalidate_all or change.changed_keys:
             raise ContextBudgetError("routing context runtime changed")
+    if type(facts.owner) is not RoutingContextFacts:
+        raise ContextBudgetError("routing context owner changed")
+    if changes is not None and facts.owner.profile != owner.profile:
+        changes("failed", "routing_profile_changed")
     settings = dict(facts.authority.settings)[binding.plugin_id]
+    if changes is not None and (None if settings is None else settings.revision) != binding.settings_revision:
+        changes("failed", "routing_settings_changed")
     if ((None if settings is None else settings.revision) != binding.settings_revision
             or settings is not None and (settings.manifest_digest != binding.manifest_digest
                 or settings.settings != binding.plugin_settings["settings"])):

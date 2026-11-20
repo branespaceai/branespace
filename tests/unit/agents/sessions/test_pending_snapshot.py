@@ -130,6 +130,19 @@ class PendingSnapshotTests(unittest.TestCase):
         store.advance.assert_called_once_with(observed.inputs[0], state="completed", reason=None)
         inputs.command.assert_not_called()
 
+    def test_exact_terminal_offer_requires_current_input_revision_and_receipt(self):
+        facts = self.facts()
+        item = facts.inputs[0]
+        facts = replace(facts, turns=((item.turn_id, SimpleNamespace(turn_id=item.turn_id, state="completed")),))
+        service = object.__new__(PendingInputs)
+        store = SimpleNamespace(snapshot_facts=lambda _: facts, advance=Mock(return_value=item))
+        offer = item.input_id, item.revision, item.turn_id
+        with self.assertRaisesRegex(PendingInputConflict, "receipt"):
+            service.claim(item.session_id, store=store, _terminal_offer=offer)
+        store.advance.return_value = item.advance(state="completed", reason=None)
+        self.assertIsNone(service.claim(item.session_id, store=store, _terminal_offer=offer))
+        self.assertEqual(store.advance.call_count, 2)
+
     def test_writer_rederives_the_readonly_observation(self):
         observed = self.facts("cancelled")
         fresh = replace(
@@ -154,6 +167,56 @@ class PendingSnapshotTests(unittest.TestCase):
         self.assertEqual(result["items"], [])
         store.advance.assert_not_called()
         store.set_control.assert_not_called()
+
+
+class AcquiredInputFactsTests(unittest.TestCase):
+    def test_ten_detached_projections_decode_their_own_history_and_edges(self):
+        from branespace.data_layer.agent_custody.inputs.personal_facts import (
+            decode_input,
+            relation_fields,
+        )
+        from branespace.kernel.domain.agents.sessions.pending_inputs import (
+            INPUT_BRANE,
+            INPUT_EVENT,
+            INPUT_SOURCE,
+        )
+        from branespace.kernel.domain.substrate.events import Event
+
+        session = str(uuid4())
+        for position in range(1, 11):
+            record = PendingInput(str(uuid4()), session, "queue", 1, "pending", position, "a" * 64, "b" * 64)
+            event = Event(position, str(uuid4()), INPUT_EVENT, "local.node.operator", INPUT_SOURCE,
+                          record.payload(), "2026-11-20T12:00:00Z")
+            projection = {"input_" + k: v for k, v in record.payload().items()}
+            row = dict(projection, input_latest_event_id=event.id, brane_id=record.input_id,
+                       brane_brane_type=INPUT_BRANE, brane_source_event_id=event.id)
+            actual = decode_input(row, event, iter(()), self.fail)
+            self.assertEqual(actual, (record, position, position, [
+                relation_fields(record.input_id, "conversation", session, event.id),
+                relation_fields(record.input_id, "content:1", record.command_object_id, event.id),
+            ], None))
+            with self.assertRaises(PendingInputConflict):
+                decode_input(dict(row, input_latest_event_id=str(uuid4())), event, iter(()), self.fail)
+
+    def test_terminal_offer_only_wakes_its_acknowledged_session_and_turn_once(self):
+        from threading import Condition, Event
+
+        from branespace.app.server.features.agents.agent_sessions.pending_inputs import (
+            AppPendingInputEndpoint,
+        )
+
+        owner = object.__new__(AppPendingInputEndpoint)
+        owner._condition, owner._stop, owner._wake_after_command = Condition(), Event(), Mock()
+        key = str(uuid4()), str(uuid4())
+        identity = str(uuid4())
+        owner._linked_turns = {key: (identity, 3)}
+        owner._terminal_inputs = {}
+        owner.offer_terminal_turn(key[0], str(uuid4()))
+        owner._wake_after_command.assert_not_called()
+        owner.offer_terminal_turn(*key)
+        owner.offer_terminal_turn(*key)
+        owner._wake_after_command.assert_called_once_with(claim=True, session_id=key[0])
+        self.assertEqual(owner._terminal_inputs, {key[0]: (identity, 3, key[1])})
 
 
 class RoutingReadSetTests(unittest.TestCase):

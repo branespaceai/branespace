@@ -16,6 +16,7 @@ from branespace.data_layer.mysql.database.change_tracking import (
 )
 from branespace.data_layer.mysql.database.statements import execute, row
 from branespace.data_layer.mysql.transactions.observations import NativeCustodyObservations
+from branespace.data_layer.transactions.atomic import AtomicCommands
 from branespace.data_layer.transactions.connections import publishes_storage_changes
 from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
@@ -43,7 +44,7 @@ class _MySQLScope(TransactionScope):
         self.mutation_profile = None
 
 
-class MySQLUnitOfWork:
+class MySQLUnitOfWork(AtomicCommands):
     def __init__(
         self, connection: Connection, *, readonly: bool = False, wait_for_locks: bool = True
     ) -> None:
@@ -317,6 +318,7 @@ class MySQLUnitOfWork:
             if scope.native_observation is None:
                 raise TransactionError("Native MySQL writer custody is unavailable.")
             yield scope
+            self.require_command_success(scope)
             self._validate_deferred_references()
         except BaseException as primary:
             if self._check_writer_before_cleanup(scope):

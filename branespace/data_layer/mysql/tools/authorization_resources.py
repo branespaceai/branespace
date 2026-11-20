@@ -373,6 +373,7 @@ def _resource_reservation_state(
             metadata_only=metadata_only,
             allow_dispatched=allow_dispatched,
             read_selection=selections.get_selection,
+            read_approved_selection=lambda approval: selections.get_approved_selection(journal, approval),
             require_dispatch=lambda snapshot, value, kind: _require_dispatch_before_disconnect(
                 database, transactions, snapshot, value, kind
             ),

@@ -4,10 +4,13 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from threading import Condition, Event, RLock
 from unittest import IsolatedAsyncioTestCase, TestCase
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, Mock, patch
 
 from branespace.app.server.features.agents.agent_sessions.polling import AgentWorkPolling
-from branespace.app.server.features.agents.agent_sessions.worker import AgentSessionWorker
+from branespace.app.server.features.agents.agent_sessions.worker import (
+    AgentSessionWorker,
+    _QueuedTurnOffers,
+)
 from branespace.app.server.features.agents.scheduling.endpoint import AppSchedulerEndpoint
 from branespace.kernel.domain.agents.scheduling.collections import ScheduleWorkAvailability
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -24,6 +27,26 @@ class WorkerPollingTests(TestCase):
         self.provider.agent_work_availability.return_value = facts()
         self.polling = AgentWorkPolling(self.provider)
         self.addCleanup(self.polling.stop)
+
+    def test_only_an_incremental_single_conversation_hint_can_direct_a_queue_claim(self):
+        from uuid import uuid4
+
+        subscriber = self.polling.subscribe("pending")
+        session = str(uuid4())
+        current = replace(facts(), pending_inputs=True, pending_revision=3, pending_session=session)
+        self.provider.agent_work_availability.return_value = current
+        self.polling._observe(reconcile=True)
+        self.assertIsNone(subscriber.incremental_pending_session(subscriber.read()))
+        self.provider.agent_work_availability.return_value = later = replace(current, pending_revision=4)
+        self.polling._observe()
+        self.assertEqual(subscriber.incremental_pending_session(subscriber.read()), session)
+        self.assertIsNone(subscriber.incremental_pending_session(current))
+        self.polling._observe(reconcile=True)
+        self.assertIsNone(subscriber.incremental_pending_session(later))
+        self.assertIsNone(subscriber.incremental_pending_session(subscriber.read()))
+        self.provider.agent_work_availability.return_value = replace(later, pending_revision=5, pending_session=None)
+        self.polling._observe()
+        self.assertIsNone(subscriber.incremental_pending_session(subscriber.read()))
 
     def test_unrelated_commit_does_not_repeat_pending_or_relevance_work(self):
         value = replace(facts(), pending_inputs=True, pending_revision=4,
@@ -284,6 +307,7 @@ class WorkerPollingTests(TestCase):
 
     def test_positive_hint_drains_queue_through_fresh_claims_without_polling_each_turn(self):
         worker = object.__new__(AgentSessionWorker)
+        worker._queued_offers = _QueuedTurnOffers()
         worker._service, worker._work_poll = Mock(), Mock()
         worker._generation_id, worker._shutdown_started = "fixture-generation", False
         worker._queue_may_have_work = False
@@ -306,6 +330,78 @@ class WorkerPollingTests(TestCase):
         worker._work_poll.read.side_effect = AssertionError("Lost positive wake")
         worker._service.claim_next_turn.side_effect = [second]
         self.assertIs(worker._poll_next_turn(), second)
+
+    def test_offer_arriving_during_shared_read_goes_directly_to_one_claim(self):
+        from branespace.app.server.features.agents.agent_sessions import worker as module
+
+        worker = object.__new__(AgentSessionWorker)
+        worker._queued_offers = _QueuedTurnOffers()
+        worker._queue_may_have_work = worker._shutdown_started = worker._stopping = False
+        worker._generation_id, worker._event_loop = "fixture", Mock()
+        worker._work_poll = Mock()
+        turn = Mock(spec=module.AgentSessionTurnRecord)
+        turn.turn_id = "committed-turn"
+        turn.accepted_event_sequence = 13
+        claimed = Mock(return_value=(turn, False))
+
+        class Service:
+            def claim_next_turn(self, **args):
+                return claimed(**args)
+
+        def interrupted():
+            worker.notify_queued(turn.turn_id)
+            return facts(queued=False)
+
+        worker._service = Service()
+        worker._work_poll.read.side_effect = interrupted
+        with patch.object(module, "_CLAIM_NEXT_TURN", Service.claim_next_turn):
+            self.assertIs(worker._poll_next_turn(), turn)
+            worker.notify_queued(turn.turn_id)  # the same receipt after a shared positive claim
+            worker._work_poll.read.side_effect = None
+            worker._work_poll.read.return_value = facts(queued=False)
+            self.assertIsNone(worker._poll_next_turn())
+        claimed.assert_called_once_with(generation_id="fixture", _return_backlog=True, _work_observed=True)
+        worker._work_poll.wake.assert_called_once()
+
+    def test_queued_subscription_preserves_new_work_and_reconciliation(self):
+        queued = self.polling.subscribe("queued")
+        first = replace(facts(queued=True), queued_revision=13)
+        self.provider.agent_work_availability.return_value = first
+        self.polling._observe()
+        self.assertIs(queued.read(), first)
+        queued.acknowledge_queued(14)
+        self.provider.agent_work_availability.return_value = replace(first, pending_revision=22)
+        self.polling._observe()
+        self.assertIsNone(queued.read_nowait())
+        self.provider.agent_work_availability.return_value = replace(first, queued_revision=14)
+        self.polling._observe()
+        self.assertIsNone(queued.read_nowait())
+        self.polling._observe(reconcile=True)
+        self.assertEqual(queued.read().queued_revision, 14)
+
+    def test_exhausted_native_claim_waits_for_new_work_before_opening_another_writer(self):
+        from branespace.app.server.features.agents.agent_sessions import worker as module
+
+        first, second = object(), object()
+        claimed = Mock(side_effect=[(first, True), (second, False)])
+
+        class Service:
+            def claim_next_turn(self, **arguments):
+                return claimed(**arguments)
+
+        worker = object.__new__(AgentSessionWorker)
+        worker._queued_offers = _QueuedTurnOffers()
+        worker._service, worker._work_poll = Service(), Mock()
+        worker._generation_id, worker._shutdown_started = "fixture", False
+        worker._queue_may_have_work = False
+        worker._work_poll.read.return_value = facts()
+        with patch.object(module, "_CLAIM_NEXT_TURN", Service.claim_next_turn):
+            self.assertIs(worker._poll_next_turn(notified=True, queued_offer=True), first)
+            self.assertIs(worker._poll_next_turn(), second)
+            self.assertIsNone(worker._poll_next_turn())
+        worker._work_poll.read_nowait.assert_called_once()
+        worker._work_poll.read.assert_called_once()
+        self.assertEqual(claimed.call_count, 2)
 
     def test_clock_jump_and_owned_executions_cannot_be_skipped_by_an_earlier_idle_hint(self):
         scheduler = object.__new__(AppSchedulerEndpoint)

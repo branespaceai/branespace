@@ -74,6 +74,60 @@ def binding_guard_ready(store, *, dialect, implementations):
     return _binding_context(store, dialect=dialect, implementations=implementations) is not None
 
 
+def current_catalog_authority(store, record, *, dialect, implementations):
+    """Acquire the direct grant and active connection in one fresh statement at the exit."""
+    from branespace.data_layer.transactions.canonical_commands import (
+        command_implementations_current,
+    )
+    from branespace.data_layer.transactions.fact_readers import (
+        fixed_fact_program,
+        installed_fact_components,
+    )
+    from branespace.data_layer.transactions.query_parts import statement
+
+    from .catalogs import _CONNECTION_FIELDS, _EVENT
+
+    context = _binding_context(store, dialect=dialect, implementations=implementations)
+    if context is None:
+        return NotImplemented
+    connection, connections = context
+    phase = store._transactions._storage_phase
+    grants = phase.session.scoped_permissions
+    components = installed_fact_components(dialect)
+    if (type(grants) is not components.pair_readers[1] or grants._connection is not connection
+            or grants._transactions is not store._transactions or not fixed_fact_program(components)
+            or not command_implementations_current((), participants=(grants,))):
+        return NotImplemented
+    module = modules[type(connections).__module__]
+    bind = _bind(dialect, "connection_id")
+    part = (
+        ["catalog_connection_event AS (" + _connection_head(dialect, module._LATEST_EVENT) + ")"],
+        ["SELECT 'catalog_connection' AS record_role,'1' AS record_key,NULL AS record_position"
+         + (" FROM DUAL" if dialect == "oracle" else "")],
+        ["c." + name + " AS catalog_conn_" + name for name in _CONNECTION_FIELDS]
+        + ["e." + name + " AS catalog_event_" + name for name in _EVENT],
+        ["LEFT JOIN " + _table(dialect, "connections") + " c ON k.record_role='catalog_connection' "
+         "AND c.connection_id=" + bind,
+         "LEFT JOIN catalog_connection_event e ON k.record_role='catalog_connection'"],
+        dict(connection_id=record.payload["connection_id"], source=module.CONNECTION_EVENT_SOURCE,
+             created=module.CONNECTION_CREATED_EVENT_TYPE, updated=module.CONNECTION_UPDATED_EVENT_TYPE,
+             disabled=module.CONNECTION_DISABLED_EVENT_TYPE, deleted=module.CONNECTION_DELETED_EVENT_TYPE),
+    )
+    sql, values = statement((part, components.grants.current_grant_query_parts(record.grant)),
+                            dialect=dialect, maximum_rows=2)
+    rows = components.read(connection, sql, values)
+    (row,) = (item for item in rows if item["record_role"] == "catalog_connection")
+    decoder = module.record_from_row if dialect == "sqlite" else module._record
+    active = module._active_record(
+        None if row["catalog_conn_connection_id"] is None else
+        decoder({name: row["catalog_conn_" + name] for name in _CONNECTION_FIELDS}),
+        None if row["catalog_event_sequence"] is None else {name: row["catalog_event_" + name] for name in _EVENT},
+    )
+    grant = components.grants.decode_current_grant_records(
+        tuple(item for item in rows if item["record_role"] != "catalog_connection"), record.grant)
+    return active, grant
+
+
 def saved_binding_guard(store, original, *, dialect, implementations):
     """Read exact binding heads beside proven lineage; never authorize an exit."""
     context = _binding_context(store, dialect=dialect, implementations=implementations)
@@ -134,13 +188,19 @@ def _read_binding_rows(store, original, *, context, dialect):
 
 
 @lru_cache(maxsize=8)
-def _binding_statement(dialect, connection_head):
-    from .catalogs import _CONNECTION_FIELDS, _EVENT
-
+def _connection_head(dialect, connection_head):
     if dialect in ("sqlite", "postgresql"):
         marker = "?" if dialect == "sqlite" else "%s"
         for name in ("source", "created", "updated", "disabled", "deleted", "connection_id"):
             connection_head = connection_head.replace(marker, _bind(dialect, name), 1)
+    return connection_head
+
+
+@lru_cache(maxsize=8)
+def _binding_statement(dialect, connection_head):
+    from .catalogs import _CONNECTION_FIELDS, _EVENT
+
+    connection_head = _connection_head(dialect, connection_head)
     selection_head = _latest("selection_id", "selection_id", REMOTE_CLIENT_SELECTION_EVENTS, dialect=dialect)
     source_head = _latest("source_brane_id", "source_id", REMOTE_SOURCE_EVENTS, dialect=dialect)
     columns = tuple("connection_" + name for name in _CONNECTION_FIELDS) + tuple(

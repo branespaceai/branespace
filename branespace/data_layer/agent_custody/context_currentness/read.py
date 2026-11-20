@@ -62,6 +62,8 @@ def _owner_facts(session, request, *, graph=None, profile_fact=None):
                        and profile_fact[0] == claimed.selection.preset_id
                        else session.agent_profile_presets.get(claimed.selection.preset_id))
         return ConversationContextFacts(turn, profile, function_turn)
+    if graph is not None and graph.routing is not None:
+        return graph.routing
     return RoutingContextFacts(
         session.routing_attempts.get(selected.attempt_id),
         session.routing_profiles.get(selected.profile.profile_id),
@@ -70,6 +72,29 @@ def _owner_facts(session, request, *, graph=None, profile_fact=None):
 
 def read_context_currentness(session, request, *, dialect, graph_adapter, scope=None, profile_fact=None):
     """Read the complete context set inside its caller's fixed acquisition."""
+    phase = session.transactions._storage_phase
+    if (profile_fact is None and type(phase) is StorageObservationPhase and phase.session is session
+            and phase.scope is scope and type(graph_adapter) is ContextGraphAdapter
+            and all(globals().get(name) is value for name, value in _READ_PROGRAM)):
+        from branespace.data_layer.agent_custody.context_currentness.disclosure import (
+            read_authority_and_context,
+        )
+
+        components = getattr(session, "_fact_components", None) or installed_fact_components(dialect)
+        if fixed_fact_program(components) and graph_adapter.current_context_program(session, request):
+            session.require_coherent_read()
+            session._require_read_participants()
+            session.require_observed_history(request.history)
+            combined = read_authority_and_context(
+                session, request.authority, request, components, graph_adapter, phase=phase
+            )
+            if combined is not NotImplemented:
+                authority, graph = combined
+                session._require_read_participants()
+                return ContextCurrentnessFacts(
+                    request, authority, graph.ownership, graph.conversation, graph.creation,
+                    graph.owner_facts(),
+                )
     authority = acquire_runtime_authority(session, request.authority, dialect=dialect, scope=scope)
     # A surrounding metadata acquisition may have supplied the Agent preset
     # in this same snapshot. The model preset still has first precedence.

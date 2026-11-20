@@ -163,8 +163,11 @@ class PersonalTurnContract:
 
     def test_claim_restart_recovery_and_history_use_exact_canonical_facts(self):
         first, still_queued = self.create(), self.create()
+        with self.storage.session() as session, session.transaction() as scope:
+            self.assertEqual(session.personal_turns.queued_for_claim(**self.args(scope)), (first, True))
         running = self.claim(first)
         with self.storage.session() as session, session.transaction() as scope:
+            self.assertEqual(session.personal_turns.queued_for_claim(**self.args(scope)), (still_queued, False))
             self.assertEqual(
                 session.personal_turns.list_running(limit=100, **self.args(scope)), (running,)
             )

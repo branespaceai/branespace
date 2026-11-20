@@ -42,7 +42,7 @@ def compose_session_endpoints(
             authority_scope=authority_scope,
             generation_id=mounted_runtime.computer_resources.host_generation_id,
             activity_hub=activity_hub,
-            work_poll=polling.subscribe(),
+            work_poll=polling.subscribe("queued"),
         )
         if database_is_current
         else None
@@ -97,6 +97,8 @@ def compose_session_endpoints(
         else None
     )
 
+    if pending_inputs is not None:
+        service.terminal_turn_listener = pending_inputs.offer_terminal_turn
     if worker is not None:
         worker.pending_input_owner = pending_inputs
 

@@ -4,7 +4,7 @@ import sqlite3
 from pathlib import Path
 
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
-from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
+from branespace.data_layer.transactions.event_commands import read_stored_event
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
@@ -157,13 +157,20 @@ class SQLiteAgentRunCompositionPresetStore:
         ).fetchone()
         return None if row is None else _record_from_row(row)
 
+    def get_with_latest_event(self, preset_id):
+        from branespace.data_layer.agent_custody.currentness.profiles import model_preset_with_event
+
+        return model_preset_with_event(
+            self, preset_id, dialect="sqlite", head=_LATEST_PRESET_EVENT, kinds=_MUTATION_TYPES,
+            projection=_record_from_row, event=read_stored_event, readers=_MODEL_PRESET_READERS,
+        )
+
     def latest_event(self, preset_id):
         row = self._connection.execute(
-            "SELECT id FROM events WHERE event_type IN (?, ?, ?) "
-            """AND json_extract(payload_json, '$.preset_id') = ? ORDER BY sequence DESC LIMIT 1""",
+            _LATEST_PRESET_EVENT,
             (*_MUTATION_TYPES, validate_preset_id(preset_id)),
         ).fetchone()
-        return None if row is None else SQLiteEventStore(self._connection).get_event(row["id"])
+        return None if row is None else read_stored_event(row)
 
     def list_latest_events(self, *, limit, after_preset_id):
         if type(limit) is not int or not 1 <= limit <= 101:
@@ -176,12 +183,11 @@ class SQLiteAgentRunCompositionPresetStore:
                         PARTITION BY json_extract(payload_json, '$.preset_id') ORDER BY sequence DESC
                     ) AS position
                 FROM events WHERE event_type IN (?, ?, ?)
-            ) SELECT id FROM heads WHERE position = 1 AND preset_id > ?
-              ORDER BY preset_id LIMIT ?""",
+            ) SELECT e.* FROM heads h JOIN events e ON e.id=h.id
+              WHERE h.position=1 AND h.preset_id > ? ORDER BY h.preset_id LIMIT ?""",
             (*_MUTATION_TYPES, after, limit),
         ).fetchall()
-        events = SQLiteEventStore(self._connection)
-        return tuple(events.get_event(row["id"]) for row in rows)
+        return tuple(read_stored_event(row) for row in rows)
 
     def list_records(
         self,
@@ -418,4 +424,11 @@ _MUTATION_TYPES = (
     AGENT_RUN_COMPOSITION_PRESET_CREATED_EVENT_TYPE,
     AGENT_RUN_COMPOSITION_PRESET_REPLACED_EVENT_TYPE,
     AGENT_RUN_COMPOSITION_PRESET_DELETED_EVENT_TYPE,
+)
+
+
+_MODEL_PRESET_READERS = (SQLiteAgentRunCompositionPresetStore.get, SQLiteAgentRunCompositionPresetStore.latest_event)
+_LATEST_PRESET_EVENT = (
+    "SELECT * FROM events WHERE event_type IN (?, ?, ?) "
+    """AND json_extract(payload_json, '$.preset_id') = ? ORDER BY sequence DESC LIMIT 1"""
 )

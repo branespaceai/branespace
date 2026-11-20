@@ -577,6 +577,49 @@ def observe_prompt_reads(session, *, dialect, dependency=None):
 _PROMPT_READ_IMPLEMENTATION = observe_prompt_reads
 
 
+def prompt_read_cut(session, observer, changes):
+    """Identify one admitted native snapshot with a complete local writer fence."""
+    from sys import modules
+
+    from .connections import LocalStorageChanges
+    from .phase import StorageObservationPhase
+
+    if type(changes) is not LocalStorageChanges or observer is None:
+        return None
+    transactions = session.transactions
+    phase = getattr(transactions, "_storage_phase", None)
+    module = modules.get(type(session).__module__)
+    original = getattr(module, "_PROMPT_READ_OBSERVER", None)
+    if (type(phase) is not StorageObservationPhase or phase.session is not session
+            or phase.scope is not transactions._scope or transactions._connection is not session._connection
+            or observe_prompt_reads is not _PROMPT_READ_IMPLEMENTATION
+            or original is None or getattr(observer, "__self__", None) is not session
+            or getattr(observer, "__func__", None) is not original
+            or getattr(observer, "__module__", None) != type(session).__module__
+            or phase.scope is not None and not fixed_writer_reads_excluded(session)):
+        return None
+    return phase, changes.prompt_generation
+
+
+def confirm_prompt_read_cut(session, observer, changes, before, cut, checkpoint):
+    """Confirm the same protected clock without asking for its value twice.
+
+    The initial read supplied the native clock. The callback and its return
+    must stay in the original immutable snapshot or the same excluded writer
+    with no DML. Local begin, rollback, commit or owner changes discard the cut.
+    """
+    if (cut is None or before.local_owner is not changes or type(checkpoint) is not tuple
+            or len(checkpoint) != 2 or checkpoint[0] is not cut[0]
+            or prompt_read_cut(session, observer, changes) != cut):
+        return False
+    phase = cut[0]
+    if phase.scope is None:
+        phase.require_read_unchanged(None, checkpoint)
+    else:
+        phase.require_unchanged(phase.scope, checkpoint)
+    return changes.prompt_generation == cut[1]
+
+
 def observe_prompt_read_set(session, *, dialect, dependencies, original):
     """Acquire adjacent domain proofs together, without retaining a native witness.
 

@@ -165,7 +165,7 @@ class PostgreSQLDirectIntakeGuard:
         )
 
     def _facts(self, conversation_id, *, claims=None):
-        raw_events, rows = read_current_intake(
+        raw_events, rows, _ = read_current_intake(
             lambda sql, params: self._connection.execute(sql, params).fetchall(),
             conversation_id,
             dialect="postgresql",

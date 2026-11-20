@@ -33,6 +33,10 @@ class HistoryBoundStorage:
     binding: CoreHistoryBinding
     native: object
 
+    @property
+    def expected_history(self):
+        return self.binding.admission
+
     @contextmanager
     def session(self, *, readonly=False, wait_for_locks=True):
         options = {} if wait_for_locks else {"wait_for_locks": False}
@@ -128,6 +132,38 @@ class HistoryBoundStorage:
             raise CoreStorageUnavailable("Permission facts differ from admitted history.")
         with admitted_history(self.binding):
             return self.native.permission_admission_facts(request)
+
+    def scoped_admission_facts(self, request):
+        if request.history != self.binding.admission:
+            raise CoreStorageUnavailable("Scoped grants differ from admitted history.")
+        with admitted_history(self.binding):
+            reader = getattr(self.native, "scoped_admission_facts", None)
+            return NotImplemented if reader is None else reader(request)
+
+    def conversation_source_read_facts(self, request, sources):
+        if request.history != self.binding.admission:
+            raise CoreStorageUnavailable("Conversation sources differ from admitted history.")
+        with admitted_history(self.binding):
+            read = getattr(self.native, "conversation_source_read_facts", None)
+            return NotImplemented if read is None else read(request, sources)
+
+    def personal_turn_view_facts(self, history, conversation_id, turn_id, profiles, *, include_progress=True):
+        if history != self.binding.admission:
+            raise CoreStorageUnavailable("Personal turn reader differs from admitted history.")
+        with admitted_history(self.binding):
+            reader = getattr(self.native, "personal_turn_view_facts", None)
+            return (
+                NotImplemented
+                if reader is None
+                else reader(history, conversation_id, turn_id, profiles, include_progress=include_progress)
+            )
+
+    def model_disclosure_facts(self, request, context):
+        if request.history != self.binding.admission or context.history != self.binding.admission:
+            raise CoreStorageUnavailable("Model disclosure differs from admitted history.")
+        with admitted_history(self.binding):
+            reader = getattr(self.native, "model_disclosure_facts", None)
+            return NotImplemented if reader is None else reader(request, context)
 
     def function_tool_currentness_facts(self, request):
         if request.history != self.binding.admission:
@@ -406,3 +442,33 @@ class HistoryBoundHandle:
     def close(self):
         # Closing custody is permitted even after its authority has been withdrawn.
         self.native.close()
+
+
+# The two admission operations below retain the external anchor while lending
+# their exact native reader. Other startup or preparation callers have their
+# own provider identity requirements.
+_SCOPED_HISTORY_READERS = (HistoryBoundStorage.scoped_admission_facts,
+                           HistoryBoundStorage.model_disclosure_facts)
+_HISTORY_PHASE_READER = HistoryBoundStorage.phase_session
+
+
+def has_native_phase_reader(provider):
+    """Match the original external anchor and the selected phase it actually opens."""
+    from branespace.app.runtime.storage.selection import initial_preparation_provider_original
+
+    if type(provider) is HistoryBoundStorage:
+        return (type(provider.binding) is CoreHistoryBinding
+                and HistoryBoundStorage.phase_session is _HISTORY_PHASE_READER
+                and initial_preparation_provider_original(provider.native))
+    return initial_preparation_provider_original(provider)
+
+
+def has_native_scoped_reader(provider):
+    from branespace.app.runtime.storage.selection import initial_preparation_provider_original
+
+    if type(provider) is HistoryBoundStorage:
+        return (type(provider.binding) is CoreHistoryBinding
+                and HistoryBoundStorage.scoped_admission_facts is _SCOPED_HISTORY_READERS[0]
+                and HistoryBoundStorage.model_disclosure_facts is _SCOPED_HISTORY_READERS[1]
+                and initial_preparation_provider_original(provider.native))
+    return initial_preparation_provider_original(provider)

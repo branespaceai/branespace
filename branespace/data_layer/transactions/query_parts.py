@@ -162,12 +162,13 @@ def _owner_statement(ctes, owners, *, dialect, maximum_rows):
         + " UNION ALL ".join(branches)
         + (
             ") AS phase_owners" if dialect == "sqlserver" else
+            f") LIMIT {maximum_rows + 1}" if dialect == "sqlite" else
             ") FETCH FIRST :closed_maximum_rows ROWS ONLY"
         )
     )
 
 
-def statement(parts, *, dialect, maximum_rows):
+def statement(parts, *, dialect, maximum_rows, independent_owners=False):
     """Bind fresh values to a bounded memo of trusted SQL shapes only.
 
     Parameters never enter the memo, including scalar IDs and JSON selectors.
@@ -187,11 +188,11 @@ def statement(parts, *, dialect, maximum_rows):
         if "closed_maximum_rows" in parameters:
             raise ValueError("Closed acquisition bound collides with an owner.")
         parameters["closed_maximum_rows"] = maximum_rows + 1
-    return _compiled_statement(tuple(shape), dialect, maximum_rows), parameters
+    return _compiled_statement(tuple(shape), dialect, maximum_rows, independent_owners), parameters
 
 
 @lru_cache(maxsize=128)
-def _compiled_statement(parts, dialect, maximum_rows):
+def _compiled_statement(parts, dialect, maximum_rows, independent_owners):
     if type(maximum_rows) is not int or maximum_rows < 1:
         raise ValueError("Closed acquisition bound is invalid.")
     if dialect not in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver"):
@@ -209,7 +210,7 @@ def _compiled_statement(parts, dialect, maximum_rows):
         owners.append((part_keys, selected, part_joins))
     if not ctes or not keys or not columns:
         raise ValueError
-    if dialect in ("oracle", "sqlserver"):
+    if dialect in ("oracle", "sqlserver") or dialect == "sqlite" and independent_owners:
         return _owner_statement(ctes, owners, dialect=dialect, maximum_rows=maximum_rows)
     ctes.append("closed_keys AS (" + " UNION ".join(keys) + ")")
     return ("WITH " + ", ".join(ctes) + " SELECT "
@@ -218,13 +219,13 @@ def _compiled_statement(parts, dialect, maximum_rows):
 
 
 
-def admitted_records(components, *, read, history, cursor=None, parts=(), maximum_rows):
+def admitted_records(components, *, read, history, cursor=None, parts=(), maximum_rows, independent_owners=False):
     """Acquire the admission and disjoint payload owners at one visibility cut."""
     if components.storage_acquire is not None:
         return components.storage_acquire(read=read, expected_history=history, cursor=cursor,
             parts=parts, maximum_rows=maximum_rows)
     sql, values = statement((components.storage_parts(expected_history=history, cursor=cursor), *parts),
-        dialect=components.dialect, maximum_rows=maximum_rows)
+        dialect=components.dialect, maximum_rows=maximum_rows, independent_owners=independent_owners)
     return read(sql, values)
 
 

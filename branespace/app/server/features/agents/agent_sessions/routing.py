@@ -478,38 +478,29 @@ class AppRoutingSessionEndpoint:
                     result.reason_code or "routing_failed",
                 )
                 return
-            current = self._read(record.attempt_id)
-            if current is None:
-                raise RoutingSubmissionUnavailable()
-            if cancellation.is_set() or current.cancellation_requested:
-                self._finish(record.attempt_id, "cancelled", "operator_cancelled")
-                return
-            if time.monotonic_ns() >= deadline:
-                self._finish(record.attempt_id, "failed", "routing_deadline_exceeded")
-                return
-            alias = (
-                result.target_alias
-                if result.state == "selected"
-                else profile.document.fallback_alias
-            )
-            if alias is None:
-                self._finish(record.attempt_id, "failed", "routing_selection_unresolved")
-                return
-            candidate = next(item for item in profile.document.candidates if item.alias == alias)
-            target = RoutingTarget(
-                alias, candidate.family, candidate.preset_id, candidate.preset_revision
-            )
+            alias = result.target_alias if result.state == "selected" else profile.document.fallback_alias
             from branespace.app.services.agents.routing_profiles.authority import (
                 require_routing_profile_authority,
             )
 
             def select_and_inspect(attempts, context):
-                current = self._advance_in_session(
-                    attempts, record.attempt_id, state="selected", selected_target=target,
-                    used_fallback=result.state == "uncertain",
-                )
-                if current.state != "selected":
+                # The classifier has returned. Read cancellation and change the
+                # exact current attempt together in the selection writer.
+                current = attempts.get(record.attempt_id)
+                if current is None:
+                    raise RoutingSubmissionUnavailable()
+                if current.state not in ROUTING_ACTIVE_STATES:
                     return current, None, None
+                if cancellation.is_set() or current.cancellation_requested:
+                    return attempts.advance(current, state="cancelled", reason_code="operator_cancelled"), None, None
+                expired = time.monotonic_ns() >= deadline
+                if expired or alias is None:
+                    reason = "routing_deadline_exceeded" if expired else "routing_selection_unresolved"
+                    return attempts.advance(current, state="failed", reason_code=reason), None, None
+                candidate = next(item for item in profile.document.candidates if item.alias == alias)
+                target = RoutingTarget(alias, candidate.family, candidate.preset_id, candidate.preset_revision)
+                current = attempts.advance(current, state="selected", selected_target=target,
+                                           used_fallback=result.state == "uncertain")
                 try:
                     self._profile(current.router_profile_id, current.router_profile_revision,
                                   storage_session=context.session)
@@ -535,6 +526,7 @@ class AppRoutingSessionEndpoint:
                 return
             if selection_error is not None:
                 raise selection_error
+            target = record.selected_target
             if target.family == "agent.run.composition_preset.model_only.v1" and (
                 command["read_requests"] or command["response_construction"] is not None
             ):
@@ -568,6 +560,7 @@ class AppRoutingSessionEndpoint:
             if record.state != "dispatching":
                 return
             if target.family == SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY:
+                candidate = next(item for item in profile.document.candidates if item.alias == target.alias)
                 try:
                     self._prepare_catalogs(
                         record, profile, candidate, selected, surface, cancellation, deadline

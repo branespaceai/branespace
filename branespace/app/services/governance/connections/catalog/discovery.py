@@ -75,6 +75,7 @@ from branespace.kernel.domain.tools.remote.catalog import (
 )
 from branespace.kernel.domain.tools.remote.operations import (
     CATALOG_OPERATION_SCHEMA_ID,
+    CatalogOperation,
     CatalogOperationRecord,
 )
 from branespace.kernel.services.commands import CommandPolicy
@@ -673,11 +674,17 @@ class RemoteCatalogDiscovery:
                     )
                 if context is not None:
                     context._require_live()
-            # Separate post-commit readback; an in-transaction projection read
-            # alone is not an acknowledged durable dispatch or publication.
+            # Reserve and dispatch validated their canonical transition inside
+            # the writer. Its acknowledged commit and confirmed lease cleanup
+            # let the next writer use that exact expected prefix in its CAS.
+            cleanup = getattr(storage, "_fact_cleanup_receipt", None)
+            acknowledged = (method in ("reserve", "mark_dispatch_started")
+                            and type(result) is CatalogOperation and cleanup is not None
+                            and cleanup.confirmed is True
+                            and getattr(self._read, "__func__", None) is _READ_OPERATION)
             if completed is not None:
                 acknowledge_terminal(self, result, completed)
-            elif self._read(result.record.payload["operation_id"]) != result:
+            elif not acknowledged and self._read(result.record.payload["operation_id"]) != result:
                 raise ValueError
             return (result, reservation) if command is not None else result
 
@@ -983,5 +990,6 @@ def _admit(origin):
         raise RemoteCatalogDiscoveryUnavailable("remote_catalog_command_not_allowed") from None
 
 
+_READ_OPERATION = RemoteCatalogDiscovery._read
 _TRANSFER_DISPATCH = tuple((name, descriptor) for name, descriptor in RemoteCatalogDiscovery.__dict__.items()
     if isinstance(descriptor, (_FunctionType, staticmethod, classmethod, property)))

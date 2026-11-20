@@ -18,7 +18,10 @@ from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionConflict,
     AgentSessionUnavailable,
 )
-from branespace.app.services.agents.sessions.inputs.admission import accepted_submission
+from branespace.app.services.agents.sessions.inputs.admission import (
+    accepted_submission,
+    link_accepted_turn,
+)
 from branespace.app.services.agents.sessions.lifecycle.command_support import (
     AGENT_SESSION_ACTOR_ID,
     AGENT_SESSION_TURN_PROFILE_NAMESPACE,
@@ -38,6 +41,7 @@ from branespace.app.services.agents.sessions.personal.storage import (
     SELECTED_SINGLE_MOVE_PROFILES,
     personal_turn_session,
 )
+from branespace.app.services.agents.sessions.personal.submission_command import new_text_turn_view
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AgentRunCompositionPresetStatus,
     require_current_preset,
@@ -58,13 +62,14 @@ from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text_blocks,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.ports.agents.agent_run_composition_presets import read_preset_with_event
 
 
 def current_selection(session, *, preset_id, preset_revision, model_id):
-    record = session.presets.get(preset_id)
+    record, latest = read_preset_with_event(session.presets, preset_id)
     if record is None:
         raise AgentSessionConflict("selected run profile is not current and active.")
-    record = require_current_preset(record, session.presets.latest_event(preset_id))
+    record = require_current_preset(record, latest)
     if (
         record.status is not AgentRunCompositionPresetStatus.ACTIVE
         or record.revision != preset_revision
@@ -113,7 +118,7 @@ def submit_turn(
     timestamp = _timestamp_milliseconds(now)
     receipt_now, expires = _idempotency_timestamps(now)
     with personal_turn_session(
-        service._execution, profiles=SELECTED_SINGLE_MOVE_PROFILES
+        service._execution, profiles=SELECTED_SINGLE_MOVE_PROFILES, atomic=True
     ) as context:
         session, transaction_scope = context.session, context.scope
         conversation = require_session(context, session_id)
@@ -263,6 +268,9 @@ def submit_turn(
             normalized_attachments=attachments,
             attachment_egress_confirmed=attachment_egress_confirmed,
         )
+        linked = None
+        if queue_store is not None and route is None:
+            linked = link_accepted_turn(queue_store, queue_record, record)
         session.idempotency.complete(
             expected_reservation=reservation.record,
             scope=scope,
@@ -278,10 +286,10 @@ def submit_turn(
             session.routing_attempts.advance(
                 route, state="submitted", turn_id=record.turn_id, scope=transaction_scope
             )
-        linked = None
-        if queue_store is not None:
-            linked = queue_store.advance(queue_record, state="running", turn_id=record.turn_id)
-        result = AgentSessionTurnSubmissionResult(
-            turn=turn_view(service, context, record), duplicate=False
-        )
+        if queue_store is not None and route is not None:
+            linked = link_accepted_turn(queue_store, queue_record, record)
+        view = (new_text_turn_view(record, raw_input)
+                if not record.attachments and record.submitted_content_object_id == content_id.value
+                else turn_view(service, context, record))
+        result = AgentSessionTurnSubmissionResult(turn=view, duplicate=False)
     return accepted_submission(result, queue_record, linked), None

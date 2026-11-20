@@ -28,6 +28,49 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from . import current_slot, input_query, selection_history
 
 
+def selection_readers(store):
+    registrations = store._registrations
+    return (store, store._events, store._branes, store._relations, registrations,
+            registrations._events, registrations._branes, registrations._relations)
+
+
+def selection_readers_current(store, owners, implementations, dependencies):
+    return (
+        provenance_readers_match(dependencies)
+        and native_readers_match(owners, implementations, store._connection)
+        and all(getattr(owner, "_transactions", None) is None
+                or owner._transactions is store._transactions for owner in owners)
+    )
+
+
+def selection_for_approval(store, journal, approval, implementations, dependencies):
+    """Use a current selection only when its canonical parents predate its publication.
+
+    The source reader checks the registration, connection and source heads and their
+    relation graphs together. A superseded selection belongs to the historical reader.
+    """
+    parents = approval.payload["parents"]
+    selection_id = parents["registration_selection_id"]
+    if (journal._db is store._connection and journal._transactions is store._transactions
+            and selection_readers_current(store, selection_readers(store), implementations, dependencies)):
+        registration = parents["registration_record"]
+        try:
+            current = journal.get_catalog_source_inputs(
+                connection_id=parents["connection_id"],
+                registration_id=registration["registration_id"],
+                selection_id=selection_id,
+                source_id=registration["origin"].get("remote_source_brane_id"),
+                expected_authorization_id=approval.payload["authorization_id"],
+                authorization_profile_id=parents["authorization_profile_id"],
+            )
+        except (ValueError, KeyError, RuntimeError):
+            pass
+        else:
+            if current.selection.digest == parents["registration_selection_digest"]:
+                return current.selection
+    return store.get_selection(selection_id)
+
+
 def registration_for_pair(store, registration):
     """The just-validated registration can supply the historical parent in this stable cut."""
     if registration is None:

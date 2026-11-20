@@ -534,11 +534,14 @@ class SQLiteConversationStorageTests(ConversationStorageContract, unittest.TestC
             PLUGIN_DISABLED_EVENT_TYPE,
             PLUGIN_EVENT_SOURCE,
         )
+        from branespace.kernel.domain.substrate.storage import CoreStorageRevision
 
         with self.provider.session(readonly=True) as reader, reader.read_snapshot():
             history = reader.history.current()
-        provider = replace(self.provider, expected_history=history, connection_owner=SQLiteConnectionOwner(
-            self.path, expected_history=history,
+        revision = CoreStorageRevision(history.identity, 1, "b" * 64, history.identity.bootstrap_digest)
+        provider = replace(self.provider, expected_history=history, expected_revision=revision,
+                           connection_owner=SQLiteConnectionOwner(
+            self.path, expected_history=history, expected_revision=revision,
         ))
         self.addCleanup(provider.connection_owner.close)
         with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
@@ -546,17 +549,31 @@ class SQLiteConversationStorageTests(ConversationStorageContract, unittest.TestC
         with provider.session() as writer, writer.transaction():
             writer.events.append(event_type="fixture.observed", source="fixture", actor_id=None, payload={})
         with (provider.phase_session(readonly=True) as owner,
-              owner.admitted_read(runtime_hint=cursor) as (session, _)):
+              owner.admitted_read(runtime_hint=cursor, profile_hint=cursor) as (session, _)):
             observation = session.transactions._storage_phase.observation
             self.assertEqual(observation.visit_runtime, cursor)
+            self.assertEqual(observation.visit_profile, cursor)
             self.assertGreater(observation.cursor.sequence, cursor.sequence)
             current = session.preparation_changes.read(cursor=cursor, runtime_only=True)
+            self.assertEqual(session.preparation_changes.read(cursor=cursor).cursor, observation.cursor)
             self.assertEqual(current.cursor, observation.cursor)
             self.assertFalse(current.invalidate_all)
+        with provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+            observed = session.transactions._storage_phase.observation
+            self.assertEqual((observed.visit_runtime, observed.visit_profile), (cursor, cursor))
         different_event = replace(cursor, event_id=str(uuid.uuid4()))
         with (provider.phase_session(readonly=True) as owner,
               owner.admitted_read(runtime_hint=different_event) as (session, _)):
             self.assertIsNone(session.transactions._storage_phase.observation.visit_runtime)
+        with self.provider.session() as writer, writer.transaction():
+            writer.events.append(event_type="kernel.plugin_settings.replaced", source="kernel.plugin_settings",
+                                 actor_id=None, payload={"plugin_id": "ai.fixture.cursor"})
+        with (provider.phase_session(readonly=True) as owner,
+              owner.admitted_read() as (session, _)):
+            observation = session.transactions._storage_phase.observation
+            self.assertEqual(observation.visit_runtime, cursor)
+            self.assertIsNone(observation.visit_profile)
+            self.assertTrue(session.preparation_changes.read(cursor=cursor).changed_keys)
         with provider.session() as writer, writer.transaction():
             writer.events.append(event_type=PLUGIN_DISABLED_EVENT_TYPE, source=PLUGIN_EVENT_SOURCE,
                                  actor_id=None, payload={})

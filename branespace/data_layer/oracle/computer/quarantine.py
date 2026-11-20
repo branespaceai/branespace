@@ -104,7 +104,7 @@ class OracleComputerQuarantineReader:
         with authority_snapshot(self._connection, self._transactions):
             return read_canonical_inventory(
                 self, ("computer_quarantine", self._page_size), self._read_locks,
-                participant="computer_quarantine", implementations=_QUARANTINE_READERS,
+                dialect="oracle", participant="computer_quarantine", implementations=_QUARANTINE_READERS,
                 dependencies=_QUARANTINE_PROGRAM,
                 additional_readers=(self._admission_records,),
             )

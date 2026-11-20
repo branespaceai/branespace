@@ -742,6 +742,14 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         """
         ...
 
+    def conversation_context_owner_facts(self, request):
+        """Read typed private owner, claim and preset in this transaction."""
+        ...
+
+    def context_message_material(self, sources, *, conversation_id):
+        """Read bounded message graph evidence and content together inside this snapshot."""
+        ...
+
     def context_message_graphs(self, sources, *, conversation_id):
         """Read a source set's branes, selected relations and creation events together.
 
@@ -798,6 +806,22 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         selector only. Policy decisions remain with the consuming kernel owner.
         """
         ...
+
+    def scoped_admission_facts(self, request: RuntimeAuthorityRequest):
+        """Return current scoped grants and their publication frontier in closed custody."""
+        return NotImplemented
+
+    def conversation_source_read_facts(self, request, sources):
+        """Read the private claim, source graph and linked message bytes at one visibility cut."""
+        ...
+
+    def personal_turn_view_facts(self, history, conversation_id, turn_id, profiles, *, include_progress=True):
+        """Acquire the current local turn, private content graph and status in one snapshot."""
+        return NotImplemented
+
+    def model_disclosure_facts(self, request: RuntimeAuthorityRequest, context: ContextCurrentnessRequest):
+        """Acquire leaf authority and the selected Context graph at one disclosure."""
+        return NotImplemented
 
     def function_tool_currentness_facts(
         self, request: FunctionToolCurrentnessRequest | FunctionToolMoveCurrentnessRequest

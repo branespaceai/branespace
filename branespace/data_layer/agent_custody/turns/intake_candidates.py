@@ -42,9 +42,11 @@ def _parameter(dialect, name):
 
 
 @lru_cache(maxsize=30)
-def _candidate_query(dialect, kind, table, key, session_key, terminal, bound, *, restored):
+def _candidate_parts(dialect, kind, table, key, session_key, terminal, bound):
     """Compile only fixed dialect/family shapes. All conversation and claim data bind at use."""
-    conversation, boundary, claim = (_parameter(dialect, name) for name in ("conversation", "boundary", "claim"))
+    conversation = _parameter(dialect, "conversation")
+    boundary = "(SELECT boundary_seq FROM intake_boundary)"
+    claim = _parameter(dialect, "claim_" + kind)
     projection_scope = (
         f"(CASE WHEN p.state NOT IN ({terminal}) THEN p.{session_key} END)"
         if dialect == "oracle"
@@ -85,31 +87,30 @@ def _candidate_query(dialect, kind, table, key, session_key, terminal, bound, *,
         WHERE p.{key}={claim}""",
     )
 
-    if restored:
-        # Intact prior reservations no longer compete. Return only evidence of
-        # an inconsistent projection, a change across restoration, or an
-        # orphaned managed origin, to the ordinary validating owner.
-        invalid = [
-            f"NOT EXISTS (SELECT 1 FROM {table} p WHERE p.{key}=h.record_id"
-            " AND p.latest_event_id=h.latest_event_id)",
-            "EXISTS (SELECT 1 FROM events t WHERE t.event_type='kernel.storage.history_transitioned.v1'"
-            " AND t.sequence>h.first_sequence AND t.sequence<=h.event_sequence)",
-        ]
-        if kind == "pending":
-            capture_id = _Native(dialect).match(
-                "input_id", value="+h.record_id" if dialect == "sqlite" else "h.record_id"
-            )
-            invalid.append(
-                "(NOT EXISTS (SELECT 1 FROM managed_pending_input_origins m WHERE m.input_id=h.record_id)"
-                " AND EXISTS (SELECT 1 FROM events e WHERE e.event_type='kernel.conversation_inputs.origin.captured'"
-                f" AND {capture_id}))"
-            )
-        for column, index in (("session_id", session_index), ("origin_session_id", origin_index)):
-            branches += (f"""SELECT h.record_id,h.latest_event_id,h.event_sequence
-                FROM conversation_intake_heads h{index}
-                WHERE h.kind='{kind}' AND h.candidate=1 AND h.{column}={conversation}
-                    AND h.first_sequence<{boundary}
-                    AND ({" OR ".join(invalid)})""",)
+    # Intact prior reservations no longer compete. Return only evidence of
+    # an inconsistent projection, a change across restoration, or an
+    # orphaned managed origin, to the ordinary validating owner.
+    invalid = [
+        f"NOT EXISTS (SELECT 1 FROM {table} p WHERE p.{key}=h.record_id"
+        " AND p.latest_event_id=h.latest_event_id)",
+        "EXISTS (SELECT 1 FROM events t WHERE t.event_type='kernel.storage.history_transitioned.v1'"
+        " AND t.sequence>h.first_sequence AND t.sequence<=h.event_sequence)",
+    ]
+    if kind == "pending":
+        capture_id = _Native(dialect).match(
+            "input_id", value="+h.record_id" if dialect == "sqlite" else "h.record_id"
+        )
+        invalid.append(
+            "(NOT EXISTS (SELECT 1 FROM managed_pending_input_origins m WHERE m.input_id=h.record_id)"
+            " AND EXISTS (SELECT 1 FROM events e WHERE e.event_type='kernel.conversation_inputs.origin.captured'"
+            f" AND {capture_id}))"
+        )
+    for column, index in (("session_id", session_index), ("origin_session_id", origin_index)):
+        branches += (f"""SELECT h.record_id,h.latest_event_id,h.event_sequence
+            FROM conversation_intake_heads h{index}
+            WHERE h.kind='{kind}' AND h.candidate=1 AND h.{column}={conversation}
+                AND h.first_sequence<{boundary}
+                AND ({" OR ".join(invalid)})""",)
 
     def limited(sql, maximum=bound + 1):
         if dialect == "sqlserver":
@@ -122,66 +123,70 @@ def _candidate_query(dialect, kind, table, key, session_key, terminal, bound, *,
     union = " UNION ".join(
         f"SELECT * FROM ({limited(branch)}) branch_{i}" for i, branch in enumerate(branches)
     )
-    return (
-        "WITH candidates AS ("
-        + union
-        + ") "
-        + limited("SELECT * FROM candidates ORDER BY event_sequence,record_id")
-    )
+    name = "intake_" + kind
+    return (name + "_candidates(record_id,latest_event_id,event_sequence) AS (" + union + ")",
+            name + " AS (" + limited("SELECT * FROM " + name
+                                     + "_candidates ORDER BY event_sequence,record_id") + ")")
+
+
+_EVENT = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
+_PROJECTIONS = (
+    ("attempt_id", "conversation_id", "request_key_digest", "state", "revision", "turn_id",
+     "latest_event_id", "payload_json"),
+    ("input_id", "session_id", "mode", "revision", "state", "position", "command_object_id", "request_digest",
+     "target_turn_id", "turn_id", "reason", "latest_event_id"),
+    ("occurrence_id", "definition_id", "revision", "due_at", "state", "session_id", "turn_id", "reason",
+     "latest_event_id"),
+)
+
+
+@lru_cache(maxsize=5)
+def _intake_query(dialect):
+    ctes = ["intake_boundary AS (SELECT COALESCE(MAX(sequence),0) AS boundary_seq FROM events "
+            "WHERE event_type='kernel.storage.history_transitioned.v1')"]
+    selectors, joins = [], []
+    columns = ["k.family", "b.boundary_seq", *("e." + key + " AS event_" + key for key in _EVENT)]
+    for index, family in enumerate(_FAMILIES):
+        kind, table, key, *_ = family
+        ctes.extend(_candidate_parts(dialect, *family))
+        selectors.append(f"SELECT {index} AS family,record_id,latest_event_id FROM intake_{kind}")
+        alias = f"p{index}"
+        joins.append(f"LEFT JOIN {table} {alias} ON k.family={index} AND {alias}.{key}=k.record_id")
+        for name in _PROJECTIONS[index]:
+            field = '"' + name.upper() + '"' if dialect == "oracle" else name
+            columns.append(f"{alias}.{field} AS {alias}_{name}")
+    ctes.append("intake_members AS (" + " UNION ALL ".join(selectors) + ")")
+    return ("WITH " + ",".join(ctes) + " SELECT " + ",".join(columns)
+            + " FROM intake_boundary b LEFT JOIN intake_members k ON 1=1 "
+              "LEFT JOIN events e ON e.id=k.latest_event_id "
+            + " ".join(joins) + " ORDER BY k.family,e.sequence,k.record_id")
 
 
 def read_current_intake(read, conversation_id, *, dialect, claims=None):
-    """Return raw canonical rows and projections; existing owners validate them."""
+    """One cut for all three owners, including canonical-only and projection-only candidates."""
     if dialect not in {"sqlite", "postgresql", "mysql", "oracle", "sqlserver"}:
         raise ValueError("Unknown intake SQL dialect.")
     claims = {} if claims is None else claims
     if set(claims) - {"routing", "pending", "occurrence"}:
         raise ValueError("Unknown intake claim kind.")
-
-    current = read(
-        "SELECT COALESCE(MAX(sequence),0) AS boundary FROM events "
-        "WHERE event_type='kernel.storage.history_transitioned.v1'",
-        {},
-    )[0]["boundary"]
-    events, projections = [], []
-    for kind, table, key, session_key, terminal, bound in _FAMILIES:
-        parameters = {
-            "conversation": conversation_id,
-            "boundary": current,
-            "claim": claims.get(kind),
-        }
-        query = _candidate_query(dialect, kind, table, key, session_key, terminal, bound,
-                                 restored=bool(current))
-        candidates = read(query, parameters)
-        if len(candidates) > bound:
+    parameters = {**{"claim_" + row[0]: claims.get(row[0]) for row in _FAMILIES}, "conversation": conversation_id}
+    rows = read(_intake_query(dialect), parameters)
+    if not rows:
+        raise PendingInputConflict("Current intake history is unavailable.")
+    events, projections = ({}, {}, {}), ({}, {}, {})
+    counts = [0, 0, 0]
+    for row in rows:
+        family = row["family"]
+        if family is None:
+            continue
+        counts[family] += 1
+        if counts[family] > _FAMILIES[family][-1]:
             raise PendingInputConflict("Current intake candidates exceed their bound.")
-        event_ids = tuple(
-            dict.fromkeys(
-                row["latest_event_id"] for row in candidates if row["latest_event_id"] is not None
-            )
-        )
-        record_ids = tuple(
-            dict.fromkeys(row["record_id"] for row in candidates if row["record_id"] is not None)
-        )
-
-        def selected(table_name, column, values, *, ordered=False):
-            if not values:
-                return []
-            bindings = {f"value_{i}": value for i, value in enumerate(values)}
-            slots = ",".join(_parameter(dialect, name) for name in bindings)
-            return [
-                dict(row)
-                for row in read(
-                    f"SELECT * FROM {table_name} WHERE {column} IN ({slots})"
-                    + (" ORDER BY sequence" if ordered else ""),
-                    bindings,
-                )
-            ]
-
-        events.extend(selected("events", "id", event_ids, ordered=True))
-        records = selected(table, key, record_ids)
-        if dialect == "sqlserver":
-            for record in records:
-                del record["intake_candidate"]
-        projections.append(records)
-    return events, projections
+        if row["event_id"] is not None:
+            events[family][row["event_id"]] = {key: row["event_" + key] for key in _EVENT}
+        prefix, names = f"p{family}_", _PROJECTIONS[family]
+        identity = row[prefix + names[0]]
+        if identity is not None:
+            projections[family][identity] = {key: row[prefix + key] for key in names}
+    return ([event for group in events for event in group.values()],
+            [list(group.values()) for group in projections], rows[0]["boundary_seq"])

@@ -50,3 +50,12 @@ def project(connection, transactions, table, values, *, keys, clob_parameters=()
             insert(connection, table, values, clob_parameters=tuple(empty))
         elif changed != 1:
             raise ValueError("Oracle projection identity is ambiguous.")
+
+
+def update_matching(connection, table, values, *, expected, clob_parameters=()):
+    """Update a known row only while its identity and prior state still match."""
+    values, parameters, empty = _parameters(connection, values, clob_parameters)
+    assignments = ", ".join(f"{_column(key)}={_value(key, empty)}" for key in values)
+    parameters.update({"prior_" + key: value for key, value in expected.items()})
+    predicate = " AND ".join(f"{_column(key)}=:prior_{key}" for key in expected)
+    return execute(connection, f"UPDATE {table} SET {assignments} WHERE {predicate}", parameters)

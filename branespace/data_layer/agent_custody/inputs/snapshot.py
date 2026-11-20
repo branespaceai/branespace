@@ -1,6 +1,6 @@
 """Fixed queue read composition inside the adapter's existing operation boundary."""
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from branespace.data_layer.agent_custody.currentness.parents import _read
 from branespace.data_layer.agent_custody.turns.graph import _Native
@@ -44,31 +44,39 @@ def _selected_turn(store, turn_id, turns):
     )
 
 
-def _session_heads(store, session, *, inventory=False):
-    """Acquire the creation, two metadata heads and latest acceptance as one bounded set."""
-    from branespace.data_layer.agent_custody.inputs.personal_reads import PersonalInputReadAdapter
+_RENAMED = "kernel.conversation.session.renamed"
+_ARCHIVE = ("kernel.conversation.session.archived", "kernel.conversation.session.restored")
+_ACCEPTED = "kernel.conversation.turn.accepted"
 
-    adapter = getattr(store, "_input_reads", None)
-    if type(adapter) is not PersonalInputReadAdapter or not adapter.session_reads_current(store):
-        return (store._events.get_event(session.source_event_id),
-                store._conversations.latest_metadata_events(session.conversation_id),
-                NotImplemented, None)
-    native = _Native(adapter.dialect)
+
+@dataclass(slots=True)
+class QueueSessionHeads:
+    """The native metadata reader may return the canonical queue heads in the same result."""
+    inventory: bool
+    rows: tuple | None = None
+
+
+def queue_heads_query(native, session_id, principal, inventory, creation):
     table = native.table("events")
     session_key = native.bind("session_id")
-    renamed = "kernel.conversation.session.renamed"
-    archive = ("kernel.conversation.session.archived", "kernel.conversation.session.restored")
-    accepted = "kernel.conversation.turn.accepted"
-    values = {"session_id": session.conversation_id, "creation": session.source_event_id}
+    values = {"session_id": session_id}
     heads = []
-    for field, kinds in (("session_id", (renamed,)), ("session_id", archive), ("conversation_id", (accepted,))):
+    for field, kinds in (("session_id", (_RENAMED,)), ("session_id", _ARCHIVE), ("conversation_id", (_ACCEPTED,))):
         # Event kinds and JSON field names belong to this fixed reader. Only
         # the two caller coordinates are bound, including the creation row.
         listed = ",".join("'" + kind + "'" for kind in kinds)
         heads.append(f"(SELECT MAX(e.sequence) FROM {table} e WHERE e.event_type IN ({listed}) AND "
                      + native.match(field, value=session_key) + ")")
-    fields = "e.*"
+    from branespace.data_layer.agent_custody.turns.candidates import worker_frontier_query
+
+    fields = ("e.*,wf.sequence AS wf_sequence,wf.id AS wf_id,"
+              "wf.turn_projection_revision AS wf_revision,wf.has_active AS wf_active")
+    joins = " LEFT JOIN (" + worker_frontier_query(native) + ") wf ON 1=1"
     if inventory:
+        from branespace.data_layer.agent_custody.inputs.personal_reads import deletion_presence
+
+        values.update(deletion_principal=principal.principal_id, deletion_space=principal.private_space_id)
+        fields += "," + deletion_presence(native, session_key) + " AS has_deletion"
         match = native.match("session_id", value=session_key)
         for label, relation, field, kind in (
             ("control", "conversation_input_controls", "session_id", CONTROL_EVENT),
@@ -78,9 +86,35 @@ def _session_heads(store, session, *, inventory=False):
                        f"OR EXISTS (SELECT 1 FROM {table} e WHERE e.event_type={native.bind(label)} AND "
                        f"({match})) THEN 1 ELSE 0 END AS has_{label}")
             values[label] = kind
-    rows = _read(store._connection, f"SELECT {fields} FROM {table} e WHERE id={native.bind('creation')} "
-                 + "OR sequence IN (" + ",".join(heads) + ") ORDER BY sequence", values,
-                 dialect=adapter.dialect, bound=4)
+    query = (f"SELECT {fields} FROM {table} e{joins} WHERE e.id={creation} "
+             + "OR e.sequence IN (" + ",".join(heads) + ")")
+    return query, values
+
+
+def _session_heads(store, session, *, inventory=False, acquired=None):
+    """Acquire the creation, two metadata heads and latest acceptance as one bounded set."""
+    from branespace.data_layer.agent_custody.inputs.personal_reads import PersonalInputReadAdapter
+
+    adapter = getattr(store, "_input_reads", None)
+    if type(adapter) is not PersonalInputReadAdapter or not adapter.session_reads_current(store):
+        return (store._events.get_event(session.source_event_id),
+                store._conversations.latest_metadata_events(session.conversation_id),
+                NotImplemented, None)
+    if acquired is None:
+        native = _Native(adapter.dialect)
+        sql, values = queue_heads_query(
+            native, session.conversation_id, store._principal_scope, inventory, native.bind("creation")
+        )
+        rows = _read(store._connection, sql + " ORDER BY e.sequence",
+                     dict(values, creation=session.source_event_id), dialect=adapter.dialect, bound=4)
+    else:
+        rows = acquired
+    if rows and rows[0]["wf_revision"] is not None:
+        from branespace.data_layer.agent_custody.turns.candidates import observed_worker_frontier
+
+        frontier = dict(sequence=rows[0]["wf_sequence"], id=rows[0]["wf_id"],
+                        turn_projection_revision=rows[0]["wf_revision"], has_active=rows[0]["wf_active"])
+        observed_worker_frontier(store._personal_turns, lambda: (frontier,))
     creation = latest_turn = None
     metadata = {}
     for row in rows:
@@ -88,13 +122,13 @@ def _session_heads(store, session, *, inventory=False):
         if event.id == session.source_event_id:
             creation = event
         if event.payload.get("session_id") == session.conversation_id:
-            if event.event_type == renamed:
+            if event.event_type == _RENAMED:
                 metadata["title"] = event
-            elif event.event_type in archive:
+            elif event.event_type in _ARCHIVE:
                 metadata["archive"] = event
-        if event.event_type == accepted and event.payload.get("conversation_id") == session.conversation_id:
+        if event.event_type == _ACCEPTED and event.payload.get("conversation_id") == session.conversation_id:
             latest_turn = event.payload.get("turn_id")
-    presence = ((rows[0]["has_control"], rows[0]["has_route"]) if inventory and rows else None)
+    presence = ((rows[0]["has_control"], rows[0]["has_route"], rows[0]["has_deletion"]) if inventory and rows else None)
     if presence is not None and any(type(value) is not int or value not in (0, 1) for value in presence):
         raise PendingInputConflict("Personal queue inventory has invalid evidence.")
     return creation, tuple(metadata.values()), latest_turn, presence
@@ -116,14 +150,22 @@ def read_latest_turn_facts(store, session_id, *, history_floor=0, inventory=Fals
               and type(adapter) is PersonalInputReadAdapter and adapter.session_reads_current(store))
     if not joined:
         store._owner(session_id)
-    session = store._conversations.get_private_session(session_id, store._principal_scope)
+    heads = QueueSessionHeads(inventory) if joined else None
+    cut = phase.read_checkpoint(phase.scope) if joined else None
+    session = store._conversations.get_private_session(
+        session_id, store._principal_scope, **({"_queue_heads": heads} if joined else {})
+    )
     if session is None:
         raise PendingInputConflict("Personal conversation is unavailable.")
     if joined:
         # get_private_session lends its checked ownership graph to the ordinary
         # owner validator on this very cut. The ownership policy still runs.
         store._owner(session_id)
-    creation, metadata, latest_turn, presence = _session_heads(store, session, inventory=inventory and joined)
+    if heads is not None and heads.rows is not None:
+        phase.require_read_unchanged(phase.scope, cut)
+    creation, metadata, latest_turn, presence = _session_heads(
+        store, session, inventory=inventory and joined, acquired=None if heads is None else heads.rows
+    )
     require_conversation_metadata(session, creation=creation, latest_field_events=metadata)
     if session.archived:
         raise PendingInputConflict("Personal conversation is archived.")
@@ -150,7 +192,10 @@ def read_latest_turn_facts(store, session_id, *, history_floor=0, inventory=Fals
 
 
 def read_snapshot_facts(store, session_id):
-    from branespace.data_layer.agent_custody.inputs.personal_reads import PersonalInputReadAdapter
+    from branespace.data_layer.agent_custody.inputs.personal_reads import (
+        PersonalInputReadAdapter,
+        read_personal_list,
+    )
 
     phase = getattr(getattr(store, "_transactions", None), "_storage_phase", None)
     adapter = getattr(store, "_input_reads", None)
@@ -162,7 +207,18 @@ def read_snapshot_facts(store, session_id):
     else:
         session, turns = store._latest_turn_facts(session_id)
         presence = None
-    records = store.list(session_id)
+    if presence is not None:
+        phase.require_read_unchanged(phase.scope, cut)
+        if presence[2] == 0 and store._operation_admission is not None:
+            store._operation_admission[2][(session_id, store._principal_scope)] = False
+    if presence is not None and session.latest_turn_id in turns:
+        # The exact latest turn already passed personal origin/profile checks in
+        # this cut. A busy record from another execution owner cannot enter here.
+        latest = turns[session.latest_turn_id]
+        records = read_personal_list(store, session_id, active=True, adapter=adapter,
+                                     known_turns={latest.turn_id: latest})
+    else:
+        records = store.list(session_id)
     if presence is not None:
         phase.require_unchanged(phase.scope, cut)
         if presence[1] == 0:

@@ -143,11 +143,23 @@ def _acquire(provider, *, dialect, expressions, parameters, include_clock=False)
 
                 utc_time(due)
             revisions = tuple(values[0][key] for key in (
-                "pending_revision", "configuration_revision", "message_revision", "record_revision"
+                "pending_revision", "configuration_revision", "message_revision", "record_revision",
+                "queued_revision",
             ))
             if any(type(value) is not int or not 0 <= value < 2**63 for value in revisions):
                 raise CoreStorageUnavailable("Worker wake revisions are unavailable.")
-            result = (*result, clock, due, revisions[0], revisions[1:])
+            pending_session = values[0]["pending_session"]
+            if pending_session is not None:
+                from uuid import UUID
+
+                try:
+                    if str(UUID(pending_session)) != pending_session:
+                        pending_session = None
+                except (TypeError, ValueError, AttributeError):
+                    pending_session = None
+            result = (*result, clock, due, revisions[0], revisions[1:4],
+                      revisions[4] if revisions[4] or not result[1] else None, pending_session)
+
     return result
 
 
@@ -159,13 +171,28 @@ def _wake_parts(native):
     can act on; intermediate routing progress is owned by the running router.
     """
     table = native.table("worker_wake_state")
+    heads = (f"SELECT DISTINCT CASE WHEN invalid=1 THEN NULL ELSE session_id END AS session_id "
+             f"FROM {native.table('conversation_intake_heads')} WHERE kind='pending' AND candidate=1 "
+             "AND (invalid=1 OR state IS NULL OR state<>'held')")
+    inputs = (f"SELECT DISTINCT session_id FROM {native.table('conversation_pending_inputs')} "
+              "WHERE state IN ('pending','dispatching','running','applied')")
+    def bounded(sql):
+        if native.dialect == "sqlserver":
+            return sql.replace("SELECT DISTINCT ", "SELECT DISTINCT TOP (2) ", 1)
+        return sql + (" FETCH FIRST 2 ROWS ONLY" if native.dialect == "oracle" else " LIMIT 2")
+    candidates = (f"SELECT h.session_id FROM ({bounded(heads)}) h UNION "
+                  f"SELECT i.session_id FROM ({bounded(inputs)}) i")
     return (
+        "(SELECT CASE WHEN COUNT(*)=1 THEN MIN(q.session_id) END FROM (" + candidates
+        + ") q) AS pending_session",
         f"(SELECT pending_revision FROM {table} WHERE singleton=1) AS pending_revision",
         f"(SELECT configuration_revision FROM {table} WHERE singleton=1) AS configuration_revision",
         (f"(SELECT COALESCE(MAX(corpus_revision),0) FROM {native.table('conversation_relevance_changes')}) "
          "AS message_revision"),
         (f"(SELECT revision FROM {native.table('plugin_domain_record_corpus_revision')} "
          "WHERE singleton=1) AS record_revision"),
+        (f"(SELECT COALESCE(MAX(event_sequence),0) FROM {native.table('conversation_turn_heads')} "
+         "WHERE candidate=1 AND (invalid=1 OR state='accepted')) AS queued_revision"),
     ), {}
 
 

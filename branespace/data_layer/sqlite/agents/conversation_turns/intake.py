@@ -146,7 +146,7 @@ class SQLiteDirectIntakeGuard:
         )
 
     def _facts(self, conversation_id, *, claims=None):
-        raw_events, rows = read_current_intake(
+        raw_events, rows, boundary = read_current_intake(
             lambda sql, params: self._connection.execute(sql, params).fetchall(),
             conversation_id,
             dialect="sqlite",
@@ -161,4 +161,4 @@ class SQLiteDirectIntakeGuard:
         events, rows[2] = SQLiteScheduleStore(self._connection, self._transactions)._current_intake(
             events, rows[2]
         )
-        return current_personal_inputs(self._connection, self._transactions, events, rows)
+        return current_personal_inputs(self._connection, self._transactions, events, rows, boundary=boundary)

@@ -1,7 +1,7 @@
 """Current OAuth resource metadata; inspecting readiness never opens the vault or a network."""
 
 import time
-from contextlib import nullcontext
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 
 from branespace.app.services.extensions.runtime.loading.queries import (
@@ -14,6 +14,7 @@ from branespace.app.services.extensions.runtime.mounted.mounted_currentness impo
 from branespace.app.services.governance.authorizations.ceremony.callback import (
     _inspection_only,
     saved_source,
+    saved_source_record,
 )
 from branespace.app.services.governance.authorizations.ceremony.review import (
     require_saved_ceremony_inputs,
@@ -475,28 +476,28 @@ def _resolve_catalog_authorization(
     # catalog reader, which also checks every recipient resource lineage. No
     # intervening transaction or provider callback can replace that read. Only
     # the remaining application joins belong here; no authority is cached.
-    store = _journal(storage)
-    if (
-        store.authorization_id_for_connection(
-            selection.connection_id, OAUTH_AUTHORIZATION_PROFILE_ID
+    try:
+        authorization = _resolve_resource_inputs(
+            storage=storage, home=home, roots=roots, mounted=mounted, selection=selection,
+            snapshot=snapshot, admission=False, maintenance=maintenance, source_inputs=source_inputs,
+            catalog_connection=selection.connection_id,
         )
-        != snapshot.authorization_id
-    ):
-        raise ValueError("oauth_resource_authorization_unavailable")
-    authorization = _resolve_resource_inputs(
-        storage=storage,
-        home=home,
-        roots=roots,
-        mounted=mounted,
-        selection=selection,
-        snapshot=snapshot,
-        admission=False,
-        maintenance=maintenance,
-        source_inputs=source_inputs,
-    )
+    except Exception:
+        # On a rejected acquisition the canonical connection identity still
+        # takes precedence over any subordinate credential or source error.
+        _require_catalog_coordinate(_journal(storage), selection.connection_id, snapshot)
+        raise
     if authorization.metadata.payload != metadata:
         raise ValueError("oauth_resource_authorization_stale")
     return authorization
+
+
+def _require_catalog_coordinate(store, connection_id, snapshot):
+    if (
+        store.authorization_id_for_connection(connection_id, OAUTH_AUTHORIZATION_PROFILE_ID)
+        != snapshot.authorization_id
+    ):
+        raise ValueError("oauth_resource_authorization_unavailable")
 
 
 def _resolve_snapshot(
@@ -543,6 +544,7 @@ def _resolve_resource_inputs(
     typed_origin=None,
     resource_facts=None,
     typed_provider_id=None,
+    catalog_connection=None,
 ):
     """Join source/runtime/credential inputs; the owning reader checks recipient history."""
     if resource_facts is None:
@@ -610,12 +612,48 @@ def _resolve_resource_inputs(
         raise ValueError("oauth_resource_provider_stale")
     _revalidate_exact_provider_runtime_route(runtime_snapshot=runtime, seal=route)
     if resource_facts is None:
-        source = saved_source(
-            storage.registration_selection_store(require_choice_current=_inspection_only),
-            approval,
-        )
-        _require_consumed_source_current(storage, approval, source)
-        observed = {}
+        current_inputs = None
+        if selection is not None and typed_origin is None:
+            parents = approval.payload["parents"]
+            origin = selection.source_binding.payload
+            store = _journal(storage)
+            selectors = dict(
+                connection_id=parents["connection_id"],
+                registration_id=parents["registration_record"]["registration_id"],
+                selection_id=parents["registration_selection_id"],
+                source_id=origin["source_id"] if origin["origin_class"] == "custom_brane" else None,
+            )
+            combined = getattr(store, "get_catalog_source_inputs", None)
+            if catalog_connection == selectors["connection_id"] and callable(combined):
+                try:
+                    candidate = combined(
+                        **selectors, authorization_profile_id=OAUTH_AUTHORIZATION_PROFILE_ID,
+                        expected_authorization_id=snapshot.authorization_id,
+                    )
+                except Exception:
+                    pass
+                else:
+                    if candidate is not NotImplemented:
+                        current_inputs = candidate
+            if current_inputs is None:
+                if catalog_connection is not None:
+                    _require_catalog_coordinate(store, catalog_connection, snapshot)
+                acquire = getattr(store, "get_current_source_inputs", None)
+                if callable(acquire):
+                    # Superseded inputs may still have an inspectable historical selection.
+                    with suppress(Exception):
+                        current_inputs = acquire(**selectors)
+        if current_inputs is None:
+            source = saved_source(
+                storage.registration_selection_store(require_choice_current=_inspection_only),
+                approval,
+            )
+            _require_consumed_source_current(storage, approval, source)
+            observed = {}
+        else:
+            source = saved_source_record(current_inputs.selection, approval)
+            _require_consumed_source_current(storage, approval, source, current_inputs=current_inputs)
+            observed = dict(_current_inputs=current_inputs)
     else:
         choice = resource_facts.inputs.selection
         if (
@@ -681,7 +719,7 @@ def _resolve_resource_inputs(
     return OAuthResourceAuthorization(snapshot, metadata, commitments, recipient, inputs.origin)
 
 
-def _require_consumed_source_current(storage, approval, source):
+def _require_consumed_source_current(storage, approval, source, *, current_inputs=None):
     """Classify only proven MCP parent drift within the caller's canonical snapshot.
 
     Expired credentials, unresolved uses, disabled/missing parents, and unexpected
@@ -692,11 +730,15 @@ def _require_consumed_source_current(storage, approval, source):
         return
     current = None
     if source["origin_class"] == "custom_brane":
-        current = storage.remote_sources.get(source["source_id"])
+        current = (storage.remote_sources.get(source["source_id"]) if current_inputs is None
+                   else current_inputs.source)
         if current is None or current.state != "active":
             return
     parents = approval.payload["parents"]
-    _, revision = storage.connections.get_active_with_event_revision(parents["connection_id"])
+    if current_inputs is None:
+        _, revision = storage.connections.get_active_with_event_revision(parents["connection_id"])
+    else:
+        revision = current_inputs.connection_revision
     if revision != parents["connection_revision"]:
         raise OAuthResourceReauthorizationRequired("oauth_resource_reauthorization_required")
     if current is not None and current.revision != source["source_revision"]:

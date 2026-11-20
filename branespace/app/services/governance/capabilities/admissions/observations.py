@@ -63,29 +63,34 @@ class _RuntimePermissionFacts:
 
     def require_runtime_cursor(self, expected):
         self.require_issued()
-        if (
-            self.facts.request.runtime_cursors != (expected,)
-            or type(self.facts.runtime_changes) is not tuple
-            or len(self.facts.runtime_changes) != 1
-        ):
-            raise PermissionGrantReadError(_UNAVAILABLE)
-        changes, = self.facts.runtime_changes
-        if (
-            type(changes) is not ProfilePreparationChanges or changes.invalidate_all is not False
-            or type(changes.changed_keys) is not frozenset or changes.changed_keys
-            or changes.reason is not None or type(changes.cursor) is not ProfilePreparationChangeCursor
-        ):
-            raise PermissionGrantReadError(_UNAVAILABLE)
-        cursor = changes.cursor
-        if (
-            (cursor.store_id, cursor.history_id) != (expected.store_id, expected.history_id)
-            or type(cursor.sequence) is not int or not expected.sequence <= cursor.sequence < 2**63
-            or cursor.sequence == expected.sequence and cursor != expected
-            or cursor.sequence > 0 and any(type(value) is not str or not value for value in (
-                cursor.event_id, cursor.event_type, cursor.event_source,
-            ))
-        ):
-            raise PermissionGrantReadError(_UNAVAILABLE)
+        require_permission_runtime_cursor(self.facts, expected)
+
+
+def require_permission_runtime_cursor(facts, expected):
+    """Check the exact admitted runtime frontier returned by the closed grant owner."""
+    if (
+        facts.request.runtime_cursors != (expected,)
+        or type(facts.runtime_changes) is not tuple
+        or len(facts.runtime_changes) != 1
+    ):
+        raise PermissionGrantReadError(_UNAVAILABLE)
+    changes, = facts.runtime_changes
+    if (
+        type(changes) is not ProfilePreparationChanges or changes.invalidate_all is not False
+        or type(changes.changed_keys) is not frozenset or changes.changed_keys
+        or changes.reason is not None or type(changes.cursor) is not ProfilePreparationChangeCursor
+    ):
+        raise PermissionGrantReadError(_UNAVAILABLE)
+    cursor = changes.cursor
+    if (
+        (cursor.store_id, cursor.history_id) != (expected.store_id, expected.history_id)
+        or type(cursor.sequence) is not int or not expected.sequence <= cursor.sequence < 2**63
+        or cursor.sequence == expected.sequence and cursor != expected
+        or cursor.sequence > 0 and any(type(value) is not str or not value for value in (
+            cursor.event_id, cursor.event_type, cursor.event_source,
+        ))
+    ):
+        raise PermissionGrantReadError(_UNAVAILABLE)
 
 
 @dataclass(frozen=True, slots=True, repr=False)

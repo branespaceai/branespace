@@ -12,6 +12,7 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import MANAGED_INPU
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnAttachment
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.substrate.objects import ObjectId, ObjectStoreIntegrityError
+from branespace.kernel.ports.agents.agent_run_composition_presets import read_preset_with_event
 
 
 class PostgreSQLManagedInputContentStore:
@@ -53,8 +54,8 @@ class PostgreSQLManagedInputContentStore:
             event = self._profile_event(preset_id, revision)
             record = model_profile_snapshot(event)
         else:
-            event = self._presets.latest_event(preset_id)
-            record = require_current_preset(self._presets.get(preset_id), event)
+            projected, event = read_preset_with_event(self._presets, preset_id)
+            record = require_current_preset(projected, event)
         if (
             record.status is not AgentRunCompositionPresetStatus.ACTIVE
             or record.preset_id != preset_id

@@ -4,7 +4,7 @@ Selected providers settle admitted private sequential turns. Remote channels
 retain their bounded function-tool profiles; settlement grants no intake authority.
 """
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 
 from branespace.app.services.agents.conversations.messages.message_graph import (
@@ -52,6 +52,7 @@ from branespace.kernel.ports.substrate.branes import BraneCommands
 from branespace.kernel.ports.substrate.transactions import (
     TransactionCommittedCleanupError,
     TransactionOutcomeUnknownError,
+    atomic_write_command,
 )
 
 
@@ -115,15 +116,16 @@ def sequential_turn_session(provider, *, claimed, expected_history=None, readonl
                     # Settlement keeps the accepted attempt's custody. Route
                     # revocation prevents new work, not late terminal evidence.
                     require_private_turn_in_session(session, current)
-                yield SequentialTurnSession(
-                    session,
-                    scope,
-                    turns,
-                    session.brane_commands,
-                    history,
-                    current,
-                    principal,
-                )
+                with atomic_write_command(session.transactions, scope) if not readonly else nullcontext():
+                    yield SequentialTurnSession(
+                        session,
+                        scope,
+                        turns,
+                        session.brane_commands,
+                        history,
+                        current,
+                        principal,
+                    )
                 session.history.require_current(history, scope=writer_scope)
             committed = not readonly
         if committed:
@@ -254,8 +256,7 @@ def publish_sequential_output_in_current_transaction(
                 "output_message_id": output.message_id,
             },
         )
-    event = events.append_in_current_transaction(
-        scope=scope,
+    fields = dict(
         event_type=AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
         actor_id=actor_id,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,
@@ -278,6 +279,13 @@ def publish_sequential_output_in_current_transaction(
             }
         ),
     )
+    write = getattr(type(turns), "append_transition", None)
+    if write is not None and scope is not None:
+        selected = write(turns, scope=scope, events=events, previous=current, fields=fields,
+                         timestamp=timestamp, reason="Core completed the durable sequential turn.")
+        if selected is not NotImplemented:
+            return selected
+    event = events.append_in_current_transaction(scope=scope, **fields)
     return turns.mark_terminal(
         scope=scope,
         turn_id=claimed.turn_id,

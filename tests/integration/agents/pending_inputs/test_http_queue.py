@@ -806,9 +806,13 @@ class QueuePromptDomainTests(unittest.TestCase):
                 self.assertTrue(store._current_input(record))
                 self.assertEqual(store.command(record), json.loads(self.input_content))
                 self.assertEqual(graphs.call_count, 1)
-                changed = store.advance(record, state="dispatching")
+                from branespace.data_layer.agent_custody.currentness import parents
+
+                with patch.object(parents, "_read", wraps=parents._read) as receipts:
+                    changed = store.advance(record, state="dispatching")
+                self.assertEqual(sum("p.latest_event_id=e.id" in call.args[1] for call in receipts.call_args_list), 1)
                 self.assertEqual(store.get(record.input_id), changed)
-                self.assertEqual(graphs.call_count, 2)
+                self.assertEqual(graphs.call_count, 1)
         with (personal_turn_session(execution, readonly=True) as current,
               current.session.personal_inputs.reader(current.principal_scope) as store,
               patch.object(personal_reads, "_rows", wraps=personal_reads._rows) as graphs):

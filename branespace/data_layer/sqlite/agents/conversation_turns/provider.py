@@ -218,8 +218,8 @@ class SQLiteConversationStorageProvider:
         except DatabaseSessionError, CoreStorageUnavailable, sqlite3.Error:
             proof.fail()
             raise ConversationStorageError("conversation storage is unavailable.") from None
-        except BaseException:
-            proof.fail()
+        except BaseException as error:
+            proof.fail(error if cleanup.confirmed is True else None)
             raise
         else:
             proof.finish_session(clean=True)
@@ -307,6 +307,37 @@ class SQLiteConversationStorageProvider:
         from branespace.data_layer.transactions.fact_readers import acquire_permission_admission
 
         return acquire_permission_admission(self, request, dialect="sqlite")
+
+    def scoped_admission_facts(self, request):
+        from branespace.data_layer.transactions.fact_readers import acquire_scoped_admission
+
+        return acquire_scoped_admission(self, request, dialect="sqlite")
+
+    def conversation_source_read_facts(self, request, sources):
+        from branespace.data_layer.agent_custody.context_currentness.conversation import (
+            read_conversation_sources,
+        )
+
+        from .composition import _CONTEXT_GRAPH
+
+        return read_conversation_sources(self, request, sources, adapter=_CONTEXT_GRAPH)
+
+    def personal_turn_view_facts(self, history, conversation_id, turn_id, profiles, *, include_progress=True):
+        from branespace.data_layer.agent_custody.turns.view import acquire_turn_view
+
+        from .composition import _CONTEXT_GRAPH
+
+        return acquire_turn_view(self, history, conversation_id, turn_id, profiles, include_progress=include_progress,
+                                 dialect="sqlite", graph_adapter=_CONTEXT_GRAPH)
+
+    def model_disclosure_facts(self, request, context):
+        from branespace.data_layer.agent_custody.context_currentness.disclosure import (
+            acquire_model_disclosure,
+        )
+
+        from .composition import _CONTEXT_GRAPH
+
+        return acquire_model_disclosure(self, request, context, dialect="sqlite", graph_adapter=_CONTEXT_GRAPH)
 
     def function_tool_currentness_facts(self, request):
         from branespace.data_layer.agent_custody.currentness.read import (

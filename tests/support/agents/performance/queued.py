@@ -21,7 +21,7 @@ class QueuedWorkers:
         self.worker = worker
         self.dispatches = _DispatchReceipts(self.pending._executor)
         self.pending._executor = self.dispatches
-        worker._work_poll = self.polling.subscribe()
+        worker._work_poll = self.polling.subscribe("queued")
         worker.pending_input_owner = self.pending
         self.started = False
 

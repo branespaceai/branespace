@@ -382,13 +382,14 @@ def _resource_reservation_state(
     def unavailable(*_):
         raise OAuthResourceUseUnavailable
 
-    snapshot = SQLiteAuthorizationCeremonyStore(
+    journal = SQLiteAuthorizationCeremonyStore(
         database,
         transactions=transactions,
         require_parents_current=unavailable,
         require_presenter_decision=unavailable,
         require_coordinator_start=unavailable,
-    ).get_for_binding_digest(binding_digest)
+    )
+    snapshot = journal.get_for_binding_digest(binding_digest)
     selections = SQLiteAuthorizationRegistrationSelectionStore(
         database, transactions=transactions, require_choice_current=unavailable
     )
@@ -399,6 +400,7 @@ def _resource_reservation_state(
         metadata_only=metadata_only,
         allow_dispatched=allow_dispatched,
         read_selection=selections.get_selection,
+        read_approved_selection=lambda approval: selections.get_approved_selection(journal, approval),
         require_dispatch=lambda snapshot, value, kind: _require_dispatch_before_disconnect(
             database, transactions, snapshot, value, kind
         ),

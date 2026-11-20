@@ -176,8 +176,7 @@ def complete_turn_in_current_transaction(
         job_id=job_id, run_id=run_id, move_id=move_id, actor_id=actor_id, drafts=artifact_drafts,
         stored_objects=stored_artifacts, ownership=artifact_ownership, principal_scope=artifact_principal_scope,
     )
-    event = events.append_in_current_transaction(
-        scope=scope,
+    fields = dict(
         event_type=AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
         actor_id=actor_id,
         source=AGENT_SESSION_TURN_EVENT_SOURCE,
@@ -200,6 +199,13 @@ def complete_turn_in_current_transaction(
             }
         ),
     )
+    write = getattr(type(turns), "append_transition", None)
+    if write is not None and scope is not None:
+        selected = write(turns, scope=scope, events=events, previous=current, fields=fields,
+                         timestamp=timestamp, reason="Core completed the durable turn.")
+        if selected is not NotImplemented:
+            return selected
+    event = events.append_in_current_transaction(scope=scope, **fields)
     return turns.mark_terminal(
         turn_id=claimed.turn_id,
         expected_revision=current.revision,

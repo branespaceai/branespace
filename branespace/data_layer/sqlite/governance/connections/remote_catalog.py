@@ -10,6 +10,7 @@ from itertools import permutations
 
 from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
     binding_guard_ready,
+    current_catalog_authority,
     saved_binding_guard,
 )
 from branespace.data_layer.agent_custody.graph_sets.catalog_selection import (
@@ -741,12 +742,16 @@ class SQLiteCatalogOperationStore:
     def _require_current(self, record):
         value, authority = record.payload, record.payload["authority_scope"]
         authorization = self._require_recipient(record)
-        connection, connection_revision = SQLiteConnectionStore(
-            self._connection
-        ).get_active_with_event_revision(value["connection_id"])
-        grant, grant_revision = SQLiteScopedPermissionGrantStore(
-            self._connection
-        ).get_current_with_event_revision(**asdict(record.grant))
+        facts = current_catalog_authority(self, record, dialect="sqlite", implementations=_SAVED_READERS)
+        if facts is NotImplemented:
+            connection, connection_revision = SQLiteConnectionStore(
+                self._connection
+            ).get_active_with_event_revision(value["connection_id"])
+            grant, grant_revision = SQLiteScopedPermissionGrantStore(
+                self._connection
+            ).get_current_with_event_revision(**asdict(record.grant))
+        else:
+            (connection, connection_revision), (grant, grant_revision) = facts
         if (
             connection_revision != value["connection_revision"]
             or connection_binding_digest(connection) != authority["connection_binding_digest"]

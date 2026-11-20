@@ -176,6 +176,7 @@ class CurrentStorageObservation:
     visit_heads: tuple[int | None, bool] | None = field(default=None, compare=False)
     visit_clock: tuple | None = field(default=None, compare=False)
     visit_runtime: ProfilePreparationChangeCursor | None = field(default=None, compare=False)
+    visit_profile: ProfilePreparationChangeCursor | None = field(default=None, compare=False)
 
 
 def require_physical_schema(connection, observation):
@@ -516,13 +517,14 @@ def validate_current_admission(
 class _CurrentPhaseReads:
     """The deferred owner's admission reader, distinct from caller callbacks."""
 
-    __slots__ = ("owner", "writer", "acquired", "confirmed", "interval", "cursor", "runtime_hint")
+    __slots__ = ("owner", "writer", "acquired", "confirmed", "interval", "cursor", "runtime_hint", "profile_hint")
 
-    def __init__(self, owner, writer, *, cursor=None, runtime_hint=None):
+    def __init__(self, owner, writer, *, cursor=None, runtime_hint=None, profile_hint=None):
         self.owner, self.writer = owner, writer
         self.acquired = self.confirmed = self.interval = None
         self.cursor = cursor
         self.runtime_hint = runtime_hint
+        self.profile_hint = profile_hint
 
     def acquire(self, scope):
         self.interval = getattr(self.owner._session.transactions, "_prompt_write_interval", None)
@@ -530,9 +532,19 @@ class _CurrentPhaseReads:
         if runtime_cursor_reader(self.owner):
             from .admission_rows import VisitInputs, visit_clock_program
 
-            clock = visit_clock_program(self.owner._session)
-            options["include_visit_heads"] = (VisitInputs(clock, self.runtime_hint)
-                if self.runtime_hint is not None else clock or True)
+            session = self.owner._session
+            clock = visit_clock_program(session)
+            runtime, profile = self.runtime_hint, self.profile_hint
+            retention = getattr(session, "_fact_retention_scope", None)
+            if retention is not None and (runtime is None or profile is None):
+                previous_runtime, previous_profile = retention.owner.frontier_selectors(retention.namespace)
+                runtime = runtime or previous_runtime
+                profile = profile or previous_profile
+            options["include_visit_heads"] = (
+                VisitInputs(clock, runtime, profile_cursor=profile, optional_runtime=self.runtime_hint is None,
+                            optional_profile=self.profile_hint is None)
+                if runtime is not None or profile is not None else clock or True
+            )
         self.acquired = self.owner._acquire_current(**options)
         return self.acquired, self.acquired.history
 

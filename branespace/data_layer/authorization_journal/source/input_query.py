@@ -214,6 +214,27 @@ def _graph_parts(roots, bind, dialect, parameters):
     return ctes, keys, joins
 
 
+def catalog_coordinate_parts(bind, dialect):
+    """Add the exact connection lookup to a fresh source acquisition."""
+    from branespace.data_layer.authorization_journal.ceremony.acquisition.connection_lookup import (
+        reservation_sql,
+    )
+    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.events import (
+        OPERATION_RESERVED_EVENT,
+    )
+
+    connection = bind("input_connection_id")
+    lookup = reservation_sql(dialect, bind("catalog_reserved"), connection, connection, ids_only=True)
+    # The extra row selects the ordinary unbounded lookup for older, long-lived connections.
+    return (
+        ("catalog_reservations AS (" + _bounded(lookup, 33, dialect) + ")",),
+        (_key("catalog_coordinate", "id", "catalog_reservations"),),
+        tuple(f"ce.{name} AS catalog_ev_{name}" for name in _EVENT_COLUMNS),
+        ("LEFT JOIN events ce ON k.record_role='catalog_coordinate' AND ce.id=k.record_key",),
+        {"catalog_reserved": OPERATION_RESERVED_EVENT},
+    )
+
+
 def current_input_query_parts(roots, *, bind, dialect):
     """Return CTEs, scalar keys, outer columns/joins and named parameters.
 

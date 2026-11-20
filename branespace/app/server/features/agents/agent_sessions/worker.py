@@ -6,6 +6,7 @@ import asyncio
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import ExitStack, suppress
+from threading import Lock
 from typing import Any
 
 from branespace.app.services.agents.sessions import (
@@ -32,6 +33,7 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
+    AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_CONTEXTUAL_TOOLS_EXECUTION_PROFILE,
     AGENT_SESSION_SEQUENTIAL_TOOLS_EXECUTION_PROFILE,
     AgentSessionTurnRecord,
@@ -55,6 +57,8 @@ AGENT_SESSION_WORKER_CONCURRENCY = 4
 
 
 _CLAIM_NEXT_TURN = AgentSessionService.claim_next_turn
+_READ_SUBMISSION = AgentSessionService.read_submitted_request_blocks
+_SETTLE_CANCELLATION = AgentSessionService.settle_requested_cancellation
 _LOGGER = logging.getLogger("branespace.app.server.features.agents.agent_sessions.composition")
 
 
@@ -96,6 +100,39 @@ _SAFE_SEQUENTIAL_AGENT_RUN_FAILURE_REASONS: Mapping[str, str] = {
 }
 
 
+class _QueuedTurnOffers:
+    """Coalesce committed local offers while the FIFO consumer is asleep or claiming."""
+
+    def __init__(self):
+        self._lock = Lock()
+        self._pending = {}
+        self._claimed = {}
+
+    def offer(self, turn_id, wake):
+        with self._lock:
+            if turn_id in self._claimed or turn_id in self._pending:
+                return
+            # An offer only requests a FIFO scan. One remaining offer suffices
+            # even after a burst, since the writer returns the remaining backlog.
+            if len(self._pending) >= 128:
+                self._pending.pop(next(iter(self._pending)))
+            self._pending[turn_id] = None
+            wake()
+
+    def take(self):
+        with self._lock:
+            offered = bool(self._pending)
+            self._pending.clear()
+            return offered
+
+    def claimed(self, turn_id):
+        with self._lock:
+            self._pending.pop(turn_id, None)
+            self._claimed[turn_id] = None
+            if len(self._claimed) > 128:
+                self._claimed.pop(next(iter(self._claimed)))
+
+
 class AgentSessionWorker:
     """Bounded Core-owned consumers for independent durable conversation turns."""
 
@@ -122,6 +159,7 @@ class AgentSessionWorker:
         self._poll_seconds = poll_seconds
         self._work_poll = work_poll
         self._queue_may_have_work = False
+        self._queued_offers = _QueuedTurnOffers()
         self._wake = asyncio.Event()
         self._claim_lock = asyncio.Lock()
         self._event_loop: asyncio.AbstractEventLoop | None = None
@@ -133,6 +171,7 @@ class AgentSessionWorker:
         self._claims_enabled = asyncio.Event()
         self._claims_enabled.set()
         self.pending_input_owner = None
+        self._active_turns = {}
 
     async def start(
         self,
@@ -219,6 +258,28 @@ class AgentSessionWorker:
             if self._work_poll is not None:
                 self._work_poll.wake()
 
+    def notify_queued(self, turn_id):
+        """A committed submission can go straight to the current FIFO claim writer."""
+        loop = self._event_loop
+        if not self._stopping and loop is not None and loop.is_running():
+            wake = (self._work_poll.wake if self._work_poll is not None
+                    else lambda: loop.call_soon_threadsafe(self._wake.set))
+            self._queued_offers.offer(turn_id, wake)
+
+    def notify_cancellation(self, *, session_id, turn_id):
+        """Deliver an acknowledged local request to this exact running turn."""
+        def signal():
+            key = (session_id, turn_id)
+            if key in self._active_turns:
+                self._active_turns[key] = True
+            self._wake.set()
+
+        loop = self._event_loop
+        if not self._stopping and loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(signal)
+            if self._work_poll is not None:
+                self._work_poll.wake()
+
     async def _run_consumers(self) -> None:
         # Do not cancel sibling consumers when one fails: their provider effects
         # may already be in flight and their settlement custody must be drained.
@@ -250,9 +311,12 @@ class AgentSessionWorker:
                 continue
             claimed = await self._next_claim()
             if claimed is not None:
+                key = (claimed.conversation_id, claimed.turn_id)
+                self._active_turns[key] = False
                 try:
                     await self._execute_claim(claimed)
                 finally:
+                    self._active_turns.pop(key, None)
                     self._active_claims -= 1
 
     async def _next_claim(self) -> AgentSessionTurnRecord | None:
@@ -269,10 +333,7 @@ class AgentSessionWorker:
             self._active_claims += 1
             try:
                 try:
-                    claimed = await asyncio.to_thread(
-                        self._poll_next_turn,
-                        notified=notified,
-                    )
+                    claimed = await asyncio.to_thread(self._poll_next_turn, notified=notified)
                 except (AgentSessionUnavailable, CoreStorageUnavailable):
                     failed = True
             except BaseException:
@@ -286,28 +347,49 @@ class AgentSessionWorker:
                     await self._wait_for_work()
             return claimed
 
-    def _poll_next_turn(self, *, notified=False):
+    def _poll_next_turn(self, *, notified=False, queued_offer=False):
+        queued_offer = self._queued_offers.take() or queued_offer
         if self._work_poll is None:
-            return self._service.poll_next_turn(generation_id=self._generation_id)
+            claimed = self._service.poll_next_turn(generation_id=self._generation_id)
+            if claimed is not None:
+                self._queued_offers.claimed(claimed.turn_id)
+            return claimed
         observed = None
-        if not notified and not self._queue_may_have_work:
+        if not notified and not queued_offer and not self._queue_may_have_work:
             observed = self._work_poll.read()
-            if observed is not None and not observed.queued_turns:
+            # A producer can interrupt a read already blocked on another thread.
+            queued_offer = self._queued_offers.take()
+            if not queued_offer and observed is not None and not observed.queued_turns:
                 return None
         if self._shutdown_started:
             return None
         try:
             claim = self._service.claim_next_turn
-            positive = (observed is not None and observed.queued_turns
-                        and getattr(claim, "__func__", None) is _CLAIM_NEXT_TURN)
-            claimed = claim(generation_id=self._generation_id, **({"_work_observed": True} if positive else {}))
+            if getattr(claim, "__func__", None) is _CLAIM_NEXT_TURN:
+                if queued_offer:
+                    consume = getattr(self._work_poll, "read_nowait", None)
+                    if callable(consume):
+                        consume()
+                claimed, more = claim(
+                    generation_id=self._generation_id, _return_backlog=True,
+                    _work_observed=bool(queued_offer or self._queue_may_have_work
+                                        or observed is not None and observed.queued_turns),
+                )
+            else:
+                claimed = claim(generation_id=self._generation_id)
+                more = claimed is not None
         except BaseException:
             # The failed claim did not prove the queue empty. After the bounded
             # idle back-off, retry the current writer without consuming another
             # subscription value that might not change until reconciliation.
             self._queue_may_have_work = True
             raise
-        self._queue_may_have_work = claimed is not None
+        self._queue_may_have_work = more
+        if isinstance(claimed, AgentSessionTurnRecord):
+            self._queued_offers.claimed(claimed.turn_id)
+            acknowledge = getattr(self._work_poll, "acknowledge_queued", None)
+            if not more and acknowledge is not None:
+                acknowledge(claimed.accepted_event_sequence)
         return claimed
 
     async def _wait_for_work(self) -> None:
@@ -340,12 +422,21 @@ class AgentSessionWorker:
                 if not callable(factory):
                     raise AgentSessionUnavailable("Contextual input authority is unavailable.")
                 materialization_authority = factory(claimed=claimed)
-            request_blocks = await asyncio.to_thread(
-                self._service.read_submitted_request_blocks,
-                claimed=claimed,
-                generation_id=self._generation_id,
+            read = self._service.read_submitted_request_blocks
+            checked = (claimed.execution_profile == AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE
+                       and not claimed.attachments and materialization_authority is None
+                       and getattr(read, "__func__", None) is _READ_SUBMISSION
+                       and getattr(self._service.settle_requested_cancellation, "__func__", None)
+                       is _SETTLE_CANCELLATION)
+            result = await asyncio.to_thread(
+                read, claimed=claimed, generation_id=self._generation_id,
                 authority_revalidator=materialization_authority,
+                **({"_include_cancellation": True} if checked else {}),
             )
+            if checked:
+                request_blocks, cancel_pending = result
+            else:
+                request_blocks, cancel_pending = result, True
         except AgentSessionConflict, AgentSessionUnavailable:
             await self._terminalize_known_failure(
                 claimed,
@@ -354,16 +445,16 @@ class AgentSessionWorker:
             )
             return
 
-        try:
-            settled = await asyncio.to_thread(
-                self._service.settle_requested_cancellation,
-                claimed=claimed,
-                generation_id=self._generation_id,
-            )
-        except AgentSessionConflict, AgentSessionUnavailable:
-            return
-        if settled is not None:
-            return
+        if cancel_pending or self._active_turns.get((claimed.conversation_id, claimed.turn_id)):
+            try:
+                settled = await asyncio.to_thread(
+                    self._service.settle_requested_cancellation,
+                    claimed=claimed, generation_id=self._generation_id,
+                )
+            except AgentSessionConflict, AgentSessionUnavailable:
+                return
+            if settled is not None:
+                return
 
         if agent_run_execution_profile_is_sequential(claimed.execution_profile):
             if claimed.execution_profile not in _LIVE_CONVERSATION_SEQUENTIAL_EXECUTION_PROFILES:

@@ -81,6 +81,7 @@ class ModelLineageParticipants:
     branes: BraneStore
     relations: RelationStore
     read_graph_counts: Callable[..., tuple[int, int] | None] | None = None
+    read_generation_use: Callable | None = None
 
 
 def _validated_model_input_lineage(
@@ -229,7 +230,15 @@ def _require_exact_model_input_lineage_facts(
     ):
         raise AgentSessionConflict("Agent Run dispatch identity is invalid.")
 
-    terminal_event = events.get_event(terminal_event_id)
+    facts = validate_agent_run_facts(
+        runtime=participants.runtime,
+        events=events,
+        relations=participants.relations,
+        job_id=exact_job_id,
+    )
+    terminal_event = facts.terminal_event
+    if terminal_event is None or terminal_event.id != terminal_event_id:
+        terminal_event = events.get_event(terminal_event_id)
     if terminal_event is None:
         raise AgentSessionConflict("model invocation terminal fact does not exist.")
     try:
@@ -253,12 +262,14 @@ def _require_exact_model_input_lineage_facts(
     ):
         raise AgentSessionConflict("model invocation terminal binding is invalid.")
 
+    turn_events = read_windows(events.read_event_windows, (
+        EventReadWindow((AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,
+                         AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE), 256, turn_id=current.turn_id),
+    ))
     dispatch_events = tuple(
-        event
-        for event in read_windows(events.read_event_windows, (
-            EventReadWindow((AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE,), 256, turn_id=current.turn_id),
-        ))
-        if event.payload.get("turn_id") == current.turn_id
+        event for event in turn_events
+        if event.event_type == AGENT_SESSION_TURN_DISPATCH_STARTED_EVENT_TYPE
+        and event.payload.get("turn_id") == current.turn_id
         and event.payload.get("generation_id") == claimed.claimed_generation_id
     )
     if len(dispatch_events) != 1:
@@ -282,12 +293,6 @@ def _require_exact_model_input_lineage_facts(
     ):
         raise AgentSessionConflict("turn dispatch ancestry is invalid.")
 
-    facts = validate_agent_run_facts(
-        runtime=participants.runtime,
-        events=events,
-        relations=participants.relations,
-        job_id=exact_job_id,
-    )
     if (
         not facts.is_valid
         or facts.validation_state not in {"completed", "failed"}
@@ -356,11 +361,9 @@ def _require_exact_model_input_lineage_facts(
         raise AgentSessionConflict("Agent Run binding ancestry is invalid.")
 
     context_events = tuple(
-        event
-        for event in read_windows(events.read_event_windows, (
-            EventReadWindow((AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,), 256, turn_id=current.turn_id),
-        ))
-        if event.payload.get("turn_id") == current.turn_id
+        event for event in turn_events
+        if event.event_type == AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE
+        and event.payload.get("turn_id") == current.turn_id
     )
     history_profile = agent_run_execution_profile_uses_conversation_history(
         current.execution_profile
@@ -426,10 +429,11 @@ def _require_exact_model_input_lineage_facts(
         events=events,
         relations=participants.relations,
         branes=participants.branes,
-        terminal_id=terminal_event_id,
+        terminal=terminal_event,
         conversation_id=current.conversation_id,
         turn_id=current.turn_id,
         source_message_ids=tuple(selected_message_ids),
+        read_generation_use=participants.read_generation_use,
     ):
         if message_ids != (current.submitted_message_id,):
             raise AgentSessionConflict(

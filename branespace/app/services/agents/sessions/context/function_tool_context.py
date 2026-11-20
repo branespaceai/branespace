@@ -9,7 +9,7 @@ from contextlib import ExitStack
 from dataclasses import replace
 
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
-from branespace.app.runtime.storage.selection import initial_preparation_provider_original
+from branespace.app.runtime.storage.managed_history import has_native_phase_reader
 from branespace.app.services.agents.runs.function_tools.inspection.turn_facts import (
     require_function_tool_turn,
 )
@@ -355,7 +355,7 @@ def _select_personal_context(
             # Waiting for a callback must not occupy the storage roots needed
             # by the callback's own admission and cleanup.
             resources.enter_context(plugin_runtime_callback_gate())
-            if (initial_preparation_provider_original(provider)
+            if (has_native_phase_reader(provider)
                     and runtime_currentness_transaction is _SELECTION_TRANSACTION):
                 owner = resources.enter_context(provider.phase_session(
                     expected_history=computer._storage_history))
@@ -396,6 +396,7 @@ def _select_personal_context(
                 claimed.claimed_generation_id,
                 profile_record=profile.record,
                 prompt_observations=observations,
+                history_pin=storage.admitted_history,
             ),
         )
         record_context_selection(

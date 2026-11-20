@@ -1,6 +1,6 @@
 """Exact raw grant sets at existing authority checkpoints, with scalar fallback."""
 
-from dataclasses import asdict, fields
+from dataclasses import asdict
 from threading import get_ident
 
 from branespace.app.services.agents.tools.authority.execution_facts import FunctionToolGrantFacts
@@ -8,12 +8,11 @@ from branespace.kernel.domain.capabilities.contract_encoding import canonical_js
 from branespace.kernel.domain.governance.permissions import RiskClass
 from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrant,
-    ScopedPermissionGrantRecord,
     scoped_authority_scope_digest,
 )
-from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
-
-_GRANT_FIELDS = tuple(field.name for field in fields(ScopedPermissionGrant))
+from branespace.kernel.ports.governance.permissions import (
+    validate_current_grant_records,
+)
 
 
 def read_current_grant_set(store, grants):
@@ -24,18 +23,7 @@ def read_current_grant_set(store, grants):
     result = (acquire(grants=unique) if callable(acquire) else tuple(
         store.get_current_with_event_revision(**asdict(grant)) for grant in unique
     ))
-    if type(result) is not tuple or len(result) != len(unique):
-        raise ScopedPermissionGrantReadError("Scoped grant set is incomplete.")
-    for grant, pair in zip(unique, result, strict=True):
-        if type(pair) is not tuple or len(pair) != 2:
-            raise ScopedPermissionGrantReadError("Scoped grant set is invalid.")
-        record, revision = pair
-        if record is None and revision is None:
-            continue
-        if (type(record) is not ScopedPermissionGrantRecord
-                or any(getattr(record, name) != getattr(grant, name) for name in _GRANT_FIELDS)
-                or type(revision) is not int or not 0 < revision < 2**63):
-            raise ScopedPermissionGrantReadError("Scoped grant set has inconsistent evidence.")
+    validate_current_grant_records(unique, result)
     if unique == grants:
         return result
     indexed = dict(zip(unique, result, strict=True))

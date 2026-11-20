@@ -5,7 +5,10 @@ from contextlib import closing, contextmanager
 from itertools import groupby
 
 from branespace.data_layer.agent_custody.turns.idle_proof import NoWorkWitness
-from branespace.data_layer.agent_custody.turns.personal_reads import acknowledge_personal_write
+from branespace.data_layer.agent_custody.turns.personal_reads import (
+    PersonalTurnReadAdapter,
+    acknowledge_personal_write,
+)
 from branespace.data_layer.agent_custody.turns.private_owner import require_turn_ownership
 from branespace.data_layer.mysql.agents.conversations import personal_queries
 from branespace.data_layer.mysql.agents.conversations.attachments import (
@@ -296,7 +299,9 @@ class MySQLPersonalTurnStore:
                 worker_frontier,
             )
 
-            observed, prior = worker_frontier(self, current, scope, dialect="mysql")
+            observed, prior, empty = worker_frontier(self, current, scope, dialect="mysql")
+            if empty:
+                return ()
             if prior is not None:
                 selected = []
                 for record in changed_worker_candidates(
@@ -347,16 +352,23 @@ class MySQLPersonalTurnStore:
             return tuple(selected)
 
     def next_queued(self, *, principal_scope, allowed_profiles, scope=None):
+        records = self._queued(principal_scope, allowed_profiles, scope, limit=1)
+        return records[0] if records else None
+
+    def queued_for_claim(self, *, principal_scope, allowed_profiles, scope=None):
+        records = self._queued(principal_scope, allowed_profiles, scope, limit=2)
+        return (records[0] if records else None), len(records) > 1
+
+    def _queued(self, principal_scope, allowed_profiles, scope, *, limit):
         try:
-            records = self._select(
+            return self._select(
                 principal_scope,
                 allowed_profiles,
                 scope,
                 states={"queued"},
-                limit=1,
-                reuse_idle=True,
+                limit=limit,
+                reuse_idle=limit == 1,
             )
-            return records[0] if records else None
         except BaseException:
             if self._no_work_proof is not None:
                 self._no_work_proof.fail()
@@ -459,16 +471,16 @@ class MySQLPersonalTurnStore:
         ownership = self._ownership.get_owned(conversation_id, principal_scope)
         if ownership is None:
             raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
-        records = tuple(
-            self._read_inventory_record(row["turn_id"], principal_scope, current, ownership)
-            for row in self._conversation_rows(
-                conversation_id,
-                after_sequence=after_sequence,
-                before_sequence=before_sequence,
-                limit=limit,
-                terminal=terminal,
+        selectors = dict(conversation_id=conversation_id, after_sequence=after_sequence,
+                         before_sequence=before_sequence, limit=limit, terminal=terminal)
+        records = NotImplemented
+        if type(self._read_adapter) is PersonalTurnReadAdapter:
+            records = self._read_adapter.acquire_page(self, principal_scope, current, ownership, **selectors)
+        if records is NotImplemented:
+            records = tuple(
+                self._read_inventory_record(row["turn_id"], principal_scope, current, ownership)
+                for row in self._conversation_rows(**selectors)
             )
-        )
         if any(
             record is None
             or record.conversation_id != conversation_id
@@ -503,13 +515,12 @@ class MySQLPersonalTurnStore:
             type(before_sequence) is not int or not 1 <= before_sequence < 2**63
         ):
             raise AgentSessionTurnValidationError("Personal turn inventory cursor is invalid.")
+        from branespace.data_layer.agent_custody.turns.personal_reads import read_history_page
+
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
-            return read_observed_record(self, participant="personal_turns", key=(
-                "history_before", conversation_id, before_sequence, limit, principal_scope, allowed_profiles,
-            ), read=lambda: self._inventory(
-                conversation_id, principal_scope, current, after_sequence=None,
-                before_sequence=before_sequence, limit=limit, terminal=True,
-            ))
+            return read_history_page(
+                self, conversation_id, before_sequence, limit, principal_scope, allowed_profiles, current
+            )
 
     def list_for_conversation(
         self,
@@ -553,13 +564,31 @@ class MySQLPersonalTurnStore:
                 ),
             )
 
+    def append_queued_acceptance(self, events, fields, values, *, principal_scope, allowed_profiles, scope):
+        from branespace.data_layer.agent_custody.turns.acceptance import append_queued_acceptance
+
+        return append_queued_acceptance(self, events, fields, values, principal_scope=principal_scope,
+                                        allowed_profiles=allowed_profiles, scope=scope)
+
+    def append_transition(
+        self, events, previous, fields, timestamp, *, reason, principal_scope, allowed_profiles, scope
+    ):
+        from branespace.data_layer.agent_custody.turns.transitions import append_transition
+
+        return append_transition(self, events, previous, fields, timestamp, reason=reason,
+                                 principal_scope=principal_scope, allowed_profiles=allowed_profiles, scope=scope)
+
     def insert_queued(
         self, record, *, principal_scope, allowed_profiles, scope, attachment_relation_ids=()
     ):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
         with self._snapshot(principal_scope, allowed_profiles, scope) as current:
             self._require_selected(record, allowed_profiles)
-            self._validate(record, self._facts(record.turn_id), principal_scope, current)
+            reader = self._read_adapter
+            if type(reader) is not PersonalTurnReadAdapter or not reader.require_new_acceptance(
+                self, record, principal_scope, current,
+            ):
+                self._validate(record, self._facts(record.turn_id), principal_scope, current)
             with repository_write(self, scope, prompt_unchanged=("catalog", "authorization")):
                 return self._turns.insert_queued(
                     record, attachment_relation_ids=attachment_relation_ids

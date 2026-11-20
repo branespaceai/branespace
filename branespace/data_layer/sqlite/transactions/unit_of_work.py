@@ -15,6 +15,7 @@ from branespace.data_layer.sqlite.transactions.write_queue import (
     _WriterAdmission,
     queued_writer,
 )
+from branespace.data_layer.transactions.atomic import AtomicCommands
 from branespace.data_layer.transactions.connections import publishes_storage_changes
 from branespace.data_layer.transactions.observations import TransactionObservations
 from branespace.kernel.ports.substrate.transactions import (
@@ -43,6 +44,7 @@ class _SQLiteTransactionScope(TransactionScope):
         "_thread_id",
         "_initial_changes",
         "_initial_schema",
+        "_command_depth",
     )
 
     def __init__(
@@ -70,7 +72,7 @@ class _SQLiteTransactionScope(TransactionScope):
             self._manager._acknowledged_commit = True
 
 
-class SQLiteUnitOfWork:
+class SQLiteUnitOfWork(AtomicCommands):
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._connection = connection
         self._uncertain = False
@@ -367,6 +369,7 @@ class SQLiteUnitOfWork:
                     raise TransactionScopeError("The participant has no trustworthy write witness.")
                 scope._initial_schema = witness[1]
             yield scope
+            self.require_command_success(scope)
         except BaseException as body_exc:
             if self._uncertain:
                 scope._finish("unknown")

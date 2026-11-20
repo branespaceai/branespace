@@ -59,6 +59,10 @@ _SOURCES = (
     "agents/0043_recovery_owner_lookup",
     "context/0044_generation_evidence_lookup",
     "agents/0045_routing_request_lookup",
+    "substrate/0046_relation_projection_batch",
+    "substrate/0047_pending_input_transition",
+    "substrate/0048_single_move_lifecycle",
+    "substrate/0049_pending_input_handoff",
 )
 
 

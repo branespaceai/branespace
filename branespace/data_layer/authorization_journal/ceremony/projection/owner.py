@@ -633,7 +633,8 @@ class CurrentCeremonyProjection:
         if self._observed_phase is not None or self._source_phase is not None:
             raise AuthorizationCeremonyUnavailable
 
-    def source_inputs(self, *, connection_id, registration_id, selection_id, source_id=None):
+    def source_inputs(self, *, connection_id, registration_id, selection_id, source_id=None,
+                      catalog_coordinate=None):
         from branespace.data_layer.authorization_journal.source.inputs import (
             InputRoots,
             load_current_inputs,
@@ -645,8 +646,26 @@ class CurrentCeremonyProjection:
             raise AuthorizationCeremonyUnavailable
         roots = InputRoots(connection_id, registration_id, selection_id, source_id)
         with self._journal._snapshot():
+            read = self._read
+            if catalog_coordinate is not None:
+                from branespace.data_layer.transactions.canonical_commands import (
+                    read_phase_authority,
+                )
+
+                from .access import ProjectionAccess, ordinary_projection
+
+                if (getattr(read, "__func__", None) is ProjectionAccess.read
+                        and ordinary_projection(self._journal, dialect=self._dialect, event=self._event)):
+                    def read(statement, parameters, maximum):
+                        key = ("catalog_source_rows", self._dialect, statement,
+                               tuple(sorted(parameters.items())), maximum)
+                        return read_phase_authority(
+                            self._journal._transactions, self._journal._db, key,
+                            lambda: self._read(statement, parameters, maximum),
+                        )
             return load_current_inputs(
-                roots, read=self._read, event=self._event, bind=self._bind, dialect=self._dialect
+                roots, read=read, event=self._event, bind=self._bind, dialect=self._dialect,
+                catalog_coordinate=catalog_coordinate,
             )
 
     @contextmanager

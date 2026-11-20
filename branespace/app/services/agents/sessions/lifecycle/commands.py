@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from contextlib import suppress
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -104,6 +105,7 @@ class AgentSessionService:
         # generation; ordinary database/object-store failures remain visible in
         # the exact operation that encounters them.
         self._ready_verified = False
+        self.terminal_turn_listener = None
 
     @property
     def _execution(self):
@@ -477,7 +479,8 @@ class AgentSessionService:
         claimed: AgentSessionTurnRecord,
         generation_id: str,
         authority_revalidator=None,
-    ) -> tuple[Mapping[str, Any], ...]:
+        _include_cancellation=False,
+    ) -> tuple[Mapping[str, Any], ...] | tuple[tuple[Mapping[str, Any], ...], bool]:
         """Revalidate and transiently materialize one exact accepted turn."""
 
         from branespace.app.services.agents.sessions.personal.artifacts import (
@@ -493,7 +496,7 @@ class AgentSessionService:
             self,
             claimed=claimed,
             generation_id=generation_id,
-            authority_revalidator=authority_revalidator,
+            authority_revalidator=authority_revalidator, include_cancellation=_include_cancellation,
         )
 
     def read_bounded_conversation_history(
@@ -558,14 +561,27 @@ class AgentSessionService:
             actor_id=actor_id,
         )
         if result is not None:
-            publish_agent_turn_completion(result.turn_id, storage_provider=self._execution.provider)
+            self._publish_terminal(result)
         return result
 
-    def claim_next_turn(self, *, generation_id: str, _work_observed=False) -> AgentSessionTurnRecord | None:
+    def _publish_terminal(self, record, *, expected_history=None):
+        from branespace.kernel.domain.agents.sessions.session_turns import (
+            TERMINAL_AGENT_SESSION_TURN_STATES,
+        )
+
+        if record.state in TERMINAL_AGENT_SESSION_TURN_STATES and self.terminal_turn_listener is not None:
+            # A scheduling failure cannot change the committed turn. The ordinary
+            # queue-revision subscription and restart recovery still reconcile it.
+            with suppress(Exception):
+                self.terminal_turn_listener(record.conversation_id, record.turn_id)
+        publish_agent_turn_completion(record.turn_id, storage_provider=self._execution.provider,
+                                      expected_history=expected_history)
+
+    def claim_next_turn(self, *, generation_id: str, _work_observed=False, _return_backlog=False):
         from branespace.app.services.agents.sessions.personal.operations import claim_next_turn
 
         return claim_next_turn(self, generation_id=validate_uuid("generation_id", generation_id),
-                               work_observed=_work_observed)
+                               work_observed=_work_observed, return_backlog=_return_backlog)
 
     def prepare_worker_inventory(self) -> None:
         """Audit the initial closure prefix before the worker accepts prompts."""
@@ -617,7 +633,7 @@ class AgentSessionService:
             actor_id=actor_id,
         )
         if result is not None:
-            publish_agent_turn_completion(result.turn_id, storage_provider=self._execution.provider)
+            self._publish_terminal(result)
         return result
 
     def complete_sequential_turn(
@@ -652,11 +668,7 @@ class AgentSessionService:
             storage_provider=self._execution.provider,
             expected_history=expected_history,
         )
-        publish_agent_turn_completion(
-            result.turn_id,
-            storage_provider=self._execution.provider,
-            expected_history=expected_history,
-        )
+        self._publish_terminal(result, expected_history=expected_history)
         return result
 
     def fail_turn(
@@ -720,11 +732,7 @@ class AgentSessionService:
             actor_id=actor_id,
         )
         if result is not None:
-            publish_agent_turn_completion(
-                result.turn_id,
-                storage_provider=self._execution.provider,
-                expected_history=expected_history,
-            )
+            self._publish_terminal(result, expected_history=expected_history)
         return result
 
     def submission_turn_id(

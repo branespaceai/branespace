@@ -3,9 +3,7 @@
 from contextlib import ExitStack, contextmanager
 from datetime import UTC, datetime
 
-from branespace.app.runtime.storage.selection import (
-    initial_preparation_provider_original,
-)
+from branespace.app.runtime.storage.managed_history import has_native_phase_reader
 from branespace.app.services.agents.tools.authority.binding_observation import (
     _original_dispatch,
     _plain_fields,
@@ -38,6 +36,7 @@ def initial_prompt_observations(profile, source):
     if observed._closed:
         return None
     observed.require_open()
+    observed.select_profile(profile)
     return observed
 
 
@@ -114,7 +113,7 @@ def _source_provider(profile, computer, *, consumption=False):
         if not consumption or not original_snapshot_resolution(computer._web_presenter.registry):
             return None
     provider = runtime_storage_provider(profile.home, profile.agent.generation)
-    return provider if (initial_preparation_provider_original(provider)
+    return provider if (has_native_phase_reader(provider)
                         and _initial_profile_sources(
                             profile, provider, native_metadata=consumption)) else None
 
@@ -225,10 +224,13 @@ def require_consent_for_turn(consent, *, expected, now, storage_session=None, tr
     if not joined:
         consent.require_current(now=now)
     with ExitStack() as resources:
-        if initial_preparation_provider_original(provider):
+        if has_native_phase_reader(provider):
             owner = resources.enter_context(provider.phase_session(
                 expected_history=consent.computer._storage_history))
-            storage, scope, _ = resources.enter_context(owner.admitted_transaction())
+            observed = initial_prompt_observations(profile, consent.conversation_source)
+            acquisition = (owner.admitted_transaction() if observed is None
+                           else observed.admission(owner, writer=True))
+            storage, scope, _ = resources.enter_context(acquisition)
         else:
             storage = resources.enter_context(provider.session())
             scope = resources.enter_context(storage.transaction())

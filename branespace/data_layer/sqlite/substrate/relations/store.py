@@ -5,10 +5,6 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from branespace.data_layer.agent_custody.graph_sets.pages import read_relation_page
-from branespace.data_layer.agent_custody.graph_sets.write import (
-    RelationProjectionWriter,
-    insert_participants,
-)
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.kernel.domain.substrate.branes import (
     BraneValidationError,
@@ -16,9 +12,7 @@ from branespace.kernel.domain.substrate.branes import (
     RelationParticipant,
     require_non_empty,
     validate_relation_participants,
-    validate_relation_schema_version,
     validate_relation_target_type,
-    validate_relation_weight,
 )
 from branespace.kernel.ports.substrate.relations import (
     RELATION_READ_FAILED_REASON,
@@ -27,7 +21,6 @@ from branespace.kernel.ports.substrate.relations import (
     RelationReadResult,
 )
 
-CREATE_RELATION_SAVEPOINT = "create_relation_projection"
 SQLITE_MAX_INTEGER = (1 << 63) - 1
 
 
@@ -132,58 +125,17 @@ class SQLiteRelationStore:
         weight: float = 1.0,
         schema_version: int = 1,
     ) -> Relation:
-        normalized_relation_id = require_non_empty("relation_id", relation_id)
-        normalized_relation_type = require_non_empty("relation_type", relation_type)
-        normalized_source_event_id = require_non_empty("source_event_id", source_event_id)
-        normalized_participants = tuple(participants)
-        validate_relation_participants(normalized_participants)
-        normalized_weight = validate_relation_weight(weight)
-        normalized_schema_version = validate_relation_schema_version(schema_version)
+        from branespace.kernel.domain.substrate.branes import RelationDraft
+        from branespace.kernel.ports.substrate.relations import RelationProjection
 
-        self._connection.execute(f"SAVEPOINT {CREATE_RELATION_SAVEPOINT}")
-        try:
-            row = self._connection.execute(
-                """
-                INSERT INTO relations (
-                    id,
-                    relation_type,
-                    source_event_id,
-                    weight,
-                    schema_version
-                )
-                VALUES (?, ?, ?, ?, ?)
-                RETURNING id, relation_type, source_event_id, created_at, weight, schema_version
-                """,
-                (
-                    normalized_relation_id,
-                    normalized_relation_type,
-                    normalized_source_event_id,
-                    normalized_weight,
-                    normalized_schema_version,
-                ),
-            ).fetchone()
-            insert_participants(RelationProjectionWriter(self._connection, None, "sqlite"),
-                                normalized_relation_id, normalized_participants)
-            project_relation_adjacency(
-                self._connection,
-                relation_id=normalized_relation_id,
-                relation_type=normalized_relation_type,
-                participants=normalized_participants,
-                source_event_id=normalized_source_event_id,
-            )
-        except sqlite3.IntegrityError as exc:
-            rollback_savepoint(self._connection, CREATE_RELATION_SAVEPOINT)
-            raise BraneValidationError("relation could not be persisted.") from exc
-        except Exception:
-            rollback_savepoint(self._connection, CREATE_RELATION_SAVEPOINT)
-            raise
-        else:
-            self._connection.execute(f"RELEASE SAVEPOINT {CREATE_RELATION_SAVEPOINT}")
-
-        return Relation(
-            **dict(row),
-            participants=normalized_participants,
+        projection = RelationProjection(
+            require_non_empty("relation_id", relation_id), require_non_empty("source_event_id", source_event_id),
+            RelationDraft(relation_type, tuple(participants), weight, schema_version),
         )
+        try:
+            return self.create_relations((projection,))[0]
+        except sqlite3.IntegrityError as exc:
+            raise BraneValidationError("relation could not be persisted.") from exc
 
     def read_matches(self, selectors):
         from branespace.data_layer.agent_custody.graph_sets.read import read_relation_matches
@@ -751,47 +703,6 @@ def read_relation_results_by_types(
         raise RelationReadError(RELATION_READ_FAILED_REASON) from exc
 
 
-def project_relation_adjacency(
-    connection: sqlite3.Connection,
-    *,
-    relation_id: str,
-    relation_type: str,
-    participants: Sequence[RelationParticipant],
-    source_event_id: str,
-) -> None:
-    ordered = tuple(participants)
-    values = tuple(
-        (
-            anchor.target_type.value,
-            anchor.target_id,
-            relation_type,
-            peer.role,
-            peer.target_type.value,
-            peer.target_id,
-            relation_id,
-            source_event_id,
-        )
-        for anchor_index, anchor in enumerate(ordered)
-        for peer_index, peer in enumerate(ordered)
-        if anchor_index != peer_index
-    )
-    cursor = connection.executemany(
-        """
-        INSERT INTO relation_adjacency (
-            anchor_target_type, anchor_target_id, relation_type, source_event_sequence,
-            relation_id, peer_role, peer_target_type, peer_target_id,
-            relation_created_at, source_event_id
-        )
-        SELECT ?, ?, ?, e.sequence, r.id, ?, ?, ?, r.created_at, e.id
-        FROM relations r JOIN events e ON e.id = r.source_event_id
-        WHERE r.id = ? AND r.source_event_id = ?
-        """,
-        values,
-    )
-    if cursor.rowcount != len(values):
-        raise BraneValidationError("relation adjacency source event could not be found.")
-
-
 def participant_rows(
     connection: sqlite3.Connection,
     relation_id: str,
@@ -957,3 +868,11 @@ def relation_from_rows(
 def rollback_savepoint(connection: sqlite3.Connection, savepoint_name: str) -> None:
     connection.execute(f"ROLLBACK TO SAVEPOINT {savepoint_name}")
     connection.execute(f"RELEASE SAVEPOINT {savepoint_name}")
+
+
+_MODEL_RELATION_STORE = SQLiteRelationStore
+_MODEL_RELATION_READERS = tuple(
+    (name, getattr(SQLiteRelationStore, name)) for name in (
+        "read_matches", "list_relations_for_target_by_types",
+    )
+)

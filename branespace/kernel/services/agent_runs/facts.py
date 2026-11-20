@@ -154,14 +154,15 @@ def _classify_agent_run_facts(
     job_id: str,
 ) -> AgentRunFactValidationResult:
 
-    parent, parent_errors = _read_parent_facts(runtime=runtime, events=events, job_id=job_id)
+    parent, parent_errors = _read_parent_facts(
+        runtime=runtime, events=events, job_id=job_id, relations=relations,
+        model_event_types=_MODEL_ONLY_AGENT_FACT_EVENT_TYPES,
+    )
     if parent is None:
         return _invalid_result(reason_code=AGENT_RUN_LIFECYCLE_INVALID_REASON, errors=parent_errors)
 
-    all_events = _read_agent_events(
-        events,
-        parent=parent,
-    )
+    all_events = (parent.agent_events if parent.agent_events is not None
+                  else _read_agent_events(events, parent=parent))
 
     memory_prefix = _read_memory_aware_prefix_facts(parent=parent, all_events=all_events)
     child = _read_child_facts(

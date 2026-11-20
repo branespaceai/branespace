@@ -63,7 +63,7 @@ def bounded(sql, limit, dialect):
     return sql + f" LIMIT {limit}"
 
 
-def query(*, dialect, profile_id=None, limit=1, after_profile_id=None, include_deleted=False):
+def query(*, dialect, profile_id=None, limit=1, after_profile_id=None, include_deleted=False, joined=False):
     def b(name):
         return bind(dialect, name)
 
@@ -193,6 +193,22 @@ def query(*, dialect, profile_id=None, limit=1, after_profile_id=None, include_d
         "LEFT JOIN global_tail gt ON k.record_role='control'",
         "LEFT JOIN global_previous gp ON k.record_role='control'",
     ]
+    if joined:
+        if profile_id is None or limit != 1:
+            raise ValueError("A joined routing read requires one profile.")
+        roles = ("root", "candidate", "model", "agent", "event", "control")
+        qualified_keys = [
+            f"SELECT 'rp_{role}' AS record_role,record_key,record_position FROM routing_keys "
+            f"WHERE record_role='{role}'" for role in roles
+        ]
+        def qualified_join(clause):
+            for role in roles:
+                clause = clause.replace(f"k.record_role='{role}'", f"k.record_role='rp_{role}'")
+            return clause
+        columns = tuple(field.rsplit(" AS ", 1) for field in fields[3:])
+        part = (ctes, qualified_keys, [f"{expr} AS rp_{name}" for expr, name in columns],
+                [qualified_join(clause) for clause in joins], params)
+        return part, tuple(name for _, name in columns), 10 + 4 + 32 * 3
     # Payloads are joined only after the scalar-key UNION: no native CLOB set operation.
     statement = (
         "WITH " + ",".join(ctes) + " SELECT " + ",".join(fields) + " FROM routing_keys k " + " ".join(joins)
