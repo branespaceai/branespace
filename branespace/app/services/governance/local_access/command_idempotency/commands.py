@@ -52,6 +52,7 @@ def _with_registry[T](
     callback: Callable[[CommandIdempotencyRegistry], T],
     storage_provider: ConversationStorageProvider,
     expected_history: CoreHistoryAdmission | None = None,
+    reservation_time: str | None = None,
 ) -> T:
     if storage_provider is None:
         raise TypeError("command receipts require a storage provider.")
@@ -67,8 +68,12 @@ def _with_registry[T](
                         session.history.require_current(expected_history)
                     result = callback(session.idempotency)
             else:
-                with owner.transaction() as opened:
-                    session, scope = opened if deferred else (owner, opened)
+                if deferred and reservation_time is not None and hasattr(type(owner), "command_reservation"):
+                    boundary = owner.command_reservation(reservation_time)
+                else:
+                    boundary = owner.transaction()
+                with boundary as opened:
+                    session, scope = opened[:2] if deferred else (owner, opened)
                     if expected_history is not None:
                         session.history.require_current(expected_history, scope=scope)
                     result = callback(session.idempotency)
@@ -112,6 +117,7 @@ def reserve_command_idempotency(
         storage_provider=storage_provider,
         expected_history=expected_history,
         operation="reservation",
+        reservation_time=now,
         callback=lambda registry: registry.reserve(
             scope=scope,
             idempotency_key=idempotency_key,

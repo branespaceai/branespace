@@ -733,11 +733,18 @@ def _create_projection(value: AgentSessionCreateResult) -> AgentSessionCreatePro
 
 class _LinkedSubmissionProjection(AgentSessionTurnSubmissionProjection):
     """Carry the accepted claim through host presentation, outside the HTTP fields."""
-    __slots__ = ("_claim",)
+    __slots__ = ("_claim", "_route")
 
     def __init__(self, *, turn, source):
         super().__init__(turn=turn, duplicate=source.duplicate)
         object.__setattr__(self, "_claim", source._claim)
+        object.__setattr__(self, "_route", source._route)
+
+
+def acknowledged_route(result, expected):
+    if type(result) is not _LinkedSubmissionProjection or result._route is None:
+        return False
+    return result._route == expected.advance(state="submitted", turn_id=result.turn.turn_id)
 
 
 def acknowledge_submission(service, item, result):

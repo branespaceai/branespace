@@ -25,8 +25,10 @@ SQLITE_MAX_INTEGER = (1 << 63) - 1
 
 
 class SQLiteRelationStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: sqlite3.Connection, transactions=None) -> None:
         self._connection = connection
+        if transactions is not None:
+            self._transactions = transactions
 
     def read_results_for_target(
         self, *, target_type: str, target_id: str, limit: int
@@ -141,7 +143,7 @@ class SQLiteRelationStore:
         from branespace.data_layer.agent_custody.graph_sets.read import read_relation_matches
 
         return read_relation_matches(
-            self._connection, selectors, dialect='sqlite', decode=relation_from_rows
+            self._connection, selectors, store=self, dialect='sqlite', decode=relation_from_rows
         )
 
     def get_relations(self, relation_ids) -> dict[str, Relation]:

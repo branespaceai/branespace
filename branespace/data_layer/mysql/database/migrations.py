@@ -67,6 +67,18 @@ _SOURCES = (
     "commands/0051_personal_turn_transition",
     "commands/0052_notification_publication",
     "commands/0053_personal_turn_acceptance",
+    "commands/0054_message_graph_publication",
+    "commands/0055_presented_turn_acceptance",
+    "commands/0056_personal_turn_message",
+    "commands/0057_pending_input_publication",
+    "commands/0058_sequential_parent_commands",
+    "commands/0059_queued_turn_message",
+    "commands/0060_queued_turn_answer",
+    "commands/0061_routing_attempt_command",
+    "commands/0062_reserved_queued_turn",
+    "commands/0063_notification_graph_publication",
+    "commands/0064_sequential_move",
+    "commands/0065_start_single_move",
 )
 
 # The same migration inventory governs recovery inspection and runtime grants.
@@ -79,6 +91,18 @@ COMMAND_PROCEDURES = {
     "commands/0051_personal_turn_transition": "core_transition_personal_turn",
     "commands/0052_notification_publication": "core_publish_notification",
     "commands/0053_personal_turn_acceptance": "core_accept_personal_turn",
+    "commands/0054_message_graph_publication": "core_publish_message_graph",
+    "commands/0055_presented_turn_acceptance": "core_accept_presented_turn",
+    "commands/0056_personal_turn_message": "core_publish_turn_message",
+    "commands/0057_pending_input_publication": "core_publish_pending_input",
+    "commands/0058_sequential_parent_commands": "core_sequential_parents",
+    "commands/0059_queued_turn_message": "core_publish_queued_turn_message",
+    "commands/0060_queued_turn_answer": "core_publish_queued_turn_answer",
+    "commands/0061_routing_attempt_command": "core_write_routing_attempt",
+    "commands/0062_reserved_queued_turn": "core_publish_reserved_queued_turn",
+    "commands/0063_notification_graph_publication": "core_publish_notification_graph",
+    "commands/0064_sequential_move": "core_sequential_move",
+    "commands/0065_start_single_move": "core_start_single_move",
 }
 
 

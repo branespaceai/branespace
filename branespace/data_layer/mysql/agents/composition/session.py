@@ -530,7 +530,8 @@ class MySQLConversationSession(NativeContextJournalReads):
         runtime = MySQLSequentialInitializationRuntimeStore(
             self._connection, transactions=self.transactions, scope=scope, job_id=job_id, run_id=run_id
         )
-        return ObservedRuntimeCommands(runtime=runtime, events=self.events, transactions=self.transactions)
+        return ObservedRuntimeCommands(runtime=runtime, events=self.events, transactions=self.transactions,
+                                       dialect="mysql")
 
     def require_active(self, scope):
         if not require_admitted_participants(self, scope):
@@ -765,6 +766,13 @@ class MySQLConversationSession(NativeContextJournalReads):
             scope=scope,
             dialect="mysql",
         )
+
+    def read_terminal_run_receipt(self, locator, *, scope):
+        from branespace.data_layer.agent_custody.terminal.validation import (
+            read_terminal_run_receipt,
+        )
+
+        return read_terminal_run_receipt(self, locator, scope, dialect="mysql")
 
     def apply_sequential_terminal(self, command, *, scope):
         return _TERMINAL_COMMAND.apply(self, command, scope=scope)

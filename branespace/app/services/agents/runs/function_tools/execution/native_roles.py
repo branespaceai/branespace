@@ -79,6 +79,7 @@ class FunctionToolNativeRoles:
             storage=model._storage,
             session=currentness,
             read_acknowledged_prefix=self._read_prefix,
+            read_parent_prefix=self._read_prefix,
         )
         self.image_drafts = (
             None
@@ -252,7 +253,7 @@ class FunctionToolNativeRoles:
         finally:
             self._callbacks._busy = False
 
-    def _read_prefix(self, *, storage_phase=None):
+    def _read_prefix(self, *, storage_phase=None, parents=None):
         values = dict(
             model=self._callbacks._model,
             journal=self._callbacks._executor._journal,
@@ -260,7 +261,7 @@ class FunctionToolNativeRoles:
         )
         if storage_phase is None:
             return acknowledged_function_tool_lifecycle_records(**values)
-        return read_function_tool_lifecycle_records(**values, storage_phase=storage_phase)
+        return read_function_tool_lifecycle_records(**values, storage_phase=storage_phase, parents=parents)
 
     def invoke(self, *, role, operation_ordinal, payload):
         if self._closed or role not in self._roles:

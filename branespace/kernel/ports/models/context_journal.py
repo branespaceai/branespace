@@ -93,8 +93,13 @@ class ContextPublicationRequest:
     conversation_id: str
     operation_id: str
     actor_id: str | None
+    generation_namespace: str | None = None
 
     def __post_init__(self):
+        if self.generation_namespace is not None and (
+            type(self.generation_namespace) is not str or len(self.generation_namespace) > 80
+        ):
+            raise ContextBudgetError("Context generation selector is invalid")
         if type(self.principal) is not PrincipalScope:
             raise ContextBudgetError("context publication has foreign ownership")
         if any(type(value) is not str or not value for value in (
@@ -262,15 +267,57 @@ class RecordedGenerationUse:
     has_legacy_units: bool
 
 
+@dataclass(frozen=True, slots=True)
+class TurnAnswerInputs:
+    """Canonical model use, dispatch and both bounded ancestry windows in the answer writer."""
+
+    turn_events: tuple[Event, ...]
+    selection_window: tuple[Event, ...]
+    generation_use: RecordedGenerationUse
+    generation_window: tuple[Event, ...] | None
+
+
 class ContextStorageSession(Protocol):
     """Context facts and fixed commands in their caller-owned transaction."""
+
+    def read_turn_answer_inputs(self, conversation_id: str, turn_id: str, terminal_id: str, invocation_id: str):
+        """Read the turn's selected context and the model's durable use of it together."""
+        return NotImplemented
+
+    def read_answer_with_dispatch(self, conversation_id, turn_id, terminal_id, invocation_id,
+                                  registry, dispatch_scope, dispatch_key):
+        """Read the published dispatch receipt and the selected model input in the answer writer."""
+        return NotImplemented
 
     def read_recorded_generation_use(self, terminal_id: str, invocation_id: str):
         """Read the model input link, its sources and Context lifecycle together when supported."""
         return NotImplemented
 
+    def read_answer_publication(self, conversation_id, turn_id, terminal_id, locator,
+                                registry, dispatch_scope, dispatch_key):
+        """Acquire the exact Run ancestry, selected input and dispatch receipt in one snapshot."""
+        return NotImplemented
+
+    def read_answer_history(self, conversation_id, turn_id, terminal_id, locator, registry, dispatch_scope,
+                            dispatch_key, *, turn_ids, graph):
+        """Read the named prior turns beside their actual dispatch, generation and graph evidence."""
+        return NotImplemented
+
     def read_owned_context_status(self, principal: PrincipalScope, conversation_id: str, operation_id: str):
         """Return the operation's private, ordered status events in this snapshot, if supported."""
+        return NotImplemented
+
+    def read_model_settlement_inputs(self, principal, conversation_id, operation_id, terminal_id,
+                                     invocation_id, generation_id, *, scope):
+        """Acquire private operation ownership, the model terminal, publication and existing use in this writer."""
+        return NotImplemented
+
+    def append_single_model_start(self, intent, started, *, scope):
+        """Persist the ordered intent and invocation start under their caller's writer."""
+        return NotImplemented
+
+    def append_context_model_use(self, use, actor_id, *, scope, returning=()):
+        """Write an acquired generation's use and model-input edge together in the same writer."""
         return NotImplemented
 
     def context_currentness_facts(

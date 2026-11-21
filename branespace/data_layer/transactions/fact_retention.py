@@ -687,6 +687,7 @@ def retain_session_facts(dialect, *, owner_attribute="connection_owner",
                             namespace, readonly=kwargs.get("readonly", False) if readonly is None else readonly
                         )
                         session._fact_retention_scope = scope
+                        session._agent_work_selection = getattr(provider, "_no_work_proof", None)
                         session.transactions._event_fact_session = session
                         session._fact_components = components
                         for name in participant_names:
@@ -745,6 +746,50 @@ class TransactionObservations:
     def invalidate(self):
         self.clear()
         self._disabled = True
+
+    def retained(self, key):
+        """Return an existing observation only while this exact native read segment is current."""
+        if self._disabled or key not in self._values:
+            return NotImplemented
+        token = self._witness()
+        if token is None or self._token != (get_ident(), token):
+            return NotImplemented
+        return detached(self._values[key])
+
+    def before_command_receipt(self, *, private_records=False):
+        """Detach the existing read segment from a mutation of command_idempotency alone."""
+        if self._disabled or not self._values or self._token != (get_ident(), self._witness()):
+            return None
+        kept = {}
+        for key, value in self._values.items():
+            if type(key) is not tuple or len(key) != 2:
+                continue
+            owner, selector = key
+            family = selector[0] if type(selector) is tuple and selector else selector
+            if (owner == "history" and family == "permanent_exclusions"
+                    or owner == "conversations" and family in ("private_session", "queue_heads")
+                    or owner == "ownership" and family == "owned_resource_with_brane"
+                    or owner == "branes" and family == "existing_type"
+                    or private_records and (
+                        owner == "personal_turns" and type(selector) is tuple
+                        and (len(selector) == 6 or family in ("worker_frontier", "history_before"))
+                        or owner == "turns" and family == "active_candidates"
+                        or owner == "personal_inputs" and type(selector) is tuple and len(selector) == 2
+                        and type(selector[1]) is tuple and selector[1][:1] == ("canonical_input_set",)
+                    )
+                    or owner == "routing_attempts" and family == "active_for_conversation"):
+                kept[key] = value
+        return (kept, self._bytes) if kept else None
+
+    def after_command_receipt(self, kept):
+        if kept is None or self._disabled or self._values:
+            return
+        token = self._witness()
+        if token is not None:
+            self._token = get_ident(), token
+            # Values already belong to this owner and ordinary reads still detach
+            # them. The original byte count conservatively includes discarded rows.
+            self._values, self._bytes = kept
 
     def read(self, key, read, *, related=None):
         try:

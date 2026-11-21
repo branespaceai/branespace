@@ -68,6 +68,14 @@ class CatalogOperationStore(Protocol):
 
     def observation_at(self, revision: int) -> CatalogOperation: ...
 
+    def acquire_client_selection(self, source_id: str, connection_id: str, *, include_saved: bool = True):
+        """Supply current source, connection and intent to this native phase's getters."""
+        return NotImplemented
+
+    def acquire_client_selection_for_grant(self, source_id, connection_id, grant):
+        """Supply selection facts and the direct grant from this callback's current snapshot."""
+        return NotImplemented
+
     def latest_for_source(
         self, *, source_id: str, connection_id: str
     ) -> CatalogOperation | None: ...

@@ -141,8 +141,7 @@ class ContextFactsContract(SelectedWorkerFixture):
                         context=replace(context_request, acquisition_id=str(uuid4())))
         provider.function_tool_currentness_facts(fresh)
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
-        with (patch.object(read, "read_context_currentness", side_effect=AssertionError("repeated context facts")),
-              meter.enabled(), meter.measure("joint")):
+        with meter.enabled(), meter.measure("joint"):
             warm = provider.function_tool_currentness_facts(fresh)
         with meter.enabled(), meter.measure("model"):
             provider.function_tool_currentness_facts(model_request)
@@ -150,15 +149,20 @@ class ContextFactsContract(SelectedWorkerFixture):
         self.assertTrue(report["valid"])
         self.assertEqual(report["windows"]["joint"]["product"]["execute"],
                          report["windows"]["model"]["product"]["execute"])
+        if self.dialect in {"sqlite", "postgresql"}:
+            self.assertEqual(report["windows"]["joint"]["product"]["execute"], 1)
         self.assertEqual(warm.context.request, fresh.context)
         self.assertEqual(warm.request, fresh)
         object.__setattr__(warm.context.owner.turn, "reason", "caller mutation")
         self.assertEqual(provider.function_tool_currentness_facts(fresh).context.owner.turn,
                          context_request.owner.claimed)
         self.revoke_model()
-        changed = provider.function_tool_currentness_facts(fresh)
+        with meter.enabled(), meter.measure("after_revocation"):
+            changed = provider.function_tool_currentness_facts(fresh)
         self.assertEqual(changed.grants[0].record.status.value, "revoked")
         self.assertEqual(changed.context.authority.scoped_grants[0].record.status.value, "revoked")
+        if self.dialect in {"sqlite", "postgresql"}:
+            self.assertEqual(meter.report()["windows"]["after_revocation"]["product"]["execute"], 1)
 
     def test_composed_context_selectors_cannot_alias_retained_facts(self):
         from branespace.data_layer.agent_custody.currentness import read
@@ -210,6 +214,25 @@ class ContextFactsContract(SelectedWorkerFixture):
 
     def test_cold_model_and_context_facts_use_fixed_acquisition(self):
         assert_cold_model_and_context_facts_use_fixed_acquisition(self)
+
+    def test_earlier_context_claim_reads_current_run_and_turn_in_one_acquisition(self):
+        model = CurrentnessFactsContract.request_facts(self)
+        owner, context = self.context_request(model)
+        # Dispatch records the Run after the Context owner captured the claim.
+        earlier = replace(model.expected_turn, agent_run_invocation_id=None, job_id=None, run_id=None,
+                          revision=model.expected_turn.revision - 1)
+        owner = replace(owner, claimed=earlier)
+        request = replace(model, context=replace(context, owner=owner.currentness_selector(), fresh_authority=True))
+        provider = owner.storage_provider
+        provider.function_tool_currentness_facts(request)
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with meter.enabled(), meter.measure("dispatched"):
+            current = provider.function_tool_currentness_facts(request)
+        self.assertEqual(current.context.owner.turn, model.expected_turn)
+        self.assertEqual(current.private_turn, model.expected_turn)
+        self.assertEqual(owner.require_closed_facts(current.context), model.expected_profile)
+        if self.dialect in ("sqlite", "postgresql"):
+            self.assertEqual(meter.report()["windows"]["dispatched"]["product"]["execute"], 1)
 
     def context_request(self, model_request=None):
         original = model_request if model_request is not None else CurrentnessFactsContract.request_facts(self)
@@ -449,7 +472,7 @@ class ContextFactsContract(SelectedWorkerFixture):
         self.assertEqual(owner.require_closed_facts(repeated), self.profile.record)
         self.assertIsNot(repeated.owner.turn, facts.owner.turn)
         if self.dialect in {"sqlite", "postgresql"}:
-            self.assertEqual(meter.report()["windows"]["context_current"]["product"]["execute"], 3)
+            self.assertEqual(meter.report()["windows"]["context_current"]["product"]["execute"], 1)
         object.__setattr__(facts.owner.turn, "reason", "caller mutation must not survive")
         self.revoke_model()
         revoked = provider.context_currentness_facts(request)

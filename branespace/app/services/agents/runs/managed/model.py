@@ -9,8 +9,7 @@ import json
 
 from branespace.app.services.agents.runs.core.context import AgentRunBoundModelAttemptResult
 from branespace.app.services.agents.runs.core.model_child import (
-    append_model_intent_in_current_transaction,
-    append_model_started_in_current_transaction,
+    append_model_start_in_current_transaction,
     append_model_terminal_and_trace_in_current_transaction,
     bound_provider_result,
     incomplete_attempt,
@@ -247,14 +246,8 @@ def begin_model_in_transaction(
             "Managed model attempt already has dispatch custody; inspect it."
         )
     context = model_context(operation, request)
-    intent = append_model_intent_in_current_transaction(
-        session=session,
-        scope=scope,
-        context=context,
-        intent_payload=operation.intent_payload(request.invocation_id),
-    )
-    started = append_model_started_in_current_transaction(
-        session=session, scope=scope, context=context
+    intent, started = append_model_start_in_current_transaction(
+        session=session, scope=scope, context=context, intent_payload=operation.intent_payload(request.invocation_id),
     )
     session.events.append_in_current_transaction(
         scope=scope,

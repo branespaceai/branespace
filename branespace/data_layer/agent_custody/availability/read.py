@@ -226,6 +226,59 @@ def _turn_parts(native):
             "THEN 1 ELSE 0 END AS queued_turn_work_available", {})
 
 
+def work_signal_part(dialect):
+    """The worker's own scheduling selectors at an already-required writer observation."""
+    native = AvailabilityNative(dialect)
+    table = native.table
+    wake, _ = _wake_parts(native)
+    pending, _ = _pending_parts(native)
+    queued, _ = _turn_parts(native)
+    # Scheduled work is clock driven. If there is any canonical or projected
+    # schedule, keep the ordinary wake and its fresh due-at observation.
+    schedule = "CASE WHEN " + " OR ".join(
+        f"EXISTS (SELECT 1 FROM {table(name)})"
+        for name in ("scheduled_current_events", "scheduled_tasks", "scheduled_occurrences")
+    ) + " THEN 1 ELSE 0 END AS has_schedules"
+    fields = (schedule, pending, queued, *wake)
+    names = tuple(field.rpartition(" AS ")[2] for field in fields)
+    dual = " FROM dual" if dialect == "oracle" else ""
+    return (
+        ("work_signal AS (SELECT " + ",".join(fields) + dual + ")",),
+        ("SELECT 'work_signal' AS record_role,'1' AS record_key,0 AS record_position FROM work_signal",),
+        tuple(f"ws.{name} AS ws_{name}" for name in names),
+        ("LEFT JOIN work_signal ws ON k.record_role='work_signal'",), {},
+    )
+
+
+def work_signal_value(records):
+    rows = [row for row in records if row["record_role"] == "work_signal"]
+    if len(rows) != 1:
+        return None
+    row = rows[0]
+    if row["ws_has_schedules"] != 0:
+        return None
+    revisions = tuple(row["ws_" + name] for name in (
+        "pending_revision", "configuration_revision", "message_revision", "record_revision", "queued_revision",
+    ))
+    flags = row["ws_pending_input_work_available"], row["ws_queued_turn_work_available"]
+    if (any(type(value) is not int or not 0 <= value < 2**63 for value in revisions)
+            or any(type(value) is not int or value not in (0, 1) for value in flags)):
+        return None
+    from branespace.kernel.domain.agents.scheduling.collections import ScheduleWorkAvailability
+    from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+    from branespace.kernel.ports.agents.conversation_storage import AgentWorkAvailability
+
+    try:
+        return AgentWorkAvailability(
+            bool(flags[0]), bool(flags[1]), ScheduleWorkAvailability(False, False),
+            pending_revision=revisions[0], relevance_revision=revisions[1:4],
+            queued_revision=revisions[4] if revisions[4] or not flags[1] else None,
+            pending_session=row["ws_pending_session"],
+        )
+    except (ValueError, CoreStorageUnavailable):
+        return None
+
+
 def agent_work_availability(provider, *, dialect, due_at):
     from branespace.data_layer.agent_custody.scheduling.availability import availability_expressions
     from branespace.kernel.domain.agents.scheduling.collections import ScheduleWorkAvailability

@@ -12,6 +12,8 @@ from branespace.data_layer.agent_custody.inputs.context_operations import (
 from branespace.data_layer.agent_custody.turns.private_owner import (
     private_session_reader_implementations,
     private_session_readers_current,
+    private_session_with_turn,
+    private_terminal_notice,
     read_private_session,
 )
 from branespace.data_layer.agent_custody.turns.submission_sources import (
@@ -141,8 +143,11 @@ class SQLitePrivateConversationMetadataStore(SQLiteAgentSessionTurnStore):
         ).fetchall()
         return tuple(row["id"] for row in rows)
 
+    get_private_session_for_turn = private_session_with_turn
+    get_private_terminal_notice = private_terminal_notice
+
     def get_private_session(
-        self, conversation_id: str, principal_scope: PrincipalScope, *, _queue_heads=None
+        self, conversation_id: str, principal_scope: PrincipalScope, *, _queue_heads=None, _turn_id=None, _notice=None
     ) -> AgentSessionRecord | None:
         if not private_session_readers_current(self, _PRIVATE_SESSION_READERS):
             return self._get_private_session(conversation_id, principal_scope)
@@ -150,7 +155,7 @@ class SQLitePrivateConversationMetadataStore(SQLiteAgentSessionTurnStore):
             self, participant="conversations", key=("private_session", conversation_id, principal_scope),
             read=lambda: read_private_session(
                 self, conversation_id, principal_scope, dialect="sqlite", selector=_PRIVATE_SESSION_SELECT,
-                queue_heads=_queue_heads,
+                queue_heads=_queue_heads, turn_id=_turn_id, notice=_notice,
             ),
         )
 

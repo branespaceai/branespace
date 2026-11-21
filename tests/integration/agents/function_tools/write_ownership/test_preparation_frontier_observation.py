@@ -89,6 +89,26 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
             self.assertGreater(reads.call_count, initial)  # Original writer confirmation remains fresh.
         self.assertEqual(meter.report()["windows"].get("frontier", {}).get("product", {}).get("execute", 0), 0)
 
+    def test_host_runtime_read_observes_the_same_database_cut_as_the_ordinary_read(self):
+        from branespace.kernel.ports.substrate.transactions import CorePromptReadObservation
+
+        self.arrange_runtime()
+        with self.run_storage.read("fixture_host_runtime") as phase:
+            initial = phase.session.preparation_changes.read(cursor=None, runtime_only=True)
+            current = phase.session.observe_prompt_reads()
+        observed, proof = self.provider.host_runtime_changes(self.history, initial.cursor)
+        self.assertIsInstance(proof, CorePromptReadObservation)
+        self.assertEqual(proof, current)
+        self.assertEqual(observed.cursor, initial.cursor)
+        self.assertFalse(observed.changed_keys or observed.invalidate_all)
+        with self.provider.session() as session, session.transaction():
+            session.events.append(event_type="fixture.unrelated", source="fixture", actor_id=None, payload={})
+        observed, after = self.provider.host_runtime_changes(self.history, initial.cursor)
+        self.assertNotEqual(after, proof)
+        with self.run_storage.read("fixture_later_runtime") as phase:
+            self.assertEqual(after, phase.session.observe_prompt_reads())
+            self.assertEqual(observed, phase.session.preparation_changes.read(cursor=initial.cursor, runtime_only=True))
+
     def test_acknowledged_write_uses_fresh_admission_and_sees_new_head(self):
         self.arrange_runtime()
         with self.run_storage.write("fixture_written_frontier") as phase:

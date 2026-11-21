@@ -66,10 +66,23 @@ def candidate(record):
     )
 
 
-def require_session(context, conversation_id):
-    record = context.session.conversations.get_private_session(
-        conversation_id, context.principal_scope
-    )
+def private_session_for_turn(store, conversation_id, principal, turn_id):
+    read = getattr(store, "get_private_session_for_turn", None)
+    return (read(conversation_id, principal, turn_id) if callable(read)
+            else store.get_private_session(conversation_id, principal))
+
+
+def require_session(context, conversation_id, *, queued_submission=False, turn_id=None):
+    record = NotImplemented
+    if queued_submission:
+        store = context.session.personal_inputs.bound(context.principal_scope, context.scope)
+        read = getattr(store, "submission_session", None)
+        if callable(read):
+            record = read(conversation_id)
+    if record is NotImplemented and turn_id is not None:
+        record = private_session_for_turn(context.session.conversations, conversation_id, context.principal_scope, turn_id)
+    if record is NotImplemented:
+        record = context.session.conversations.get_private_session(conversation_id, context.principal_scope)
     if record is None:
         raise AgentSessionNotFound("agent session was not found.")
     return record

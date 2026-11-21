@@ -25,8 +25,9 @@ class AgentRunCompositionPresetReadError(RuntimeError):
 
 
 class SQLiteAgentRunCompositionPresetStore:
-    def __init__(self, connection: sqlite3.Connection) -> None:
+    def __init__(self, connection: sqlite3.Connection, transactions=None) -> None:
         self._connection = connection
+        self._transactions = transactions
 
     def create(
         self,
@@ -150,7 +151,14 @@ class SQLiteAgentRunCompositionPresetStore:
         return self._required_record(preset_id)
 
     def get(self, preset_id: str) -> AgentRunCompositionPresetRecord | None:
+        from branespace.data_layer.agent_custody.currentness.profiles import (
+            admitted_preset_projection,
+        )
+
         preset_id = validate_preset_id(preset_id)
+        observed = admitted_preset_projection(self, preset_id, _record_from_row)
+        if observed is not NotImplemented:
+            return observed
         row = self._connection.execute(
             _PRESET_SELECT + " WHERE preset_id = ?",
             (preset_id,),

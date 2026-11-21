@@ -1,15 +1,15 @@
 """SQLServer statistics joins preserve whole identities and one count per attempted call."""
 
-AGENT_RUN_QUERY = (
+AGENT_RUN_CTES = (
     "\n"
-    "WITH requested AS (\n"
+    "requested AS (\n"
     "    SELECT * FROM (SELECT CONVERT(bigint,j.[key])+1 AS "
     "root_index,([__core__].core_json_scalar(j.[value],N'$',N'root_id',N'1,2,3') COLLATE "
     "Latin1_General_100_BIN2_UTF8) AS "
     "root_id,([__core__].core_json_scalar(j.[value],N'$',N'job_id',N'1,2,3') COLLATE "
     "Latin1_General_100_BIN2_UTF8) AS "
     "job_id,([__core__].core_json_scalar(j.[value],N'$',N'run_id',N'1,2,3') COLLATE "
-    "Latin1_General_100_BIN2_UTF8) AS run_id FROM OPENJSON(%(requested)s) j) AS derived_0\n"
+    "Latin1_General_100_BIN2_UTF8) AS run_id FROM OPENJSON(%(usage_requested)s) j) AS derived_0\n"
     "), calls AS (\n"
     "    SELECT r.root_index, i.sequence,\n"
     "        ([__core__].core_json_scalar(i.payload_json,N'$',N'child_model_invocation_id',N'1') "
@@ -116,6 +116,8 @@ AGENT_RUN_QUERY = (
     "    LEFT JOIN native_stat_values output_value ON output_value.source_event_id=e.id\n"
     "      AND output_value.metric_id=%(output_metric)s\n"
     ")\n"
+)
+AGENT_RUN_TOTALS = (
     "SELECT root_index,SUM(input_tokens) AS input_tokens,SUM(output_tokens) AS output_tokens,\n"
     "    COUNT(*) AS attempted_calls,\n"
     "    SUM(CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL THEN 1 ELSE 0 END) AS "
@@ -124,6 +126,8 @@ AGENT_RUN_QUERY = (
     "incomplete_calls\n"
     "FROM per_call GROUP BY root_index\n"
 )
+
+AGENT_RUN_QUERY = "WITH " + AGENT_RUN_CTES + AGENT_RUN_TOTALS
 
 _VALUES_FILTER = (
     "\nFROM native_stat_values v JOIN events e ON e.id=v.source_event_id\nWHERE "

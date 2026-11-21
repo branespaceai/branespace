@@ -48,6 +48,12 @@ class PersonalPendingInputReader(Protocol):
         """Acquire queue reconciliation facts in one fixed, current read operation."""
         ...
 
+    def snapshot_for_enqueue(
+        self, session_id: str, input_id: str
+    ) -> tuple[PersonalQueueSnapshotFacts, PendingInput | None]:
+        """Acquire this queue and the global command identity in the same operation."""
+        return self.snapshot_facts(session_id), self.get(input_id)
+
     def ledger_is_empty(self) -> bool:
         """Confirm absence of both canonical input events and projected input rows."""
         ...
@@ -78,6 +84,10 @@ class PersonalPendingInputReader(Protocol):
 
 class BoundPersonalPendingInputs(PersonalPendingInputReader, Protocol):
     def sessions(self) -> tuple[str, ...]: ...
+    def pending_signal_at_entry(self):
+        """Optional existing worker observation used to coalesce duplicate wakeups."""
+        return None
+
     def rebuild_commands(self, input_id: str) -> None:
         """Reconstruct this owned input's command revisions in the caller's writer."""
         ...
@@ -101,6 +111,10 @@ class BoundPersonalPendingInputs(PersonalPendingInputReader, Protocol):
         """Link the current private turn to its dispatching input in this writer."""
         ...
 
+    def settle_linked_input(self, session_id, input_id, revision, turn_id):
+        """Return the completed current input or decline for ordinary reconciliation."""
+        return NotImplemented
+
     def advance(
         self, record: PendingInput, *, content: bytes | None = None, **changes
     ) -> PendingInput: ...
@@ -112,6 +126,10 @@ class BoundPersonalPendingInputs(PersonalPendingInputReader, Protocol):
 
 
 class PersonalPendingInputStore(Protocol):
+    def preparation_input(self, principal: PrincipalScope, session_id: str, input_id: str):
+        """Return current conversation ownership and input for a read-only preparation check."""
+        return NotImplemented
+
     def reader(
         self, principal_scope: PrincipalScope
     ) -> AbstractContextManager[PersonalPendingInputReader]:

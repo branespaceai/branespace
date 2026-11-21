@@ -6,12 +6,17 @@ from datetime import datetime
 
 from pyodbc import Connection, Error
 
+from branespace.data_layer.agent_custody.graph_sets.challenge_preparation import (
+    preparation_program,
+    prepare_unopposed,
+)
 from branespace.data_layer.sqlserver.computer.challenge_coordination import (
     SQLServerDirectChallengeParticipant,
 )
 from branespace.data_layer.sqlserver.database.mutations import mutate_returning
 from branespace.data_layer.sqlserver.database.statements import row as native_row
 from branespace.data_layer.sqlserver.database.statements import rows as native_rows
+from branespace.data_layer.sqlserver.sequential import challenge_records as _preparation_records
 from branespace.data_layer.sqlserver.sequential.challenge_records import (
     _challenge_from_row_or_none,
     payload_values,
@@ -148,6 +153,11 @@ class SQLServerSequentialRunChallengeStore:
             return self._prepare_current(scope=scope, exact=exact, now=now, now_value=now_value)
 
     def _prepare_current(self, *, scope, exact, now, now_value):
+        result = prepare_unopposed(
+            self, scope, exact, dialect="sqlserver", implementations=_PREPARATION_PROGRAM, records=_preparation_records,
+        )
+        if result is not NotImplemented:
+            return result
         self._active_count()
         self._expire_stale_challenges(scope=scope, now=now, now_value=now_value)
         direct = SQLServerDirectChallengeParticipant(
@@ -654,3 +664,8 @@ def _invalidate_replaced_challenge(
             transitioned_at=transitioned_at,
         )
     raise SequentialRunChallengePersistenceError("initial Run challenge family is unsupported.")
+
+
+_PREPARATION_PROGRAM = preparation_program(
+    globals(), "sqlserver", SQLServerSequentialRunChallengeStore, Error, _preparation_records,
+)

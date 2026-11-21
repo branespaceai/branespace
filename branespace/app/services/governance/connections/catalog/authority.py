@@ -151,6 +151,7 @@ class _Requirement:
     recipient: StaticRecipientCandidate | None
     issued_at: str
     expires_at: str
+    refresh_at_ms: int | None = field(default=None, compare=False)
 
 
 _CLI_CATALOG_GUARD = object()
@@ -568,7 +569,7 @@ class RemoteCatalogAuthority:
         saved_selection = self._options._require_saved_selection(
             selection, _storage_session=_storage_session
         )
-        authority, grant, recipient = self._derive_authority(
+        authority, grant, recipient, refresh_at_ms = self._derive_authority(
             selection,
             generation,
             maintenance=maintenance,
@@ -594,6 +595,7 @@ class RemoteCatalogAuthority:
             (now + timedelta(seconds=max(0, int(deadline - self._clock())))).strftime(
                 "%Y-%m-%dT%H:%M:%SZ"
             ),
+            refresh_at_ms,
         )
 
     def _derive_authority(
@@ -651,9 +653,16 @@ class RemoteCatalogAuthority:
                 ),
             )
         )
-        return self._catalog_scope_from_participants(
+        scope, grant, recipient = self._catalog_scope_from_participants(
             selection, generation, participants, oauth=oauth, recipient=recipient
         )
+        refresh_at_ms = None
+        if oauth is not None:
+            if oauth.snapshot.lifecycle.state == "refreshing":
+                refresh_at_ms = 0
+            elif oauth.metadata.payload["refresh_available"]:
+                refresh_at_ms = oauth.metadata.payload["expires_at_epoch_ms"] - 60_000
+        return scope, grant, recipient, refresh_at_ms
 
     def _prepare_catalog_participants(
         self, selection, generation, *, _runtime_observation=None, _source_inputs=None,
@@ -775,6 +784,7 @@ class RemoteCatalogAuthority:
             or self._clock() >= requirement.deadline
         ):
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
+        return current
 
     def _require_operation_current(self, requirement, *, maintenance=False, _storage_session=None,
                                    _transaction_scope=None, _prompt_observations=None):
@@ -807,7 +817,7 @@ class RemoteCatalogAuthority:
                 != requirement.saved_selection
             ):
                 raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
-            authority, grant, _ = self._derive_authority(
+            authority, grant, _, _ = self._derive_authority(
                 requirement.selection,
                 requirement.generation,
                 admission=False,

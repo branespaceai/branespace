@@ -2,8 +2,16 @@ from __future__ import annotations
 
 import sqlite3
 from datetime import UTC, datetime
+from types import MappingProxyType
 
-from branespace.data_layer.transactions.phase import repository_write
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+    command_implementations_current,
+)
+from branespace.data_layer.transactions.command_receipts import (
+    command_receipt_write,
+    expiry_already_checked,
+)
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyRecordState,
@@ -20,17 +28,164 @@ from branespace.kernel.domain.governance.command_idempotency import (
 _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
+_RECEIPT_OPERATIONS = MappingProxyType({
+    "reserve": """
+        INSERT INTO command_idempotency (
+            command_name,
+            command_origin,
+            authority_scope,
+            profile_namespace,
+            caller_plugin_id,
+            capability_name,
+            requested_provider_id,
+            idempotency_key,
+            request_digest,
+            state,
+            selected_provider_id,
+            invocation_id,
+            trace_event_id,
+            trace_event_sequence,
+            failure_category,
+            failure_reason,
+            created_at,
+            updated_at,
+            expires_at
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (
+            command_name, command_origin, authority_scope, profile_namespace,
+            caller_plugin_id, capability_name, requested_provider_id, idempotency_key
+        ) DO NOTHING
+        RETURNING *
+        """,
+    "complete": """
+        UPDATE command_idempotency
+        SET state = ?,
+            selected_provider_id = ?,
+            invocation_id = ?,
+            trace_event_id = ?,
+            trace_event_sequence = ?,
+            failure_category = '',
+            failure_reason = '',
+            updated_at = ?
+        WHERE command_name = ?
+            AND command_origin = ?
+            AND authority_scope = ?
+            AND profile_namespace = ?
+            AND caller_plugin_id = ?
+            AND capability_name = ?
+            AND requested_provider_id = ?
+            AND idempotency_key = ?
+            AND state = ?
+            AND request_digest = ?
+            AND selected_provider_id = ?
+            AND invocation_id = ?
+            AND trace_event_id = ''
+            AND trace_event_sequence IS NULL
+            AND failure_category = ''
+            AND failure_reason = ''
+            AND created_at = ?
+            AND updated_at = ?
+            AND expires_at = ?
+        RETURNING
+            command_name,
+            command_origin,
+            authority_scope,
+            profile_namespace,
+            caller_plugin_id,
+            capability_name,
+            requested_provider_id,
+            idempotency_key,
+            request_digest,
+            state,
+            selected_provider_id,
+            invocation_id,
+            trace_event_id,
+            trace_event_sequence,
+            failure_category,
+            failure_reason,
+            created_at,
+            updated_at,
+            expires_at
+        """,
+    "fail": """
+        UPDATE command_idempotency
+        SET state = ?,
+            selected_provider_id = ?,
+            invocation_id = ?,
+            trace_event_id = ?,
+            trace_event_sequence = ?,
+            failure_category = ?,
+            failure_reason = ?,
+            updated_at = ?
+        WHERE command_name = ?
+            AND command_origin = ?
+            AND authority_scope = ?
+            AND profile_namespace = ?
+            AND caller_plugin_id = ?
+            AND capability_name = ?
+            AND requested_provider_id = ?
+            AND idempotency_key = ?
+            AND state = ?
+            AND request_digest = ?
+            AND selected_provider_id = ?
+            AND invocation_id = ?
+            AND trace_event_id = ''
+            AND trace_event_sequence IS NULL
+            AND failure_category = ''
+            AND failure_reason = ''
+            AND created_at = ?
+            AND updated_at = ?
+            AND expires_at = ?
+        RETURNING
+            command_name,
+            command_origin,
+            authority_scope,
+            profile_namespace,
+            caller_plugin_id,
+            capability_name,
+            requested_provider_id,
+            idempotency_key,
+            request_digest,
+            state,
+            selected_provider_id,
+            invocation_id,
+            trace_event_id,
+            trace_event_sequence,
+            failure_category,
+            failure_reason,
+            created_at,
+            updated_at,
+            expires_at
+        """,
+    "prune": """
+        DELETE FROM command_idempotency
+        WHERE expires_at <= ?
+        """,
+})
+
+
 class SQLiteCommandIdempotencyRegistry:
     def __init__(self, connection: sqlite3.Connection, transactions=None) -> None:
         self._connection = connection
         self._transactions = transactions
 
-    def _write(self, statement, parameters):
+    def _write(self, operation, parameters):
+        statement = _RECEIPT_OPERATIONS[operation]
         scope = None if self._transactions is None else self._transactions._scope
-        with repository_write(self, scope):
+        original = command_implementations_current(_RECEIPT_IMPLEMENTATIONS, participants=(self,))
+        if original and operation == "prune" and expiry_already_checked(self, parameters[0]):
+            return None
+        with command_receipt_write(self, scope, original=original, counts_all_changes=True) as changed_other_tables:
+            before = self._connection.total_changes if scope is not None and original else None
             cursor = self._connection.execute(statement, parameters)
             try:
-                return cursor.fetchone() if cursor.description is not None else None
+                result = cursor.fetchone() if cursor.description is not None else None
+                # Each affected receipt row also advances the bundled change clock once.
+                # A different trigger invalidates every retained dependency in this writer.
+                if before is not None and self._connection.total_changes - before != 2 * cursor.rowcount:
+                    changed_other_tables()
+                return result
             finally:
                 cursor.close()
 
@@ -71,35 +226,7 @@ class SQLiteCommandIdempotencyRegistry:
         )
         self._prune_expired(now=record.updated_at)
         stored = self._write(
-            """
-            INSERT INTO command_idempotency (
-                command_name,
-                command_origin,
-                authority_scope,
-                profile_namespace,
-                caller_plugin_id,
-                capability_name,
-                requested_provider_id,
-                idempotency_key,
-                request_digest,
-                state,
-                selected_provider_id,
-                invocation_id,
-                trace_event_id,
-                trace_event_sequence,
-                failure_category,
-                failure_reason,
-                created_at,
-                updated_at,
-                expires_at
-            )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ON CONFLICT (
-                command_name, command_origin, authority_scope, profile_namespace,
-                caller_plugin_id, capability_name, requested_provider_id, idempotency_key
-            ) DO NOTHING
-            RETURNING *
-            """,
+            "reserve",
             (
                 record.scope.command_name,
                 record.scope.command_origin,
@@ -170,56 +297,7 @@ class SQLiteCommandIdempotencyRegistry:
             trace_event_sequence=trace_event_sequence,
         )
         row = self._write(
-            """
-            UPDATE command_idempotency
-            SET state = ?,
-                selected_provider_id = ?,
-                invocation_id = ?,
-                trace_event_id = ?,
-                trace_event_sequence = ?,
-                failure_category = '',
-                failure_reason = '',
-                updated_at = ?
-            WHERE command_name = ?
-                AND command_origin = ?
-                AND authority_scope = ?
-                AND profile_namespace = ?
-                AND caller_plugin_id = ?
-                AND capability_name = ?
-                AND requested_provider_id = ?
-                AND idempotency_key = ?
-                AND state = ?
-                AND request_digest = ?
-                AND selected_provider_id = ?
-                AND invocation_id = ?
-                AND trace_event_id = ''
-                AND trace_event_sequence IS NULL
-                AND failure_category = ''
-                AND failure_reason = ''
-                AND created_at = ?
-                AND updated_at = ?
-                AND expires_at = ?
-            RETURNING
-                command_name,
-                command_origin,
-                authority_scope,
-                profile_namespace,
-                caller_plugin_id,
-                capability_name,
-                requested_provider_id,
-                idempotency_key,
-                request_digest,
-                state,
-                selected_provider_id,
-                invocation_id,
-                trace_event_id,
-                trace_event_sequence,
-                failure_category,
-                failure_reason,
-                created_at,
-                updated_at,
-                expires_at
-            """,
+            "complete",
             (
                 CommandIdempotencyRecordState.COMPLETED.value,
                 _normalize_optional_text("selected_provider_id", selected_provider_id),
@@ -271,56 +349,7 @@ class SQLiteCommandIdempotencyRegistry:
             trace_event_sequence=trace_event_sequence,
         )
         row = self._write(
-            """
-            UPDATE command_idempotency
-            SET state = ?,
-                selected_provider_id = ?,
-                invocation_id = ?,
-                trace_event_id = ?,
-                trace_event_sequence = ?,
-                failure_category = ?,
-                failure_reason = ?,
-                updated_at = ?
-            WHERE command_name = ?
-                AND command_origin = ?
-                AND authority_scope = ?
-                AND profile_namespace = ?
-                AND caller_plugin_id = ?
-                AND capability_name = ?
-                AND requested_provider_id = ?
-                AND idempotency_key = ?
-                AND state = ?
-                AND request_digest = ?
-                AND selected_provider_id = ?
-                AND invocation_id = ?
-                AND trace_event_id = ''
-                AND trace_event_sequence IS NULL
-                AND failure_category = ''
-                AND failure_reason = ''
-                AND created_at = ?
-                AND updated_at = ?
-                AND expires_at = ?
-            RETURNING
-                command_name,
-                command_origin,
-                authority_scope,
-                profile_namespace,
-                caller_plugin_id,
-                capability_name,
-                requested_provider_id,
-                idempotency_key,
-                request_digest,
-                state,
-                selected_provider_id,
-                invocation_id,
-                trace_event_id,
-                trace_event_sequence,
-                failure_category,
-                failure_reason,
-                created_at,
-                updated_at,
-                expires_at
-            """,
+            "fail",
             (
                 CommandIdempotencyRecordState.FAILED.value,
                 _normalize_optional_text("selected_provider_id", selected_provider_id),
@@ -405,10 +434,7 @@ class SQLiteCommandIdempotencyRegistry:
     def _prune_expired(self, *, now: str) -> None:
         normalized_now, _ = _canonical_timestamp("now", now)
         self._write(
-            """
-            DELETE FROM command_idempotency
-            WHERE expires_at <= ?
-            """,
+            "prune",
             (normalized_now,),
         )
 
@@ -539,3 +565,6 @@ def _duplicate_reservation_state(
     if record_state is CommandIdempotencyRecordState.FAILED:
         return CommandIdempotencyReservationState.DUPLICATE_FAILED
     raise CommandIdempotencyValidationError("unsupported command idempotency state.")
+
+
+_RECEIPT_IMPLEMENTATIONS = capture_command_implementations(globals())

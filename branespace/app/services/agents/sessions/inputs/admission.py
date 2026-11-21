@@ -7,6 +7,7 @@ from branespace.app.services.agents.routing.request import routing_request
 from branespace.app.services.agents.sessions.contracts.dtos import AgentSessionTurnSubmissionResult
 from branespace.kernel.domain.agents.inputs.ordinary import selected_text_command
 from branespace.kernel.domain.agents.inputs.tools import FunctionToolCommand
+from branespace.kernel.domain.agents.routing.attempts import RoutingAttempt
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     PendingInput,
     PendingInputConflict,
@@ -15,19 +16,32 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
 
 class _LinkedSubmission(AgentSessionTurnSubmissionResult):
     """Host-only queue receipt; the wire result still contains just turn and duplicate."""
-    __slots__ = ("_claim",)
+    __slots__ = ("_claim", "_route")
 
-    def __init__(self, result, claim):
+    def __init__(self, result, claim, route):
         super().__init__(turn=result.turn, duplicate=result.duplicate)
-        object.__setattr__(self, "_claim", (claim.session_id, claim.input_id, claim.revision, result.turn.turn_id))
+        object.__setattr__(self, "_claim", None if claim is None else
+                           (claim.session_id, claim.input_id, claim.revision, result.turn.turn_id))
+        object.__setattr__(self, "_route", route)
+
+    def running_input_for(self, turn):
+        """The accepting writer acknowledged exactly this dispatching-to-running revision."""
+        if self._claim is not None:
+            conversation, identity, previous_revision, turn_id = self._claim
+            if (conversation, turn_id) == (turn.conversation_id, turn.turn_id):
+                return identity, previous_revision + 1
+        return None
 
 
-def accepted_submission(result, claim, linked):
+def accepted_submission(result, claim, linked, *, route=None):
+    if not (type(route) is RoutingAttempt and route.state == "submitted" and route.turn_id == result.turn.turn_id
+            and route.session_id == result.turn.session_id):
+        route = None
     if (claim is None or linked is None or linked.state != "running"
             or linked.session_id != claim.session_id or linked.input_id != claim.input_id
             or linked.turn_id != result.turn.turn_id or linked.revision != claim.revision + 1):
-        return result
-    return _LinkedSubmission(result, claim)
+        claim = None
+    return result if claim is None and route is None else _LinkedSubmission(result, claim, route)
 
 
 def link_accepted_turn(store, record, turn):
@@ -71,22 +85,8 @@ class PersonalPendingInputAdmission:
             raise PendingInputConflict("Pending routing input differs from captured intent.")
         return store, record
 
-    def require(
-        self,
-        service,
-        context,
-        *,
-        session_id,
-        preset_id,
-        preset_revision,
-        model_id,
-        text_blocks,
-        authority_scope,
-        idempotency_key,
-        origin,
-        attachments,
-        attachment_egress_confirmed,
-    ):
+    def require_submission_presenter(self, service, context, *, session_id, idempotency_key,
+                                     origin, attachments, attachment_egress_confirmed):
         if (
             self.execution is not service._execution
             or self.record.session_id != session_id
@@ -98,7 +98,10 @@ class PersonalPendingInputAdmission:
             raise PendingInputConflict("Pending input admission differs from its owner.")
         # The accepting writer owns the current durable pairing read as well
         # as presenter liveness. A preliminary route observation cannot admit it.
-        verified = self.require_presenter(context.session)
+        return self.require_presenter(context.session)
+
+    def require_submission_claim(self, context, verified, *, preset_id, preset_revision, model_id,
+                                 text_blocks, authority_scope):
         store = context.session.personal_inputs.bound(context.principal_scope, context.scope)
         record, command = _claim_command(store, self.record)
         captured = command["submission"]

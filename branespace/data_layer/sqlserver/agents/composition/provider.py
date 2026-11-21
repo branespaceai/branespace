@@ -300,6 +300,11 @@ class SQLServerConversationProofProvider:
 
         return acquire_permission_admission(self, request, dialect="sqlserver")
 
+    def model_run_admission_facts(self, request, locator):
+        from branespace.data_layer.agent_custody.terminal.validation import read_model_run_admission
+
+        return read_model_run_admission(self, request, locator, dialect="sqlserver")
+
     def scoped_admission_facts(self, request):
         from branespace.data_layer.transactions.fact_readers import acquire_scoped_admission
 
@@ -313,6 +318,16 @@ class SQLServerConversationProofProvider:
         from .session import _CONTEXT_GRAPH
 
         return read_conversation_sources(self, request, sources, adapter=_CONTEXT_GRAPH)
+
+    def host_runtime_changes(self, history, cursor):
+        from branespace.data_layer.transactions.fact_readers import host_runtime_changes
+
+        return host_runtime_changes(self, history, cursor, dialect="sqlserver")
+
+    def host_preparation_frontiers(self, history, frontiers):
+        from branespace.data_layer.transactions.fact_readers import host_preparation_frontiers
+
+        return host_preparation_frontiers(self, history, frontiers, dialect="sqlserver")
 
     def personal_turn_view_facts(self, history, conversation_id, turn_id, profiles, *, include_progress=True):
         from branespace.data_layer.agent_custody.turns.view import acquire_turn_view

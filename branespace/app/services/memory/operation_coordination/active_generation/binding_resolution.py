@@ -216,6 +216,18 @@ class _MemoryProfileCallbackCurrentness:
     def runtime(self):
         return self.fence.runtime
 
+    def publications(self):
+        published = self.provider_currentness._published
+        return (*self.fence.admission_lease._runtime_publications(), None if published is None else published[0])
+
+    def require_observed(self, observation):
+        _validate_memory_profile_callback_host(
+            fence=self.fence, selection=self.selection, provider_currentness=self.provider_currentness,
+            retention_currentness=self.retention_currentness, evidence=self.evidence,
+            selected_resolver=self.selected_resolver, selected_resolver_callable=self.selected_resolver_callable,
+            runtime_observation=observation,
+        )
+
     def require_in_session(self, session):
         _revalidate_memory_profile_callback_host(
             fence=self.fence, selection=self.selection,

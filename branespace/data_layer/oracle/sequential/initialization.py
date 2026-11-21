@@ -9,6 +9,7 @@ from branespace.data_layer.oracle.extensions.runtime import (
     _type_key,
 )
 from branespace.data_layer.oracle.sequential.delegations import _require_uuid
+from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.kernel.domain.extensions.runtime import (
     JobState,
     RunState,
@@ -64,3 +65,8 @@ class OracleSequentialInitializationRuntimeStore(OracleRuntimeStore):
         )
         self._run_created = True
         return _run(row)
+
+
+_PINNED_RUNTIME_IMPLEMENTATIONS = (
+    OracleSequentialInitializationRuntimeStore, capture_command_implementations({"runtime": OracleSequentialInitializationRuntimeStore})
+)

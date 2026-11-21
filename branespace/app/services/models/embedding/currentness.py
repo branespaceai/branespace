@@ -1,7 +1,7 @@
 """Keep the embedding route's host facts within the model read's own phase."""
 
 from collections.abc import Iterable
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -217,6 +217,59 @@ def _require_preparation_owner(route, runtime, roots):
         )
 
 
+def _unchanged_memory_option_inputs(current):
+    """Check the result of a connectionless resolver at a fresh cut of every participating cursor."""
+    from branespace.app.runtime.storage.managed_history import has_native_phase_reader
+    from branespace.app.services.extensions.runtime.mounted.observations import (
+        RuntimePublicationObservation,
+    )
+    from branespace.app.services.memory.operation_coordination.active_generation.binding_resolution import (
+        _MemoryProfileCallbackCurrentness,
+    )
+
+    from .bindings import _revalidate_profile_scoped_model_embedding_route_currentness
+
+    host, route, runtime = current.host_revalidate, current.route, current.runtime
+    if (type(host) is not _MemoryProfileCallbackCurrentness or host.runtime is not runtime
+            or route._static.authority_snapshot.connection_type_id is not None):
+        return False
+    metadata = route._metadata_observation
+    participants = tuple(dict.fromkeys((route._publication, *host.publications())))
+    publication = runtime._publication_metadata
+    if (metadata.invalid or metadata.cursor is None or publication is None
+            or any(type(p) is not _PublishedRuntimeParticipant or p._state.publication is not publication
+                   for p in participants) or not has_native_phase_reader(publication.storage_provider)):
+        return False
+    provider = publication.storage_provider
+    acquire = getattr(type(provider), "host_preparation_frontiers", None)
+    if acquire is None:
+        return False
+    with ExitStack() as locks:
+        for state in sorted({p._state for p in participants}, key=id):
+            locks.enter_context(state.lock)
+        for p in participants:
+            p._require_local_identity(runtime_snapshot=runtime, home=p._home, plugin_source_roots=p._roots)
+        cursors = tuple(p._state.cursor for p in participants)
+        frontiers = tuple(dict.fromkeys((*((cursor, True) for cursor in cursors), (metadata.cursor, False))))
+        result = acquire(provider, publication.history, frontiers)
+        if result is NotImplemented:
+            return False
+        changes, _ = result
+        observed = RuntimePublicationObservation(participants, cursors, (changes,) * len(participants))
+        try:
+            host.require_observed(observed)
+            _revalidate_profile_scoped_model_embedding_route_currentness(
+                plugin_source_roots=route._source_roots, runtime_snapshot=runtime,
+                route=route, runtime_observation=observed,
+            )
+            metadata.require_observed_current(changes, route)
+            observed.finish(publish=False)
+            metadata.cursor = changes.cursor
+        finally:
+            observed.close()
+    return True
+
+
 def _resolve_published_memory_embedding_binding(
     *, home, roots, runtime, caller_plugin_id, provider_id, model_id, mounted, host,
 ):
@@ -274,6 +327,9 @@ def _resolve_published_memory_embedding_binding(
         if reads == 0:
             # The initial closed-host read above already acquired these facts.
             # This local branch has no connection-backed facts to acquire.
+            if read_facts is not None and read_facts(None) is not None:
+                raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
+        elif reads == 1 and _unchanged_memory_option_inputs(current):
             if read_facts is not None and read_facts(None) is not None:
                 raise ModelEmbeddingBindingError(MODEL_EMBED_BINDING_UNAVAILABLE_REASON)
         elif reads == 1:

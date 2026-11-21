@@ -62,6 +62,9 @@ class SQLiteFunctionToolTurnStore:
     def consent_facts(self, turn_id, *, caller_session):
         return read_turn_consent(self, turn_id, caller_session=caller_session)
 
+    def consent_facts_for_claim(self, turn_id, *, caller_session, claimed, grants=()):
+        return read_turn_consent(self, turn_id, caller_session=caller_session, hint=claimed, grants=grants)
+
     def by_id(self, turn_id):
         return function_tool_turn_by_id(self._connection, turn_id=turn_id)
 
@@ -73,6 +76,13 @@ class SQLiteFunctionToolTurnStore:
             key=("for_run", job_id, run_id),
             read=lambda: function_tool_turn_for_run(self._connection, job_id=job_id, run_id=run_id),
         )
+
+    def observed_context_selection(self, turn_id, *, caller_session):
+        from branespace.data_layer.agent_custody.turns.consent_reads import (
+            observed_context_selection,
+        )
+
+        return observed_context_selection(self, caller_session, turn_id)
 
     def context_events(self, turn_id):
         return function_tool_turn_context_events(self._connection, turn_id=turn_id)

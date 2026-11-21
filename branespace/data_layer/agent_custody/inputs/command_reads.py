@@ -53,7 +53,7 @@ def _same_callback(first, second):
 
 
 def read_command_set(owner, *, selectors, dialect, classes, implementations,
-                     content_program, event_program, allow_uncaptured=False):
+                     content_program, event_program, allow_uncaptured=False, intake_command=None):
     """Read only the exact native decoder and the caller's existing connection."""
     participants = (owner, owner._execution, owner._content, owner._models, owner._models._events)
     if (tuple(type(value) for value in participants) != classes
@@ -72,7 +72,18 @@ def read_command_set(owner, *, selectors, dialect, classes, implementations,
         raise ObjectStoreIntegrityError("Captured command selectors exceed their bound.")
     for brane_id, _ in selectors:
         require_structured_content_reference(brane_id, PERSONAL_INPUT_CONTENT_SCHEMA_ID)
-    data = command_rowsets.acquire_command_batch(owner._connection, selectors, dialect=dialect)
+    if intake_command is None:
+        data = command_rowsets.observed_command_rows(
+            owner, dialect, selectors,
+            lambda missing: command_rowsets.acquire_command_batch(owner._connection, missing, dialect=dialect),
+        )
+    else:
+        from .intake_candidates import IntakeCommand
+
+        if (type(intake_command) is not IntakeCommand or intake_command.rows is None
+                or selectors != ((intake_command.brane_id, ObjectId(intake_command.object_id)),)):
+            raise ObjectStoreIntegrityError("Captured command belongs to another intake.")
+        data = (intake_command.rows,)
     return tuple(_decode_command(owner, brane_id, object_id, rows, dialect=dialect, allow_uncaptured=allow_uncaptured)
                  for (brane_id, object_id), rows in zip(selectors, data, strict=True))
 
@@ -102,11 +113,12 @@ def _decode_command(owner, brane_id, object_id, rows, *, dialect, allow_uncaptur
     return value
 
 
-def capture_published_command(owner, brane_id, stored, raw, scope, implementations):
+def capture_published_command(owner, brane_id, stored, raw, scope, implementations, *, capture=None):
     """Validate an existing immutable envelope in one read, or write its missing fields once."""
     if command_implementations_current(implementations, participants=(owner,)):
         try:
-            captured = owner._read_command_batch(((brane_id, stored.object_id),), allow_uncaptured=True)
+            selectors = ((brane_id, stored.object_id),)
+            captured = owner._read_command_batch(selectors, allow_uncaptured=True, intake_command=capture)
         except (ObjectNotFoundError, ObjectStoreIntegrityError):
             # The original capture can reconstruct a missing profile reference.
             # It still requires complete agreement with the immutable command.

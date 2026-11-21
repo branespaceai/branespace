@@ -3,6 +3,7 @@
 from uuid import UUID, uuid5
 
 from branespace.data_layer.agent_custody.inputs.routing_reads import RoutingReadAdapter
+from branespace.data_layer.agent_custody.inputs.routing_writes import publish_route
 from branespace.data_layer.sqlserver.database.event_queries import identity_facts, identity_key
 from branespace.data_layer.sqlserver.database.snapshots import authority_snapshot, decode
 from branespace.data_layer.sqlserver.database.statements import (
@@ -178,19 +179,27 @@ class SQLServerRoutingAttemptStore:
 
     def active_for_conversation(self, session_id):
         require_correlation_id(session_id)
+        from branespace.data_layer.agent_custody.inputs.routing_reads import observed_active_route
+
+        if _ROUTING_READS.eligible(self):
+            record = observed_active_route(self, session_id, lambda: self._active_for_conversation(session_id))
+        else:
+            record = self._active_for_conversation(session_id)
+        if record is not None and (
+            record.session_id != session_id or record.state not in ROUTING_ACTIVE_STATES
+        ):
+            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+        return record
+
+    def _active_for_conversation(self, session_id):
         active = "state IN ('reserved', 'classifying', 'selected', 'dispatching')"
-        record = self._one(
+        return self._one(
             self._records(
                 f"conversation_id = %(value)s AND {active}",
                 f"session_id = %(value)s AND {active}",
                 (session_id,),
             )
         )
-        if record is not None and (
-            record.session_id != session_id or record.state not in ROUTING_ACTIVE_STATES
-        ):
-            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
-        return record
 
     def pending(self):
         active = "state IN ('reserved', 'classifying', 'selected', 'dispatching')"
@@ -216,16 +225,19 @@ class SQLServerRoutingAttemptStore:
 
     def reserve(self, record, *, scope=None):
         self._writer(scope)
+        if type(record) is not RoutingAttempt or record.revision != 1 or record.state != "reserved":
+            raise RoutingAttemptConflict("routing_attempt_reservation_invalid")
+        previous = self.by_request(record.request_key_digest)
+        if previous is not None:
+            if previous.request_digest != record.request_digest:
+                raise RoutingAttemptConflict("routing_attempt_request_changed")
+            return (previous, False)
+        if self.active_for_conversation(record.session_id) is not None:
+            raise RoutingAttemptConflict("routing_conversation_busy")
+        written = publish_route(self, _ROUTING_READS, None, record, scope)
+        if written is not NotImplemented:
+            return written, True
         with repository_write(self, scope):
-            if type(record) is not RoutingAttempt or record.revision != 1 or record.state != "reserved":
-                raise RoutingAttemptConflict("routing_attempt_reservation_invalid")
-            previous = self.by_request(record.request_key_digest)
-            if previous is not None:
-                if previous.request_digest != record.request_digest:
-                    raise RoutingAttemptConflict("routing_attempt_request_changed")
-                return (previous, False)
-            if self.active_for_conversation(record.session_id) is not None:
-                raise RoutingAttemptConflict("routing_conversation_busy")
             event = self._append(record)
             self._branes.create_brane(
                 brane_id=record.attempt_id, brane_type=ROUTING_ATTEMPT_BRANE, source_event_id=event.id
@@ -259,8 +271,11 @@ class SQLServerRoutingAttemptStore:
         # projection CAS and the canonical post-write receipt.
         if self.get(expected.attempt_id) != expected:
             raise RoutingAttemptConflict("routing_attempt_revision_changed")
+        current = expected.advance(**changes)
+        written = publish_route(self, _ROUTING_READS, expected, current, scope)
+        if written is not NotImplemented:
+            return written
         with repository_write(self, scope):
-            current = expected.advance(**changes)
             event = self._append(current)
             native_execute(
                 self._connection,
@@ -351,4 +366,7 @@ class SQLServerRoutingAttemptStore:
 
 
 
-_ROUTING_READS = RoutingReadAdapter(SQLServerRoutingAttemptStore, "sqlserver")
+_ROUTING_READS = RoutingReadAdapter(
+    SQLServerRoutingAttemptStore, "sqlserver",
+    write_stores=(SQLServerEventStore, SQLServerBraneStore, SQLServerRelationStore),
+)

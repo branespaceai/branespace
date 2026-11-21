@@ -7,6 +7,7 @@ from branespace.data_layer.relevance.vectors.records import SPACE_COLUMNS
 
 
 class SQLiteMemoryCorpusStore(SelectedMemoryCorpusStore):
+    _snapshot_binds = ("?", "?")
     _encode = staticmethod(bytes)
     _decode = staticmethod(bytes)
 
@@ -25,39 +26,9 @@ class SQLiteMemoryCorpusStore(SelectedMemoryCorpusStore):
         )
 
     def _lock_scope(self, key):
-        self._execute(
+        return self._execute(
             "UPDATE memory_corpus_scopes SET write_revision=write_revision+1 WHERE scope_key=?",
             (key,),
-        )
-
-    def _active_generation(self, key):
-        return self._row(
-            (
-                "SELECT g.generation_pin, g.desired_settings_revision, s.* FROM memory_corpus_active a JOIN "
-                "memory_corpus_generations g ON g.scope_key=a.scope_key AND g.generation_pin=a.generation_pin "
-                "JOIN relevance_vector_spaces s ON s.space_digest=g.space_digest WHERE a.scope_key=?"
-            ),
-            (key,),
-        )
-
-    def _high_water(self, key):
-        return self._row(
-            (
-                "SELECT COALESCE(MAX(mutation_sequence), 0) AS high_water FROM memory_corpus_retentions WHERE "
-                "scope_key=?"
-            ),
-            (key,),
-        )["high_water"]
-
-    def _observation(self, key, observation_id):
-        return self._row(
-            (
-                "SELECT o.operation_binding_digest, o.causal_exclusion_id, o.disposition, r.generation_pin, "
-                "r.proposition_count FROM memory_corpus_observations o LEFT JOIN memory_corpus_retentions r ON "
-                "r.scope_key=o.scope_key AND r.observation_id=o.observation_id WHERE o.scope_key=? AND "
-                "o.observation_id=?"
-            ),
-            (key, observation_id),
         )
 
     def _insert_observation(self, key, observation):
@@ -81,18 +52,6 @@ class SQLiteMemoryCorpusStore(SelectedMemoryCorpusStore):
                 "disposition='reserved'"
             ),
             (disposition, key, observation_id),
-        )
-
-    def _retained_rows(self, key, observation_id):
-        return self._rows(
-            (
-                "SELECT r.memory_id, r.revision, r.proposition_text, r.proposition_ordinal, v.vector_data FROM "
-                "memory_corpus_revisions r JOIN memory_corpus_retentions t ON t.scope_key=r.scope_key AND "
-                "t.observation_id=r.observation_id JOIN memory_corpus_vectors v ON v.scope_key=r.scope_key AND "
-                "v.memory_id=r.memory_id AND v.revision=r.revision AND v.generation_pin=t.generation_pin WHERE "
-                "r.scope_key=? AND r.observation_id=? ORDER BY r.proposition_ordinal"
-            ),
-            (key, observation_id),
         )
 
     def _space(self, digest):
@@ -281,7 +240,7 @@ class SQLiteMemoryCorpusStore(SelectedMemoryCorpusStore):
         return tuple(dict(zip(names, value, strict=True)) for value in cursor)
 
     def _execute(self, statement, values=()):
-        self._connection.execute(statement, values)
+        return self._connection.execute(statement, values).rowcount
 
     def _many(self, statement, values):
         self._connection.executemany(statement, values)

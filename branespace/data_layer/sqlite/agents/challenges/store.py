@@ -5,6 +5,11 @@ from __future__ import annotations
 import sqlite3
 from datetime import datetime
 
+from branespace.data_layer.agent_custody.graph_sets.challenge_preparation import (
+    preparation_program,
+    prepare_unopposed,
+)
+from branespace.data_layer.sqlite.agents.challenges import records as _preparation_records
 from branespace.data_layer.sqlite.agents.challenges.records import (
     CHALLENGE_COLUMNS_SQL,
     _challenge_from_row_or_none,
@@ -123,6 +128,11 @@ class SQLiteSequentialRunChallengeStore:
             return self._prepare_current(scope=scope, exact=exact, now=now, now_value=now_value)
 
     def _prepare_current(self, *, scope, exact, now, now_value):
+        result = prepare_unopposed(
+            self, scope, exact, dialect="sqlite", implementations=_PREPARATION_PROGRAM, records=_preparation_records,
+        )
+        if result is not NotImplemented:
+            return result
 
         try:
             mixed_active_challenge_count(
@@ -610,3 +620,8 @@ def _invalidate_replaced_challenge(
             transitioned_at=transitioned_at,
         )
     raise SequentialRunChallengePersistenceError("initial Run challenge family is unsupported.")
+
+
+_PREPARATION_PROGRAM = preparation_program(
+    globals(), "sqlite", SQLiteSequentialRunChallengeStore, sqlite3.Error, _preparation_records,
+)

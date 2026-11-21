@@ -300,10 +300,38 @@ class ObservedRuntimeCommands:
 
         return initialize_runtime(self, allocation, program=_INITIAL_COMMAND_PROGRAM, **options)
 
+    def initialize_running_move(self, identities, **options):
+        from branespace.data_layer.agent_custody.terminal.lifecycle import initialize_running_move
+
+        return initialize_running_move(self, identities=identities, program=_INITIAL_COMMAND_PROGRAM, **options)
+
+    def advance_sequence_move(self, **options):
+        from branespace.data_layer.agent_custody.terminal.lifecycle import advance_sequence_move
+
+        return advance_sequence_move(self, program=_INITIAL_COMMAND_PROGRAM, **options)
+
+    def initialize_sequential_parents(self, **options):
+        from branespace.data_layer.agent_custody.terminal.lifecycle import (
+            initialize_sequential_parents,
+        )
+
+        return initialize_sequential_parents(self, program=_INITIAL_COMMAND_PROGRAM, **options)
+
     def finish_single_move(self, **options):
         from branespace.data_layer.agent_custody.terminal.lifecycle import settle_runtime
 
         return settle_runtime(self, program=_INITIAL_COMMAND_PROGRAM, **options)
+
+    def finish_observed_single_move(self, *, expected_records, **options):
+        from branespace.data_layer.agent_custody.terminal.lifecycle import settle_runtime
+
+        return settle_runtime(self, expected_records=expected_records, program=_INITIAL_COMMAND_PROGRAM, **options)
+
+    def finish_validated_agent_run(self, *, closing, expected_records, **options):
+        from branespace.data_layer.agent_custody.terminal.lifecycle import settle_runtime
+
+        return settle_runtime(self, expected_records=expected_records, closing=closing,
+                              program=_INITIAL_COMMAND_PROGRAM, **options)
 
     def _require_participants(self):
         for participant in (self._runtime, self._events):
@@ -450,9 +478,69 @@ class ObservedBraneCommands:
         self._transactions.require_active(scope)
         return self._native_graph_available() and original_graph_command()
 
-    def create_linked_branes_in_current_transaction(self, *, scope, nodes, relations, parent, actor_id):
-        """Create named branes and their adjacent relations in canonical order."""
+    def publish_agent_run_provenance(self, *, scope, participants, actor_id, trace):
         from branespace.data_layer.agent_custody.graph_sets.command import write_graph
+        from branespace.data_layer.agent_custody.graph_sets.write import (
+            RelationProjectionWriter,
+            relation_set_savepoint,
+        )
+        from branespace.kernel.domain.agents.runs.agent_run_facts import (
+            validate_agent_run_model_inference_relation_participants,
+        )
+        from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+            AGENT_RUN_CAPABILITY_NAME,
+            AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
+        )
+        from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
+            CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+            CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+            parse_capability_invocation_trace_payload_union,
+        )
+        from branespace.kernel.services.branes.service import prepare_relation_creation_events
+
+        if not self.supports_linked_brane_creation(scope):
+            return NotImplemented
+        self._require_participants()
+        draft = RelationDraft(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
+                              validate_agent_run_model_inference_relation_participants(participants))
+        edge, = prepare_relation_creation_events(drafts=(draft,), existing_brane_ids=(), actor_id=_actor_id(actor_id))
+        payload = parse_capability_invocation_trace_payload_union(trace["payload"])
+        trace = dict(trace, actor_id=_actor_id(trace["actor_id"]), payload=to_json_compatible(payload))
+        if ((trace["event_type"], trace["source"]) !=
+                (CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE)
+                or trace["payload"].get("capability_name") != AGENT_RUN_CAPABILITY_NAME
+                or trace["payload"].get("selected_provider_plugin_id") != actor_id
+                or trace["payload"].get("invocation_state") != "succeeded"):
+            raise TransactionScopeError("Agent Run trace differs from its successful provenance.")
+        writer = RelationProjectionWriter(self._events._connection, self._transactions, self._dialect)
+        allowed = {(edge[1]["event_type"], edge[1]["source"]), (trace["event_type"], trace["source"])}
+        with (repository_write(self, scope, history_unchanged=True, prompt_unchanged=("catalog", "authorization")),
+              relation_set_savepoint(writer)):
+            result = write_graph(writer, self._events, (edge[1], trace), allowed=allowed, nodes=(),
+                                 links=((edge[0], draft, 0),))
+        return NotImplemented if result is NotImplemented else result[0][1]
+
+    def supports_preceding_relations(self, scope):
+        return self.supports_linked_brane_creation(scope)
+
+    def supports_linked_content(self, scope, content_store):
+        if not self.supports_linked_brane_creation(scope):
+            return False
+        phase = self._transactions._storage_phase
+        return phase is not None and current_message_content(phase.session, content_store, dialect=self._dialect)
+
+    def create_linked_branes_in_current_transaction(
+        self, *, scope, nodes, relations, parent, actor_id, preceding_relations=(),
+        preceding_actor_id=None, required_branes=(), structured_content=None,
+    ):
+        """Create named branes and their adjacent relations in canonical order."""
+        return self._publish_linked_graph(scope=scope, nodes=nodes, relations=relations, parent=parent,
+            actor_id=actor_id, preceding_relations=preceding_relations, preceding_actor_id=preceding_actor_id,
+            required_branes=required_branes, structured_content=structured_content)
+
+    def _publish_linked_graph(self, *, scope, nodes, relations, parent, actor_id, preceding_relations,
+                              preceding_actor_id, required_branes, structured_content, turn=None):
+        from branespace.data_layer.agent_custody.graph_sets.command import GraphBody, write_graph
         from branespace.kernel.domain.substrate.branes import (
             BRANE_CREATED_EVENT_TYPE,
             BRANE_EVENT_SOURCE,
@@ -464,66 +552,97 @@ class ObservedBraneCommands:
         if not self.supports_linked_brane_creation(scope):
             raise TransactionScopeError("Linked graph changed its original writer.")
         if (type(nodes) is not tuple or not 1 <= len(nodes) <= 2 or type(parent) is not tuple or len(parent) != 2
-                or type(relations) is not tuple or not 1 <= len(relations) <= 100):
+                or type(relations) is not tuple or type(preceding_relations) is not tuple
+                or not relations or len(relations) + len(preceding_relations) > 100
+                or type(required_branes) is not tuple or len(required_branes) > 100):
             raise BraneValidationError("Linked graph has invalid selectors.")
-        for key, kind in (*nodes, parent):
+        for key, kind in (*nodes, parent, *required_branes):
             if type(key) is not str or type(kind) is not str or not key or not kind:
                 raise BraneValidationError("Linked graph branes require exact identities and types.")
         node_ids = {key for key, _ in nodes}
         if (
             len(node_ids) != len(nodes)
             or parent[0] in node_ids
-            or any(type(draft) is not RelationDraft for draft in relations)
+            or any(key in node_ids for key, _ in required_branes)
+            or any(type(draft) is not RelationDraft for draft in (*preceding_relations, *relations))
         ):
             raise BraneValidationError("Linked graph branes or relation drafts are ambiguous.")
-        for draft in relations:
+        for draft in (*preceding_relations, *relations):
             draft.__post_init__()
-        if sum(len(draft.participants) for draft in relations) > 1000:
+        if sum(len(draft.participants) for draft in (*preceding_relations, *relations)) > 1000:
             raise BraneValidationError("Relation participant set exceeds its bound.")
         # The mandatory parent and all preexisting brane endpoints are read
         # together. Event/object/Run endpoints retain their normal kernel rules.
         required = {target for draft in relations for target in relation_brane_target_ids(draft.participants)}
-        keys = tuple(sorted(({parent[0]} | required) - node_ids))
-        existing = {}
-        for offset in range(0, len(keys), 100):
-            requested = keys[offset:offset + 100]
-            for key, row in zip(requested, self._branes.get_branes(requested), strict=True):
-                if row is None or row.id != key:
-                    raise BraneValidationError(f"brane not found: {key}.")
-                existing[key] = row
-        if existing[parent[0]].brane_type != parent[1]:
+        earlier = {target for draft in preceding_relations for target in relation_brane_target_ids(draft.participants)}
+        if earlier & node_ids:
+            raise BraneValidationError("A preceding relation references a brane before its creation.")
+        keys = tuple(sorted(({parent[0]} | required | earlier | {key for key, _ in required_branes}) - node_ids))
+        from branespace.data_layer.agent_custody.graph_sets.read import graph_target_types
+
+        existing = graph_target_types(self._branes, keys, self._transactions._storage_phase)
+        if existing[parent[0]] != parent[1]:
             raise BraneValidationError("Linked graph parent has a different brane type.")
+        if any(existing[key] != kind for key, kind in required_branes):
+            raise BraneValidationError("Linked graph target has a different brane type.")
+        body = None
+        if structured_content is not None:
+            store, content_brane, schema, content = structured_content
+            if content_brane not in node_ids or not self.supports_linked_content(scope, store):
+                raise TransactionScopeError("Graph content changed its publication owner.")
+            body = GraphBody.prepare(content_brane, schema, content)
         actor_id = _actor_id(actor_id)
+        preceding_actor_id = _actor_id(preceding_actor_id)
+        prefix = prepare_relation_creation_events(drafts=preceding_relations, existing_brane_ids=existing.keys(),
+                                                  actor_id=preceding_actor_id)
         prepared = prepare_relation_creation_events(drafts=relations, existing_brane_ids=node_ids | existing.keys(),
                                                    actor_id=actor_id)
         creations = tuple(dict(event_type=BRANE_CREATED_EVENT_TYPE, source=BRANE_EVENT_SOURCE, actor_id=actor_id,
                                payload={"brane_id": key, "brane_type": kind}) for key, kind in nodes)
         writer = RelationProjectionWriter(self._transactions._connection, self._transactions, self._dialect)
+        turn_events = () if turn is None else (
+            (turn.fields,) if turn.construction is None else (turn.construction, turn.fields)
+        )
         with repository_write(self, scope), relation_set_savepoint(writer):
             result = write_graph(
                 writer,
                 self._events,
-                (*creations, *(fields for _, fields in prepared)),
+                (*(fields for _, fields in prefix), *creations, *(fields for _, fields in prepared),
+                 *turn_events),
                 allowed={
                     (BRANE_CREATED_EVENT_TYPE, BRANE_EVENT_SOURCE),
                     (RELATION_CREATED_EVENT_TYPE, RELATION_EVENT_SOURCE),
-                },
-                nodes=tuple((key, kind, i) for i, (key, kind) in enumerate(nodes)),
+                } | {(event["event_type"], event["source"]) for event in turn_events},
+                nodes=tuple((key, kind, i) for i, (key, kind) in enumerate(nodes, len(prefix))),
+                body=body, turn=turn,
                 links=tuple(
                     (key, draft, i)
-                    for i, ((key, _), draft) in enumerate(zip(prepared, relations, strict=True), len(nodes))
-                ),
+                    for i, ((key, _), draft) in enumerate(zip(prefix, preceding_relations, strict=True))
+                ) + tuple((key, draft, i) for i, ((key, _), draft) in enumerate(
+                    zip(prepared, relations, strict=True), len(prefix) + len(nodes))),
             )
+            if turn is not None:
+                if result is NotImplemented:
+                    return NotImplemented
+                event_index = -1 if turn.handoff is None else -2
+                return result[0][event_index], result[3]
             if result is not NotImplemented:
                 _, branes, links = result
                 return tuple(branes[key] for key, _ in nodes), tuple(links[key] for key, _ in prepared)
             # Large valid envelopes keep the same assigned node IDs and kernel
             # relation policy. No application link producer is invoked again.
+            if preceding_relations:
+                _create_relation_set(self, preceding_relations, preceding_actor_id, existing=existing.keys())
             branes = []
             for (key, kind), fields in zip(nodes, creations, strict=True):
                 event = self._events.append(**fields)
                 branes.append(self._branes.create_brane(brane_id=key, brane_type=kind, source_event_id=event.id))
-            return tuple(branes), _create_relation_set(self, relations, actor_id, existing=node_ids | existing.keys())
+            links = _create_relation_set(self, relations, actor_id, existing=node_ids | existing.keys())
+            if body is not None:
+                stored = store.publish(brane_id=content_brane, schema_id=schema, content=content, scope=scope)
+                if stored != body.stored:
+                    raise TransactionScopeError("Graph content differs from its publication.")
+            return tuple(branes), links
 
     def _native_graph_available(self, *, ordinary_writer=False):
         from branespace.data_layer.agent_custody.terminal.model_settlement import (

@@ -10,12 +10,17 @@ from branespace.data_layer.transactions.canonical_commands import (
     capture_command_implementations,
     command_implementations_current,
 )
+from branespace.data_layer.transactions.fact_readers import (
+    fixed_fact_program,
+    installed_fact_components,
+)
 from branespace.data_layer.transactions.observations import native_readers_match
 from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.data_layer.transactions.query_parts import statement
 from branespace.kernel.domain.agents.sessions.deletion import RESTORED_DELETION_EVENT
 from branespace.kernel.domain.governance.identity import (
     RESOURCE_OWNERSHIP_RELATION_TYPE,
+    LocalIdentityUnavailable,
     PrincipalScope,
     ResourceAuthorityError,
     ResourceOwnership,
@@ -72,23 +77,70 @@ def _eligible(session, dialect, history, implementations, *, selected_adapter=No
 
 
 def read_progress_events(session, principal, conversation_id, operation_id, observation, *,
-                         dialect, implementations, publication=False):
+                         dialect, implementations, publication=False, generation_namespace=None, entry=None):
     """Read fresh rows in this serialized writer, or retain every supplied reader.
 
     Overflow or restored-history evidence uses the ordinary unbounded path.
     No read is retained and this helper cannot acknowledge any mutation.
     """
-    adapter = _eligible(session, dialect, observation.history, implementations)
+    history = observation.history if entry is None else session._expected_history
+    if history is None:
+        return NotImplemented
+    adapter = _eligible(session, dialect, history, implementations)
     if adapter is None:
         return NotImplemented
-    session.ownership.require_private_scope(principal)
     parts = _parts(principal, conversation_id, dialect, adapter.ownership._FACT_COLUMNS,
                    operation_id, publication=publication)
-    sql, parameters = statement(parts, dialect=dialect, maximum_rows=_MAXIMUM_ROWS)
-    rows = _rows(session._connection, sql, parameters, dialect)
-    if len(rows) > _MAXIMUM_ROWS:
+    components = installed_fact_components(dialect)
+    if not fixed_fact_program(components):
         return NotImplemented
-    return decode_progress_events(session, principal, conversation_id, operation_id, adapter, rows)
+    from .records import CHECKPOINT_INTERVAL, publication_window_part
+
+    bound = _MAXIMUM_ROWS + 16
+    if generation_namespace is not None:
+        parts = (*parts, publication_window_part(dialect, generation_namespace))
+        bound += CHECKPOINT_INTERVAL + 1
+    parts = (components.identity_parts(), *parts)
+    if entry is not None:
+        from branespace.data_layer.transactions.admission import writer_entry_records
+
+        acquired = writer_entry_records(entry, components, parts, bound)
+        if acquired is NotImplemented:
+            return NotImplemented
+        observation, rows = acquired
+    else:
+        sql, parameters = statement(parts, dialect=dialect, maximum_rows=bound, independent_owners=True)
+        rows = _rows(session._connection, sql, parameters, dialect)
+    result = _decode_scoped_progress(session, principal, conversation_id, operation_id, adapter, rows,
+                                     components, generation_namespace)
+    return result if entry is None else (observation, result)
+
+
+def _decode_scoped_progress(session, principal, conversation_id, operation_id, adapter, rows, components,
+                            generation_namespace):
+    from .records import CHECKPOINT_INTERVAL
+
+    if generation_namespace is not None:
+        window = sorted((row for row in rows if row["record_role"] == "publication_window"),
+                        key=lambda row: row["record_position"], reverse=True)
+        if len(window) > CHECKPOINT_INTERVAL + 1:
+            return NotImplemented
+        rows = tuple(row for row in rows if row["record_role"] != "publication_window")
+    identity_rows = tuple(row for row in rows if row["record_role"].startswith("identity_"))
+    rows = tuple(row for row in rows if not row["record_role"].startswith("identity_"))
+    if len(rows) > _MAXIMUM_ROWS or len(identity_rows) > 16:
+        return NotImplemented
+    try:
+        local = components.identity_decode(identity_rows)
+    except LocalIdentityUnavailable:
+        local = None
+    if local is None or (local.principal_id, local.private_space_id) != (principal.principal_id, principal.private_space_id):
+        session.ownership.require_private_scope(principal)
+    events = decode_progress_events(session, principal, conversation_id, operation_id, adapter, rows)
+    if generation_namespace is None or events is NotImplemented:
+        return events
+    fields = (*operation_link._EVENT, "operation_facts")
+    return events, tuple({name: row["window_" + name] for name in fields} for row in window)
 
 
 def decode_progress_events(session, principal, conversation_id, operation_id, adapter, rows):
@@ -122,7 +174,8 @@ def decode_progress_events(session, principal, conversation_id, operation_id, ad
                  for row in events)
 
 
-def _parts(principal, conversation_id, dialect, columns, operation_id, *, publication, turn_lookup=False):
+def _parts(principal, conversation_id, dialect, columns, operation_id, *, publication, turn_lookup=False,
+           include_status=True):
     def table(name):
         return f"[__core__].[{name}]" if dialect == "sqlserver" else name
     def bind(name):
@@ -177,7 +230,7 @@ def _parts(principal, conversation_id, dialect, columns, operation_id, *, public
     kinds = {"progress_status_kind": CONTEXT_OPERATION_STATUS}
     if publication:
         kinds["progress_start_kind"] = CONTEXT_OPERATION_STARTED
-    parts.append((
+    status = (
         [f"progress_status AS (SELECT id,sequence FROM {table('events')} "
          f"WHERE event_type IN ({','.join(bind(name) for name in kinds)}) AND {matching})"],
         ["SELECT 'progress_status' AS record_role,id AS record_key,sequence AS record_position FROM progress_status"],
@@ -185,7 +238,9 @@ def _parts(principal, conversation_id, dialect, columns, operation_id, *, public
         [f"LEFT JOIN {table('events')} progress_event ON k.record_role='progress_status' "
          "AND progress_event.id=k.record_key"],
         {"operation_id": operation_id, **kinds},
-    ))
+    )
+    if include_status:
+        parts.append(status)
     parts.append(([], ["SELECT 'progress_exclusions' AS record_role,'1' AS record_key,0 AS record_position"
                       + (" FROM dual" if dialect == "oracle" else "")],
         [f"CASE WHEN EXISTS (SELECT 1 FROM {table('core_history_deletion_exclusions')}) "
@@ -220,11 +275,78 @@ _LINK_IMPLEMENTATIONS = capture_command_implementations(vars(operation_link))
 class NativeContextJournalReads:
     """Read context evidence through the owning native conversation session."""
 
+    def read_turn_answer_inputs(self, conversation_id, turn_id, terminal_id, invocation_id):
+        from .answer import read_turn_answer_inputs
+
+        return read_turn_answer_inputs(self, conversation_id, turn_id, terminal_id, invocation_id,
+                                      dialect=type(self)._context_journal_dialect)
+
+    _ordinary_answer_inputs = read_turn_answer_inputs
+
+    def read_answer_with_dispatch(self, conversation_id, turn_id, terminal_id, invocation_id,
+                                  registry, dispatch_scope, dispatch_key):
+        if getattr(self.read_turn_answer_inputs, "__func__", None) is not type(self)._ordinary_answer_inputs:
+            return NotImplemented
+        from .answer import read_turn_answer_inputs
+
+        return read_turn_answer_inputs(self, conversation_id, turn_id, terminal_id, invocation_id,
+                                      dialect=type(self)._context_journal_dialect,
+                                      dispatch=(registry, dispatch_scope, dispatch_key))
+
     def read_recorded_generation_use(self, terminal_id, invocation_id):
         from .generation_use import read_generation_use
 
         return read_generation_use(self, terminal_id, invocation_id, dialect=type(self)._context_journal_dialect)
 
+    _ordinary_answer_dispatch = read_answer_with_dispatch
+
+    def read_answer_publication(self, conversation_id, turn_id, terminal_id, locator,
+                                registry, dispatch_scope, dispatch_key):
+        if (getattr(self.read_turn_answer_inputs, "__func__", None) is not type(self)._ordinary_answer_inputs
+                or getattr(self.read_answer_with_dispatch, "__func__", None) is not type(self)._ordinary_answer_dispatch):
+            return NotImplemented
+        from .answer import read_turn_answer_inputs
+
+        return read_turn_answer_inputs(self, conversation_id, turn_id, terminal_id, None,
+                                      dialect=type(self)._context_journal_dialect, locator=locator,
+                                      dispatch=(registry, dispatch_scope, dispatch_key))
+
+    _ordinary_answer_publication = read_answer_publication
+
+    def read_answer_history(self, conversation_id, turn_id, terminal_id, locator, registry, dispatch_scope,
+                            dispatch_key, *, turn_ids, graph):
+        if (getattr(self.read_answer_publication, "__func__", None) is not type(self)._ordinary_answer_publication
+                or getattr(self.read_turn_answer_inputs, "__func__", None) is not type(self)._ordinary_answer_inputs
+                or getattr(self.read_answer_with_dispatch, "__func__", None) is not type(self)._ordinary_answer_dispatch):
+            return NotImplemented
+        from .answer import read_turn_answer_inputs
+
+        return read_turn_answer_inputs(self, conversation_id, turn_id, terminal_id, None,
+                                      dialect=type(self)._context_journal_dialect, locator=locator,
+                                      dispatch=(registry, dispatch_scope, dispatch_key), history=(turn_ids, graph))
+
     def read_owned_context_status(self, principal, conversation_id, operation_id):
         return read_owned_status(self, principal, conversation_id, operation_id,
                                  dialect=type(self)._context_journal_dialect)
+
+    def read_model_settlement_inputs(self, principal, conversation_id, operation_id, terminal_id,
+                                     invocation_id, generation_id, *, scope):
+        from .generation_use import read_model_settlement_inputs
+
+        return read_model_settlement_inputs(
+            self, principal, conversation_id, operation_id, terminal_id, invocation_id, generation_id, scope=scope,
+            dialect=type(self)._context_journal_dialect,
+        )
+
+    def append_single_model_start(self, intent, started, *, scope):
+        from branespace.data_layer.agent_custody.terminal.model_settlement import (
+            append_single_model_start,
+        )
+
+        return append_single_model_start(self, intent, started, scope=scope, dialect=type(self)._context_journal_dialect)
+
+    def append_context_model_use(self, use, actor_id, *, scope, returning=()):
+        from .generation_use import append_context_model_use
+
+        return append_context_model_use(self, use, actor_id, scope=scope, dialect=type(self)._context_journal_dialect,
+                                        returning=returning)

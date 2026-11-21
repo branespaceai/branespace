@@ -34,6 +34,15 @@ def selection_readers(store):
             registrations._events, registrations._branes, registrations._relations)
 
 
+def resource_binding(journal, binding_digest):
+    """The resource owner also needs the registration selected by this binding's approval."""
+    read = journal.get_for_binding_digest
+    original = getattr(type(journal), "_original_binding_reader", None)
+    if original is not None and getattr(read, "__func__", None) is original:
+        return read(binding_digest, _resource_source=True)
+    return read(binding_digest)
+
+
 def selection_readers_current(store, owners, implementations, dependencies):
     return (
         provenance_readers_match(dependencies)

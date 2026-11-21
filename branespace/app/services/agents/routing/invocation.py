@@ -278,7 +278,8 @@ class _RoutingContext:
                 request = ContextCurrentnessRequest(str(uuid4()), RuntimeAuthorityRequest(
                     publication.history, (publication.cursor,), (binding.plugin_id,),
                     tuple(value.grant for _, value, _, _ in grants), include_identity=True,
-                ), source_owner.principal, source_owner.conversation_id, source_owner.currentness_selector())
+                ), source_owner.principal, source_owner.conversation_id, source_owner.currentness_selector(),
+                    fresh_authority=True)
             context_facts = read_routing_context_current(owner=source_owner, binding=binding, request=request,
                                                         storage_session=storage_session, changes=self._fail)
             self._live()

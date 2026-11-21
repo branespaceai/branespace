@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from branespace.app.services.agents.conversations.messages.message_graph import (
     MessageGraphWriteError,
+    PreparedModelInputLineage,
     prepare_text_blocks_content,
 )
 from branespace.app.services.agents.sessions.contracts.errors import (
@@ -22,7 +24,8 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
     _timestamp_milliseconds,
 )
 from branespace.app.services.agents.sessions.lifecycle.completion_graph import (
-    _output_artifact_event_payload,
+    completion_event_fields,
+    publish_completed_turn_message,
     record_completed_message_graph,
 )
 from branespace.app.services.agents.sessions.personal.lineage import (
@@ -42,11 +45,8 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     agent_run_execution_profile_authors_artifacts,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
-    AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
-    AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnRecord,
     AgentSessionTurnState,
-    turn_event_payload,
     validate_uuid,
 )
 from branespace.kernel.domain.substrate.objects import (
@@ -141,7 +141,7 @@ def complete_turn_in_current_transaction(
             actor_id=actor_id,
         )
     _require_current_claim(current, claimed=claimed, generation_id=generation_id)
-    _record_model_input_lineage(
+    preceding_input = _record_model_input_lineage(
         participants=lineage_participants,
         events=events,
         turns=turns,
@@ -158,6 +158,7 @@ def complete_turn_in_current_transaction(
         agent_run_authority_scope=agent_run_authority_scope,
         expected_agent_run_state="completed",
         actor_id=current.selection.agent_provider_plugin_id,
+        with_answer=not artifact_drafts,
     )
     try:
         stored_output = prepare_text_blocks_content(
@@ -170,35 +171,29 @@ def complete_turn_in_current_transaction(
         stored_artifacts = tuple(objects.put(draft.content) for draft in artifact_drafts)
     except (OSError, ObjectStoreIntegrityError) as exc:
         raise AgentSessionUnavailable("Agent Run artifact output could not be stored.") from exc
+    completion = partial(
+        completion_event_fields, current=current, actor_id=actor_id, invocation_id=agent_run_invocation_id,
+        job_id=job_id, run_id=run_id, move_id=move_id, terminal_id=terminal_event_id,
+        input_ids=lineage_message_ids,
+    )
+    lineage = preceding_input if isinstance(preceding_input, PreparedModelInputLineage) else None
+    if not artifact_drafts:
+        selected = publish_completed_turn_message(
+            turns=turns, registry=registry, content_store=content_store, events=events, scope=scope,
+            current=current, content=stored_output, fields_for_message=completion, timestamp=timestamp,
+            reason="Core completed the durable turn.", job_id=job_id, run_id=run_id, move_id=move_id,
+            preceding_input=lineage,
+        )
+        if selected is not NotImplemented:
+            return selected
     output, output_artifacts = record_completed_message_graph(
         registry=registry, scope=scope, conversation_id=claimed.conversation_id,
         turn_id=claimed.turn_id, content=stored_output, content_store=content_store,
         job_id=job_id, run_id=run_id, move_id=move_id, actor_id=actor_id, drafts=artifact_drafts,
         stored_objects=stored_artifacts, ownership=artifact_ownership, principal_scope=artifact_principal_scope,
+        preceding_input=lineage,
     )
-    fields = dict(
-        event_type=AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
-        actor_id=actor_id,
-        source=AGENT_SESSION_TURN_EVENT_SOURCE,
-        payload=turn_event_payload(
-            {
-                "turn_id": claimed.turn_id,
-                "conversation_id": claimed.conversation_id,
-                "output_message_id": output.message_id,
-                "output_content_object_id": output.content_object_id,
-                "agent_run_invocation_id": agent_run_invocation_id,
-                "job_id": job_id,
-                "run_id": run_id,
-                "move_id": move_id,
-                "model_invocation_terminal_event_id": terminal_event_id,
-                "model_input_message_ids": list(lineage_message_ids),
-                "output_artifacts": [
-                    _output_artifact_event_payload(item) for item in output_artifacts
-                ],
-                "previous_revision": current.revision,
-            }
-        ),
-    )
+    fields = completion(output.message_id, output.content_object_id, output_artifacts)
     write = getattr(type(turns), "append_transition", None)
     if write is not None and scope is not None:
         selected = write(turns, scope=scope, events=events, previous=current, fields=fields,

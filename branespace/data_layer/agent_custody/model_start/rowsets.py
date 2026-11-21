@@ -17,6 +17,7 @@ from branespace.data_layer.transactions.canonical_commands import (
     capture_command_implementations,
     command_implementations_current,
 )
+from branespace.data_layer.transactions.setting_facts import setting_sources
 from branespace.kernel.domain.extensions.runtime import (
     JOB_CREATED_EVENT_TYPE,
     RUN_CREATED_EVENT_TYPE,
@@ -36,7 +37,6 @@ _COORDINATE = {"scope_type": "capability_policy", "scope_id": "agent.run", "key"
 _EVENT = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
 _MOVE = ("id", "run_id", "sequence", "move_type", "state", "payload_json", "created_at", "updated_at")
 _PREFIX = ("delegation_id", "run_id", "move_count", "last_move_id", "last_move_state")
-_SETTING = ("scope_type", "scope_id", "key", "value_json", "created_at", "updated_at")
 _PREFIXES = {"sqlite": "SQLite", "postgresql": "PostgreSQL", "mysql": "MySQL",
              "oracle": "Oracle", "sqlserver": "SQLServer"}
 
@@ -69,27 +69,8 @@ def _query(dialect):
                 "UNION ALL SELECT 'run',sequence FROM claim_run_roots)")
     ctes.append("claim_roots AS (SELECT k.root_role,e.* FROM claim_root_keys k JOIN "
                 + table("events") + " e ON e.sequence=k.sequence)")
-    if dialect in ("sqlite", "postgresql"):
-        setting_match = " AND ".join(name + "=" + bind("claim_" + name) for name in _COORDINATE)
-        setting_fields = _SETTING
-        if dialect == "sqlite":
-            def compare(name):
-                return "json_extract(payload_json,'$." + name + "')=" + bind("claim_" + name)
-        else:
-            def compare(name):
-                return "(payload_json::jsonb->>'" + name + "') COLLATE \"C\"=" + bind("claim_" + name)
-    else:
-        setting_match = "coordinate_key=" + bind("claim_coordinate")
-        setting_fields = tuple("setting_key" if name == "key" else name for name in _SETTING)
-        setting_fields += ("scope_key", "document_key")
-        lookup = import_module(f"branespace.data_layer.{dialect}.database.event_queries")
-        def compare(name):
-            return lookup.identity_match(name, "claim_" + name)
-    ctes.append("claim_setting AS (SELECT " + ",".join(setting_fields) + " FROM "
-                + table("settings") + " WHERE " + setting_match + ")")
-    current = ("SELECT * FROM " + table("events") + " WHERE event_type=" + bind("claim_setting_type")
-               + " AND " + " AND ".join(compare(name) for name in _COORDINATE) + " ORDER BY sequence DESC")
-    ctes.append("claim_policy_event AS (" + _bounded(current, 1, dialect) + ")")
+    setting_ctes, setting_fields = setting_sources(native)
+    ctes.extend(setting_ctes)
     packed = [rowsets.packed_rows(tuple((name, "m." + name) for name in _MOVE),
                                  "claim_moves m", "1=1", dialect=dialect) + " AS move_rows",
               rowsets.packed_rows(tuple((name, "r." + name) for name in ("root_role", *_EVENT)),

@@ -186,6 +186,8 @@ def sqlite_observation_phase(session, acquire, confirm, *, writer=False, defer_u
                 _acquired_witness=initial,
             )
             phase._entry_visit = native_visit_observation(acquire, session, observation)
+            if writer and phase._entry_visit is observation:
+                phase._receipt_reader = acquire.__self__
             interval = getattr(transactions, "_prompt_write_interval", None)
             if writer and phase._entry_visit is observation and interval is not None and interval.entry_pending:
                 interval.accept_admission_clock(observation.visit_clock)

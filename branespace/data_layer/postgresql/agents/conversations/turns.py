@@ -421,6 +421,30 @@ class PostgreSQLAgentSessionTurnStore:
             return current[0] if current else None
 
     def _active_records(self, conversation_id, history, *, exclude_turn_id=None):
+        from branespace.data_layer.agent_custody.turns.candidates import active_candidate_ids
+
+        identities = active_candidate_ids(self, conversation_id, history, self._active_candidate_ids)
+        records = []
+        for identity in identities:
+            # insert_queued owns this exact newly appended acceptance, which
+            # legitimately has no projection until the same writer inserts it.
+            if identity == exclude_turn_id:
+                continue
+            record, cohort = self._canonical_latest(
+                self._accepted(identity), conversation_id, history
+            )
+            if record.state not in {
+                AgentSessionTurnState.QUEUED,
+                AgentSessionTurnState.RUNNING,
+                AgentSessionTurnState.CANCELLATION_REQUESTED,
+            }:
+                raise AgentSessionTurnValidationError(
+                    "Canonical active turn differs from projection."
+                )
+            records.append((record, cohort))
+        return records
+
+    def _active_candidate_ids(self, conversation_id):
         # Validate every retained active candidate before excluding its history.
         # Missing old projections cannot silently erase retained work evidence.
         rows = self._connection.execute(
@@ -441,25 +465,7 @@ class PostgreSQLAgentSessionTurnStore:
                 conversation_id,
             ),
         ).fetchall()
-        records = []
-        for row in rows:
-            # insert_queued owns this exact newly appended acceptance, which
-            # legitimately has no projection until the same writer inserts it.
-            if row["turn_id"] == exclude_turn_id:
-                continue
-            record, cohort = self._canonical_latest(
-                self._accepted(row["turn_id"]), conversation_id, history
-            )
-            if record.state not in {
-                AgentSessionTurnState.QUEUED,
-                AgentSessionTurnState.RUNNING,
-                AgentSessionTurnState.CANCELLATION_REQUESTED,
-            }:
-                raise AgentSessionTurnValidationError(
-                    "Canonical active turn differs from projection."
-                )
-            records.append((record, cohort))
-        return records
+        return tuple(row["turn_id"] for row in rows)
 
     def latest_for_conversation(self, conversation_id):
         conversation_id = validate_uuid("conversation_id", conversation_id)

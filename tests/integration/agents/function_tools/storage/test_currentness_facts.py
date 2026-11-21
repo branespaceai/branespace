@@ -635,9 +635,9 @@ class CurrentnessFactsContract(InvocationRowsContract, SelectedWorkerFixture):
         original = getattr(type(native), boundary)
         remembered, remember = [], read.remember
 
-        def observed_remember(session, selected, facts, clock):
+        def observed_remember(session, selected, facts, clock, **options):
             remembered.append(facts.profile_changes.cursor)
-            return remember(session, selected, facts, clock)
+            return remember(session, selected, facts, clock, **options)
 
         @contextmanager
         def unconfirmed(instance, **options):

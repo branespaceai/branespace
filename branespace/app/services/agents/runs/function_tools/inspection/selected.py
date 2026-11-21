@@ -26,6 +26,7 @@ from branespace.app.services.agents.runs.sequential.inspection.inspection import
     SequentialInspectionStructuralInvalid,
 )
 from branespace.app.services.agents.runs.sequential.inspection.selected_facts import (
+    inspection_move_chunks,
     move_rows,
     read_move_evidence,
 )
@@ -45,7 +46,7 @@ from branespace.kernel.domain.tools.agent.execution.artifact_acquisition_facts i
     COMPUTER_ARTIFACT_ACQUISITION_MOVE_TYPE,
 )
 from branespace.kernel.domain.tools.agent.execution.operations import TOOL_INVOCATION_MOVE_TYPE
-from branespace.kernel.ports.extensions.runtime import RuntimeReadError
+from branespace.kernel.ports.extensions.runtime import RuntimeReadError, inspection_prefix
 from branespace.kernel.ports.substrate.events import EventReadWindow
 from branespace.kernel.ports.tools.inspection import (
     FunctionToolMoveRows,
@@ -78,7 +79,10 @@ def read_run_rows(storage, *, job_id, after_sequence, page_limit, validate_move)
 
 
 def _read_run_rows(storage, job_id, after_sequence, page_limit, validate_move):
-    receipts = receipt_rows(storage, job_id)
+    from .runs import _validate_move
+
+    acquired = inspection_prefix(storage.runtime, job_id) if validate_move is _validate_move else None
+    receipts = receipt_rows(storage, job_id, acquired=acquired)
     if receipts is None:
         return None
     metadata, run = receipts.job.payload, receipts.run
@@ -90,7 +94,7 @@ def _read_run_rows(storage, job_id, after_sequence, page_limit, validate_move):
     prefix = storage.sequential_delegations.get_move_prefix(run.id)
     if prefix is None or prefix.delegation_id != receipts.delegation.delegation_id:
         raise ValueError("selected_inspection_prefix_missing")
-    total = storage.runtime.count_moves_for_run(run_id=run.id)
+    total = storage.runtime.count_moves_for_run(run_id=run.id) if acquired is None else len(acquired.moves)
     if type(total) is not int or not 0 <= total < 2**63 or total != prefix.move_count:
         raise ValueError("selected_inspection_count_invalid")
     tools = {record.move.id: record for record in receipts.invocations}
@@ -99,9 +103,7 @@ def _read_run_rows(storage, job_id, after_sequence, page_limit, validate_move):
     page, count, completed, prior, states = [], 0, 0, None, Counter()
     model_count, computer_count, tool_ids, root_facts = 0, 0, [], set()
     prior_recall, memory_facts = None, set()
-    while chunk := storage.runtime.read_moves_for_run(
-        run_id=run.id, after_sequence=count, limit=100
-    ):
+    for chunk in inspection_move_chunks(storage.runtime, run.id, acquired):
         if len(chunk) > 100:
             raise ValueError("selected_inspection_read_bound_exceeded")
         evidence = read_move_evidence(

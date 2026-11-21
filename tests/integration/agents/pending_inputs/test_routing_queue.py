@@ -265,7 +265,7 @@ class RoutingQueueTests(unittest.TestCase):
         self.assertEqual(captured["family"], "routing")
         self.assertEqual(states, ["pending"])
         self.assertEqual([call.kwargs for call in visits.call_args_list],
-                         [{"wait_for_locks": False}])
+                         [{"wait_for_locks": False, "atomic": True}])
         self.assertLessEqual(statement_executions(timer.snapshot()), 35)
         self.assertEqual(statement_executions(timer.snapshot(), source_sites=(
             "branespace.data_layer.agent_custody.inputs.command_rowsets:acquire_command_rows",
@@ -530,7 +530,7 @@ class RoutingQueueTests(unittest.TestCase):
         self.assertEqual(first, f.session)
         self.assertEqual(claim[0].input_id, item.input_id)
         self.assertEqual([call.kwargs for call in visits.call_args_list],
-                         [{"readonly": True}, {"wait_for_locks": False}])
+                         [{"readonly": True}, {"wait_for_locks": False, "atomic": True}])
         self.assertEqual(tuple(f.calls), ())
 
     def test_poll_joins_owned_settlement_and_inventory_after_acknowledgement(self):

@@ -443,6 +443,27 @@ class SelectedChallengeContract:
         )
         self.assertEqual(self.read(), approved)
 
+    def test_admitted_empty_inventory_and_existing_approval_are_distinguished(self):
+        with (
+            self.provider.phase_session(expected_history=self.provider.expected_history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
+            prepared = session.sequential_challenges.prepare(
+                scope=scope, challenge=self.challenge, now=fixture._ISSUED,
+            )
+        self.assertEqual(prepared.state.value, "prepared")
+        self.assertEqual(self.read(), prepared.challenge)
+        self.approve()
+        with (
+            self.provider.phase_session(expected_history=self.provider.expected_history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+        ):
+            refused = session.sequential_challenges.prepare(
+                scope=scope, challenge=self.candidate(), now=fixture._AFTER_APPROVAL,
+            )
+        self.assertEqual(refused.state.value, "approved_exists")
+        self.assertIsNone(refused.challenge)
+
     def test_lost_scope_does_not_mutate_consent(self):
         with self.provider.session() as session:
             with session.transaction() as scope:

@@ -51,12 +51,13 @@ def compose_core_storage(context: CoreStorageContext) -> CoreStorageServices:
         expected_history=context.history,
         connection_owner=owner,
     )
+    provider = SQLiteConversationStorageProvider(path, **arguments)
     return CoreStorageServices(
         close=owner.close,
         bootstrap=SQLiteCoreStorageBootstrap(path),
-        conversations=SQLiteConversationStorageProvider(path, **arguments),
+        conversations=provider,
         configuration=SQLitePluginConfigurationProvider(path, **arguments),
-        statistics=SQLiteNativeStatsRepository(path, **arguments),
+        statistics=SQLiteNativeStatsRepository(path, stats_reader=provider, **arguments),
         browser_bindings=SQLiteLocalShellBrowserBindingStore(path, **arguments),
         probe_initialization=lambda: None,
         require_revision=partial(

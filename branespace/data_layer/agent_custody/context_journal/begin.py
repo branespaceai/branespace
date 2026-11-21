@@ -86,7 +86,7 @@ def apply_context_begin(session, command, *, scope, dialect):
         ) is None:
             raise ResourceAuthorityError("Context resource is unavailable.")
         admitted.require_unchanged(scope, admitted._initial)
-        fixed = _ClosedCommandPhase(session, scope, admitted.observation, dialect)
+        fixed = _ClosedCommandPhase(session, scope, admitted.observation, dialect, parent=admitted)
         fixed._event_appenders = (session.events,)
         session.transactions._storage_phase = fixed
         domains = preserved_context_domains(session, dialect, _COMMAND_IMPLEMENTATIONS)
@@ -152,7 +152,7 @@ def _write(phase, command, *, dialect):
         writer = RelationProjectionWriter(phase.session._connection, phase.session.transactions, dialect)
         fields = tuple(dict(event_type=kind, source=source, actor_id=command.actor_id, payload=payload)
                        for kind, source, payload in facts)
-        result = write_graph(writer, phase.session.events, fields, allowed=event_sets._ALLOWED,
+        result = write_graph(writer, phase.session.events, fields, allowed=event_sets._ALLOWED, confirm_writer=True,
             nodes=((operation_id, CONTEXT_OPERATION_BRANE, 0),),
             links=tuple((key, RelationDraft(kind, participants), i)
                         for i, (key, kind, participants) in enumerate(relations, 1)),

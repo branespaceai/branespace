@@ -96,6 +96,7 @@ class SequentialAgentMoveLifecycleOwner:
         "_poisoned",
         "_records",
         "_read_acknowledged_prefix",
+        "_read_parent_prefix",
         "_run",
         "_session",
         "_storage",
@@ -110,6 +111,7 @@ class SequentialAgentMoveLifecycleOwner:
         storage: RunStorage,
         session: SequentialMoveSessionPredicate,
         read_acknowledged_prefix=None,
+        read_parent_prefix=None,
     ) -> None:
         if (
             type(job) is not Job
@@ -140,6 +142,7 @@ class SequentialAgentMoveLifecycleOwner:
         if read_acknowledged_prefix is not None and not callable(read_acknowledged_prefix):
             raise _unavailable()
         self._read_acknowledged_prefix = read_acknowledged_prefix
+        self._read_parent_prefix = read_parent_prefix
         self._lock = RLock()
         self._owner_thread_id = get_ident()
         self._active = True
@@ -560,21 +563,21 @@ class SequentialAgentMoveLifecycleOwner:
                     )
                 else:
                     assert append_intent is not None
-                    pending = runtime.create_move_in_current_transaction(
-                        scope=scope,
-                        run_id=self._run.id,
-                        move_type=role.move_type,
-                        payload=move_metadata,
-                        actor_id=self._actor_id,
+                    advance = getattr(runtime, "advance_sequence_move", None)
+                    started = NotImplemented if advance is None else advance(
+                        scope=scope, run=self._run, ordinal=callback_ordinal, move_type=role.move_type,
+                        payload=move_metadata, actor_id=self._actor_id, target=MoveState.RUNNING,
                     )
-                    if pending.sequence != callback_ordinal:
-                        raise _SequentialMoveStructuralInvalid
-                    started = runtime.transition_move_in_current_transaction(
-                        scope=scope,
-                        move_id=pending.id,
-                        state=MoveState.RUNNING,
-                        actor_id=self._actor_id,
-                    )
+                    if started is NotImplemented:
+                        pending = runtime.create_move_in_current_transaction(
+                            scope=scope, run_id=self._run.id, move_type=role.move_type,
+                            payload=move_metadata, actor_id=self._actor_id,
+                        )
+                        if pending.sequence != callback_ordinal:
+                            raise _SequentialMoveStructuralInvalid
+                        started = runtime.transition_move_in_current_transaction(
+                            scope=scope, move_id=pending.id, state=MoveState.RUNNING, actor_id=self._actor_id,
+                        )
                     intent = append_intent(
                         scope=scope,
                         move=started,
@@ -628,14 +631,17 @@ class SequentialAgentMoveLifecycleOwner:
                     storage_phase=storage_phase,
                 )
                 self._validate_terminal_evidence(role=role, effect=effect, terminal=terminal)
-                terminal_move = self._runtime_for(
-                    storage_phase
-                ).transition_move_in_current_transaction(
-                    scope=scope,
-                    move_id=running_move.id,
-                    state=effect.terminal_state,
-                    actor_id=self._actor_id,
+                runtime = self._runtime_for(storage_phase)
+                advance = getattr(runtime, "advance_sequence_move", None)
+                terminal_move = NotImplemented if advance is None else advance(
+                    scope=scope, run=self._run, ordinal=callback_ordinal, move_type=running_move.move_type,
+                    payload=running_move.payload, actor_id=self._actor_id,
+                    current=running_move, target=effect.terminal_state,
                 )
+                if terminal_move is NotImplemented:
+                    terminal_move = runtime.transition_move_in_current_transaction(
+                        scope=scope, move_id=running_move.id, state=effect.terminal_state, actor_id=self._actor_id,
+                    )
                 with self._receipt_validation(storage_phase, scope):
                     self._require_t2_readback(expected=terminal_move, storage_phase=storage_phase)
                     read_terminal(move=terminal_move, intent=intent, effect=effect,
@@ -707,6 +713,24 @@ class SequentialAgentMoveLifecycleOwner:
 
     def _require_completed_prefix_in_current_transaction(self, storage_phase) -> None:
         store = self._store_for(storage_phase)
+        expected = tuple(self._records)
+        if any(record.move.state is not MoveState.COMPLETED or record.terminal is None
+               for record in expected):
+            raise _SequentialMoveStructuralInvalid
+        if self._read_parent_prefix is not None and self._read_parent_prefix == self._read_acknowledged_prefix:
+            records = self._read_parent_prefix(storage_phase=storage_phase, parents=(self._job, self._run))
+            if records is not NotImplemented:
+                if records != expected:
+                    raise _SequentialMoveStructuralInvalid
+                return
+        elif self._read_acknowledged_prefix is None:
+            acquire = getattr(type(store), "get_job_run_moves", None)
+            receipt = (acquire(store, self._job.id, self._run.id, prefix_limit=len(expected) + 1)
+                       if callable(acquire) else NotImplemented)
+            if receipt is not NotImplemented:
+                if receipt != (self._job, self._run, tuple(item.move for item in expected)):
+                    raise _SequentialMoveStructuralInvalid
+                return
         job, run = read_job_and_run(store, self._job.id, self._run.id)
         if job != self._job or run != self._run:
             raise _SequentialMoveStructuralInvalid
@@ -718,60 +742,50 @@ class SequentialAgentMoveLifecycleOwner:
             record.move for record in self._records
         ):
             raise _SequentialMoveStructuralInvalid
-        if any(
-            record.move.state is not MoveState.COMPLETED or record.terminal is None
-            for record in self._records
-        ):
-            raise _SequentialMoveStructuralInvalid
         if self._records:
             last = store.get_move(self._records[-1].move.id)
             if last != self._records[-1].move:
                 raise _SequentialMoveStructuralInvalid
 
     def _require_t1_readback(self, *, started: Move, storage_phase) -> None:
-        store = self._store_for(storage_phase)
-        job, run = read_job_and_run(store, self._job.id, self._run.id)
-        move = store.get_move(started.id)
-        if job != self._job or run != self._run or move != started:
-            raise _SequentialMoveStructuralInvalid
         if started.state is not MoveState.RUNNING or started.sequence != len(self._records) + 1:
             raise _SequentialMoveStructuralInvalid
-        if self._records:
-            prior = store.get_move(self._records[-1].move.id)
-            if prior != self._records[-1].move:
-                raise _SequentialMoveStructuralInvalid
+        prior = self._records[-1].move if self._records else None
+        self._require_move_receipt(storage_phase, started, prior)
 
     def _require_t2_prefix_in_current_transaction(
         self, running_move: Move, storage_phase
     ) -> None:
-        store = self._store_for(storage_phase)
-        job, run = read_job_and_run(store, self._job.id, self._run.id)
-        move = store.get_move(running_move.id)
-        if job != self._job or run != self._run or move != running_move:
-            raise _SequentialMoveStructuralInvalid
         if (
             running_move.state is not MoveState.RUNNING
             or not self._records
             or self._records[-1].move != running_move
         ):
             raise _SequentialMoveStructuralInvalid
-        if len(self._records) > 1:
-            prior = store.get_move(self._records[-2].move.id)
-            if prior != self._records[-2].move:
-                raise _SequentialMoveStructuralInvalid
+        prior = self._records[-2].move if len(self._records) > 1 else None
+        self._require_move_receipt(storage_phase, running_move, prior)
 
     def _require_t2_readback(self, *, expected: Move, storage_phase) -> None:
-        store = self._store_for(storage_phase)
-        job, run = read_job_and_run(store, self._job.id, self._run.id)
-        move = store.get_move(expected.id)
-        if job != self._job or run != self._run or move != expected:
-            raise _SequentialMoveStructuralInvalid
         if expected.sequence != len(self._records):
             raise _SequentialMoveStructuralInvalid
-        if len(self._records) > 1:
-            prior = store.get_move(self._records[-2].move.id)
-            if prior != self._records[-2].move:
+        prior = self._records[-2].move if len(self._records) > 1 else None
+        self._require_move_receipt(storage_phase, expected, prior)
+
+    def _require_move_receipt(self, storage_phase, current, prior):
+        store = self._store_for(storage_phase)
+        expected = (current,) if prior is None else (current, prior)
+        acquire = getattr(type(store), "get_job_run_moves", None)
+        receipt = (acquire(store, self._job.id, self._run.id, tuple(move.id for move in expected))
+                   if callable(acquire) else NotImplemented)
+        if receipt is not NotImplemented:
+            if receipt != (self._job, self._run, expected):
                 raise _SequentialMoveStructuralInvalid
+            return
+        job, run = read_job_and_run(store, self._job.id, self._run.id)
+        if job != self._job or run != self._run or store.get_move(current.id) != current:
+            raise _SequentialMoveStructuralInvalid
+        if prior is not None and store.get_move(prior.id) != prior:
+            raise _SequentialMoveStructuralInvalid
 
     @staticmethod
     def _validate_terminal_evidence(

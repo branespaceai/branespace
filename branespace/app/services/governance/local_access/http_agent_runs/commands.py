@@ -17,7 +17,7 @@ from branespace.app.services.agents.runs.core.commands import (
 from branespace.app.services.agents.runs.core.context import (
     AgentRunConversationHistorySourceReader,
 )
-from branespace.app.services.agents.runs.core.invocation import _AgentRunAdmissionPreview
+from branespace.app.services.agents.runs.core.invocation import _PreparedAgentRunInvocation
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_scope
 from branespace.app.services.governance.local_access.command_idempotency import (
@@ -175,6 +175,7 @@ def _invoke_prepared_local_http_agent_run(
             execution_profile=preparation.execution_profile,
             conversation_history_source=conversation_history_source,
             storage_provider=preparation._storage_provider,
+            _preparation=preparation,
         )
     except Exception:
         return close_unexpected_host_failure(
@@ -221,7 +222,7 @@ def _invoke_prepared_local_http_agent_run(
     )
 
 
-def idempotency_payload(preparation: _AgentRunAdmissionPreview) -> Mapping[str, Any]:
+def idempotency_payload(preparation: _PreparedAgentRunInvocation) -> Mapping[str, Any]:
     return {
         "agent_provider_id": preparation.requested_agent_provider_id,
         "model_provider_id": preparation.requested_model_provider_id,
@@ -244,7 +245,7 @@ def timestamp_string(value: datetime) -> str:
 def finalize_idempotency(
     *,
     invocation: AgentRunInvocationResult,
-    preparation: _AgentRunAdmissionPreview,
+    preparation: _PreparedAgentRunInvocation,
     expected_reservation: CommandIdempotencyRecord,
     scope: CommandIdempotencyScope,
     idempotency_key: str,
@@ -272,7 +273,7 @@ def finalize_idempotency(
 
 def close_unexpected_host_failure(
     *,
-    preparation: _AgentRunAdmissionPreview,
+    preparation: _PreparedAgentRunInvocation,
     agent_run_invocation_id: str,
     reservation: CommandIdempotencyReservationResult,
 ) -> LocalHttpAgentRunResult:
@@ -355,7 +356,7 @@ def result_from_invocation(
 
 def result_without_invocation(
     *,
-    preparation: _AgentRunAdmissionPreview,
+    preparation: _PreparedAgentRunInvocation,
     result_state: str,
     result_reason: str,
 ) -> LocalHttpAgentRunResult:
@@ -392,7 +393,7 @@ def result_without_invocation(
 
 def result_from_duplicate_or_conflict(
     *,
-    preparation: _AgentRunAdmissionPreview,
+    preparation: _PreparedAgentRunInvocation,
     reservation: CommandIdempotencyReservationResult,
 ) -> LocalHttpAgentRunResult:
     record = reservation.record

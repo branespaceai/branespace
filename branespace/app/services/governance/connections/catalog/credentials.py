@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import nullcontext
+from inspect import getattr_static
 
 from branespace.app.services.extensions.runtime.loading.queries import (
     _revalidate_exact_provider_runtime_route,
@@ -10,6 +11,13 @@ from branespace.app.services.extensions.runtime.loading.queries import (
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _borrow_observed_runtime_sources,
     _borrow_published_runtime_sources,
+)
+from branespace.app.services.extensions.runtime.mounted.scopes import (
+    PluginRuntimeOperationScope,
+    PluginRuntimeOperationScopeRegistry,
+)
+from branespace.app.services.governance.authorizations.custody.credentials import (
+    OAuthCredentialVault,
 )
 from branespace.app.services.governance.connections.catalog.authority import (
     RemoteCatalogAuthorityUnavailable,
@@ -31,9 +39,13 @@ class RemoteCatalogOAuthRecoveryRequired(RuntimeError):
     """Credential renewal is uncertain; this catalog request was not dispatched."""
 
 
-def prepare_catalog_credentials(owner, requirement, deadline, command):
+def prepare_catalog_credentials(owner, requirement, deadline, command, current=None):
     """Return whether this attempt confirmed renewal; never infer success from return alone."""
     if requirement.authority.payload["authorization_binding_digest"] is None:
+        return False
+    # The preceding current-authority read already established the refresh
+    # window. A due renewal still acquires its own live pointer and lease.
+    if current is not None and (current.refresh_at_ms is None or current.refresh_at_ms > deadline):
         return False
     from branespace.app.services.governance.authorizations.lifecycle.refresh import (
         OAuthRefreshOutcomeUnknown,
@@ -89,11 +101,15 @@ def prepare_catalog_credentials(owner, requirement, deadline, command):
 
 
 def create_catalog_bearer_custody(context):
-    current = require_catalog_bearer_current(context)
+    current, metadata = require_catalog_bearer_current(context)
 
     def require_current():
         require_catalog_bearer_current(context)
 
+    return _make_catalog_custody(context, current, require_current, lambda: _read_bearer(context, metadata))
+
+
+def _make_catalog_custody(context, current, require_current, read_bearer):
     return McpBearerResponseCustody(
         operation_id=context._record.payload["operation_id"],
         source_binding_digest=context._requirement.selection.source_binding.digest,
@@ -103,10 +119,84 @@ def create_catalog_bearer_custody(context):
         dispatch_fence_digest=current.dispatch_fact["dispatch_fence_digest"],
         normalized_limit=MCP_NORMALIZED_RESPONSE_LIMIT,
         require_current=require_current,
-        read_bearer=lambda: _read_bearer(context),
+        read_bearer=read_bearer,
         invalidate_recipient=lambda: _invalidate(context),
         **context._record.payload["credential_fences"],
     )
+
+
+def _original_oauth_release(context):
+    from . import context as context_module
+    from .context import _RELEASE_METHODS, _CatalogContext
+    from .saved_observations import _original_source_pipeline, public_materializers_original
+
+    if (type(context) is not _CatalogContext or type(context._scope) is not PluginRuntimeOperationScope
+            or context._require_parent_current is not None):
+        return False
+    registry = getattr(context._scope._run, "__self__", None)
+    return (type(registry) is PluginRuntimeOperationScopeRegistry
+            and getattr(context._scope._run, "__func__", None) is _SCOPE_RUN
+            and context_module.create_catalog_bearer_custody is create_catalog_bearer_custody
+            and context._record.payload["credential_fences"]["credential_revision"] is not None
+            and context._requirement.generation._publication_metadata is not None
+            and all(getattr_static(type(context), name) is original for name, original in _RELEASE_METHODS)
+            and all(getattr_static(kind, name) is original for kind, name, original in _RELEASE_PARTICIPANTS)
+            and all(globals()[name] is original for name, original in _RELEASE_OWNERS)
+            and _original_source_pipeline(context._owner) and public_materializers_original())
+
+
+def release_catalog_oauth(context):
+    """One current authorization before the vault and another immediately before releasing its result."""
+    if not _original_oauth_release(context):
+        return NotImplemented
+    current, metadata = require_catalog_bearer_current(context)
+    record, requirement, owner, scope = context._record, context._requirement, context._owner, context._scope
+    first = True
+    releasing = True
+
+    def local():
+        if (not _original_oauth_release(context) or context._record is not record
+                or context._requirement is not requirement or context._owner is not owner
+                or context._scope is not scope or not context._acknowledged):
+            raise ValueError("catalog_bearer_unavailable")
+        context._require_local()
+
+    def require_current():
+        nonlocal first
+        if first:
+            local()
+            first = False
+            return
+        observed, selected = require_catalog_bearer_current(context)
+        if releasing:
+            local()
+            if (selected != metadata or observed.record != record
+                    or observed.dispatch_fact["dispatch_fence_digest"] != current.dispatch_fact["dispatch_fence_digest"]):
+                raise ValueError("catalog_bearer_unavailable")
+
+    def read_bearer():
+        if first:
+            raise ValueError("catalog_bearer_unavailable")
+        local()
+        material = OAuthCredentialVault(owner._vault).read_candidate(
+            connection_id=requirement.selection.connection_id, metadata=metadata,
+            require_before_read=local, require_current=local,
+        )
+        try:
+            return material.take_access_token()
+        finally:
+            material.close()
+
+    local()
+    if context._bearer is not None:
+        raise ValueError("catalog_bearer_unavailable")
+    custody = _make_catalog_custody(context, current, require_current, read_bearer)
+    context._bearer = custody
+    try:
+        return custody.release_oauth_access_token()
+    finally:
+        releasing = False
+        current = metadata = None
 
 
 def require_catalog_bearer_current(context):
@@ -126,7 +216,7 @@ def require_catalog_bearer_current(context):
             raise ValueError("catalog_bearer_unavailable")
         store.require_dispatch_current(current)
     context._require_live()
-    return current
+    return current, None
 
 
 def _require_oauth_bearer_current(context):
@@ -184,7 +274,7 @@ def _require_oauth_bearer_current(context):
                     or saved != requirement.saved_selection
                 ):
                     raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
-                return current
+                return current, oauth.metadata
 
         with authority._mounted.open_operation_scope() as runtime_scope:
             current = runtime_scope._run_while_active(read)
@@ -224,7 +314,7 @@ def _coherent_oauth_bearer_current(context):
         if observed.source_inputs is None:
             return NotImplemented
         with (nullcontext() if context._observations is None else context._observations.decode_events(),
-              _catalog_read_session(owner) as storage,
+              _catalog_read_session(owner, runtime_cursor=observed.cursor) as storage,
               nullcontext() if context._observations is None else context._observations.bind_session(storage)):
             storage.require_observed_history(observed.history)
             changes = storage.preparation_changes.read(cursor=observed.cursor, runtime_only=True)
@@ -232,6 +322,7 @@ def _coherent_oauth_bearer_current(context):
                 selection, requirement.generation, _storage_session=storage,
                 _source_inputs=observed.source_inputs,
                 _prompt_observations=context._observations,
+                _catalog_grant=context._record.grant,
             )
             current = context._prefix
             if current is None or current.record != context._record:
@@ -258,10 +349,10 @@ def _coherent_oauth_bearer_current(context):
         runtime_snapshot=requirement.generation, seal=context._route
     )
     context._require_live()
-    return current
+    return current, oauth.metadata
 
 
-def _read_bearer(context):
+def _read_bearer(context, metadata):
     # McpBearerResponseCustody admits this fixed callback immediately before
     # entry. The OAuth vault still checks freshly before and after its read.
     selected = context._requirement.selection
@@ -270,23 +361,15 @@ def _read_bearer(context):
             OAuthCredentialVault,
         )
 
-        from .saved_observations import _original_source_pipeline, public_materializers_original
+        def require_current():
+            _, observed = require_catalog_bearer_current(context)
+            if metadata is None or observed != metadata:
+                raise ValueError("catalog_bearer_unavailable")
 
-        # This metadata acquisition belongs to the same catalog attempt as
-        # the fresh vault callbacks; lend its existing canonical proof owner.
-        if (context._observations is not None and _original_source_pipeline(context._owner)
-                and public_materializers_original()):
-            with (context._observations.decode_events(), _catalog_read_session(context._owner) as storage,
-                  context._observations.bind_session(storage)):
-                authorization = context._owner._authority._oauth(
-                    selected, admission=False, storage_session=storage,
-                )
-        else:
-            authorization = context._owner._authority._oauth(selected, admission=False)
         material = OAuthCredentialVault(context._owner._vault).read_candidate(
             connection_id=selected.connection_id,
-            metadata=authorization.metadata,
-            require_current=lambda: require_catalog_bearer_current(context),
+            metadata=metadata,
+            require_current=require_current,
         )
         try:
             return material.take_access_token()
@@ -349,3 +432,17 @@ def _persist_invalidation(context):
             or storage.catalog_operations.get(context._record.payload["operation_id"]) != rejected
         ):
             raise ValueError("catalog_bearer_invalidation_unknown")
+
+
+_SCOPE_RUN = PluginRuntimeOperationScopeRegistry._run_while_accepting
+_RELEASE_PARTICIPANTS = tuple(
+    (kind, name, getattr_static(kind, name)) for kind, names in (
+        (PluginRuntimeOperationScope, ("_run_while_active",)),
+        (OAuthCredentialVault, ("__init__", "read_candidate", "_reference")),
+        (McpBearerResponseCustody, ("__init__", "release_oauth_access_token", "_release_bearer", "_require_live")),
+    ) for name in names
+)
+_RELEASE_OWNERS = tuple((name, globals()[name]) for name in (
+    "require_catalog_bearer_current", "_coherent_oauth_bearer_current", "_require_oauth_bearer_current",
+    "create_catalog_bearer_custody", "_make_catalog_custody", "McpBearerResponseCustody", "OAuthCredentialVault",
+))

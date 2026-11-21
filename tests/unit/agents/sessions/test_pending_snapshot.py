@@ -210,13 +210,57 @@ class AcquiredInputFactsTests(unittest.TestCase):
         key = str(uuid4()), str(uuid4())
         identity = str(uuid4())
         owner._linked_turns = {key: (identity, 3)}
-        owner._terminal_inputs = {}
+        owner._terminal_inputs, owner._early_terminals, owner._owned_sessions = {}, {}, set()
         owner.offer_terminal_turn(key[0], str(uuid4()))
         owner._wake_after_command.assert_not_called()
         owner.offer_terminal_turn(*key)
         owner.offer_terminal_turn(*key)
-        owner._wake_after_command.assert_called_once_with(claim=True, session_id=key[0])
+        owner._wake_after_command.assert_called_once_with(claim=True, session_id=key[0],
+                                                         terminal=(identity, 3, key[1]))
         self.assertEqual(owner._terminal_inputs, {key[0]: (identity, 3, key[1])})
+
+    def test_terminal_commit_arriving_before_local_acknowledgement_wakes_the_exact_link(self):
+        from threading import Condition, Event
+
+        from branespace.app.server.features.agents.agent_sessions import pending_inputs
+
+        owner = object.__new__(pending_inputs.AppPendingInputEndpoint)
+        owner._condition, owner._stop, owner._wake_after_command = Condition(), Event(), Mock()
+        session, turn, identity = str(uuid4()), str(uuid4()), str(uuid4())
+        owner._owned_sessions, owner._linked_turns, owner._terminal_inputs = {session}, {}, {}
+        owner._early_terminals, owner.service = {}, object()
+        owner.offer_terminal_turn(session, turn)
+        owner._wake_after_command.assert_not_called()
+        with patch.object(pending_inputs, "acknowledge_submission", return_value=True):
+            owner._acknowledge(SimpleNamespace(session_id=session, input_id=identity, revision=2),
+                               SimpleNamespace(turn=SimpleNamespace(turn_id=turn, state="queued")))
+        owner._wake_after_command.assert_called_once_with(claim=True, session_id=session, terminal=(identity, 3, turn))
+        self.assertEqual(owner._terminal_inputs, {session: (identity, 3, turn)})
+
+    def test_early_committed_answer_retires_the_link_when_dispatch_acknowledges(self):
+        from threading import Condition, Event
+        from types import SimpleNamespace
+
+        from branespace.app.server.features.agents.agent_sessions import pending_inputs
+        from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
+
+        owner = object.__new__(pending_inputs.AppPendingInputEndpoint)
+        owner._condition, owner._stop = Condition(), Event()
+        owner._signal, owner._wake_after_command = Mock(), Mock()
+        session, turn, identity = str(uuid4()), str(uuid4()), str(uuid4())
+        owner._owned_sessions, owner._linked_turns, owner._terminal_inputs = {session}, {}, {}
+        owner._early_terminals, owner._offered_sessions, owner._work_poll, owner.service = {}, {}, object(), object()
+        settled = PendingInput(identity, session, "queue", 4, "completed", 1, "a" * 64, "b" * 64, turn_id=turn)
+        owner.offer_terminal_turn(session, turn, settled=settled)
+        owner.offer_terminal_turn(session, turn)
+        with patch.object(pending_inputs, "acknowledge_submission", return_value=True):
+            owner._acknowledge(SimpleNamespace(session_id=session, input_id=identity, revision=2),
+                               SimpleNamespace(turn=SimpleNamespace(turn_id=turn, state="queued")))
+        self.assertFalse(owner._linked_turns)
+        self.assertFalse(owner._early_terminals)
+        owner._signal.assert_called_once_with()
+        owner._wake_after_command.assert_not_called()
+
 
 
 class RoutingReadSetTests(unittest.TestCase):

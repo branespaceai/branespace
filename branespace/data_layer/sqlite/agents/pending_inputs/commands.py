@@ -66,8 +66,12 @@ class PersonalCommandContentStore:
             content=raw,
             scope=scope,
         )
-        capture_published_command(self, brane_id, stored, raw, scope, _CAPTURE_IMPLEMENTATIONS)
+        self.capture_published(brane_id=brane_id, stored=stored, raw=raw, scope=scope)
         return stored
+
+    def capture_published(self, *, brane_id, stored, raw, scope, capture=None):
+        self._transactions.require_active_for_connection(scope, connection=self._connection)
+        capture_published_command(self, brane_id, stored, raw, scope, _CAPTURE_IMPLEMENTATIONS, capture=capture)
 
     def capture_fields(self, identity, raw, *, scope):
         return self._capture_fields(identity, raw, scope=scope, known_new=False)
@@ -142,9 +146,9 @@ class PersonalCommandContentStore:
             raise ObjectStoreIntegrityError("Execution fields differ from captured intent.")
         return value
 
-    def _read_command_batch(self, selectors, *, allow_uncaptured=False):
+    def _read_command_batch(self, selectors, *, allow_uncaptured=False, intake_command=None):
         self._require_readable()
-        return read_command_set(self, selectors=selectors, allow_uncaptured=allow_uncaptured,
+        return read_command_set(self, selectors=selectors, allow_uncaptured=allow_uncaptured, intake_command=intake_command,
             dialect="sqlite", classes=(PersonalCommandContentStore, ExecutionCommandStore,
                 native_content.SQLiteStructuredContentStore,
                 captured_models.SQLiteManagedInputContentStore, native_events.SQLiteEventStore),
@@ -414,3 +418,6 @@ def capture_preserved_domains(store):
 _CAPTURE_IMPLEMENTATIONS = ImplementationBindings(binding for namespace in (
     globals(), vars(captured_models), vars(execution_commands), vars(steering),
 ) for binding in capture_command_implementations(namespace))
+
+
+_CLAIM_COMMAND = (PersonalCommandContentStore, PersonalCommandContentStore.read, PersonalCommandContentStore._read_command_batch)

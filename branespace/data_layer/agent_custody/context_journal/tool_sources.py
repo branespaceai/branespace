@@ -43,7 +43,7 @@ def apply_tool_sources(session, command, *, scope, dialect):
         ) is None:
             raise ResourceAuthorityError("Context resource is unavailable.")
         admitted.require_unchanged(scope, admitted._initial)
-        fixed = _ClosedCommandPhase(session, scope, admitted.observation, dialect)
+        fixed = _ClosedCommandPhase(session, scope, admitted.observation, dialect, parent=admitted)
         fixed._event_appenders = (session.events,)
         session.transactions._storage_phase = fixed
         domains = preserved_context_domains(session, dialect, _COMMAND_IMPLEMENTATIONS, content=True)

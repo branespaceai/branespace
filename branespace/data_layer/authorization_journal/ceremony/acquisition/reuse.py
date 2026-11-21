@@ -160,7 +160,66 @@ def _stable_guard_cut(session):
     return phase.scope is None or fixed_writer_reads_excluded(session)
 
 
-def read_prompt_current(projection, session, observations, authorization_id, operation_id, selectors):
+def _guard_with_resource_source(projection, session, closure):
+    """Read the direct guard and its approved registration in the same native snapshot."""
+    from branespace.data_layer.authorization_journal.source.inputs import (
+        InputRoots,
+        catalog_rows_key,
+        current_input_program,
+    )
+    from branespace.data_layer.transactions.admission_rows import phase_record_observations
+    from branespace.data_layer.transactions.query_parts import statement
+
+    phase = session.transactions._storage_phase
+    if not _stable_guard_cut(session) or phase_record_observations(phase) is None:
+        return NotImplemented
+    binding = closure.state.publications[2]
+    if binding is None:
+        return NotImplemented
+    approvals = [item for item in closure.state.approvals.values()
+                 if item.digest == binding["ceremony_approval_digest"]]
+    if len(approvals) != 1:
+        return NotImplemented
+    try:
+        parents = approvals[0].payload["parents"]
+        registration = parents["registration_record"]
+        roots = InputRoots(parents["connection_id"], registration["registration_id"],
+                           parents["registration_selection_id"], registration["origin"].get("remote_source_brane_id"))
+        coordinate = parents["authorization_profile_id"], closure.authorization_id
+    except (AttributeError, KeyError, TypeError, ValueError):
+        # Older approvals may require the ordinary source owner's historical lookup.
+        return NotImplemented
+    dialect = projection._dialect
+    source, standalone, maximum = current_input_program(
+        roots, bind=projection._bind, dialect=dialect, catalog_coordinate=coordinate, include_recipient=True,
+    )
+    guard = closure.guard
+    bound = len(guard.expected) + maximum
+    query, params = statement((guard.part, source), dialect=dialect, maximum_rows=bound, independent_owners=True)
+    cut = phase.read_checkpoint(phase.scope)
+    rows = projection._read(query, params, bound + 1)
+    phase.require_read_unchanged(phase.scope, cut)
+    direct = [row for row in rows if row["record_role"].startswith("guard_")]
+    if len(rows) > bound or not guard_records(guard, direct, prefix="guard_"):
+        # A changed guard must be evaluated by its ordinary owner. An
+        # overfull source cannot obscure missing or ambiguous authority rows.
+        return NotImplemented
+    names = ("record_role", "record_key", "record_position", *(column.rsplit(" AS ", 1)[-1] for column in source[2]))
+    source_rows = tuple({name: row[name] for name in names} for row in rows
+                        if not row["record_role"].startswith("guard_"))
+    key = catalog_rows_key(dialect, standalone, source[4], maximum)
+    read_phase_authority(session.transactions, session._connection, key, lambda: source_rows)
+    guard_fields = dict(guard.fields)
+    direct_rows = []
+    for row in direct:
+        role = row["record_role"].removeprefix("guard_")
+        direct_rows.append({"record_role": role, "record_key": row["record_key"],
+                            **{name: row[name] for name in guard_fields[role]}})
+    return tuple(direct_rows)
+
+
+def read_prompt_current(projection, session, observations, authorization_id, operation_id, selectors,
+                        *, resource_source=False):
     """Share provenance below temporary journal instances, never authority decisions."""
     loaded = False
 
@@ -182,9 +241,16 @@ def read_prompt_current(projection, session, observations, authorization_id, ope
         return None
     if not loaded:
         def read_guard(statement, parameters, maximum_rows):
+            def acquire_guard():
+                if resource_source:
+                    together = _guard_with_resource_source(projection, session, closure)
+                    if together is not NotImplemented:
+                        return together
+                return projection._read(statement, parameters, maximum_rows)
+
             return read_phase_authority(session.transactions, session._connection,
                 ("ceremony_guard", projection._dialect, statement, tuple(parameters.items())),
-                lambda: projection._read(statement, parameters, maximum_rows))
+                acquire_guard)
 
         if not guard_current(closure.guard, read=read_guard):
             observations.discard_prompt_facts()

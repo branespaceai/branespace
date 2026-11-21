@@ -514,6 +514,22 @@ class SQLiteAgentSessionTurnStore:
 
     def active_for_conversation(self, conversation_id: str) -> AgentSessionTurnRecord | None:
         conversation_id = validate_uuid("conversation_id", conversation_id)
+        # The queue owner may already have proved there are no active projection
+        # rows anywhere, in the same excluded writer. SQLite's ordinary query
+        # below selects only from this projection.
+        from branespace.data_layer.transactions.admission_rows import phase_record_observations
+        from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+        transactions = self._transactions
+        phase = getattr(transactions, "_storage_phase", None)
+        if (type(phase) is StorageObservationPhase and phase.session.turns is self
+                and phase.session._connection is self._connection and phase.session.transactions is transactions):
+            phase.require_scope(phase.scope)
+            retained = phase_record_observations(phase)
+            if retained is not None:
+                rows = retained.retained(("personal_turns", ("worker_frontier",)))
+                if type(rows) is tuple and len(rows) == 1 and rows[0]["has_active"] == 0:
+                    return None
         row = self._connection.execute(
             _TURN_SELECT
             + " WHERE conversation_id = ? "

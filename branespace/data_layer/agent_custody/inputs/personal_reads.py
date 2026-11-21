@@ -116,6 +116,108 @@ def _rows(connection, query, parameters, dialect, *, inventory=False):
 class PersonalInputReceiptReads:
     """Read detached handoff facts in the existing native operation on each backend."""
 
+    def pending_signal_at_entry(self):
+        """Return the scheduling selectors already acquired by this writer."""
+        phase = getattr(self._transactions, "_storage_phase", None)
+        if (type(phase) is StorageObservationPhase and phase.scope is self._scope
+                and self._scope is not None and phase._entry_visit is phase.observation
+                and self._transactions.pristine_writer(self._scope)):
+            phase.require_scope(self._scope)
+            return phase.observation.work_signal
+        return None
+
+    def preparation_input(self, principal, session_id, input_id):
+        """Supply both current rows to the host's pending-input cancellation guard."""
+        if not self._input_reads.session_reads_current(self):
+            return NotImplemented
+        with self.reader(principal) as inputs:
+            try:
+                current = inputs.get(input_id)
+            except Exception:
+                # A missing conversation takes precedence over a broken or foreign
+                # input, just as it does when the two readers are called separately.
+                if self._ownership.get_owned(session_id, principal) is None:
+                    return None, None
+                raise
+            ownership = self._ownership.get_owned(session_id, principal)
+        return ownership, current
+
+    def submission_session(self, session_id):
+        from branespace.data_layer.agent_custody.inputs.snapshot import read_submission_session
+
+        return read_submission_session(self, session_id)
+
+    @native_operation
+    def snapshot_for_enqueue(self, session_id, input_id):
+        from branespace.data_layer.agent_custody.inputs.snapshot import read_snapshot_facts
+
+        validate_uuid("input_id", input_id)
+        adapter = self._input_reads
+        if (adapter.eligible(self)
+                and getattr(self.snapshot_facts, "__func__", None) is adapter.snapshot_reader):
+            facts = read_snapshot_facts(self, session_id, requested_input_id=input_id)
+        else:
+            facts = self.snapshot_facts(session_id)
+        return facts, self.get(input_id)
+
+    @native_operation
+    def snapshot_for_claim(self, session_id):
+        from branespace.data_layer.agent_custody.inputs.snapshot import read_snapshot_facts
+
+        adapter = self._input_reads
+        if (adapter.eligible(self) and adapter.original_claim_readers(self)
+                and getattr(self.snapshot_facts, "__func__", None) is adapter.snapshot_reader):
+            return read_snapshot_facts(self, session_id, include_claim_command=True)
+        return self.snapshot_facts(session_id)
+
+    @native_operation
+    def settle_linked_input(self, session_id, input_id, revision, turn_id):
+        """Settle one acknowledged handoff against the exact current input and private turn."""
+        from branespace.data_layer.agent_custody.inputs.snapshot import read_latest_turn_facts
+
+        adapter = self._input_reads
+        if not adapter.eligible(self) or not adapter.session_reads_current(self):
+            return NotImplemented
+        self._require_writer()
+        floor = self._require().transition_sequence or 0
+        phase = self._transactions._storage_phase
+        cut = phase.read_checkpoint(self._scope) if type(phase) is StorageObservationPhase else None
+        session, turns, presence = read_latest_turn_facts(
+            self, session_id, history_floor=floor, inventory=True,
+        )
+        if presence is not None and presence[2] == 0:
+            phase.require_read_unchanged(self._scope, cut)
+            self._operation_admission[2][session_id, self._principal_scope] = False
+        turn = turns.get(turn_id) or self.get_turn(turn_id)
+        if (turn is None or turn.conversation_id != session_id or turn.state != "completed"
+                or turn.accepted_event_sequence <= floor):
+            return NotImplemented
+        # Include other pending inputs in the ordinary reconciliation. An
+        # independently submitted turn does not supersede this exact receipt.
+        known_turns = {**turns, turn_id: turn}
+        inputs = read_personal_list(self, session_id, active=True, adapter=adapter, known_turns=known_turns)
+        record = next((item for item in inputs if item.input_id == input_id), None)
+        if record is None:
+            # A different worker may have acknowledged this exact completion
+            # before the local terminal signal arrived. A matching committed
+            # revision retires that signal without writing a second event.
+            prior, current = adapter.read(self, (input_id,), known_turns={turn_id: turn})[0]
+            if (current and prior is not None and prior.session_id == session_id and prior.mode == "queue"
+                    and prior.state == "completed" and prior.revision == revision + 1 and prior.turn_id == turn_id):
+                drained = (not inputs and presence == (0, 0, 0) and session.active_turn_id is None
+                           and session.latest_turn_id == turn_id and session.latest_turn_state == "completed")
+                return prior, drained
+            return NotImplemented
+        if (record.session_id != session_id or record.revision != revision
+                or record.turn_id != turn_id or record.state != "running" or record.mode != "queue"):
+            return NotImplemented
+        result = self.advance(record, state="completed", reason=None)
+        if result != record.advance(state="completed", reason=None):
+            raise PendingInputConflict("Completed input differs from its linked turn.")
+        drained = (len(inputs) == 1 and presence == (0, 0, 0) and session.active_turn_id is None
+                   and session.latest_turn_id == turn_id and session.latest_turn_state == "completed")
+        return result, drained
+
     @native_operation
     def link_accepted_turn(self, record, accepted):
         """Use the accepting writer's checked private turn for the input handoff."""
@@ -146,9 +248,12 @@ class PersonalInputReceiptReads:
         self._operation_admission[1].add(current.conversation_id)
         return self.advance(record, state="running", turn_id=current.turn_id)
 
-    def _append_input_graph(self, record, previous, *, grouped):
-        from branespace.data_layer.agent_custody.graph_sets.command import write_graph
+    def _append_input_graph(self, record, previous, *, grouped, content=None):
+        from branespace.data_layer.agent_custody.graph_sets.command import GraphBody, write_graph
         from branespace.data_layer.agent_custody.graph_sets.write import RelationProjectionWriter
+        from branespace.kernel.domain.agents.sessions.pending_inputs import (
+            PERSONAL_INPUT_CONTENT_SCHEMA_ID,
+        )
         from branespace.kernel.domain.substrate.branes import RelationDraft
 
         fields = dict(event_type=INPUT_EVENT, source=INPUT_SOURCE, actor_id="local.node.operator",
@@ -168,16 +273,39 @@ class PersonalInputReceiptReads:
                     edge = self._relation_fields(record.input_id, role, target, None)
                     links.append((edge["relation_id"], RelationDraft(edge["relation_type"], edge["participants"]), 0))
                 writer = RelationProjectionWriter(self._connection, self._transactions, self._input_reads.dialect)
-                result = write_graph(writer, self._events, (fields,), allowed={(INPUT_EVENT, INPUT_SOURCE)},
-                                     nodes=((record.input_id, INPUT_BRANE, 0),), links=tuple(links))
+                body = None
+                if (record.mode == "queue" and type(content) is bytes and len(content) <= 65536
+                        and self._commands._content is self._content
+                        and session.brane_commands.supports_linked_content(self._scope, self._content)):
+                    body = GraphBody.prepare(record.input_id, PERSONAL_INPUT_CONTENT_SCHEMA_ID, content)
+                    if body.stored.object_id.value != record.command_object_id:
+                        raise PendingInputConflict("Pending input content differs from its canonical intent.")
+                publication = (record if previous is None and body is not None and record.mode == "queue"
+                               and record.revision == 1 and record.state == "pending" else None)
+                capture = None
+                if publication is not None:
+                    from branespace.data_layer.transactions.observations import (
+                        fixed_writer_reads_excluded,
+                    )
+
+                    if fixed_writer_reads_excluded(session):
+                        from .intake_candidates import IntakeCommand
+
+                        capture = IntakeCommand(record.input_id, record.command_object_id)
+                result = write_graph(
+                    writer, self._events, (fields,), allowed={(INPUT_EVENT, INPUT_SOURCE)},
+                    nodes=((record.input_id, INPUT_BRANE, 0),), links=tuple(links), body=body,
+                    pending_input=publication, command_capture=capture,
+                )
                 if result is not NotImplemented:
-                    return result[0][0], True
+                    stored = body.stored if body is not None else None
+                    return result[0][0], True, stored, publication is not None, capture
         event = self._events.append(**fields)
         if previous is None:
             self._branes.create_brane(brane_id=record.input_id, brane_type=INPUT_BRANE, source_event_id=event.id)
             if not grouped:
                 self._create_relation(record.input_id, "conversation", record.session_id, event.id)
-        return event, False
+        return event, False, None, False, None
 
     def _write_input_links(self, record, previous, event_id, *, grouped):
         from branespace.kernel.domain.substrate.branes import RelationDraft
@@ -207,12 +335,34 @@ class PersonalInputReceiptReads:
 
     @native_operation
     def claim_command(self, record):
+        from branespace.data_layer.agent_custody.inputs.intake_candidates import IntakeCommand
         from branespace.kernel.domain.substrate.objects import ObjectId
 
-        current = self.require_claim(record)
-        if not self._input_reads.eligible(self):
+        adapter = self._input_reads
+        if not adapter.eligible(self):
+            current = self.require_claim(record)
             return current, self.command(current)
-        return current, self._commands.read(brane_id=current.input_id, object_id=ObjectId(current.command_object_id))
+        objects = self._commands
+        if type(record) is PendingInput and adapter.original_claim_readers(self):
+            # The claim needs the private session and its latest turn after the
+            # reservation write. Let that same read supply the first ownership check.
+            if not self._readonly:
+                from branespace.data_layer.agent_custody.inputs.snapshot import (
+                    read_submission_session,
+                )
+
+                read_submission_session(self, record.session_id)
+            capture = IntakeCommand(record.input_id, record.command_object_id)
+            current = self.require_claim(record, _command=capture)
+            if capture.rows is not None:
+                selected = objects._read_command_batch(
+                    ((current.input_id, ObjectId(current.command_object_id)),), intake_command=capture,
+                )
+                if selected is not NotImplemented:
+                    return current, selected[0]
+        else:
+            current = self.require_claim(record)
+        return current, objects.read(brane_id=current.input_id, object_id=ObjectId(current.command_object_id))
 
     @native_operation
     def checked_commands(self, records):
@@ -259,6 +409,7 @@ class PersonalInputReceiptReads:
 class PersonalInputReadAdapter:
     def __init__(self, cls, dialect, *, event_type, metadata_type, relations):
         self.cls, self.dialect, self.decode = cls, dialect, event_decoder(dialect)
+        self.snapshot_reader = cls.snapshot_facts
         self.routing = RoutingReadAdapter(cls, dialect)
         self.relations = relations
         self.relation_reader = relations.get_relations
@@ -281,6 +432,21 @@ class PersonalInputReadAdapter:
             and all(getattr(getattr(participant, name), "__func__", None) is original for name, original in methods)
             for field, cls, methods in self.session_readers
         )
+
+    def original_claim_readers(self, store):
+        """Only the adjacent native intake and exact command decoder share a result."""
+        base = "branespace.data_layer." + self.dialect + ".agents."
+        package = "pending_inputs" if self.dialect == "sqlite" else "inputs"
+        intake = "conversation_turns" if self.dialect == "sqlite" else "conversations"
+        expected, read, batch = import_module(base + package + ".commands")._CLAIM_COMMAND
+        guard, facts = import_module(base + intake + ".intake")._CLAIM_INTAKE
+        commands, intake = store._commands, store._intake
+        return (type(commands) is expected and type(intake) is guard
+                and getattr(commands.read, "__func__", None) is read
+                and getattr(commands._read_command_batch, "__func__", None) is batch
+                and getattr(intake._facts, "__func__", None) is facts
+                and commands._connection is store._connection is intake._connection
+                and commands._transactions is store._transactions is intake._transactions)
 
     def group_creation_links(self, store):
         """Defer the conversation edge only across the selected owner's fixed content publication."""
@@ -381,7 +547,13 @@ class PersonalInputReadAdapter:
         except RoutingAttemptConflict as error:
             raise PendingInputConflict("Personal route contradicts canonical facts.") from error
 
-    def _read(self, store, identities, *, recovery, known_turns=None, inventory=None):
+    def _read(self, store, identities, *, recovery, known_turns=None, inventory=None, include_claim_command=False):
+        from branespace.data_layer.agent_custody.turns.private_owner import (
+            decode_input_owner,
+            input_owner_columns,
+            owned_resource_key,
+        )
+
         native, dialect = _Native(self.dialect), self.dialect
         if inventory is None:
             cte, parameters = selector_table(
@@ -426,6 +598,37 @@ class PersonalInputReadAdapter:
             link_cte, link_column = input_link_rows(native, active_only=inventory is not None)
             cte += "," + link_cte
             fields.append(link_column)
+        current = store._require()
+        phase = getattr(store._transactions, "_storage_phase", None)
+        admission = store._operation_admission
+        owner_plan = None
+        if (not recovery and inventory is None and len(identities) == 1
+                and (admission is None or not admission[1]) and type(phase) is StorageObservationPhase
+                and phase.session.ownership is store._ownership and phase.scope is store._scope):
+            owner_plan = input_owner_columns(store, native, current, identities[0])
+        if owner_plan is not None:
+            definitions, column, owner_values = owner_plan
+            cte += definitions
+            fields.append(column)
+            parameters.update(owner_values)
+        share_owner = owner_plan is not None and (phase.scope is None or fixed_writer_reads_excluded(phase.session))
+        owner_cut = phase.read_checkpoint(phase.scope) if share_owner else None
+        command_join = ""
+        command_names = ()
+        if include_claim_command:
+            from .command_rowsets import (
+                claim_command_parts,
+                command_parameters,
+                observed_command_rows,
+            )
+
+            definitions, command_names = claim_command_parts(dialect)
+            cte += "," + ",".join(definitions)
+            fields.extend(("cc.claim_id", *("cc." + name for name in command_names)))
+            parameters.update({key: value for key, value in command_parameters(None, None).items()
+                               if key not in ("command_identity", "command_brane")})
+            command_join = " LEFT JOIN claim_command cc ON cc.claim_id=s.input_id AND e.id=b.source_event_id"
+            command_cut = phase.read_checkpoint(phase.scope)
         captured = (
             f"EXISTS (SELECT 1 FROM {native.table('managed_pending_input_origins')} m "
             "WHERE m.input_id=s.input_id) OR EXISTS (SELECT 1 FROM "
@@ -459,18 +662,22 @@ class PersonalInputReadAdapter:
             + native.table("branes")
             + " b ON b.id=s.input_id LEFT JOIN "
             + "matched_input_events e ON e.selector_index=s.selector_index"
+            + command_join
             + " ORDER BY s.selector_index,e.sequence"
         )
-        found, expected_relations, expected_turns, owners = [], [], [], {}
+        found, expected_relations, expected_turns = [], [], []
+        claim_rows = None
+        recovery_owners, acquired_owners = {}, {}
         relations, separate_links = {}, []
         checked_foreign = set()
         required_owners = set()
-        current = store._require()
         with _rows(store._connection, query, parameters, dialect, inventory=inventory is not None) as rows:
             for ordinal, (index, group) in enumerate(groupby(rows, key=lambda row: row["selector_index"])):
                 if type(index) is not int or index != ordinal:
                     raise PendingInputConflict("Personal input set differs from its selectors.")
                 first = next(group)
+                if command_names and first["claim_id"] is not None:
+                    claim_rows = first["claim_id"], {name: first[name] for name in command_names}
                 if (inventory is not None and first["input_state"] in {"completed", "removed"}
                         and first["fact_source"] == INPUT_SOURCE and first["fact_actor_id"] == "local.node.operator"):
                     from branespace.data_layer.agent_custody.inputs.personal_facts import (
@@ -497,9 +704,9 @@ class PersonalInputReadAdapter:
                         continue
                     raise PendingInputConflict("Personal input projection or provenance is unavailable.")
                 session_id = event.payload.get("session_id")
-                if recovery and session_id not in owners:
-                    owners[session_id] = store._recovery_owner(session_id)
-                owner = owners[session_id] if recovery else principal
+                if recovery and session_id not in recovery_owners:
+                    recovery_owners[session_id] = store._recovery_owner(session_id)
+                owner = recovery_owners[session_id] if recovery else principal
                 check_deletion = (first["has_deletion"] != 0 or first["input_session_id"] != session_id
                                   or owner != principal)
                 if check_deletion and store._deleted(session_id, owner):
@@ -516,7 +723,15 @@ class PersonalInputReadAdapter:
                     continue
                 if first["input_input_id"] is None:
                     raise PendingInputConflict("Personal input projection is unavailable.")
-                required_owners.add(validate_uuid("session_id", session_id))
+                session_id = validate_uuid("session_id", session_id)
+                required_owners.add(session_id)
+                if (owner_plan is not None and first["input_session_id"] == session_id
+                        and first["input_owner_graph"] is not None):
+                    # The ordered input's creation and its projected conversation
+                    # must agree before lending its canonical private graph.
+                    actual_owner = decode_input_owner(store, session_id, first["input_owner_graph"])
+                    if actual_owner is not None:
+                        acquired_owners[session_id] = actual_owner
                 record, start, end, links, turn_sequence = decode_input(first, event, group, self.decode)  # noqa: B031
                 if inventory is not None and (record.input_id != first["selector_identity"]
                         or record.session_id != inventory or record.state not in ACTIVE_INPUT_STATES):
@@ -539,6 +754,17 @@ class PersonalInputReadAdapter:
                 found.append((record, historical is None or historical.history_id == current.history_id))
         admitted = store._operation_admission
         missing = tuple(sorted(required_owners.difference(admitted[1] if admitted is not None else ())))
+        if owner_plan is not None and len(missing) == 1 and missing[0] in acquired_owners:
+            session_id, = missing
+            store._ownership.require_private_scope(principal)
+            if share_owner:
+                phase.require_read_unchanged(phase.scope, owner_cut)
+                read_observed_record(store._ownership, participant="ownership",
+                                     key=owned_resource_key(store._ownership, session_id, principal),
+                                     read=lambda: acquired_owners[session_id])
+            if admitted is not None:
+                admitted[1].add(session_id)
+            missing = ()
         if len(missing) == 1:
             store._owner(missing[0])
         elif missing:
@@ -586,6 +812,16 @@ class PersonalInputReadAdapter:
                         raise PendingInputConflict(
                             "Personal input turn belongs to another conversation."
                         )
+        if claim_rows is not None:
+            from branespace.kernel.domain.substrate.objects import ObjectId
+
+            phase.require_read_unchanged(phase.scope, command_cut)
+            identity, source = claim_rows
+            for record, current in found:
+                if current and record is not None and record.input_id == identity and record.state == "pending":
+                    selector = (identity, ObjectId(record.command_object_id))
+                    observed_command_rows(store._commands, dialect, (selector,), lambda _keys: (source,))
+                    break
         return tuple(found)
 
     def recovery_sessions(self, store, candidates):
@@ -616,16 +852,17 @@ class PersonalInputReadAdapter:
         return tuple(sorted(sessions))
 
 
-def read_personal_list(store, session_id, *, active, adapter, known_turns=None):
+def read_personal_list(store, session_id, *, active, adapter, known_turns=None, include_claim_command=False):
     if type(session_id) is not str or type(active) is not bool:
         return _read_personal_list(store, session_id, active=active, adapter=adapter)
     return adapter.observe(store, ("input_inventory", session_id, active),
-        lambda: _read_personal_list(store, session_id, active=active, adapter=adapter, known_turns=known_turns),
+        lambda: _read_personal_list(store, session_id, active=active, adapter=adapter, known_turns=known_turns,
+                                    include_claim_command=include_claim_command),
         related=(lambda values: {("canonical_input_set", (row.input_id,), False): ((row, True),)
                                  for row in values}) if active else None)
 
 
-def _read_personal_list(store, session_id, *, active, adapter, known_turns=None):
+def _read_personal_list(store, session_id, *, active, adapter, known_turns=None, include_claim_command=False):
     if store._deleted(session_id):
         return ()
     store._owner(session_id)
@@ -637,7 +874,8 @@ def _read_personal_list(store, session_id, *, active, adapter, known_turns=None)
     checked = (cut is not None and type(phase) is StorageObservationPhase and session_id in cut[1]
                and phase.read_checkpoint(phase.scope) == cut[0])
     if active and native and not checked:
-        values = adapter._read(store, (), recovery=False, known_turns=known_turns, inventory=session_id)
+        values = adapter._read(store, (), recovery=False, known_turns=known_turns, inventory=session_id,
+                               include_claim_command=include_claim_command)
     else:
         with closing(store._input_ids(session_id, active)) as candidates:
             identities = tuple(candidates)

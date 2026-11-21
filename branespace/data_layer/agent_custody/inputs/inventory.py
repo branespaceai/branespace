@@ -18,7 +18,7 @@ from branespace.kernel.domain.substrate.storage import storage_payload_digest
 
 
 def candidate_inputs(store, read_candidates, *, dialect):
-    """Retain only a completed audit from an admitted readonly native lease."""
+    """Publish a completed audit of the committed prefix after its owner settles."""
     proof = store._input_prefix
     if proof is None or not proof.eligible(store._scope):
         with closing(read_candidates()) as candidates:
@@ -52,7 +52,7 @@ def candidate_inputs(store, read_candidates, *, dialect):
         else:
             with closing(read_candidates()) as candidates:
                 yield from candidates
-        proof.stage_frontier(observed)
+        proof.stage_frontier(observed, transactions=store._transactions, scope=store._scope)
     except GeneratorExit:
         # Early positive probes cannot publish a partially checked prefix.
         raise

@@ -20,6 +20,10 @@ class NotificationRepository(Protocol):
 
     def get(self, notification_id: str) -> Notification | None: ...
 
+    def publication_candidate(self, notification_id: str) -> Notification | None:
+        self.require_ready()
+        return self.get(notification_id)
+
     def unread_count(self) -> int: ...
 
     def list_page(

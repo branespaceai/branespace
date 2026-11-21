@@ -4,11 +4,16 @@ from contextlib import nullcontext
 
 from branespace.data_layer.sqlite.serialization.json_codec import encode_canonical_json
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
-from branespace.data_layer.sqlite.substrate.settings.store import SQLiteSettingsStore
+from branespace.data_layer.sqlite.substrate.settings.store import (
+    SQLiteSettingsStore,
+    setting_from_row,
+)
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.substrate.settings import SETTING_EVENT_SOURCE, SETTING_EVENT_TYPE
+
+_SETTING_GET = SQLiteSettingsStore.get
 
 _ACTOR = "local.node.operator"
 _MAX_REVISION = 2**53 - 1
@@ -36,6 +41,14 @@ class EventBackedSettingStore:
         with nullcontext() if self._db.in_transaction else sqlite_read_snapshot(
             self._db, transactions=self._transactions
         ):
+            from branespace.data_layer.transactions.setting_facts import current_setting
+
+            if (type(self._settings) is SQLiteSettingsStore and self._settings._connection is self._db
+                    and getattr(self._settings.get, "__func__", None) is _SETTING_GET):
+                observed = current_setting(self, self._coordinate, dialect="sqlite", decode_setting=setting_from_row,
+                                           decode_event=event_from_row, encode=encode_canonical_json)
+                if observed is not NotImplemented:
+                    return observed
             setting = self._settings.get(**self._coordinate)
             row = self._db.execute(
                 "SELECT * FROM events WHERE event_type = ? "

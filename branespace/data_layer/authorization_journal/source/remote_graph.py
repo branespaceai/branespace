@@ -45,7 +45,7 @@ class SourceGraphFacts:
 
 
 @lru_cache(maxsize=5)
-def source_graph_query(dialect):
+def source_graph_parts(dialect):
     native = _Native(dialect)
     bind, table = native.bind, native.table
     identity, relation = bind("source_identity"), bind("source_relation")
@@ -78,6 +78,12 @@ def source_graph_query(dialect):
                                  for field in fields),
                            "source_graph_" + name + " v", "1=1", dialect=dialect) + " AS " + name + "_rows"
                for name, fields, _ in _SETS if name in queries]
+    return tuple(ctes), tuple(columns)
+
+
+@lru_cache(maxsize=5)
+def source_graph_query(dialect):
+    ctes, columns = source_graph_parts(dialect)
     return "WITH " + ",".join(ctes) + " SELECT " + ",".join(columns) + (
         " FROM dual" if dialect == "oracle" else ""
     )
@@ -97,14 +103,21 @@ def _one(rows, *, optional=False):
     return rows[0]
 
 
-def _records(store, identity, dialect):
-    parameters = {
+def source_graph_parameters(identity):
+    return {
         "source_identity": identity,
         "source_relation": str(uuid5(UUID(identity), REMOTE_SOURCE_CONNECTION_RELATION)),
         "source_connection_created": CONNECTION_CREATED_EVENT_TYPE,
     }
-    result = _read(store._connection, source_graph_query(dialect), parameters, dialect=dialect, bound=1)
-    raw = _one(result)
+
+
+def _records(store, identity, dialect):
+    result = _read(store._connection, source_graph_query(dialect), source_graph_parameters(identity),
+                   dialect=dialect, bound=1)
+    return source_graph_groups(_one(result), dialect)
+
+
+def source_graph_groups(raw, dialect):
     groups = {}
     for name, fields, maximum in _SETS:
         rows = [] if name == "adjacency" and dialect != "sqlite" else unpack(raw[name + "_rows"])
@@ -135,6 +148,10 @@ def _result(value, groups, with_head):
 
 def read_source_graph(store, identity, *, dialect, event, with_head=False):
     groups = _records(store, identity, dialect)
+    return decode_source_graph(store, identity, groups, event=event, with_head=with_head)
+
+
+def decode_source_graph(store, identity, groups, *, event, with_head):
     row = _one(groups["projection"], optional=True)
     heads = tuple(event(value) for value in groups["heads"])
     current = source_head(heads)

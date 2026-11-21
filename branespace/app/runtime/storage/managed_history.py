@@ -140,12 +140,33 @@ class HistoryBoundStorage:
             reader = getattr(self.native, "scoped_admission_facts", None)
             return NotImplemented if reader is None else reader(request)
 
+    def model_run_admission_facts(self, request, locator):
+        if request.history != self.binding.admission:
+            raise CoreStorageUnavailable("Model Run differs from admitted history.")
+        with admitted_history(self.binding):
+            reader = getattr(self.native, "model_run_admission_facts", None)
+            return NotImplemented if reader is None else reader(request, locator)
+
     def conversation_source_read_facts(self, request, sources):
         if request.history != self.binding.admission:
             raise CoreStorageUnavailable("Conversation sources differ from admitted history.")
         with admitted_history(self.binding):
             read = getattr(self.native, "conversation_source_read_facts", None)
             return NotImplemented if read is None else read(request, sources)
+
+    def host_runtime_changes(self, history, cursor):
+        if history != self.binding.admission:
+            raise CoreStorageUnavailable("Runtime preparation differs from admitted history.")
+        with admitted_history(self.binding):
+            reader = getattr(self.native, "host_runtime_changes", None)
+            return NotImplemented if reader is None else reader(history, cursor)
+
+    def host_preparation_frontiers(self, history, frontiers):
+        if history != self.binding.admission:
+            raise CoreStorageUnavailable("Runtime preparation differs from admitted history.")
+        with admitted_history(self.binding):
+            reader = getattr(self.native, "host_preparation_frontiers", None)
+            return NotImplemented if reader is None else reader(history, frontiers)
 
     def personal_turn_view_facts(self, history, conversation_id, turn_id, profiles, *, include_progress=True):
         if history != self.binding.admission:
@@ -448,7 +469,8 @@ class HistoryBoundHandle:
 # their exact native reader. Other startup or preparation callers have their
 # own provider identity requirements.
 _SCOPED_HISTORY_READERS = (HistoryBoundStorage.scoped_admission_facts,
-                           HistoryBoundStorage.model_disclosure_facts)
+                           HistoryBoundStorage.model_disclosure_facts,
+                           HistoryBoundStorage.model_run_admission_facts)
 _HISTORY_PHASE_READER = HistoryBoundStorage.phase_session
 
 
@@ -470,5 +492,6 @@ def has_native_scoped_reader(provider):
         return (type(provider.binding) is CoreHistoryBinding
                 and HistoryBoundStorage.scoped_admission_facts is _SCOPED_HISTORY_READERS[0]
                 and HistoryBoundStorage.model_disclosure_facts is _SCOPED_HISTORY_READERS[1]
+                and HistoryBoundStorage.model_run_admission_facts is _SCOPED_HISTORY_READERS[2]
                 and initial_preparation_provider_original(provider.native))
     return initial_preparation_provider_original(provider)

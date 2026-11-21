@@ -1,9 +1,9 @@
 """MySQL statistics joins preserve whole identities and one count per attempted call."""
 
-AGENT_RUN_QUERY = (
+AGENT_RUN_CTES = (
     "\n"
-    "WITH requested AS (\n"
-    "    SELECT * FROM JSON_TABLE(%(requested)s,'$[*]' COLUMNS (\n"
+    "requested AS (\n"
+    "    SELECT * FROM JSON_TABLE(%(usage_requested)s,'$[*]' COLUMNS (\n"
     "        root_index FOR ORDINALITY, root_id LONGTEXT PATH '$.root_id',\n"
     "        job_id LONGTEXT PATH '$.job_id',run_id LONGTEXT PATH '$.run_id')) AS json_input_0\n"
     "), calls AS (\n"
@@ -90,6 +90,8 @@ AGENT_RUN_QUERY = (
     "    LEFT JOIN native_stat_values output_value ON output_value.source_event_id=e.id\n"
     "      AND output_value.metric_id=%(output_metric)s\n"
     ")\n"
+)
+AGENT_RUN_TOTALS = (
     "SELECT root_index,SUM(input_tokens) AS input_tokens,SUM(output_tokens) AS output_tokens,\n"
     "    COUNT(*) AS attempted_calls,\n"
     "    SUM(CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL THEN 1 ELSE 0 END) AS "
@@ -98,6 +100,8 @@ AGENT_RUN_QUERY = (
     "incomplete_calls\n"
     "FROM per_call GROUP BY root_index\n"
 )
+
+AGENT_RUN_QUERY = "WITH " + AGENT_RUN_CTES + AGENT_RUN_TOTALS
 
 _VALUES_FILTER = (
     "\nFROM native_stat_values v JOIN events e ON e.id=v.source_event_id\nWHERE "

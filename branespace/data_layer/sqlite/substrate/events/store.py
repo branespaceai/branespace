@@ -961,8 +961,9 @@ _EVENT_COMMAND_IMPLEMENTATIONS = capture_event_implementations(globals(), dialec
 _SCALAR_EVENT_READ = SQLiteEventStore.get_event
 
 
+_MODEL_EVENT_STORE = SQLiteEventStore
 _MODEL_EVENT_READERS = tuple(
     (name, getattr(SQLiteEventStore, name)) for name in (
-        "read_event_windows", "list_events_by_type", "get_event", "read_agent_relation_events",
+        "read_event_windows", "list_events_by_type", "get_event", "read_agent_relation_events", "read_model_run_candidates",
     )
 )

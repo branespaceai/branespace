@@ -36,8 +36,7 @@ def start_context_journal(owner, units, *, target, compactor, profile, actor_id,
         else:
             operation_id = None
     if operation_id is not None:
-        journal = ContextJournal(storage_provider=owner.storage_provider, principal=owner.principal,
-            conversation_id=owner.conversation_id, operation_id=operation_id, actor_id=actor_id)
+        journal = ContextJournal.from_committed_begin(owner.storage_provider, command, operation_id)
         return units, {}, journal
     # A candidate may require reading and validating every covered source. Release
     # the writer during that work and acquire fresh authority at the actual start.

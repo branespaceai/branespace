@@ -24,13 +24,16 @@ from branespace.data_layer.mysql.runtime.identity import inspect_core_identity
 from branespace.data_layer.mysql.runtime.provider_selection import require_selected_revision
 from branespace.data_layer.mysql.substrate.events import MySQLEventStore, _event
 from branespace.data_layer.mysql.substrate.statistics_queries import (
+    AGENT_RUN_CTES,
     AGENT_RUN_QUERY,
+    AGENT_RUN_TOTALS,
     DAILY_INCOMPLETE,
     DAILY_REPORTED,
     DAILY_VALUES,
 )
 from branespace.data_layer.mysql.transactions.connections import runtime_session
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
+from branespace.data_layer.transactions.run_statistics import admitted_run_usage, aggregate_usage
 from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,
     NATIVE_METRICS,
@@ -55,6 +58,7 @@ class MySQLNativeStatsRepository:
         self,
         destination: MySQLDestination,
         *,
+        stats_reader=None,
         expected_identity: CoreStoreIdentity,
         expected_revision: CoreStorageRevision | None = None,
         expected_history: CoreHistoryAdmission | None = None,
@@ -72,6 +76,7 @@ class MySQLNativeStatsRepository:
             )
         ):
             raise CoreStorageUnavailable("Native statistics storage binding is invalid.")
+        self._stats_reader = stats_reader
         self._destination = destination
         self._identity = expected_identity
         self._revision = expected_revision
@@ -218,37 +223,18 @@ class MySQLNativeStatsRepository:
             return {}
         if len(scopes) > 100:
             raise ValueError("Agent statistics read exceeds the session page bound.")
-        result = {scope.invocation_id: NativeStatsAggregate({}, 0, 0, 0) for scope in scopes}
-        if len(result) != len(scopes):
+        if len({scope.invocation_id for scope in scopes}) != len(scopes):
             raise ValueError("Agent statistics scopes must be distinct.")
         requested = json.dumps(
             [{"root_id": s.invocation_id, "job_id": s.job_id, "run_id": s.run_id} for s in scopes]
         )
+        parameters = dict(usage_requested=requested, input_metric=INPUT_TOKENS, output_metric=OUTPUT_TOKENS)
+        if self._stats_reader is not None:
+            return admitted_run_usage(self, scopes, dialect="mysql", ctes=AGENT_RUN_CTES,
+                                      totals=AGENT_RUN_TOTALS, parameters=parameters)
         with self._read() as connection:
-            for record in native_rows(
-                connection,
-                AGENT_RUN_QUERY,
-                {
-                    "requested": requested,
-                    "input_metric": INPUT_TOKENS,
-                    "output_metric": OUTPUT_TOKENS,
-                },
-            ):
-                values = {
-                    metric: int(record[column])
-                    for metric, column in (
-                        (INPUT_TOKENS, "input_tokens"),
-                        (OUTPUT_TOKENS, "output_tokens"),
-                    )
-                    if record[column] is not None
-                }
-                result[scopes[record["root_index"] - 1].invocation_id] = NativeStatsAggregate(
-                    values,
-                    int(record["attempted_calls"]),
-                    int(record["reported_calls"]),
-                    int(record["incomplete_calls"]),
-                )
-        return result
+            records = native_rows(connection, AGENT_RUN_QUERY, parameters)
+            return aggregate_usage(scopes, records, indexed=True)
 
     def read_daily(
         self,

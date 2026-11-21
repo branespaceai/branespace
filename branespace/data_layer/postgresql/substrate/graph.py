@@ -219,7 +219,7 @@ class PostgreSQLRelationStore:
         from branespace.data_layer.agent_custody.graph_sets.read import read_relation_matches
 
         return read_relation_matches(
-            self._connection, selectors, dialect='postgresql', decode=_relation
+            self._connection, selectors, store=self, dialect='postgresql', decode=_relation
         )
 
     def get_relations(self, relation_ids) -> dict[str, Relation]:

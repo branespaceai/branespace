@@ -363,7 +363,7 @@ class RemoteCatalogDiscovery:
         try:
             with self._authority._lock:
                 requirement = self._authority._require(identity)
-                self._authority._require_current(
+                current_requirement = self._authority._require_current(
                     requirement, maintenance=True, _runtime_observation=observation
                 )
                 route = self._route(requirement)
@@ -401,7 +401,7 @@ class RemoteCatalogDiscovery:
             report_catalog_review_failure(error, phase="before_credentials")
             raise RemoteCatalogDiscoveryConflict("remote_catalog_review_unavailable") from None
         self._require_command_current(command)
-        refreshed = prepare_catalog_credentials(self, requirement, refresh_deadline, command)
+        refreshed = prepare_catalog_credentials(self, requirement, refresh_deadline, command, current_requirement)
         try:
             self._require_command_current(command)
             if refreshed and self._authority._clock() >= requirement.deadline:

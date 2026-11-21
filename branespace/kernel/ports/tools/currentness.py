@@ -67,6 +67,7 @@ class PublicCatalogSelector:
     revision: int
     readiness_revision: int
     snapshot_id: str
+    selected_definitions: tuple[tuple[str, str], ...] | None = None
 
     def __post_init__(self):
         if (type(self.source_id) is not str or not 0 < len(self.source_id) <= 256
@@ -76,6 +77,10 @@ class PublicCatalogSelector:
                 or type(self.snapshot_id) is not str
                 or str(UUID(self.snapshot_id)) != self.snapshot_id):
             raise ValueError("function_tool_public_catalog_selector_invalid")
+        if self.selected_definitions is not None:
+            from branespace.kernel.domain.tools.remote.selection import require_catalog_selection
+
+            require_catalog_selection(self.selected_definitions)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -156,6 +161,7 @@ class FunctionToolCurrentnessRequest:
     context: ContextCurrentnessRequest | None = None
     public_catalogs: tuple[PublicCatalogSelector, ...] = ()
     settings_plugin_ids: tuple[str, ...] = ()
+    fresh_authority: bool = False
 
     def __post_init__(self):
         _validate_settings_selectors(self.settings_plugin_ids)
@@ -163,7 +169,7 @@ class FunctionToolCurrentnessRequest:
             type(self.acquisition_id) is not str
             or str(UUID(self.acquisition_id)) != self.acquisition_id
             or type(self.history) is not CoreHistoryAdmission
-            or type(self.read_steering_inputs) is not bool
+            or type(self.read_steering_inputs) is not bool or type(self.fresh_authority) is not bool
             or type(self.public_catalogs) is not tuple or len(self.public_catalogs) > MAX_SELECTED_TOOLS
             or any(type(value) is not PublicCatalogSelector for value in self.public_catalogs)
             or len(set(self.public_catalogs)) != len(self.public_catalogs)
@@ -252,6 +258,7 @@ class FunctionToolMoveCurrentnessRequest:
     move_type: str | None
     move_states: tuple[MoveState, ...]
     settings_plugin_ids: tuple[str, ...] = ()
+    fresh_authority: bool = False
 
     def __post_init__(self):
         _validate_settings_selectors(self.settings_plugin_ids)
@@ -264,6 +271,7 @@ class FunctionToolMoveCurrentnessRequest:
             or type(self.expected_profile) is not SequentialAgentRunCompositionPresetRecord
             or type(self.expected_turn) is not AgentSessionTurnRecord
             or type(self.expected_principal) is not PrincipalScope
+            or type(self.fresh_authority) is not bool
             or type(self.callback_ordinal) is not int or not 0 <= self.callback_ordinal < 2**63 - 1
             or (self.callback_ordinal == 0 and (self.move_id is not None or self.move_type is not None))
             or (self.callback_ordinal > 0 and (

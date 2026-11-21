@@ -207,18 +207,17 @@ def _require_closure_eligible_running_facts(
     lifecycle: AgentRunLifecycle,
     agent_run_invocation_id: str,
 ) -> tuple[AgentRunFactValidationResult, AgentRunTerminalEligibility]:
+    identity = lifecycle_identity(lifecycle=lifecycle, agent_run_invocation_id=agent_run_invocation_id)
     facts = validate_agent_run_running_prefix(
         runtime=runtime,
         events=events,
         relations=relations,
         job_id=lifecycle.job_id,
+        locator=identity,
     )
     eligibility = classify_agent_run_terminal_eligibility(
         facts,
-        identity=lifecycle_identity(
-            lifecycle=lifecycle,
-            agent_run_invocation_id=agent_run_invocation_id,
-        ),
+        identity=identity,
     )
     if eligibility.state == "structural_invalid":
         raise _StructuralAgentFactInvalid(LIFECYCLE_INVALID_REASON)

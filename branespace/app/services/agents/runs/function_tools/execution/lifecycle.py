@@ -78,7 +78,7 @@ def function_tool_lifecycle_readback(*, model, journal, storage_phase=None):
         journal._require_storage(phase)
 
 
-def read_function_tool_lifecycle_records(*, model, journal, retained=(), storage_phase=None):
+def read_function_tool_lifecycle_records(*, model, journal, retained=(), storage_phase=None, parents=None):
     """Read back the exact acknowledged union owned by the serial callback services."""
     with function_tool_lifecycle_readback(
         model=model, journal=journal, storage_phase=storage_phase
@@ -89,7 +89,21 @@ def read_function_tool_lifecycle_records(*, model, journal, retained=(), storage
         for invocation_id, acknowledged in journal._records.items():
             if phase.session.tool_invocations.get(invocation_id) != acknowledged:
                 raise ValueError
-        moves = tuple(phase.session.runtime.list_moves_for_run(model._bound.identity.run_id))
+        store = phase.session.runtime
+        if parents is None:
+            moves = tuple(store.list_moves_for_run(model._bound.identity.run_id))
+        else:
+            job, run = parents
+            if run.id != model._bound.identity.run_id:
+                raise ValueError("function_tool_lifecycle_parent_changed")
+            acquire = getattr(type(store), "get_job_run_moves", None)
+            observed = (acquire(store, job.id, run.id, prefix_limit=len(records) + 1)
+                        if callable(acquire) else NotImplemented)
+            if observed is NotImplemented:
+                return NotImplemented
+            observed_job, observed_run, moves = observed
+            if (observed_job, observed_run) != parents:
+                raise ValueError("function_tool_lifecycle_parent_changed")
         if tuple(record.move for record in records) != moves:
             raise ValueError
     return records

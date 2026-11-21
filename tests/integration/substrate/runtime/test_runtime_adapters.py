@@ -306,6 +306,29 @@ class RuntimeAdapterContract:
         self.assertEqual((first.sequence, second.sequence, other.sequence), (1, 2, 1))
         self.assertIsNone(self.runtime.get_move(aborted.id))
 
+    def test_short_inspection_reads_one_run_and_its_exact_move_prefix(self):
+        from branespace.kernel.ports.extensions.runtime import RunInspectionPrefix
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        with self.transactions.transaction():
+            job = self.runtime.create_job(job_type="test", payload={"title": "inspection"})
+            run = self.runtime.create_run(job_id=job.id)
+            self.assertEqual(self.runtime.read_inspection_prefix(job.id), RunInspectionPrefix(job, run, ()))
+            moves = tuple(self.runtime.create_move(run_id=run.id, move_type="test", payload={"i": i}) for i in range(100))
+            meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+            with meter.enabled(), meter.measure("inspection"):
+                actual = self.runtime.read_inspection_prefix(job.id)
+            self.assertEqual(actual, RunInspectionPrefix(job, run, moves))
+            self.assertEqual(meter.report()["windows"]["inspection"]["product"]["execute"], 1)
+            with patch.object(self.runtime, "get_job", wraps=self.runtime.get_job):
+                self.assertIs(self.runtime.read_inspection_prefix(job.id), NotImplemented)
+            self.runtime.create_move(run_id=run.id, move_type="overflow", payload={})
+            self.assertIs(self.runtime.read_inspection_prefix(job.id), NotImplemented)
+            self.runtime.create_run(job_id=job.id)
+            self.assertIs(self.runtime.read_inspection_prefix(job.id), NotImplemented)
+
     def test_move_allocation_checks_parent_without_a_separate_parent_read(self):
         with self.transactions.transaction():
             job = self.runtime.create_job(job_type="test", payload={})

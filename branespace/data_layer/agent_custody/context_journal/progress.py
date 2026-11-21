@@ -32,6 +32,8 @@ from branespace.kernel.services.branes.identity_facts import require_relation_fa
 from .progress_reads import read_progress_events
 from .publication_graph import classify_context_commit, preserved_context_domains
 
+_READ_PROGRESS_EVENTS = read_progress_events
+
 
 def record_context_progress(provider, command, *, dialect, expected_history=None):
     if type(command) is not ContextProgressCommand:
@@ -74,10 +76,20 @@ def _execute(owner, command, *, dialect):
             # Read repositories retain their ordinary behavior; the fixed
             # command phase owns only the subsequent event append.
             with initial_event_admission(transactions):
-                observation = owner._acquire_current()
+                selected = NotImplemented
+                if read_progress_events is _READ_PROGRESS_EVENTS:
+                    selected = read_progress_events(
+                        session, command.principal, command.conversation_id, command.progress.operation_id, None,
+                        dialect=dialect, implementations=_COMMAND_IMPLEMENTATIONS, entry=owner,
+                    )
+                if selected is NotImplemented:
+                    observation = owner._acquire_current()
+                else:
+                    observation, events = selected
                 remember_event_prefix(transactions, observation)
-            events = read_progress_events(session, command.principal, command.conversation_id,
-                command.progress.operation_id, observation, dialect=dialect, implementations=_COMMAND_IMPLEMENTATIONS)
+            if selected is NotImplemented:
+                events = read_progress_events(session, command.principal, command.conversation_id,
+                    command.progress.operation_id, observation, dialect=dialect, implementations=_COMMAND_IMPLEMENTATIONS)
             if events is NotImplemented:
                 _require_operation(session, command)
                 events = session.events.list_events_by_type(

@@ -1,8 +1,8 @@
 """Fresh pre-content turn facts inside an existing selected storage owner.
 
 The ordinary turn decoder runs first. Private inventory and submitted sources
-then share fixed reads, preserving the original graph decoders and all later
-content, Context, grant and release boundaries. No fact survives this call.
+then share one read. A subsequent consumer in the same unchanged native
+operation can use its rows. Direct content and grant release keep their own custody.
 """
 
 from importlib import import_module
@@ -17,8 +17,10 @@ from branespace.data_layer.agent_custody.currentness.invocation_private import (
 )
 from branespace.data_layer.agent_custody.currentness.parents import _read
 from branespace.data_layer.agent_custody.graph_sets import read as relation_reads
+from branespace.data_layer.agent_custody.graph_sets.rowsets import packed_rows, unpack
 from branespace.data_layer.agent_custody.turns.graph import _Native
 from branespace.data_layer.agent_custody.turns.private_owner import require_turn_ownership
+from branespace.data_layer.transactions.fact_readers import decode_scoped_grants, scoped_grant_parts
 from branespace.data_layer.transactions.observations import (
     detached,
     graph_reader_implementations,
@@ -33,6 +35,7 @@ from branespace.kernel.domain.agents.sessions.personal_turns import (
     require_turn_facts,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
+    AgentSessionTurnRecord,
     AgentSessionTurnValidationError,
     validate_uuid,
 )
@@ -40,6 +43,7 @@ from branespace.kernel.domain.governance.identity import (
     LocalIdentityUnavailable,
     PrincipalScope,
 )
+from branespace.kernel.domain.model_context.record_deltas import CHECKPOINT_INTERVAL
 from branespace.kernel.domain.substrate.branes import Brane, RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
 from branespace.kernel.ports.agents.personal_turns import FunctionToolTurnConsentFacts
@@ -58,6 +62,51 @@ _OWNER_NAMES = (
     "function_tool_turns", "turns", "local_identity", "sequential_challenges",
     "personal_turns", "history", "ownership", "branes", "events", "relations",
 )
+
+
+def _selection_part(turn, dialect):
+    from branespace.data_layer.agent_custody.context_journal.records import window_select
+    from branespace.kernel.domain.agents.sessions.session_turns import (
+        AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
+    )
+
+    native = _Native(dialect)
+    bind, events = native.bind, native.table("events")
+    key = native.match("turn_id", value=bind("consent_context_turn"))
+    rows = (f"SELECT e.id,e.sequence FROM {events} e WHERE e.event_type={bind('consent_context_kind')} "
+            f"AND ({key}) ORDER BY e.sequence")
+    limit = {"oracle": " FETCH FIRST 2 ROWS ONLY", "sqlserver": " OFFSET 0 ROWS FETCH NEXT 2 ROWS ONLY"}
+    window = window_select(native, bind("consent_context_kind"), bind("consent_context_conversation"),
+                           "(SELECT MAX(sequence) FROM consent_selected)")
+    return (
+        ("consent_selected AS (" + rows + limit.get(dialect, " LIMIT 2") + ")",
+         "consent_selection_window AS (" + window + ")"),
+        tuple(f"SELECT '{role}' AS record_role,id AS record_key,sequence AS record_position FROM {table}"
+              for role, table in (("consent_selected", "consent_selected"),
+                                  ("consent_window", "consent_selection_window"))),
+        tuple(f"cs.{key} AS selection_{key}" for key in _EVENT),
+        (f"LEFT JOIN {events} cs ON k.record_role IN ('consent_selected','consent_window') "
+         "AND cs.id=k.record_key AND cs.sequence=k.record_position",),
+        dict(consent_context_kind=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
+             consent_context_conversation=turn.conversation_id, consent_context_turn=turn.turn_id),
+    )
+
+
+def observed_context_selection(store, session, turn_id):
+    from branespace.data_layer.transactions.admission_rows import phase_record_observations
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    phase = getattr(session.transactions, "_storage_phase", None)
+    selected = store._consent_reader
+    if selected is None or selected[0] is not session:
+        return NotImplemented
+    _, reader = selected
+    if (type(phase) is not StorageObservationPhase or phase.session is not session
+            or type(reader) is not ConsentReadAdapter or not reader.eligible(session, store)):
+        return NotImplemented
+    records = phase_record_observations(phase)
+    return (NotImplemented if records is None else
+            records.retained(("function_tool_turns", ("context_selection", turn_id))))
 
 
 def _original_readers(owners, readers, connection):
@@ -146,7 +195,7 @@ class ConsentReadAdapter:
             )
         )
 
-    def read(self, session, store, turn_id):
+    def read(self, session, store, turn_id, hint=None, grants=()):
         if not self.eligible(session, store):
             return NotImplemented
         turn_id = validate_uuid("turn_id", turn_id)
@@ -159,7 +208,15 @@ class ConsentReadAdapter:
         checkpoint = (phase.read_checkpoint(scope) if phase is not None
                       else transactions.phase_checkpoint(scope))
         thread = get_ident()
-        result = self._acquire(session, store, turn_id, history)
+        if phase is None:
+            result = self._acquire(session, store, turn_id, history, hint, grants)
+        else:
+            from branespace.data_layer.transactions.phase import read_observed_record
+
+            result = read_observed_record(
+                store, participant="function_tool_turns", key=("turn_consent", turn_id, history),
+                read=lambda: self._acquire(session, store, turn_id, history, hint, grants),
+            )
         session.require_participants(scope)
         if (get_ident() != thread or session.transactions is not transactions
                 or session._connection is not connection or transactions._scope is not scope
@@ -172,26 +229,77 @@ class ConsentReadAdapter:
             phase.require_read_unchanged(scope, checkpoint)
         return detached(result)
 
-    def _acquire(self, session, store, turn_id, history):
-        rows = store.by_id(turn_id)
-        if rows is None:
-            return None
-        turn = rows.turn
+    def _acquire(self, session, store, turn_id, history, hint=None, grants=()):
+        from branespace.data_layer.agent_custody.turns import function_reads
+
+        use_hint = type(hint) is AgentSessionTurnRecord and hint.turn_id == turn_id
+        if use_hint:
+            turn = hint
+            rows = None
+            turn_parts, decoders = function_reads.function_turn_parts(turn_id, self.dialect)
+        else:
+            rows = store.by_id(turn_id)
+            if rows is None:
+                return None
+            turn = rows.turn
+            turn_parts = ()
         require_profiles((turn.execution_profile,))
         validate_uuid("conversation_id", turn.conversation_id)
         if type(turn.accepted_event_sequence) is not int or not 1 <= turn.accepted_event_sequence < 2**63:
             raise AgentSessionTurnValidationError("Personal turn inventory cursor is invalid.")
-        parts = (
+        parts = (*turn_parts,
             self.graph.identity.current_identity_query_parts(),
             *private_ownership_parts(turn.conversation_id, dialect=self.dialect,
                                      ownership_columns=self.graph.ownership._FACT_COLUMNS),
             private_inventory_part(turn.conversation_id, dialect=self.dialect,
                                    after_sequence=turn.accepted_event_sequence - 1),
             _brane_part(turn, dialect=self.dialect),
-            _witness_part(rows, dialect=self.dialect),
+            _witness_part(turn_id, rows, dialect=self.dialect),
+            _submitted_relations_part(turn, dialect=self.dialect),
         )
-        query, parameters = statement(parts, dialect=self.dialect, maximum_rows=_PRIVATE_BOUND)
-        records = _read(session._connection, query, parameters, dialect=self.dialect, bound=_PRIVATE_BOUND)
+        # Two results from the content window and one from each exact edge.
+        bound = _PRIVATE_BOUND + 4 + (function_reads._MAXIMUM_ROWS if use_hint else 0)
+        from branespace.data_layer.transactions.admission_rows import phase_record_observations
+        from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+        phase = session.transactions._storage_phase
+        observed = phase_record_observations(phase) if type(phase) is StorageObservationPhase else None
+        grant_owner = None
+        if observed is not None and grants:
+            from branespace.data_layer.transactions.fact_readers import scoped_grant_components
+            from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+
+            if (type(grants) is not tuple or len(grants) > 2
+                    or any(type(grant) is not ScopedPermissionGrant for grant in grants)
+                    or len(set(grants)) != len(grants)):
+                raise ValueError("Turn consent requires distinct scoped grant selectors.")
+            for grant in grants:
+                grant.__post_init__()
+            grant_owner = scoped_grant_components(store, self.dialect)
+            if grant_owner is not None:
+                parts += scoped_grant_parts(grants, grant_owner)
+                bound += len(grants)
+        from branespace.data_layer.transactions.canonical_commands import current_message_content
+        from branespace.data_layer.transactions.message_rows import message_part, observe_message
+
+        content = observed is not None and current_message_content(session, session.structured_content, dialect=self.dialect)
+        if content:
+            from branespace.data_layer.agent_custody.turns.graph import _Native
+
+            parts += (message_part(_Native(self.dialect), turn.submitted_message_id, turn.submitted_content_object_id),)
+            bound += 1
+        if observed is not None:
+            parts += (_selection_part(turn, self.dialect),)
+            bound += 2 + CHECKPOINT_INTERVAL + 1
+        query, parameters = statement(parts, dialect=self.dialect, maximum_rows=bound, independent_owners=True)
+        records = _read(session._connection, query, parameters, dialect=self.dialect, bound=bound)
+        if use_hint:
+            rows = function_reads.decode_function_turn(records, self.dialect, session.turns, history, decoders)
+            if rows is None:
+                return None
+            fields = ("conversation_id", "accepted_event_sequence", "submitted_message_id", "submitted_content_object_id")
+            if any(getattr(turn, key) != getattr(rows.turn, key) for key in fields):
+                return self._acquire(session, store, turn_id, history)
         identity = self.graph.identity.decode_current_identity_records(
             tuple(row for row in records if row["record_role"].startswith("identity_")),
         )
@@ -205,8 +313,28 @@ class ConsentReadAdapter:
         if ownership is None:
             raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
         private = _private_turns(session, rows, records, principal, history, ownership, self.dialect)
+        if content:
+            observe_message(records, observed, turn.submitted_message_id, turn.submitted_content_object_id)
+        if grant_owner is not None:
+            grouped = {}
+            for row in records:
+                role = row["record_role"]
+                if role.startswith("authority_grant_"):
+                    grouped.setdefault(role, []).append(row)
+            for fact in decode_scoped_grants(grants, grouped, grant_owner):
+                observed.read(("scoped_permissions", fact.selector),
+                              lambda fact=fact: (fact.record, fact.event_revision))
+            if grouped:
+                raise ValueError("Unexpected consent grant evidence.")
         branes, events = self._branes(records)
-        relations, relation_events = self._relations(session._connection, turn)
+        relations, relation_events = self._relations(records)
+        if observed is not None:
+            def events_for(role, descending):
+                selected = sorted((r for r in records if r["record_role"] == role),
+                                  key=lambda r: r["record_position"], reverse=descending)
+                return tuple(self._event({name: row["selection_" + name] for name in _EVENT}) for row in selected)
+            context = events_for("consent_selected", False), events_for("consent_window", True)
+            observed.read(("function_tool_turns", ("context_selection", turn_id)), lambda: context)
         return FunctionToolTurnConsentFacts(
             rows, identity, history, ownership, private, branes, events, relations, relation_events,
         )
@@ -235,31 +363,46 @@ class ConsentReadAdapter:
             events[index] = self._event({name: row["consent_creation_" + name] for name in _EVENT})
         return tuple(result), tuple(events)
 
-    def _relations(self, connection, turn):
-        selectors = _submitted_selectors(turn)
-        ctes, parameters = relation_reads.relation_selection_parts(selectors, self.dialect)
-        query = (
-            "WITH " + ",".join(ctes) + " SELECT s.selector_index,s.ordinal,"
-            + ",".join("r." + name for name in _RELATION) + ","
-            + ",".join("p." + name for name in _PARTICIPANT) + ","
-            + ",".join("e." + name + " AS consent_event_" + name for name in _EVENT)
-            + " FROM rel_set_selected s JOIN relations r ON r.id=s.id "
-            "LEFT JOIN relation_participants p ON p.relation_id=r.id "
-            "LEFT JOIN events e ON e.id=r.source_event_id "
-            "ORDER BY s.selector_index,s.ordinal,p.position"
-        )
-        records = relation_reads._rows(connection, query, parameters, self.dialect)
-        groups, positions = relation_reads._group(records, 3)
+    def _relations(self, records):
         decoder = self.relations.relation_from_rows if self.dialect == "sqlite" else self.relations._relation
-        results = tuple(tuple(decoder(*groups[index, ordinal]) for ordinal in ordinals)
-                        for index, ordinals in enumerate(positions))
-        events = []
-        for index in (1, 2):
-            selected = next((row for row in records if row["selector_index"] == index), None)
-            events.append(None if selected is None else self._event({
-                name: selected["consent_event_" + name] for name in _EVENT
-            }))
-        return results, tuple(events)
+        groups = [[], [], []]
+        events = [None, None]
+        for row in sorted((r for r in records if r["record_role"] == "consent_relation"),
+                          key=lambda r: r["record_position"]):
+            index, ordinal = divmod(row["record_position"], 3)
+            if not 0 <= index < 3 or ordinal != len(groups[index]) + 1:
+                raise TransactionScopeError("Submitted relation selectors lost their order.")
+            header = {name: row["consent_relation_" + name] for name in _RELATION}
+            if header["id"] != row["record_key"]:
+                raise TransactionScopeError("Submitted relation differs from its selector.")
+            members = sorted(unpack(row["consent_members"]), key=lambda member: member["position"])
+            groups[index].append(decoder(header, members))
+            if index:
+                events[index - 1] = self._event({name: row["consent_event_" + name] for name in _EVENT})
+        return tuple(map(tuple, groups)), tuple(events)
+
+
+def _submitted_relations_part(turn, *, dialect):
+    native = _Native(dialect)
+    ctes, values = relation_reads.relation_selection_parts(_submitted_selectors(turn), dialect)
+    position = "selector_index*3+ordinal"
+    if dialect == "mysql":
+        position = f"CAST({position} AS SIGNED)"
+    members = packed_rows(
+        tuple((name, "p." + name) for name in _PARTICIPANT),
+        native.table("relation_participants") + " p", "p.relation_id=cr.id", dialect=dialect,
+    )
+    return (
+        ctes,
+        (f"SELECT 'consent_relation' AS record_role,id AS record_key,{position} AS record_position "
+         "FROM rel_set_selected",),
+        (*(f"cr.{name} AS consent_relation_{name}" for name in _RELATION),
+         *(f"cse.{name} AS consent_event_{name}" for name in _EVENT),
+         "CASE WHEN k.record_role='consent_relation' THEN " + members + " END AS consent_members"),
+        (f"LEFT JOIN {native.table('relations')} cr ON k.record_role='consent_relation' AND cr.id=k.record_key",
+         f"LEFT JOIN {native.table('events')} cse ON cse.id=cr.source_event_id"),
+        values,
+    )
 
 
 def _brane_part(turn, *, dialect):
@@ -281,14 +424,20 @@ def _brane_part(turn, *, dialect):
     )
 
 
-def _witness_part(rows, *, dialect):
+def _witness_part(turn_id, rows, *, dialect):
     native = _Native(dialect)
     bind, table = native.bind, native.table
     cohort = "history_transition_id" if dialect == "sqlite" else "history_id"
+    parameters = {"consent_turn": turn_id, "consent_exclusion": RESTORED_DELETION_EVENT}
+    if rows is None:
+        first, last = "(SELECT MIN(sequence) FROM ft_turn_lifecycle)", "(SELECT MAX(sequence) FROM ft_turn_lifecycle)"
+    else:
+        first, last = bind("consent_first"), bind("consent_last")
+        parameters.update(consent_first=rows.lifecycle[0].sequence, consent_last=rows.lifecycle[-1].sequence)
     query = (
         f"SELECT t.{cohort} AS cohort,CASE WHEN EXISTS (SELECT 1 FROM {table('events')} "
         "WHERE event_type='kernel.storage.history_transitioned.v1' "
-        f"AND sequence>{bind('consent_first')} AND sequence<={bind('consent_last')}) "
+        f"AND sequence>{first} AND sequence<={last}) "
         "THEN 1 ELSE 0 END AS transition_seen,"
         f"CASE WHEN EXISTS (SELECT 1 FROM {table('core_history_deletion_exclusions')}) "
         f"OR EXISTS (SELECT 1 FROM {table('events')} WHERE event_type={bind('consent_exclusion')}) "
@@ -300,8 +449,7 @@ def _witness_part(rows, *, dialect):
         ["SELECT 'consent_witness' AS record_role,'1' AS record_key,0 AS record_position FROM consent_witness"],
         ["cw." + name + " AS consent_" + name for name in ("cohort", "transition_seen", "excluded")],
         ["LEFT JOIN consent_witness cw ON k.record_role='consent_witness'"],
-        {"consent_turn": rows.turn.turn_id, "consent_first": rows.lifecycle[0].sequence,
-         "consent_last": rows.lifecycle[-1].sequence, "consent_exclusion": RESTORED_DELETION_EVENT},
+        parameters,
     )
 
 
@@ -356,7 +504,7 @@ def _submitted_selectors(turn):
     )
 
 
-def read_turn_consent(store, turn_id, *, caller_session):
+def read_turn_consent(store, turn_id, *, caller_session, hint=None, grants=()):
     selected = object.__getattribute__(store, "_consent_reader")
     if selected is None:
         return NotImplemented
@@ -365,4 +513,4 @@ def read_turn_consent(store, turn_id, *, caller_session):
         return NotImplemented
     if type(adapter) is not ConsentReadAdapter:
         return NotImplemented
-    return adapter.read(session, store, turn_id)
+    return adapter.read(session, store, turn_id, hint, grants)

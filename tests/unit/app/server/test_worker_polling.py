@@ -73,6 +73,34 @@ class WorkerPollingTests(TestCase):
         self.assertTrue(subscriber.read().pending_inputs)
         callback.assert_called_with(True, reconcile=True)
 
+    def test_settlement_acknowledges_only_the_drained_conversation_and_revision(self):
+        from uuid import uuid4
+
+        subscriber = self.polling.subscribe("pending")
+        current = replace(facts(), pending_inputs=True, pending_revision=12,
+                          pending_session=str(uuid4()))
+        self.provider.agent_work_availability.return_value = current
+        self.polling._observe(reconcile=True)
+        self.assertIs(subscriber.read(), current)
+        settled = replace(current, pending_revision=13)
+        subscriber.acknowledge_pending(settled)
+        self.provider.agent_work_availability.return_value = settled
+        self.polling._observe()
+        subscriber.wake()
+        self.assertIsNone(subscriber.read_nowait())
+        # A later commit, a reconciler or an explicit wake still reaches the worker.
+        later = replace(settled, pending_revision=14)
+        self.provider.agent_work_availability.return_value = later
+        self.polling._observe()
+        self.assertIs(subscriber.read_nowait(), later)
+        subscriber.acknowledge_pending(later)
+        self.polling._observe(reconcile=True)
+        self.assertIs(subscriber.read_nowait(), later)
+        subscriber.acknowledge_pending(later)
+        subscriber.wake()
+        self.assertIsNone(subscriber.read())
+        self.assertFalse(subscriber._interrupted)
+
     def test_commit_during_shared_observation_remains_pending(self):
         def observe(**_kwargs):
             self.polling._wake.set()

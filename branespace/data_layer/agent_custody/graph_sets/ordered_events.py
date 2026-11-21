@@ -54,10 +54,12 @@ def prepare_relation_events(writer, store, prepared):
     return tuple(values)
 
 
-def runtime_event_kinds(events, *, terminal=False):
+def runtime_event_kinds(events, *, terminal=False, parents=False):
     expected = (JOB_CREATED_EVENT_TYPE, JOB_STATE_CHANGED_EVENT_TYPE, RUN_CREATED_EVENT_TYPE,
                 RUN_STATE_CHANGED_EVENT_TYPE, MOVE_CREATED_EVENT_TYPE, MOVE_STATE_CHANGED_EVENT_TYPE)
-    if terminal:
+    if parents:
+        expected = expected[:4]
+    elif terminal:
         expected = (MOVE_STATE_CHANGED_EVENT_TYPE, RUN_STATE_CHANGED_EVENT_TYPE, JOB_STATE_CHANGED_EVENT_TYPE)
     if tuple(event["event_type"] for event in events) != expected:
         raise TransactionScopeError("Runtime lifecycle event order is incomplete.")

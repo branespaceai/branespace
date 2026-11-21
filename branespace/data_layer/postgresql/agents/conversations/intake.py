@@ -164,14 +164,17 @@ class PostgreSQLDirectIntakeGuard:
             pending_actor_ids=actors,
         )
 
-    def _facts(self, conversation_id, *, claims=None):
+    def _facts(self, conversation_id, *, claims=None, command=None):
         raw_events, rows, _ = read_current_intake(
             lambda sql, params: self._connection.execute(sql, params).fetchall(),
             conversation_id,
             dialect="postgresql",
-            claims=claims,
+            claims=claims, command=command,
         )
         events = [_event(row) for row in raw_events]
         for row in rows[0]:
             row["payload_json"] = json.loads(row["payload_json"])
         return events, rows
+
+
+_CLAIM_INTAKE = (PostgreSQLDirectIntakeGuard, PostgreSQLDirectIntakeGuard._facts)

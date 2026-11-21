@@ -51,7 +51,7 @@ PROMPT_DEPENDENCIES = frozenset({"history", "catalog", "authorization"})
 
 
 class LocalStorageChanges:
-    """Selected-owner invalidation versions and wake hints, never current facts.
+    """Selected-owner invalidation versions and advisory worker wake hints.
 
     Pending writers fence publication until settlement. Their serial also rejects
     a reader that started after invalidation but before the database commit.
@@ -64,6 +64,7 @@ class LocalStorageChanges:
         self._all = self._serial = self._sequence = 0
         self._versions, self._writers, self._listeners = {}, set(), set()
         self._agent_work_listeners = set()
+        self._agent_work_offer = self._agent_work_writer = None
         self._reconciliation_listeners = set()
         self._reconciled_clock = None
         self._structure_generation = 0
@@ -98,16 +99,23 @@ class LocalStorageChanges:
     def begin(self):
         with self._lock:
             token = object()
+            self._agent_work_writer = token if not self._writers else None
             self._writers.add(token)
             self._serial += 1
             return token
 
-    def settle(self, token, *, outcome, dependencies=None, changed=True, prompt_interval=None, agent_work=True):
+    def settle(self, token, *, outcome, dependencies=None, changed=True, prompt_interval=None, agent_work=True,
+               work_offer=None):
         with self._lock:
             if token not in self._writers:
                 raise RuntimeError("Storage mutation signal lost its owner.")
             self._writers.remove(token)
             self._serial += 1
+            if changed or outcome != "committed":
+                # A concurrent, rolled-back or unknown writer never supplies a
+                # negative scheduling hint. The next wake acquires it afresh.
+                self._agent_work_offer = (work_offer if outcome == "committed"
+                                          and self._agent_work_writer is token and not self._writers else None)
             if outcome == "unstarted":
                 # A native admission refusal released its reservation before
                 # the body could run. Readers spanning the reservation still
@@ -233,6 +241,24 @@ class LocalStorageChanges:
                 self._agent_work_listeners.discard(callback)
         return remove
 
+    @property
+    def observing_agent_work(self):
+        with self._lock:
+            return bool(self._agent_work_listeners)
+
+    def take_committed_agent_work(self, provider):
+        selection = getattr(provider, "_no_work_proof", None)
+        with self._lock:
+            offer, self._agent_work_offer = self._agent_work_offer, None
+            if self._writers or offer is None:
+                return None
+            source, value, cleanup = offer
+            # Two live copies may have the same store identity and revision.
+            # A scheduling hint is private to the actual selected provider.
+            if source is selection and source is not None and cleanup is not None and cleanup.confirmed is True:
+                return value
+            return None
+
     def subscribe_reconciliation(self, callback):
         with self._lock:
             self._reconciliation_listeners.add(callback)
@@ -257,6 +283,7 @@ class LocalStorageChanges:
         """Own maintenance retires audited transports before and after its work."""
         with self._lock:
             self._structure_generation += 1
+            self._agent_work_offer = self._agent_work_writer = None
 
     @property
     def prompt_generation(self):
@@ -268,6 +295,7 @@ class LocalStorageChanges:
         with self._lock:
             changed = clock is None or clock != self._reconciled_clock
             if changed:
+                self._agent_work_offer = self._agent_work_writer = None
                 self._reconciled_clock = clock
                 self._all += 1
                 self._serial += 1
@@ -336,6 +364,8 @@ def publishes_storage_changes(transaction):
                 yield scope
             return
         token, scope = changes.begin(), None
+        manager._observe_work_signal = changes.observing_agent_work
+        manager._observed_work_exit = None
         manager._context_work_receipt = None
         manager._agent_work_exit = None
         manager._unstarted_refusal = None
@@ -389,8 +419,20 @@ def publishes_storage_changes(transaction):
                         work = manager._connection.total_changes != witness[0]
                 elif dialect == "oracle":
                     work = manager._agent_work_exit != witness
-            changes.settle(token, outcome=outcome, changed=changed, prompt_interval=interval, agent_work=work)
+            offer = None
+            observed = manager._observed_work_exit
+            if observed is not None and observed[0] is scope and outcome == "committed":
+                _, dialect, witness, unchanged, candidate = observed
+                with suppress(Exception):
+                    exact = (manager._connection.total_changes == witness[0] if dialect == "sqlite" else
+                             manager._agent_work_exit == witness)
+                    if exact:
+                        work, offer = not unchanged, candidate
+            changes.settle(token, outcome=outcome, changed=changed, prompt_interval=interval, agent_work=work,
+                           work_offer=offer)
             manager._context_work_receipt = manager._agent_work_exit = None
+            manager._observe_work_signal = False
+            manager._observed_work_exit = None
             manager._prompt_write_interval = manager._prompt_writer_token = None
     return observed
 

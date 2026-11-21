@@ -146,19 +146,27 @@ class InputRecordDecoder:
             raise
 
 
-def load_current_inputs(roots, *, read, event, bind, dialect="sqlite", catalog_coordinate=None):
-    """Standalone form of the exact fragments used by a larger phase acquisition."""
+def current_input_program(roots, *, bind, dialect, catalog_coordinate, include_recipient):
+    """Compile the same bounded source selection for standalone and joined reads."""
     from branespace.data_layer.transactions.query_parts import oracle_keyed_hint
 
-    from .input_query import catalog_coordinate_parts, current_input_query_parts
+    from .input_query import (
+        catalog_coordinate_parts,
+        catalog_recipient_parts,
+        current_input_query_parts,
+    )
 
     ctes, keys, columns, joins, parameters = current_input_query_parts(
         roots,
         bind=bind,
         dialect=dialect,
     )
+    additions = []
     if catalog_coordinate is not None:
-        additional = catalog_coordinate_parts(bind, dialect)
+        additions.append(catalog_coordinate_parts(bind, dialect))
+        if include_recipient:
+            additions.append(catalog_recipient_parts(bind, catalog_coordinate[1]))
+    for additional in additions:
         ctes, keys, columns, joins = (
             (*original, *added)
             for original, added in zip((ctes, keys, columns, joins), additional[:4], strict=True)
@@ -175,7 +183,21 @@ def load_current_inputs(roots, *, read, event, bind, dialect="sqlite", catalog_c
         + " FROM input_records k "
         + " ".join(joins)
     )
-    records = read(statement, parameters, 96 if catalog_coordinate is None else 129)
+    maximum = 96 if catalog_coordinate is None else 129 + int(include_recipient)
+    return (ctes, keys, columns, joins, parameters), statement, maximum
+
+
+def catalog_rows_key(dialect, statement, parameters, maximum):
+    return "catalog_source_rows", dialect, statement, tuple(sorted(parameters.items())), maximum
+
+
+def load_current_inputs(roots, *, read, event, bind, dialect="sqlite", catalog_coordinate=None,
+                        recipient_rows=None):
+    part, statement, maximum = current_input_program(
+        roots, bind=bind, dialect=dialect, catalog_coordinate=catalog_coordinate,
+        include_recipient=recipient_rows is not None,
+    )
+    records = read(statement, part[4], maximum)
     if catalog_coordinate is not None:
         from branespace.data_layer.authorization_journal.ceremony.acquisition.connection_lookup import (
             authorization_coordinate,
@@ -190,8 +212,18 @@ def load_current_inputs(roots, *, read, event, bind, dialect="sqlite", catalog_c
         if (len(reservations) > 32
                 or authorization_coordinate(reservations, profile_id, event) != expected):
             _invalid()
-        records = [row for row in records if row["record_role"] != "catalog_coordinate"]
-    return decode_current_input_records(records, roots=roots, event=event, dialect=dialect)
+        recipient = [row for row in records if row["record_role"] == "catalog_recipient"]
+        records = [row for row in records if row["record_role"] not in {"catalog_coordinate", "catalog_recipient"}]
+    result = decode_current_input_records(records, roots=roots, event=event, dialect=dialect)
+    if recipient_rows is not None and catalog_coordinate is not None and len(recipient) == 1:
+        row = recipient[0]
+        binding = row["recipient_binding"]
+        if row["record_key"] == catalog_coordinate[1] and type(binding) is str:
+            if row["recipient_rejected"] is None:
+                recipient_rows.append((binding, None))
+            elif row["recipient_rejected"] == binding:
+                recipient_rows.append((binding, {"binding_digest": binding}))
+    return result
 
 
 def decode_current_input_records(records, *, roots, event, dialect="sqlite"):

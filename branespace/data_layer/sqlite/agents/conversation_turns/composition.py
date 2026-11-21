@@ -335,7 +335,7 @@ class SQLiteConversationSession(NativeContextJournalReads):
             expected_history=expected_history,
         )
         self.branes = SQLiteBraneStore(connection)
-        self.relations = SQLiteRelationStore(connection)
+        self.relations = SQLiteRelationStore(connection, self.transactions)
         self.notifications = SQLiteNotificationRepository(connection)
         self.idempotency = SQLiteCommandIdempotencyRegistry(connection, self.transactions)
         self.origin_attempts = SQLiteOriginAttemptStore(connection, transactions=self.transactions)
@@ -369,7 +369,7 @@ class SQLiteConversationSession(NativeContextJournalReads):
             read_adapter=_PERSONAL_READS,
         )
         self.profile_history = SQLiteProfileHistoryReader(connection, self.transactions)
-        self.presets = SQLiteAgentRunCompositionPresetStore(connection)
+        self.presets = SQLiteAgentRunCompositionPresetStore(connection, self.transactions)
         self.managed_input_content = SQLiteManagedInputContentStore(
             connection,
             self.transactions,
@@ -562,7 +562,8 @@ class SQLiteConversationSession(NativeContextJournalReads):
         runtime = SQLiteSequentialInitializationRuntimeStore(
             self._connection, job_id=job_id, run_id=run_id, transactions=self.transactions, scope=scope
         )
-        return ObservedRuntimeCommands(runtime=runtime, events=self.events, transactions=self.transactions)
+        return ObservedRuntimeCommands(runtime=runtime, events=self.events, transactions=self.transactions,
+                                       dialect="sqlite")
 
     def require_active(self, scope):
         if not require_admitted_participants(self, scope):
@@ -809,6 +810,13 @@ class SQLiteConversationSession(NativeContextJournalReads):
             scope=scope,
             dialect="sqlite",
         )
+
+    def read_terminal_run_receipt(self, locator, *, scope):
+        from branespace.data_layer.agent_custody.terminal.validation import (
+            read_terminal_run_receipt,
+        )
+
+        return read_terminal_run_receipt(self, locator, scope, dialect="sqlite")
 
     def apply_sequential_terminal(self, command, *, scope):
         return terminal_command.apply_sequential_terminal(self, command, scope=scope)

@@ -90,10 +90,14 @@ class MySQLAuthorizationCeremonyStore(TransactionCeremonyReads, AuthorizationCer
         with self._snapshot():
             return self._lookup_authorization_id(connection_id, authorization_profile_id)
 
-    def get_for_binding_digest(self, binding_digest):
+    def get_for_binding_digest(self, binding_digest, *, _resource_source=False):
         """Read only an exact current binding; superseded generations are absent."""
         digest(binding_digest)
+        if _resource_source:
+            return self._projection.current(binding_digest=binding_digest, resource_source=True)
         return self._projection.current(binding_digest=binding_digest)
+
+    _original_binding_reader = get_for_binding_digest
 
     def _lookup_authorization_id(self, connection_id, authorization_profile_id):
         query = reservation_sql("mysql", "%(1)s", "%(2)s", "%(3)s")

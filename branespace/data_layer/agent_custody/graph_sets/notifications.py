@@ -1,7 +1,7 @@
 """Write one notification and its existing evidence and inbox projections."""
 
 import json
-from importlib import import_module
+from dataclasses import dataclass
 
 from branespace.data_layer.agent_custody.graph_sets.command import (
     original_graph_command,
@@ -22,6 +22,8 @@ from branespace.kernel.domain.substrate.notifications import (
     PUBLISHED,
     NotificationConflict,
     NotificationDraft,
+    NotificationsUnavailable,
+    identity,
 )
 from branespace.kernel.services.status.notifications import (
     notification_event_payload,
@@ -33,6 +35,49 @@ _COLUMNS = (
     "notification_id", "source_kind", "source_id", "source_key", "source_scope",
     "release_id", "title", "body", "severity", "evidence_json", "published_event_sequence",
 )
+
+
+def publication_candidate(store, notification_id):
+    """Read readiness and absence together. Existing notices retain full graph validation."""
+    methods = store._publication_readers
+    if any(getattr(getattr(store, name), "__func__", None) is not original
+           for name, original in methods):
+        store.require_ready()
+        return store.get(notification_id)
+    identity(notification_id)
+    with store._read_snapshot():
+        projected = store._ready(notification_id)
+        if not projected["notice_present"]:
+            return None
+        return store.get(notification_id)
+
+
+def projection_readiness(connection, *, dialect, notification_id=None):
+    from branespace.data_layer.agent_custody.currentness.parents import _read
+
+    native = _Native(dialect)
+    table = native.table
+    extra = ""
+    parameters = {}
+    if notification_id is not None:
+        extra = (f",CASE WHEN EXISTS (SELECT 1 FROM {table('notifications')} "
+                 f"WHERE notification_id={native.bind('notice_id')}) THEN 1 ELSE 0 END AS notice_present")
+        parameters["notice_id"] = notification_id
+    sql = (f"SELECT p.*,s.actual_notices,s.actual_attention,s.actual_inbox,s.actual_unread,"
+           f"(SELECT COALESCE(MAX(sequence),0) FROM {table('events')} "
+           "WHERE source='kernel.notifications') AS canonical_sequence,"
+           f"(SELECT COALESCE(MAX(last_event_sequence),0) FROM {table('notification_attention')}) "
+           f"AS latest_attention{extra} FROM {table('notification_projection')} p "
+           f"LEFT JOIN {table('notification_projection_state')} s ON s.singleton=p.singleton "
+           "WHERE p.singleton=1")
+    rows = _read(connection, sql, parameters, dialect=dialect, bound=1)
+    if len(rows) != 1 or any(rows[0][left] != rows[0][right] for left, right in (
+        ("event_sequence", "canonical_sequence"), ("event_sequence", "latest_attention"),
+        ("notice_count", "actual_notices"), ("notice_count", "actual_attention"),
+        ("inbox_count", "actual_inbox"), ("unread_count", "actual_unread"),
+    )):
+        raise NotificationsUnavailable("notification projection is incomplete")
+    return rows[0]
 
 
 def publish_new(store, draft, *, scope, events, branes, relations, transactions, commands, dialect):
@@ -51,74 +96,100 @@ def publish_new(store, draft, *, scope, events, branes, relations, transactions,
     writer = RelationProjectionWriter(store._connection, transactions, dialect)
     with repository_write(events, scope), relation_set_savepoint(writer):
         result = write_graph(writer, events, (fields,), allowed={(PUBLISHED, NOTIFICATION_SOURCE)},
-                             nodes=((draft.notification_id, NOTIFICATION_BRANE_TYPE, 0),), links=links)
+                             nodes=((draft.notification_id, NOTIFICATION_BRANE_TYPE, 0),), links=links,
+                             notice=NoticeProjection(draft))
         if result is NotImplemented:
             return NotImplemented
         (event,), _, _ = result
         notice = notification_from_event(event, None)
         if notice.draft != draft:
             raise NotificationConflict("Notification publication differs from its canonical event.")
-        _insert_notice(writer, notice)
     return notice
 
 
-def _insert_notice(writer, notice):
-    native = _Native(writer.dialect)
-    connection = writer.connection
-    values = {name: getattr(notice, name) for name in _COLUMNS[:-2]}
-    values.update(evidence_json=json.dumps(notice.payload()["evidence"], sort_keys=True),
-                  published_event_sequence=notice.published_sequence, recipient=NOTIFICATION_SCOPE)
-    if native.dialect == "sqlite":
-        connection.execute(
-            "INSERT INTO notification_publications (" + ",".join((*_COLUMNS, "recipient")) + ") VALUES ("
-            + ",".join(native.bind(name) for name in (*_COLUMNS, "recipient")) + ")", values,
-        ).close()
-        return
-    if native.dialect == "mysql":
-        from branespace.data_layer.mysql.database.statements import execute
+@dataclass(frozen=True, slots=True)
+class NoticeProjection:
+    draft: NotificationDraft
 
-        execute(connection, "CALL core_publish_notification(" + ",".join(
-            native.bind(name) for name in (*_COLUMNS, "recipient")
-        ) + ")", values)
-        return
+    def values(self):
+        return {**{name: getattr(self.draft, name) for name in _COLUMNS[:-2]},
+                "evidence_json": json.dumps(self.draft.payload()["evidence"], sort_keys=True),
+                "recipient": NOTIFICATION_SCOPE}
 
-    def binding(name):
-        # Empty CLOBs carry an actual empty value in the Oracle projection.
-        if native.dialect == "oracle" and name in ("source_scope", "release_id", "body") and values[name] == "":
-            del values[name]
-            return "EMPTY_CLOB()"
-        return native.bind(name)
+    def write_document(self, writer, graph, event_id):
+        values = (*graph, event_id, *self.values().values())
+        if writer.dialect == "sqlite":
+            sql = "INSERT INTO notification_graph_publications VALUES (" + ",".join("?" for _ in values) + ")"
+            writer.connection.execute(sql, values).close()
+        else:
+            from branespace.data_layer.mysql.database.statements import execute
 
-    insert = (f"INSERT INTO {native.table('notifications')} (" + ",".join(_COLUMNS) + ") VALUES ("
-              + ",".join(binding(name) for name in _COLUMNS) + ")")
-    attention = (f"INSERT INTO {native.table('notification_attention')} "
-                 "(notification_id,recipient_scope,revision,last_event_sequence,published_event_sequence) ")
-    seq, key, recipient = (native.bind(name) for name in ("published_event_sequence", "notification_id", "recipient"))
-    update = (f"UPDATE {native.table('notification_projection')} SET event_sequence={seq},"
-              "notice_count=notice_count+1,inbox_count=inbox_count+1,unread_count=unread_count+1 "
-              f"WHERE singleton=1 AND event_sequence<{seq}")
-    if native.dialect == "postgresql":
-        query = ("WITH published AS (" + insert + " RETURNING notification_id),attention AS (" + attention
-                 + f"SELECT notification_id,{recipient},1,{seq},{seq} FROM published RETURNING notification_id) "
-                 + update + " AND EXISTS (SELECT 1 FROM attention) RETURNING event_sequence")
-        with connection.execute(query, values) as cursor:
-            if cursor.fetchone() is None:
-                raise NotificationConflict("Notification projection watermark changed.")
-        return
-    attention += f"VALUES ({key},{recipient},1,{seq},{seq})"
-    if native.dialect == "oracle":
-        from branespace.data_layer.oracle.database.statements import _read_parameters
+            execute(writer.connection, "CALL core_publish_notification_graph("
+                    + ",".join("%s" for _ in values) + ")", values)
 
-        parameters = _read_parameters(connection, values, tuple(
-            name for name in ("source_scope", "release_id", "body", "evidence_json") if name in values
+    def add_postgres(self, ctes, params, expected, event_id):
+        values = self.values()
+        params.update(values, notice_event=event_id)
+        cols = ",".join(_COLUMNS)
+        values_sql = ",".join(f"%({name})s" for name in _COLUMNS[:-1])
+        ctes.extend((
+            f"written_notice AS (INSERT INTO notifications ({cols}) SELECT {values_sql},e.sequence "
+            "FROM written_events e JOIN written_branes b ON b.id=%(notification_id)s "
+            "WHERE e.id=%(notice_event)s RETURNING notification_id,published_event_sequence)",
+            "written_attention AS (INSERT INTO notification_attention "
+            "(notification_id,recipient_scope,revision,last_event_sequence,published_event_sequence) "
+            "SELECT notification_id,%(recipient)s,1,published_event_sequence,published_event_sequence "
+            "FROM written_notice RETURNING published_event_sequence)",
+            "written_watermark AS (UPDATE notification_projection SET event_sequence=a.published_event_sequence,"
+            "notice_count=notice_count+1,inbox_count=inbox_count+1,unread_count=unread_count+1 "
+            "FROM written_attention a WHERE singleton=1 AND event_sequence<a.published_event_sequence RETURNING singleton)",
         ))
-        with connection.cursor() as cursor:
-            cursor.execute("BEGIN " + insert + "; " + attention + "; " + update
-                           + "; IF SQL%ROWCOUNT <> 1 THEN RAISE_APPLICATION_ERROR(-20001,"
-                           "'notification projection changed'); END IF; END;", parameters)
-        return
-    statements = import_module("branespace.data_layer.sqlserver.database.statements")
-    query = insert + "; " + attention + "; " + update + "; SELECT @@ROWCOUNT AS affected"
-    rows = statements.rows(connection, query, values)
-    if len(rows) != 1 or rows[0]["affected"] != 1:
-        raise NotificationConflict("Notification projection watermark changed.")
+        expected.update(notice=1, attention=1, watermark=1)
+
+    def server_statements(self, dialect, event_id):
+        native, values = _Native(dialect), self.values()
+        values["notice_event"] = event_id
+        sequence = f"(SELECT sequence FROM {native.table('events')} WHERE id={native.bind('notice_event')})"
+
+        def binding(name):
+            if dialect == "oracle" and name in ("source_scope", "release_id", "body") and values[name] == "":
+                del values[name]
+                return "EMPTY_CLOB()"
+            return native.bind(name)
+
+        sql = (
+            f"INSERT INTO {native.table('notifications')} (" + ",".join(_COLUMNS) + ") VALUES ("
+            + ",".join(binding(name) for name in _COLUMNS[:-1]) + "," + sequence + ");",
+            f"INSERT INTO {native.table('notification_attention')} "
+            "(notification_id,recipient_scope,revision,last_event_sequence,published_event_sequence) VALUES ("
+            f"{native.bind('notification_id')},{native.bind('recipient')},1,{sequence},{sequence});",
+            f"UPDATE {native.table('notification_projection')} SET event_sequence={sequence},"
+            "notice_count=notice_count+1,inbox_count=inbox_count+1,unread_count=unread_count+1 "
+            f"WHERE singleton=1 AND event_sequence<{sequence};",
+            ("IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20001,'Notification watermark changed'); END IF;"
+             if dialect == "oracle" else "IF @@ROWCOUNT<>1 THROW 50001,'Notification watermark changed',1;"),
+        )
+        clobs = tuple(name for name in ("source_scope", "release_id", "body", "evidence_json") if name in values)
+        return sql, values, clobs
+
+    def receipt_fields(self, dialect):
+        native = _Native(dialect)
+        fields = [f"n.{name} AS notice_{name}" for name in _COLUMNS]
+        fields.extend(f"a.{name} AS attention_{name}" for name in
+                      ("revision", "last_event_sequence", "published_event_sequence"))
+        joins = (f" LEFT JOIN {native.table('notifications')} n ON s.selector_index=0 "
+                 f"AND n.notification_id={native.bind('receipt_notice')} "
+                 f"LEFT JOIN {native.table('notification_attention')} a ON a.notification_id=n.notification_id "
+                 f"AND a.recipient_scope={native.bind('receipt_recipient')} ")
+        return fields, joins, dict(receipt_notice=self.draft.notification_id, receipt_recipient=NOTIFICATION_SCOPE)
+
+    def require_receipt(self, row):
+        values = self.values()
+        sequence = row["sequence"]
+        # Native JSON columns can return equivalent JSON with different whitespace.
+        if (any(row["notice_" + name] != values[name] for name in _COLUMNS[:-2])
+                or json.loads(row["notice_evidence_json"]) != self.draft.payload()["evidence"]
+                or row["notice_published_event_sequence"] != sequence or row["attention_revision"] != 1
+                or row["attention_last_event_sequence"] != sequence
+                or row["attention_published_event_sequence"] != sequence):
+            raise NotificationConflict("Notification projection differs from its canonical event.")

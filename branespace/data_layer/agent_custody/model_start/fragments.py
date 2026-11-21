@@ -70,3 +70,34 @@ class MoveStartEvents:
     def append(self, **values):
         with self._phase.fragment():
             return self._events.append(**values)
+
+
+def start_move(phase, command, move_type, *, native):
+    from branespace.data_layer.agent_custody.terminal.lifecycle import _runtime_writer
+    from branespace.data_layer.agent_custody.terminal.sequence_move import write_move
+    from branespace.data_layer.transactions.canonical_commands import _INITIAL_COMMAND_PROGRAM
+    from branespace.kernel.domain.extensions.runtime import MoveState
+    from branespace.kernel.services.extensions.runtime.service import RuntimeService
+
+    ordinal = len(command.prefix) + 1
+    writer = (_runtime_writer(phase.session.runtime_commands, phase.scope, _INITIAL_COMMAND_PROGRAM)
+              if native else None)
+    if writer is not None:
+        with phase.fragment():
+            move = write_move(writer, run=command.run, ordinal=ordinal, move_type=move_type,
+                              payload=command.move_metadata, actor_id=command.actor_id,
+                              target=MoveState.RUNNING, start_command=command)
+        if move is not NotImplemented:
+            return move
+    runtime = RuntimeService(runtime=MoveStartRuntime(phase, run=command.run), events=MoveStartEvents(phase),
+                             transactions=phase.session.transactions)
+    pending = runtime.create_move_in_current_transaction(
+        scope=phase.scope, run_id=command.run.id, move_type=move_type,
+        payload=command.move_metadata, actor_id=command.actor_id,
+    )
+    if pending.sequence != ordinal:
+        raise TransactionScopeError("Move start allocated a different ordinal.")
+    move = runtime.transition_move_in_current_transaction(
+        scope=phase.scope, move_id=pending.id, state=MoveState.RUNNING, actor_id=command.actor_id,
+    )
+    return (move,)

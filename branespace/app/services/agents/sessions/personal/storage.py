@@ -29,6 +29,7 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_SUPPORTED_SEQUENTIAL_EXECUTION_PROFILES,
     AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
 )
+from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_CONVERSATION_HISTORY_CONTEXTUAL_EXECUTION_PROFILE,
     AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE,
@@ -146,6 +147,13 @@ def personal_execution_storage_from_selection(selected: SelectedCoreStorage):
     )
 
 
+@dataclass(slots=True)
+class QueuedAnswerInput:
+    """The scheduler supplies only a locator. The answer writer fills in its actual receipt."""
+    locator: tuple[str, int] | None
+    settled: PendingInput | None = None
+
+
 class PersonalTurnAccess:
     """Bind existing turn-phase method shapes to an exact personal authority.
 
@@ -155,6 +163,7 @@ class PersonalTurnAccess:
 
     def __init__(self, store, principal_scope, allowed_profiles, scope):
         self._store = store
+        self.queued_answer = None
         self._arguments = {
             "principal_scope": principal_scope,
             "allowed_profiles": allowed_profiles,
@@ -170,9 +179,9 @@ class PersonalTurnAccess:
         return self._store.inspect_local(turn_id, **self._arguments)
 
     def get_many(self, turn_ids, *, conversation_id):
-        return tuple(record for offset in range(0, len(turn_ids), 100)
+        return tuple(record for offset in range(0, len(turn_ids), 101)
                      for record in self._store.get_many(
-                         turn_ids[offset:offset + 100], conversation_id=conversation_id,
+                         turn_ids[offset:offset + 101], conversation_id=conversation_id,
                          **self._arguments,
                      ))
 
@@ -217,6 +226,42 @@ class PersonalTurnAccess:
             return NotImplemented
         return write(self._store, events, previous, fields, timestamp, reason=reason, **self._arguments)
 
+    def publish_reserved_queued_turn(self, *, scope, registry, content_store, events, message, fields, **transition):
+        self._require_writer(scope)
+        publish = getattr(type(self._store), "publish_reserved_queued_turn", None)
+        if publish is None or publish is not getattr(self._store.publish_turn_message, "__func__", None):
+            return NotImplemented
+        return publish(self._store, registry, content_store, events, message, fields, **transition, **self._arguments)
+
+    def publish_turn_message(self, *, scope, registry, content_store, events, message, fields, **transition):
+        self._require_writer(scope)
+        publish = getattr(type(self._store), "publish_turn_message", None)
+        if publish is None:
+            return NotImplemented
+        queued = self.queued_answer
+        answer = getattr(type(self._store), "publish_queued_turn_answer", None)
+        if queued is not None and answer is publish and transition.get("previous") is not None:
+            result = answer(self._store, registry, content_store, events, message, fields,
+                            queued_answer_input=queued.locator, discover_queued_answer=queued.locator is None,
+                            **transition, **self._arguments)
+            if type(result) is tuple:
+                turn, item = result
+                if (type(item) is not PendingInput or item.mode != "queue" or item.state != "completed"
+                        or queued.locator is not None and (item.input_id, item.revision - 1) != queued.locator
+                        or (item.session_id, item.turn_id) != (turn.conversation_id, turn.turn_id)):
+                    raise ConversationStorageError("Queue settlement differs from its answer.")
+                queued.settled = item
+                return turn
+            return result
+        return publish(self._store, registry, content_store, events, message, fields,
+                       **transition, **self._arguments)
+
+    def publish_constructed_turn_message(self, **publication):
+        method = getattr(type(self._store), "publish_constructed_turn_message", None)
+        if method is None or method is not getattr(self._store.publish_turn_message, "__func__", None):
+            return NotImplemented
+        return self.publish_turn_message(**publication)
+
     def mark_running(self, **kwargs):
         return self._store.mark_running(**kwargs, **self._arguments)
 
@@ -253,7 +298,7 @@ class PersonalTurnSession:
 
 @contextmanager
 def personal_turn_session(execution, *, readonly=False, profiles=None, wait_for_locks=True,
-                          admitted_writer=True, atomic=False, observations=None):
+                          admitted_writer=True, atomic=False, observations=None, reservation_time=None, private_read=None, worker_read=False):
     from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
         require_personal_scope,
     )
@@ -271,6 +316,11 @@ def personal_turn_session(execution, *, readonly=False, profiles=None, wait_for_
                     readonly=readonly, expected_history=execution.expected_history,
                     wait_for_locks=True,
                 ))
+                if worker_read and (worker := getattr(type(owner), "select_worker_candidates", None)) is not None:
+                    worker(owner)
+                select = getattr(type(owner), "select_private_conversation", None)
+                if select is not None and private_read is not None:
+                    select(owner, private_read)
                 from branespace.app.services.agents.tools.preparation.observations import (
                     PreparationObservations,
                 )
@@ -281,7 +331,15 @@ def personal_turn_session(execution, *, readonly=False, profiles=None, wait_for_
                     and observations.provider is execution.provider
                     and observations.history == execution.expected_history
                 ):
-                    boundary = observations.admission(owner, writer=not readonly)
+                    if reservation_time is None:
+                        boundary = observations.admission(owner, writer=not readonly)
+                    else:
+                        boundary = observations.admission(owner, writer=not readonly, reservation_time=reservation_time)
+                elif reservation_time is not None and admitted_write and wait_for_locks:
+                    from branespace.app.runtime.storage.selection import preparation_admission
+
+                    boundary = preparation_admission(execution.provider, owner, writer=True,
+                                                     runtime_hint=None, reservation_time=reservation_time)
                 else:
                     boundary = (owner.admitted_read() if readonly else
                                 owner.admitted_transaction(defer_unstarted=not wait_for_locks))

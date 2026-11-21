@@ -907,6 +907,33 @@ class SQLitePersonalTurnTests(PersonalTurnContract, unittest.TestCase):
         self.storage = select_core_storage(self.home).conversation_storage()
         self.initialize()
 
+    def test_worker_entry_continues_past_its_first_page_and_expires_at_mutation(self):
+        from branespace.app.services.agents.sessions.personal.storage import (
+            PersonalExecutionStorage,
+            personal_turn_session,
+        )
+        from branespace.data_layer.agent_custody.turns.candidates import changed_worker_candidates
+        from branespace.data_layer.agent_custody.turns.worker_visit import admitted_worker_rows
+
+        self.addCleanup(self.storage.connection_owner.close)
+        self._cancel_for_history(self.create())
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+            self.assertIsNone(session.personal_turns.next_queued(**self.args()))
+        expected = {self.create().turn_id for _ in range(6)}
+        execution = PersonalExecutionStorage(self.storage, expected_history=history)
+        with personal_turn_session(execution, worker_read=True) as current:
+            personal = current.session.personal_turns
+            frontier, prior, page = admitted_worker_rows(personal)
+            self.assertIsNotNone(frontier)
+            self.assertEqual(len({row["selected_turn_id"] for row in page}), 4)
+            records = changed_worker_candidates(personal, self.principal, history, prior, dialect="sqlite")
+            self.assertEqual({record.turn_id for record in records}, expected)
+            current.session.events.append_in_current_transaction(
+                scope=current.scope, event_type="worker.test_change", source="test", actor_id=None, payload={},
+            )
+            self.assertIsNone(admitted_worker_rows(personal))
+
     def test_availability_uses_open_canonical_heads_and_cannot_hide_active_work(self):
         self.assertFalse(self.storage.queued_turn_work_available())
         before = self.storage.local_changes.sequence

@@ -8,6 +8,10 @@ from contextlib import contextmanager
 from psycopg import Connection, Error
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.agent_custody.graph_sets.notifications import (
+    projection_readiness,
+    publication_candidate,
+)
 from branespace.data_layer.postgresql.substrate.events import _event as event_from_row
 from branespace.data_layer.postgresql.substrate.graph import (
     PostgreSQLBraneStore,
@@ -83,34 +87,15 @@ class PostgreSQLNotificationRepository:
         except Error as exc:
             raise NotificationsUnavailable("notification projection is unavailable") from exc
 
+    publication_candidate = publication_candidate
+
     def require_ready(self) -> None:
         """Verify indexed projection evidence without replaying the canonical ledger."""
         self._ready()
 
-    def _ready(self):
+    def _ready(self, notification_id=None):
         try:
-            row = self._connection.execute(
-                """SELECT p.*,s.actual_notices,s.actual_attention,s.actual_inbox,s.actual_unread,
-                  (SELECT COALESCE(MAX(sequence),0) FROM events
-                     WHERE source='kernel.notifications') AS canonical_sequence,
-                  (SELECT COALESCE(MAX(last_event_sequence),0)
-                     FROM notification_attention) AS latest_attention
-                FROM notification_projection p JOIN notification_projection_state s USING(singleton)
-                WHERE p.singleton=1"""
-            ).fetchone()
-            if row is None or any(
-                row[left] != row[right]
-                for left, right in (
-                    ("event_sequence", "canonical_sequence"),
-                    ("event_sequence", "latest_attention"),
-                    ("notice_count", "actual_notices"),
-                    ("notice_count", "actual_attention"),
-                    ("inbox_count", "actual_inbox"),
-                    ("unread_count", "actual_unread"),
-                )
-            ):
-                raise NotificationsUnavailable("notification projection is incomplete")
-            return row
+            return projection_readiness(self._connection, dialect="postgresql", notification_id=notification_id)
         except Error as exc:
             raise NotificationsUnavailable("notification projection is unavailable") from exc
 
@@ -345,4 +330,9 @@ def _event(row, prefix) -> Event:
 
 _PUBLICATION_METHODS = tuple(
     (name, getattr(PostgreSQLNotificationRepository, name)) for name in ("require_ready", "get", "put")
+)
+
+
+PostgreSQLNotificationRepository._publication_readers = tuple(
+    (name, getattr(PostgreSQLNotificationRepository, name)) for name in ("_ready", "require_ready", "get", "_read_snapshot")
 )

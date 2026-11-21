@@ -172,7 +172,17 @@ def _prepare_function_tool_turn(
     response_construction=None,
 ):
     try:
-        if web_roles is not None:
+        # Local text selection reads only selected Core state. Its writer checks
+        # the exact input and private turn, then revalidates the live roles
+        # before it releases any history, creates a workspace, or opens consent.
+        owned = (
+            web_roles is not None and web_roles._surface.remote is None
+            and web_roles._observations is not None and not claimed.attachments
+            and has_native_phase_reader(runtime_storage_provider(profile.home, profile.agent.generation))
+            and runtime_currentness_transaction is _SELECTION_TRANSACTION
+            and all(globals()[name] is method for name, method in _LOCAL_SELECTION)
+        )
+        if web_roles is not None and not owned:
             observations = web_roles._observations
             if observations is None:
                 web_roles.require_current()
@@ -194,6 +204,7 @@ def _prepare_function_tool_turn(
                     memory=memory,
                     read_requests=read_requests,
                     response_construction=response_construction,
+                    owned_input=owned,
                 )
             )
     except TransactionOutcomeUnknownError:
@@ -235,6 +246,7 @@ def _prepare(
     memory,
     read_requests=(),
     response_construction=None,
+    owned_input=False,
 ):
     from branespace.app.services.agents.runs.function_tools.preparation.delegation import (
         materialize_function_tool_read_requests,
@@ -292,7 +304,7 @@ def _prepare(
         web_roles=web_roles,
     )
     blocks, artifact_inputs, source = _select_personal_context(
-        **arguments, actor=actor, remote=remote, selection_owner=selection_owner,
+        **arguments, actor=actor, remote=remote, selection_owner=selection_owner, owned_input=owned_input,
     )
     workspace = AgentSessionOperationWorkspace.prepare(
         home=profile.home, turn_id=claimed.turn_id, attachments=claimed.attachments
@@ -344,9 +356,11 @@ def _select_personal_context(
     actor,
     remote,
     selection_owner=None,
+    owned_input=False,
 ):
     from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
         _require_submitted_input,
+        claimed_consent_facts,
     )
 
     readiness = []
@@ -359,7 +373,9 @@ def _select_personal_context(
                     and runtime_currentness_transaction is _SELECTION_TRANSACTION):
                 owner = resources.enter_context(provider.phase_session(
                     expected_history=computer._storage_history))
-                storage, scope, _ = resources.enter_context(owner.admitted_transaction())
+                admission = (web_roles._observations.admission(owner, writer=True) if owned_input
+                             else owner.admitted_transaction())
+                storage, scope, _ = resources.enter_context(admission)
             else:
                 storage = resources.enter_context(provider.session())
                 scope = resources.enter_context(runtime_currentness_transaction(storage))
@@ -367,16 +383,23 @@ def _select_personal_context(
             storage, scope = resources.enter_context(selection_owner.transaction())
         storage.require_participants(scope)
         storage.history.require_current(computer._storage_history, scope=scope)
+        if owned_input:
+            observations = web_roles._observations
+            resources.enter_context(observations.bind_session(storage))
+            observations.require_input_current(storage)
         if remote is not None and remote.require_in_session(storage) != claimed:
             raise ValueError
-        _require_selection(None, profile, binding, claimed, origin, presenter_id, storage=storage)
+        facts = (claimed_consent_facts(storage, claimed.turn_id, claimed, profile, binding, memory)
+                 if owned_input else NotImplemented)
+        context_inputs = {} if facts is NotImplemented else {"facts": facts}
+        _require_selection(None, profile, binding, claimed, origin, presenter_id, storage=storage, **context_inputs)
         if storage.function_tool_turns.context_events(claimed.turn_id):
             raise ValueError
         require_function_tool_context_authority(
             None, profile=profile, binding=binding, memory=memory, storage=storage
         )
         blocks = _require_submitted_input(None, home=profile.home, turn=claimed, text_blocks=None,
-                                          actor=actor, storage=storage)
+                                          actor=actor, storage=storage, **context_inputs)
         artifact_inputs = read_private_attachment_blocks(
             home=profile.home,
             storage=storage,
@@ -417,11 +440,8 @@ def _select_personal_context(
     return blocks, artifact_inputs, source
 
 
-def require_function_tool_context_authority(connection, *, profile, binding, memory=None, storage):
-    """The exact tool-aware model and v5 disclosure grants are conjunctive."""
+def context_grant_selectors(profile, binding, memory):
     model = profile.agent.model
-    grants = storage.scoped_permissions
-    from branespace.app.services.agents.tools.authority.grants import read_current_grant_set
     from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 
     scopes = (model.authority_scope, function_tool_context_scope(binding, memory=memory))
@@ -430,6 +450,15 @@ def require_function_tool_context_authority(connection, *, profile, binding, mem
         capability_name="model.infer", risk_class=model.provider.risk_class,
         authority_scope_schema_id=scope.schema_id, authority_scope_digest=scope.digest,
     ) for scope in scopes)
+    return scopes, selectors
+
+
+def require_function_tool_context_authority(connection, *, profile, binding, memory=None, storage):
+    """The exact tool-aware model and v5 disclosure grants are conjunctive."""
+    from branespace.app.services.agents.tools.authority.grants import read_current_grant_set
+
+    grants = storage.scoped_permissions
+    scopes, selectors = context_grant_selectors(profile, binding, memory)
     for scope, (record, _) in zip(scopes, read_current_grant_set(grants, selectors), strict=True):
         if (
             record is None
@@ -451,18 +480,27 @@ def require_function_tool_turn_context(connection, *, consent, rows, storage):
         != consent.binding.payload["agent_provider_plugin_id"]
     ):
         raise ValueError
-    events = storage.function_tool_turns.context_events(turn.turn_id)
+    store = storage.function_tool_turns
+    observe = getattr(store, "observed_context_selection", None)
+    selection = NotImplemented if observe is None else observe(turn.turn_id, caller_session=storage)
+    events = store.context_events(turn.turn_id) if selection is NotImplemented else selection[0]
     if len(events) != 1 or events[0] is None:
         raise ValueError
     event = events[0]
     context_owner = getattr(consent.conversation_source, "context_owner", None)
     observations = getattr(context_owner, "prompt_observations", None)
     source, pairs = _history(connection, profile.home, turn, storage=storage, observations=observations)
+    window = None
+    if selection is not NotImplemented and "record" in event.payload:
+        current = observe(turn.turn_id, caller_session=storage)
+        if current is not NotImplemented and len(current[0]) == 1 and current[0][0] == event:
+            window = current[1]
     if (
         event.source != AGENT_SESSION_TURN_EVENT_SOURCE
         or event.actor_id != consent.prepare_result.plan.payload["actor_id"]
         or event.event_type != AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE
-        or read_context_selection(storage.events, event) != _selection_payload(turn, source, pairs)
+        or (read_context_selection(storage.events, event) if window is None
+            else read_context_selection(storage.events, event, _window=window)) != _selection_payload(turn, source, pairs)
         or event.sequence <= rows.lifecycle[1].sequence
         or len(rows.lifecycle) > 2
         and event.sequence >= rows.lifecycle[2].sequence
@@ -537,9 +575,16 @@ def _require_input_files(directory, attachments, artifacts):
             os.close(descriptor)
 
 
-def _require_selection(connection, profile, binding, claimed, origin, presenter_id, *, storage):
-    rows = storage.function_tool_turns.by_id(claimed.turn_id)
-    require_private_turn_in_session(storage, claimed)
+def _require_selection(connection, profile, binding, claimed, origin, presenter_id, *, storage, facts=NotImplemented):
+    from branespace.kernel.ports.agents.personal_turns import FunctionToolTurnConsentFacts
+
+    if facts is NotImplemented:
+        rows = storage.function_tool_turns.by_id(claimed.turn_id)
+        require_private_turn_in_session(storage, claimed)
+    elif type(facts) is FunctionToolTurnConsentFacts and facts.private_turns == (claimed,):
+        rows = facts.rows
+    else:
+        raise ValueError("function_tool_turn_changed")
     if rows is None or require_function_tool_turn(rows) != claimed:
         raise ValueError
     selection, value = claimed.selection, binding.payload
@@ -599,3 +644,10 @@ def _selection_payload(turn, source, pairs):
             "selected_turns": pairs,
         }
     )
+
+
+_LOCAL_SELECTION = tuple((name, globals()[name]) for name in (
+    "_prepare", "prepare_context_selection_owner", "_select_personal_context", "_require_selection",
+    "require_function_tool_context_authority", "require_private_turn_in_session", "_history", "materialize_turn_history",
+    "read_private_attachment_blocks", "record_context_selection",
+))

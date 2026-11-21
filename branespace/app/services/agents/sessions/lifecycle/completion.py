@@ -99,6 +99,7 @@ def complete_sequential_turn(
     _constructed_output,
     storage_provider,
     expected_history=None,
+    queued_answer=None,
 ) -> AgentSessionTurnRecord:
     """Publish one freshly proven ADR-123 terminal result into its conversation."""
 
@@ -170,6 +171,13 @@ def complete_sequential_turn(
                 provider, claimed=claimed, expected_history=expected_history
             ) as context,
         ):
+            if queued_answer is not None:
+                from branespace.app.services.agents.sessions.personal.storage import (
+                    PersonalTurnAccess,
+                )
+
+                if type(context.turns) is PersonalTurnAccess:
+                    context.turns.queued_answer = queued_answer
             transactions, scope = context.session.transactions, context.scope
             checkpoint = transactions.phase_checkpoint(scope)
             run_rows = _require_proven_sequential_completion(

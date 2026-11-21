@@ -291,7 +291,7 @@ class CurrentCeremonyProjection:
             state=state,
         )
 
-    def _entry(self, authorization_id=None, operation_id=None, **selectors):
+    def _entry(self, authorization_id=None, operation_id=None, *, resource_source=False, **selectors):
         self._require_observed_scope()
         for auth, entry in self._entries.items():
             state = entry.reducer.state()
@@ -328,7 +328,9 @@ class CurrentCeremonyProjection:
             # A phase has a closed exact closure. A miss is not permission to
             # query another head or silently reconstruct older state.
             raise AuthorizationCeremonyUnavailable
-        reusable, closure = prompt_current(self, authorization_id, operation_id, **selectors)
+        reusable, closure = prompt_current(
+            self, authorization_id, operation_id, resource_source=resource_source, **selectors,
+        )
         if reusable:
             if closure is None:
                 return authorization_id, None
@@ -358,6 +360,7 @@ class CurrentCeremonyProjection:
         effect_id=None,
         custody_id=None,
         binding_digest=None,
+        resource_source=False,
     ):
         with (
             nullcontext()
@@ -371,6 +374,7 @@ class CurrentCeremonyProjection:
                 profile_id=profile_id,
                 effect_id=effect_id,
                 custody_id=custody_id,
+                resource_source=resource_source,
                 **({"binding_digest": binding_digest} if binding_digest is not None else {}),
             )
             if entry is None:
@@ -637,6 +641,7 @@ class CurrentCeremonyProjection:
                       catalog_coordinate=None):
         from branespace.data_layer.authorization_journal.source.inputs import (
             InputRoots,
+            catalog_rows_key,
             load_current_inputs,
         )
 
@@ -647,26 +652,45 @@ class CurrentCeremonyProjection:
         roots = InputRoots(connection_id, registration_id, selection_id, source_id)
         with self._journal._snapshot():
             read = self._read
+            recipient_rows = None
             if catalog_coordinate is not None:
                 from branespace.data_layer.transactions.canonical_commands import (
                     read_phase_authority,
                 )
+                from branespace.data_layer.transactions.observations import (
+                    fixed_writer_reads_excluded,
+                )
+                from branespace.data_layer.transactions.phase import StorageObservationPhase
 
                 from .access import ProjectionAccess, ordinary_projection
 
                 if (getattr(read, "__func__", None) is ProjectionAccess.read
                         and ordinary_projection(self._journal, dialect=self._dialect, event=self._event)):
+                    transactions = self._journal._transactions
+                    phase = getattr(transactions, "_storage_phase", None)
+                    if (type(phase) is StorageObservationPhase and phase.session._connection is self._journal._db
+                            and (phase.scope is None or fixed_writer_reads_excluded(phase.session))):
+                        cut = phase.read_checkpoint(phase.scope)
+                        recipient_rows = []
                     def read(statement, parameters, maximum):
-                        key = ("catalog_source_rows", self._dialect, statement,
-                               tuple(sorted(parameters.items())), maximum)
+                        key = catalog_rows_key(self._dialect, statement, parameters, maximum)
                         return read_phase_authority(
                             self._journal._transactions, self._journal._db, key,
                             lambda: self._read(statement, parameters, maximum),
                         )
-            return load_current_inputs(
+            value = load_current_inputs(
                 roots, read=read, event=self._event, bind=self._bind, dialect=self._dialect,
                 catalog_coordinate=catalog_coordinate,
+                **({} if recipient_rows is None else {"recipient_rows": recipient_rows}),
             )
+            if recipient_rows:
+                phase.require_read_unchanged(phase.scope, cut)
+                binding, row = recipient_rows[0]
+                observed = read_phase_authority(transactions, self._journal._db,
+                    ("oauth_recipient_rejection", self._dialect, binding), lambda: row)
+                if observed != row:
+                    raise AuthorizationCeremonyUnavailable
+            return value
 
     @contextmanager
     def mutation(self, scope):

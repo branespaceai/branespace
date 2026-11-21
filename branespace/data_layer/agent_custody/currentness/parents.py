@@ -98,7 +98,32 @@ def _read(connection, query, parameters, *, dialect, bound):
     return result
 
 
-def read_runtime_parents(store, job_id, run_id, *, dialect, readers, decode_job, decode_run):
+def _runtime_parent_pair(store, job_id, run_id, read):
+    """Share the two selected raw rows only within this protected storage phase."""
+    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+
+    phase = getattr(getattr(store, "_transactions", None), "_storage_phase", None)
+    if (type(phase) is not StorageObservationPhase or phase.session.runtime is not store
+            or phase.scope is not None and not fixed_writer_reads_excluded(phase.session)):
+        return read()
+    return read_observed_record(store, participant="runtime", key=("parent_pair", job_id, run_id), read=read)
+
+
+def observe_runtime_parents(session, request, records):
+    """Publish original SQL fields from an invocation graph to the ordinary runtime reader."""
+    values = {"job": None, "run": None}
+    for row in records:
+        kind = row["record_role"].removeprefix("currentness_")
+        if kind in values:
+            values[kind] = {name: row[f"currentness_{kind}_{name}"] for name in _FIELDS[kind]}
+    pair = values["job"], values["run"]
+    current = _runtime_parent_pair(session.runtime, request.job_id, request.run_id, lambda: pair)
+    if current != pair:
+        raise TransactionScopeError("Invocation and runtime parent rows disagree.")
+
+
+def read_runtime_parents(store, job_id, run_id, *, dialect, readers, decode_job, decode_run,
+                         move_ids=(), prefix_limit=None, decode_move=None, move_readers=None):
     if ((getattr(store.get_job, "__func__", None), getattr(store.get_run, "__func__", None)) != readers
             or store.get_job.__self__ is not store or store.get_run.__self__ is not store):
         return NotImplemented
@@ -108,29 +133,66 @@ def read_runtime_parents(store, job_id, run_id, *, dialect, readers, decode_job,
         if for_reader(store) is not None:
             # The enclosing native command owns preloaded rows and its own lifetime checks.
             return NotImplemented
-    bind = (lambda name: ":" + name) if dialect in {"sqlite", "oracle"} else (lambda name: f"%({name})s")
-    jobs, runs = ("[__core__].[jobs]", "[__core__].[runs]") if dialect == "sqlserver" else ("jobs", "runs")
+    if move_readers is not None:
+        if any(getattr(getattr(store, name), "__func__", None) is not original for name, original in move_readers):
+            return NotImplemented
+        if prefix_limit is None:
+            if (type(move_ids) is not tuple or not 1 <= len(move_ids) <= 2
+                    or any(type(identity) is not str for identity in move_ids)):
+                return NotImplemented
+        elif type(prefix_limit) is not int or not 1 <= prefix_limit <= 257 or move_ids:
+            return NotImplemented
+    from branespace.data_layer.agent_custody.turns.graph import _Native
+
+    native = _Native(dialect)
+    entries = [("job", "jobs", "job", "job_id", job_id, decode_job),
+               ("run", "runs", "run", "run_id", run_id, decode_run)]
+    entries.extend(("move", "moves", f"m{i}", f"move_{i}", value, decode_move) for i, value in enumerate(move_ids))
     anchor = "SELECT 1 AS anchor FROM dual" if dialect == "oracle" else "SELECT 1 AS anchor"
-    fields = [f"{kind}.{field} AS {kind}_{field}" for kind in ("job", "run") for field in _FIELDS[kind]]
-    query = (f"SELECT {','.join(fields)} FROM ({anchor}) k "
-             f"LEFT JOIN {jobs} job ON job.id={bind('job_id')} "
-             f"LEFT JOIN {runs} run ON run.id={bind('run_id')}")
-    rows = _read(store._connection, query, {"job_id": job_id, "run_id": run_id}, dialect=dialect, bound=1)
-    if len(rows) != 1:
+    fields = [f"{alias}.{field} AS {alias}_{field}" for kind, _, alias, _, _, _ in entries
+              for field in _FIELDS[kind]]
+    joins = [f"LEFT JOIN {native.table(table)} {alias} ON {alias}.id={native.bind(key)}"
+             for _, table, alias, key, _, _ in entries]
+    values = {key: value for _, _, _, key, value, _ in entries}
+    prefix = ""
+    if prefix_limit is not None:
+        limit = (f" OFFSET 0 ROWS FETCH NEXT {prefix_limit} ROWS ONLY" if dialect == "sqlserver" else
+                 f" FETCH FIRST {prefix_limit} ROWS ONLY" if dialect == "oracle" else f" LIMIT {prefix_limit}")
+        prefix = (f"WITH receipt_moves AS (SELECT * FROM {native.table('moves')} "
+                  f"WHERE run_id={native.bind('run_id')} ORDER BY sequence{limit}) ")
+        joins.append("LEFT JOIN receipt_moves m ON 1=1")
+        fields.extend(f"m.{name} AS move_{name}" for name in _FIELDS["move"])
+    query = prefix + f"SELECT {','.join(fields)} FROM ({anchor}) k " + " ".join(joins)
+    if move_readers is None:
+        def read_pair():
+            rows = _read(store._connection, query, values, dialect=dialect, bound=1)
+            if len(rows) != 1:
+                raise TransactionScopeError("Runtime parent identities are ambiguous.")
+            row = rows[0]
+            return tuple(None if row[kind + "_id"] is None else {
+                name: row[f"{kind}_{name}"] for name in _FIELDS[kind]
+            } for kind in ("job", "run"))
+
+        job, run = _runtime_parent_pair(store, job_id, run_id, read_pair)
+        return None if job is None else decode_job(job), None if run is None else decode_run(run)
+    if prefix_limit is not None:
+        query += " ORDER BY m.sequence"
+    rows = _read(store._connection, query, values, dialect=dialect, bound=prefix_limit or 1)
+    if not rows or prefix_limit is None and len(rows) != 1:
         raise TransactionScopeError("Runtime parent identities are ambiguous.")
     row = rows[0]
-    return tuple(None if row[kind + "_id"] is None else decode({
-        field: row[f"{kind}_{field}"] for field in _FIELDS[kind]
-    }) for kind, decode in (("job", decode_job), ("run", decode_run)))
+    decoded = tuple(None if row[alias + "_id"] is None else decode({
+        field: row[f"{alias}_{field}"] for field in _FIELDS[kind]
+    }) for kind, _, alias, _, _, decode in entries)
+    if prefix_limit is not None:
+        moves = tuple(decode_move({name: item["move_" + name] for name in _FIELDS["move"]})
+                      for item in rows if item["move_id"] is not None)
+        return *decoded, moves
+    return decoded if not move_ids else (decoded[0], decoded[1], decoded[2:])
 
 
-def single_move_rows(store, job_id, *, dialect, original, decoders):
+def single_move_rows(store, job_id, *, dialect, original, decoders, evidence=None, admission=None):
     """Fetch at most two paths. Ambiguous or malformed rows keep their original diagnostics."""
-    from hashlib import sha256
-
-    from branespace.kernel.domain.extensions.runtime import RuntimeValidationError
-    from branespace.kernel.ports.extensions.runtime import SingleMoveRows
-
     for name, method in original:
         bound = getattr(store, name)
         if getattr(bound, "__func__", None) is not method or bound.__self__ is not store:
@@ -158,7 +220,36 @@ def single_move_rows(store, job_id, *, dialect, original, decoders):
              + f"LEFT JOIN {table('moves')} m ON m.run_id=r.id LEFT JOIN {correlated} a ON a.job_id=j.id "
              + f"WHERE j.id={native.bind('job_id')}"
              + (" FETCH FIRST 2 ROWS ONLY" if dialect == "oracle" else "" if dialect == "sqlserver" else " LIMIT 2"))
+    if evidence is not None:
+        from branespace.data_layer.agent_custody.graph_sets.rowsets import event_decoder
+        from branespace.data_layer.agent_custody.terminal.run_events import model_run_candidates
+
+        events, roots, windows, child_types, relations, move_id = evidence
+        module = import_module(f"branespace.data_layer.{dialect}.substrate.events" +
+                               (".store" if dialect == "sqlite" else ""))
+        if (type(events) is not module._MODEL_EVENT_STORE or events._connection is not store._connection
+                or not all(getattr(getattr(events, name), "__func__", None) is method
+                           for name, method in module._MODEL_EVENT_READERS)):
+            return NotImplemented
+        result = model_run_candidates(store._connection, windows, roots, child_types, relations=relations,
+                                      move_id=move_id, dialect=dialect, decode=event_decoder(dialect),
+                                      parents=(query, job_id), admission=admission,
+                                      parent_columns=tuple(field.rsplit(" AS ", 1)[1] for field in fields))
+        if result is NotImplemented:
+            return NotImplemented
+        records, candidates = result
+        parents = _single_move_values(records, decoders, keyed_types)
+        return NotImplemented if parents is NotImplemented else (parents, candidates)
     records = _read(store._connection, query, {"job_id": job_id}, dialect=dialect, bound=2)
+    return _single_move_values(records, decoders, keyed_types)
+
+
+def _single_move_values(records, decoders, keyed_types):
+    from hashlib import sha256
+
+    from branespace.kernel.domain.extensions.runtime import RuntimeValidationError
+    from branespace.kernel.ports.extensions.runtime import SingleMoveRows
+
     if not records:
         return SingleMoveRows(None, None, None, None)
     if len(records) != 1:
@@ -167,7 +258,7 @@ def single_move_rows(store, job_id, *, dialect, original, decoders):
     try:
         job, run, move = (None if row[kind + "_id"] is None else decode({
             field: row[kind + "_" + field] for field in _FIELDS[kind]
-        }) for (kind, _), decode in zip(aliases, decoders, strict=True))
+        }) for kind, decode in zip(("job", "run", "move"), decoders, strict=True))
     except (RuntimeValidationError, ValueError, TypeError, RecursionError):
         return NotImplemented
     index_matches = (not keyed_types or row["indexed_type"] == sha256(job.job_type.encode("utf-8")).digest())

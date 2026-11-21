@@ -1,10 +1,13 @@
 """Fresh direct binding rows beside prompt-retained canonical catalog graphs."""
 
+from contextlib import closing, suppress
 from functools import lru_cache
 from importlib import import_module
+from itertools import islice
 from sys import modules
 
 from branespace.data_layer.transactions.admission_rows import phase_record_observations
+from branespace.data_layer.transactions.fact_readers import scoped_grant_components
 from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.kernel.domain.tools.remote.client_selections import (
     REMOTE_CLIENT_SELECTION_EVENTS,
@@ -74,30 +77,169 @@ def binding_guard_ready(store, *, dialect, implementations):
     return _binding_context(store, dialect=dialect, implementations=implementations) is not None
 
 
-def current_catalog_authority(store, record, *, dialect, implementations):
-    """Acquire the direct grant and active connection in one fresh statement at the exit."""
-    from branespace.data_layer.transactions.canonical_commands import (
-        command_implementations_current,
-    )
-    from branespace.data_layer.transactions.fact_readers import (
-        fixed_fact_program,
-        installed_fact_components,
-    )
-    from branespace.data_layer.transactions.query_parts import statement
+def _current_grant_owner(components, grant):
+    ctes, keys, fields, joins, params = components.grants.current_grant_query_parts(grant)
+    fields = (*fields, "k.record_role AS direct_role", "k.record_key AS direct_key",
+              "k.record_position AS direct_position")
+    return (*ctes, "catalog_grant_key(record_role,record_key,record_position) AS (" + " UNION ".join(keys) + ")",
+            "catalog_client_grant AS (SELECT " + ",".join(fields) + " FROM catalog_grant_key k "
+            + " ".join(joins) + ")"), tuple(field.rsplit(" AS ", 1)[1] for field in fields), params
 
+
+def acquire_client_selection(store, source_id, connection_id, *, dialect, implementations, include_saved=True,
+                             grant=None):
+    """Read the active connection, optional custom source and requested saved intent together."""
+    from branespace.data_layer.authorization_journal.source import remote_graph
+    from branespace.data_layer.authorization_journal.source.provenance import (
+        provenance_readers_match,
+    )
+    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+    from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+    from branespace.kernel.ports.tools.remote_client_selections import (
+        RemoteClientSelectionPersistenceError,
+    )
+
+    from . import selections
     from .catalogs import _CONNECTION_FIELDS, _EVENT
 
+    try:
+        custom = require_correlation_id(source_id)
+    except ValueError:
+        custom = None
+    if custom is None and not include_saved:
+        return NotImplemented
     context = _binding_context(store, dialect=dialect, implementations=implementations)
     if context is None:
         return NotImplemented
     connection, connections = context
     phase = store._transactions._storage_phase
-    grants = phase.session.scoped_permissions
-    components = installed_fact_components(dialect)
-    if (type(grants) is not components.pair_readers[1] or grants._connection is not connection
-            or grants._transactions is not store._transactions or not fixed_fact_program(components)
-            or not command_implementations_current((), participants=(grants,))):
+    if phase.scope is not None and not fixed_writer_reads_excluded(phase.session):
         return NotImplemented
+    retained = phase_record_observations(phase)
+    if retained is None:
+        return NotImplemented
+    grant_owner = None
+    if grant is not None:
+        components = scoped_grant_components(store, dialect)
+        if components is None:
+            return NotImplemented
+        grant_owner = _current_grant_owner(components, grant)
+    sources = phase.graph_participant("remote_sources")
+    if custom is not None:
+        source_module = modules[type(sources).__module__]
+        source_program = getattr(source_module, "_GRAPH_READERS", None)
+        if (source_program is None or sources._connection is not connection
+                or sources._transactions is not store._transactions
+                or not remote_graph.source_graph_eligible(sources, source_program)
+                or not provenance_readers_match(source_module._SOURCE_DEPENDENCIES)):
+            return NotImplemented
+    selected = phase.graph_participant("remote_client_selections")
+    identity = remote_client_selection_id(source_id=source_id, connection_id=connection_id)
+    conn_module = modules[type(connections).__module__]
+
+    def acquire():
+        cut = phase.read_checkpoint(phase.scope)
+        ctes, source_fields = ((), ()) if custom is None else remote_graph.source_graph_parts(dialect)
+        head = _connection_head(dialect, conn_module._LATEST_EVENT)
+        prefix = (*ctes, "current_client_connection AS (" + head + ")")
+        connection_fields = tuple(f"p.{name} AS conn_{name}" for name in _CONNECTION_FIELDS)
+        event_fields = tuple(f"e.{name} AS parent_{name}" for name in _EVENT)
+        fields = (*connection_fields, *event_fields, *source_fields)
+        values = dict(connection_id=connection_id, source=conn_module.CONNECTION_EVENT_SOURCE,
+                      created=conn_module.CONNECTION_CREATED_EVENT_TYPE, updated=conn_module.CONNECTION_UPDATED_EVENT_TYPE,
+                      disabled=conn_module.CONNECTION_DISABLED_EVENT_TYPE, deleted=conn_module.CONNECTION_DELETED_EVENT_TYPE)
+        if custom is not None:
+            values.update(remote_graph.source_graph_parameters(custom))
+        grant_join = ""
+        if grant_owner is not None:
+            grant_ctes, grant_names, bindings = grant_owner
+            prefix += grant_ctes
+            fields += tuple(f"cg.{name} AS {name}" for name in grant_names)
+            values.update(bindings)
+            grant_join = " CROSS JOIN catalog_client_grant cg"
+        prefix = ",".join(prefix)
+        names = tuple(field.rsplit(" AS ", 1)[1] for field in fields)
+        data = ("SELECT p.connection_id AS id," + ",".join(fields) + " FROM " + _table(dialect, "connections")
+                + " p LEFT JOIN current_client_connection e ON 1=1" + grant_join
+                + " WHERE p.connection_id=" + _bind(dialect, "connection_id"))
+        if include_saved:
+            query, args, event = selections._selection_query(identity, dialect, catalog_parts=(prefix, data, names, values))
+        else:
+            from .rowsets import event_decoder
+
+            query, args, event = "WITH " + prefix + " " + data, values, event_decoder(dialect)
+        rows = (connection.execute(query, args) if dialect in ("sqlite", "postgresql") else
+                import_module(f"branespace.data_layer.{dialect}.database.statements").iter_rows(connection, query, args))
+        with closing(rows):
+            raw = tuple(islice(rows, 257))
+        if len(raw) > 256:
+            return NotImplemented
+        headers = [row for row in raw if row["record_role"] == "cs_catalog"] if include_saved else raw
+        if len(headers) != 1:
+            return NotImplemented
+        header = {name: headers[0]["cs_catalog_" + name] for name in names} if include_saved else headers[0]
+        decoder = conn_module.record_from_row if dialect == "sqlite" else conn_module._record
+        active = conn_module._active_record(
+            decoder({name: header["conn_" + name] for name in _CONNECTION_FIELDS}),
+            None if header["parent_sequence"] is None else {name: header["parent_" + name] for name in _EVENT},
+        )
+        graph = (None if custom is None else remote_graph.decode_source_graph(
+            sources, custom, remote_graph.source_graph_groups(header, dialect), event=event, with_head=True))
+        intent = NotImplemented
+        if include_saved:
+            with suppress(ValueError, TypeError, KeyError, RemoteClientSelectionPersistenceError):
+                intent = selections._decode_selection_rows(selected, identity,
+                    (row for row in raw if row["record_role"] != "cs_catalog"), dialect=dialect, event=event)
+        current_grant = None
+        if grant_owner is not None:
+            record = {name: header[name] for name in grant_names}
+            record.update(record_role=header["direct_role"], record_key=header["direct_key"],
+                          record_position=header["direct_position"])
+            current_grant = components.grants.decode_current_grant_records((record,), grant)
+        phase.require_read_unchanged(phase.scope, cut)
+        return active, graph, intent, current_grant
+
+    def related(result):
+        if result is NotImplemented:
+            return {}
+        active, graph, intent, current_grant = result
+        shared = {("connections", ("active_revision", connection_id)): active}
+        if grant is not None:
+            shared[("catalog_operations", ("direct_authority", connection_id, grant))] = active, current_grant
+        if graph is not None:
+            shared[("remote_sources", ("source", source_id))] = graph.source
+            shared[("remote_sources", ("source_facts", source_id))] = graph
+            shared[("remote_sources", ("current_head", source_id))] = graph.head_rows
+        if intent is not NotImplemented:
+            shared[("remote_client_selections", identity)] = intent
+        return shared
+
+    result = retained.read(("catalog_operations", ("client_selection", source_id, connection_id, include_saved, grant)),
+                           acquire, related=related)
+    return NotImplemented if result is NotImplemented else None
+
+
+def current_catalog_authority(store, record, *, dialect, implementations):
+    """Acquire the direct grant and active connection in one fresh statement at the exit."""
+    context = _binding_context(store, dialect=dialect, implementations=implementations)
+    if context is None:
+        return NotImplemented
+    connection, connections = context
+    components = scoped_grant_components(store, dialect)
+    if components is None:
+        return NotImplemented
+    retained = phase_record_observations(store._transactions._storage_phase)
+    key = ("catalog_operations", ("direct_authority", record.payload["connection_id"], record.grant))
+    def acquire():
+        return _read_direct_authority(connection, connections, components, record, dialect)
+    return acquire() if retained is None else retained.read(key, acquire)
+
+
+def _read_direct_authority(connection, connections, components, record, dialect):
+    from branespace.data_layer.transactions.query_parts import statement
+
+    from .catalogs import _CONNECTION_FIELDS, _EVENT
+
     module = modules[type(connections).__module__]
     bind = _bind(dialect, "connection_id")
     part = (

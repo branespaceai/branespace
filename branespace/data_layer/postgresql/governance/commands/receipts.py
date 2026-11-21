@@ -4,12 +4,20 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import UTC, datetime
+from types import MappingProxyType
 from typing import Any
 
 from psycopg import Connection
 
 from branespace.data_layer.postgresql.transactions.unit_of_work import PostgreSQLUnitOfWork
-from branespace.data_layer.transactions.phase import repository_write
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+    command_implementations_current,
+)
+from branespace.data_layer.transactions.command_receipts import (
+    command_receipt_write,
+    expiry_already_checked,
+)
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyRecordState,
@@ -26,14 +34,69 @@ from branespace.kernel.domain.governance.command_idempotency import (
 _CANONICAL_TIMESTAMP_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
+_RECEIPT_OPERATIONS = MappingProxyType({
+    "prune": "DELETE FROM command_idempotency WHERE expires_at <= %s",
+    "reserve": """
+        INSERT INTO command_idempotency (
+            command_name, command_origin, authority_scope, profile_namespace,
+            caller_plugin_id, capability_name, requested_provider_id,
+            idempotency_key, request_digest, state, selected_provider_id,
+            invocation_id, trace_event_id, trace_event_sequence,
+            failure_category, failure_reason, created_at, updated_at, expires_at
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+        ON CONFLICT (
+            command_name, command_origin, authority_scope, profile_namespace,
+            caller_plugin_id, capability_name, requested_provider_id, idempotency_key
+        ) DO NOTHING
+        RETURNING *
+        """,
+    "finish": """
+        UPDATE command_idempotency
+        SET state = %s,
+            selected_provider_id = %s,
+            invocation_id = %s,
+            trace_event_id = %s,
+            trace_event_sequence = %s,
+            failure_category = %s,
+            failure_reason = %s,
+            updated_at = %s
+        WHERE command_name = %s
+            AND command_origin = %s
+            AND authority_scope = %s
+            AND profile_namespace = %s
+            AND caller_plugin_id = %s
+            AND capability_name = %s
+            AND requested_provider_id = %s
+            AND idempotency_key = %s
+            AND state = %s
+            AND request_digest = %s
+            AND selected_provider_id = %s
+            AND invocation_id = %s
+            AND trace_event_id = ''
+            AND trace_event_sequence IS NULL
+            AND failure_category = ''
+            AND failure_reason = ''
+            AND created_at = %s
+            AND updated_at = %s
+            AND expires_at = %s
+        RETURNING *
+        """,
+})
+
+
 class PostgreSQLCommandIdempotencyRegistry:
     def __init__(self, connection: Connection, transactions: PostgreSQLUnitOfWork) -> None:
         self._connection = connection
         self._transactions = transactions
 
-    def _write(self, statement, parameters):
+    def _write(self, operation, parameters):
+        statement = _RECEIPT_OPERATIONS[operation]
         scope = None if self._transactions is None else self._transactions._scope
-        with repository_write(self, scope):
+        original = command_implementations_current(_RECEIPT_IMPLEMENTATIONS, participants=(self,))
+        if original and operation == "prune" and expiry_already_checked(self, parameters[0]):
+            return None
+        with command_receipt_write(self, scope, original=original):
             cursor = self._connection.execute(statement, parameters)
             try:
                 return cursor.fetchone() if cursor.description is not None else None
@@ -74,24 +137,10 @@ class PostgreSQLCommandIdempotencyRegistry:
             expires_at=normalized_expires_at,
         )
         self._write(
-            "DELETE FROM command_idempotency WHERE expires_at <= %s", (normalized_now,)
+            "prune", (normalized_now,)
         )
         row = self._write(
-            """
-            INSERT INTO command_idempotency (
-                command_name, command_origin, authority_scope, profile_namespace,
-                caller_plugin_id, capability_name, requested_provider_id,
-                idempotency_key, request_digest, state, selected_provider_id,
-                invocation_id, trace_event_id, trace_event_sequence,
-                failure_category, failure_reason, created_at, updated_at, expires_at
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (
-                command_name, command_origin, authority_scope, profile_namespace,
-                caller_plugin_id, capability_name, requested_provider_id, idempotency_key
-            ) DO NOTHING
-            RETURNING *
-            """,
+            "reserve",
             (
                 *_scope_key(record.scope),
                 record.idempotency_key,
@@ -209,37 +258,7 @@ class PostgreSQLCommandIdempotencyRegistry:
             trace_event_id=trace_event_id, trace_event_sequence=trace_event_sequence
         )
         row = self._write(
-            """
-            UPDATE command_idempotency
-            SET state = %s,
-                selected_provider_id = %s,
-                invocation_id = %s,
-                trace_event_id = %s,
-                trace_event_sequence = %s,
-                failure_category = %s,
-                failure_reason = %s,
-                updated_at = %s
-            WHERE command_name = %s
-                AND command_origin = %s
-                AND authority_scope = %s
-                AND profile_namespace = %s
-                AND caller_plugin_id = %s
-                AND capability_name = %s
-                AND requested_provider_id = %s
-                AND idempotency_key = %s
-                AND state = %s
-                AND request_digest = %s
-                AND selected_provider_id = %s
-                AND invocation_id = %s
-                AND trace_event_id = ''
-                AND trace_event_sequence IS NULL
-                AND failure_category = ''
-                AND failure_reason = ''
-                AND created_at = %s
-                AND updated_at = %s
-                AND expires_at = %s
-            RETURNING *
-            """,
+            "finish",
             (
                 state.value,
                 _normalize_optional_text("selected_provider_id", selected_provider_id),
@@ -417,3 +436,6 @@ def _duplicate_reservation_state(
     if record_state is CommandIdempotencyRecordState.FAILED:
         return CommandIdempotencyReservationState.DUPLICATE_FAILED
     raise CommandIdempotencyValidationError("unsupported command idempotency state.")
+
+
+_RECEIPT_IMPLEMENTATIONS = capture_command_implementations(globals())

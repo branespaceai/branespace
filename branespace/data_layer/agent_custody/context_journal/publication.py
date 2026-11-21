@@ -81,7 +81,10 @@ def prepare_publication(session, request, *, scope, dialect):
             raise TransactionScopeError("Context publication acquisition was already used.")
         facts = read_progress_events(session, request.principal, request.conversation_id,
             request.operation_id, phase.observation, dialect=dialect, implementations=_COMMAND_IMPLEMENTATIONS,
-            publication=True)
+            publication=True, generation_namespace=request.generation_namespace)
+        parent_window = None
+        if request.generation_namespace is not None and facts is not NotImplemented:
+            facts, parent_window = facts
         if facts is NotImplemented:
             _require_operation(session, request, operation_id=request.operation_id)
             statuses = session.events.list_events_by_type(event_types=(CONTEXT_OPERATION_STATUS,),
@@ -103,10 +106,14 @@ def prepare_publication(session, request, *, scope, dialect):
         ):
             raise ContextBudgetError("Context publication start is invalid.")
         namespace = generation_namespace(starts[0].payload)
-        ancestors = session.events.read_context_record_window(
-            namespace=namespace,
-            event_type=CONTEXT_GENERATION_PUBLISHED,
-        )
+        if parent_window is not None and namespace == request.generation_namespace:
+            from branespace.data_layer.agent_custody.graph_sets.rowsets import event_decoder
+
+            from .records import generation_window
+
+            ancestors = generation_window(parent_window, event_decoder(dialect))
+        else:
+            ancestors = session.events.read_context_record_window(namespace=namespace, event_type=CONTEXT_GENERATION_PUBLISHED)
         units = () if not ancestors else tuple(generation_rows(ancestors[0], window=ancestors))
         phase.require_unchanged(scope, phase._initial)
         phase._context_publication = _Acquisition(
@@ -133,8 +140,11 @@ def apply_publication(session, command, *, scope, dialect):
         if command.request != acquisition.request:
             raise TransactionScopeError("Context publication changed its acquired ownership.")
         admitted.require_unchanged(scope, acquisition.checkpoint)
-        fixed = _ClosedCommandPhase(session, scope, admitted.observation, dialect)
+        fixed = _ClosedCommandPhase(session, scope, admitted.observation, dialect, parent=admitted)
         fixed._event_appenders = (session.events,)
+        known = getattr(admitted, "_publication_source_rows", None)
+        if known is not None and known[0] is acquisition and known[1] == admitted.read_checkpoint(scope):
+            fixed._publication_source_ids = known[2]
         session.transactions._storage_phase = fixed
         domains = preserved_context_domains(session, dialect, _COMMAND_IMPLEMENTATIONS, content=True)
         with prompt_domain_command(

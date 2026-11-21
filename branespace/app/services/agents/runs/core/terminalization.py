@@ -588,22 +588,24 @@ def _write_success_terminal_for_profile_in_current_transaction(
         relations=relations,
         participants=relation_participants,
     )
-    registry.create_relation_in_current_transaction(
-        scope=scope,
-        relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
-        participants=relation_participants,
-        actor_id=profile.agent_provider_plugin_id,
-        schema_version=1,
-    )
-    trace = _append_outer_trace_for_terminalization_profile(
-        events=events,
-        transactions=transactions,
-        scope=scope,
-        profile=profile,
-        agent_run_invocation_id=agent_run_invocation_id,
-        invocation_state="succeeded",
-        invocation_reason="agent_run_completed",
-    )
+    trace_args = dict(profile=profile, agent_run_invocation_id=agent_run_invocation_id,
+                      invocation_state="succeeded", invocation_reason="agent_run_completed")
+    publish = getattr(type(registry), "publish_agent_run_provenance", None)
+    trace = NotImplemented
+    if publish is not None and _trace_writers_current():
+        trace = publish(registry, scope=scope, participants=relation_participants,
+                        actor_id=profile.agent_provider_plugin_id, trace=_outer_trace_fields(**trace_args))
+    if trace is NotImplemented:
+        registry.create_relation_in_current_transaction(
+            scope=scope,
+            relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
+            participants=relation_participants,
+            actor_id=profile.agent_provider_plugin_id,
+            schema_version=1,
+        )
+        trace = _append_outer_trace_for_terminalization_profile(
+            events=events, transactions=transactions, scope=scope, **trace_args,
+        )
     progress.stage = AgentRunTerminalWriteStage.TERMINALIZATION
     transition_agent_run_lifecycle_in_current_transaction(
         service=service,
@@ -613,6 +615,9 @@ def _write_success_terminal_for_profile_in_current_transaction(
         caller_plugin_id=profile.caller_plugin_id,
         agent_provider_plugin_id=profile.agent_provider_plugin_id,
         initiator=profile.initiator,
+        **({"expected_records": (facts.job, facts.run, facts.move),
+            "closing": lifecycle_identity(lifecycle=lifecycle, agent_run_invocation_id=agent_run_invocation_id)}
+           if transition_agent_run_lifecycle_in_current_transaction is _TRANSITION_RUN else {}),
     )
     session.require_participants(scope)
     return trace
@@ -856,6 +861,13 @@ def _append_outer_trace_from_terminalization_profile(
     invocation_reason: str,
 ) -> Event:
     transactions.require_active(scope)
+    return events.append_in_current_transaction(scope=scope, **_outer_trace_fields(
+        profile=profile, agent_run_invocation_id=agent_run_invocation_id,
+        invocation_state=invocation_state, invocation_reason=invocation_reason,
+    ))
+
+
+def _outer_trace_fields(*, profile, agent_run_invocation_id, invocation_state, invocation_reason):
     trace_arguments = {
         "invocation_id": agent_run_invocation_id,
         "command_name": AGENT_RUN_INVOKE_COMMAND,
@@ -887,13 +899,25 @@ def _append_outer_trace_from_terminalization_profile(
             initiator=profile.initiator.payload,
             **trace_arguments,
         )
-    return events.append_in_current_transaction(
-        scope=scope,
+    return dict(
         event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
         actor_id=profile.initiator.actor_id,
         source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
         payload=payload,
     )
+
+
+_TRACE_WRITERS = (append_outer_trace, _append_outer_trace_for_terminalization_profile,
+                  _append_outer_trace_from_terminalization_profile)
+_TRANSITION_RUN = transition_agent_run_lifecycle_in_current_transaction
+
+
+def _trace_writers_current():
+    return (append_outer_trace, _append_outer_trace_for_terminalization_profile,
+                              _append_outer_trace_from_terminalization_profile) == _TRACE_WRITERS
+
+
+_ORDINARY_RUN_VALIDATOR = validate_agent_run_facts
 
 
 def _validate_terminal_receipt(
@@ -902,15 +926,19 @@ def _validate_terminal_receipt(
 ):
     """Validate provisional canonical facts without allowing validator writes."""
     checkpoint = session.transactions.phase_checkpoint(scope)
-    facts = validate_agent_run_facts(
-        runtime=session.runtime, events=session.events, relations=session.relations,
-        job_id=lifecycle.job_id,
-    )
+    identity = lifecycle_identity(lifecycle=lifecycle, agent_run_invocation_id=agent_run_invocation_id)
+    facts = NotImplemented
+    acquire = getattr(session, "read_terminal_run_receipt", None)
+    if acquire is not None and validate_agent_run_facts is _ORDINARY_RUN_VALIDATOR:
+        facts = acquire(identity, scope=scope)
+    if facts is NotImplemented:
+        facts = validate_agent_run_facts(
+            runtime=session.runtime, events=session.events, relations=session.relations,
+            job_id=lifecycle.job_id, locator=identity,
+        )
     if not agent_run_terminal_readback_matches(
         facts,
-        identity=lifecycle_identity(
-            lifecycle=lifecycle, agent_run_invocation_id=agent_run_invocation_id,
-        ),
+        identity=identity,
         expected_state=expected_state,
         expected_failure_reason=expected_failure_reason,
     ):

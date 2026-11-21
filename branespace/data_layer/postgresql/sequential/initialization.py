@@ -7,6 +7,7 @@ from branespace.data_layer.postgresql.extensions.runtime import (
     _run,
 )
 from branespace.data_layer.postgresql.sequential.delegations import _require_uuid
+from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.kernel.domain.extensions.runtime import (
     JobState,
     RunState,
@@ -52,3 +53,8 @@ class PostgreSQLSequentialInitializationRuntimeStore(PostgreSQLRuntimeStore):
         ).fetchone()
         self._run_created = True
         return _run(row)
+
+
+_PINNED_RUNTIME_IMPLEMENTATIONS = (
+    PostgreSQLSequentialInitializationRuntimeStore, capture_command_implementations({"runtime": PostgreSQLSequentialInitializationRuntimeStore})
+)

@@ -667,8 +667,7 @@ def _acquire_prompt_observations(session, *, dialect, dependencies):
     if clock is None or changes.prompt_generation != local:
         return {}
     if dependencies == (None,):
-        encoded = json.dumps(clock, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode()
-        return {None: CorePromptReadObservation(history, revision, sha256(encoded).hexdigest(), changes, local)}
+        return {None: prompt_database_observation(history, revision, clock, changes, local)}
     if tracked is None:
         interval = None
     else:
@@ -689,6 +688,12 @@ def _acquire_prompt_observations(session, *, dialect, dependencies):
             observations[dependency] = CorePromptReadObservation(
                 history, revision, sha256(dependency.encode()).hexdigest(), changes, version)
     return observations if changes.prompt_generation == local else {}
+
+
+def prompt_database_observation(history, revision, clock, changes, local):
+    """Name the entire committed database cut, including the local rollback generation."""
+    encoded = json.dumps(clock, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode()
+    return CorePromptReadObservation(history, revision, sha256(encoded).hexdigest(), changes, local)
 
 
 def observe_closed_prompt_reads(session, *, dialect, observation, clock, dependency):

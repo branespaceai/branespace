@@ -145,12 +145,12 @@ class SQLiteDirectIntakeGuard:
             pending_actor_ids=self._actors(head.input.record.session_id, events, scope),
         )
 
-    def _facts(self, conversation_id, *, claims=None):
+    def _facts(self, conversation_id, *, claims=None, command=None):
         raw_events, rows, boundary = read_current_intake(
             lambda sql, params: self._connection.execute(sql, params).fetchall(),
             conversation_id,
             dialect="sqlite",
-            claims=claims,
+            claims=claims, command=command,
         )
         events = [event_from_row(row) for row in raw_events]
         for row in rows[0]:
@@ -162,3 +162,6 @@ class SQLiteDirectIntakeGuard:
             events, rows[2]
         )
         return current_personal_inputs(self._connection, self._transactions, events, rows, boundary=boundary)
+
+
+_CLAIM_INTAKE = (SQLiteDirectIntakeGuard, SQLiteDirectIntakeGuard._facts)

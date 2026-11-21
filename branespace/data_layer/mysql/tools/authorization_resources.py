@@ -11,6 +11,7 @@ from branespace.data_layer.authorization_journal.resource.resource_custody impor
     require_tool_custody_closure,
     tool_custody_closure_receipt,
 )
+from branespace.data_layer.authorization_journal.source.provenance import resource_binding
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import row as native_row
 from branespace.data_layer.mysql.database.statements import rows as native_rows
@@ -163,14 +164,14 @@ def require_recipient_current(database, transactions, binding_digest):
         def read():
             row = native_row(
                 database,
-                "SELECT source_event_id FROM oauth_recipient_rejections "
+                "SELECT binding_digest FROM oauth_recipient_rejections "
                 "WHERE binding_digest = %(1)s LIMIT 1",
                 (binding_digest,),
             )
             return None if row is None else dict(row)
 
         rejection = (read_phase_authority(transactions, database,
-            (__name__, "recipient_rejection", binding_digest), read)
+            ("oauth_recipient_rejection", "mysql", binding_digest), read)
             if type(binding_digest) is str and native_row is _RECIPIENT_ROW_READER else read())
         if rejection is not None:
             raise OAuthResourceUseUnavailable
@@ -362,7 +363,7 @@ def _resource_reservation_state(
             require_coordinator_start=unavailable,
         )
         authority = value["approved_record" if kind == "tool" else "authority_scope"]
-        snapshot = journal.get_for_binding_digest(authority["authorization_binding_digest"])
+        snapshot = resource_binding(journal, authority["authorization_binding_digest"])
         selections = MySQLAuthorizationRegistrationSelectionStore(
             database, transactions=transactions, require_choice_current=unavailable
         )

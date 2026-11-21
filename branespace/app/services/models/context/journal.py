@@ -6,7 +6,7 @@ path, issues SQL, or changes a source message.
 """
 
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 
 from branespace.kernel.domain.governance.identity import ResourceAuthorityError
 from branespace.kernel.domain.model_context.budgets import ContextBudgetError
@@ -179,6 +179,7 @@ class ContextJournal:
             conversation_id,
         )
         self.operation_id, self.actor_id = operation_id, actor_id
+        self._generation_namespace = None
 
     @classmethod
     def begin(
@@ -208,13 +209,21 @@ class ContextJournal:
             session.require_participants(scope)
             require_authority(session, scope=scope)
             operation_id = session.apply_context_begin(command, scope=scope)
-        return cls(
+        return cls.from_committed_begin(storage_provider, command, operation_id)
+
+    @classmethod
+    def from_committed_begin(cls, storage_provider, command, operation_id):
+        from branespace.kernel.domain.model_context.record_deltas import generation_namespace
+
+        journal = cls(
             storage_provider=storage_provider,
-            principal=principal,
-            conversation_id=conversation_id,
+            principal=command.principal,
+            conversation_id=command.conversation_id,
             operation_id=operation_id,
-            actor_id=actor_id,
+            actor_id=command.actor_id,
         )
+        journal._generation_namespace = generation_namespace(asdict(command))
+        return journal
 
     def record_progress(self, progress):
         if type(progress) is not CompactionProgress or progress.operation_id != self.operation_id:
@@ -309,7 +318,8 @@ class ContextJournal:
                                         tuple(_publication_unit(item) for item in derived.inputs)))
             derived.__post_init__()
         omitted = tuple(replace(source) for source in omitted_sources)
-        request = ContextPublicationRequest(self.principal, self.conversation_id, self.operation_id, self.actor_id)
+        request = ContextPublicationRequest(self.principal, self.conversation_id, self.operation_id, self.actor_id,
+                                            self._generation_namespace)
         captured = ContextPublicationCommand(request, captured_units, (), tuple(summaries.items()),
             omitted, replace(measurement), budget.commitment)
         original_provider = self.provider
@@ -317,7 +327,7 @@ class ContextJournal:
         def require_binding():
             if (self.provider is not original_provider
                     or ContextPublicationRequest(self.principal, self.conversation_id,
-                        self.operation_id, self.actor_id) != request):
+                        self.operation_id, self.actor_id, self._generation_namespace) != request):
                 raise ContextBudgetError("context publication owner changed")
 
         with _journal_transaction(original_provider, admitted=True) as (session, scope):
@@ -407,8 +417,18 @@ class ContextJournal:
         )
 
         session.require_participants(scope)
-        self._require_owned(session)
-        if session.events.get_event(terminal.id) != terminal or (
+        grouped = NotImplemented
+        read = getattr(type(session), "read_model_settlement_inputs", None)
+        if (read is not None and getattr(self._require_owned, "__func__", None) is _JOURNAL_OWNERSHIP
+                and require_relation_fact is _JOURNAL_RELATION_VALIDATOR):
+            grouped = read(session, self.principal, self.conversation_id, self.operation_id,
+                           terminal.id, terminal.payload.get("invocation_id"), prepared.generation_id, scope=scope)
+        if grouped is NotImplemented:
+            self._require_owned(session)
+            stored = session.events.get_event(terminal.id)
+        else:
+            stored, publications, uses = grouped
+        if stored != terminal or (
             terminal.source != MODEL_INVOCATION_EVENT_SOURCE
             or terminal.event_type
             not in {
@@ -419,39 +439,23 @@ class ContextJournal:
         ):
             raise ContextBudgetError("model terminal evidence changed")
         value = parse_model_invocation_terminal_payload(terminal.payload)
-        if (
-            value["selected_provider_id"] != prepared.proof.budget.target.provider_id
-            or value["selected_model_id"] != prepared.proof.budget.target.model_id
-            or value["caller_plugin_id"] != self.actor_id
-        ):
-            raise ContextBudgetError("model terminal target does not match prepared context")
+        self._require_model_target(prepared, value)
         windows = getattr(session.events, "read_event_windows", None)
-        if windows is None:
+        if grouped is NotImplemented and windows is None:
             publications = session.events.list_events_by_type(
                 event_types=(CONTEXT_GENERATION_PUBLISHED,), operation_id=self.operation_id,
             )
-        else:
+        elif grouped is NotImplemented:
             publications, uses = windows((
                 EventReadWindow((CONTEXT_GENERATION_PUBLISHED,), 2, operation_id=self.operation_id),
                 EventReadWindow((CONTEXT_GENERATION_USED,), 2, invocation_id=value["invocation_id"]),
             ))
-        if len(publications) != 1 or (
-            publications[0].payload["generation_id"] != prepared.generation_id
-            or publications[0].payload["request_digest"]
-            != prepared.proof.measurement.request_digest
-        ):
-            raise ContextBudgetError("prepared context publication mismatch")
-        if windows is None:
+        self._require_publication(prepared, publications)
+        if grouped is NotImplemented and windows is None:
             uses = session.events.list_events_by_type(
                 event_types=(CONTEXT_GENERATION_USED,), invocation_id=value["invocation_id"],
             )
-        use = {
-            "operation_id": self.operation_id,
-            "generation_id": prepared.generation_id,
-            "invocation_id": value["invocation_id"],
-            "terminal_event_id": terminal.id,
-            "request_digest": prepared.proof.measurement.request_digest,
-        }
+        use = self._use(prepared, value["invocation_id"], terminal.id)
         if uses:
             if (
                 len(uses) != 1
@@ -472,6 +476,11 @@ class ContextJournal:
                 ),
             )
             return
+        append = getattr(type(session), "append_context_model_use", None)
+        if (grouped is not NotImplemented and append is not None
+                and _append is _JOURNAL_APPEND and _link is _JOURNAL_LINK
+                and append(session, use, self.actor_id, scope=scope) is not NotImplemented):
+            return
         _append(
             session,
             scope,
@@ -487,3 +496,61 @@ class ContextJournal:
             ("generation", "brane", prepared.generation_id),
             ("model_invocation", "event", terminal.id),
         )
+
+    def _require_model_target(self, prepared, payload):
+        target = prepared.proof.budget.target
+        if (payload["selected_provider_id"] != target.provider_id or payload["selected_model_id"] != target.model_id
+                or payload["caller_plugin_id"] != self.actor_id):
+            raise ContextBudgetError("model terminal target does not match prepared context")
+
+    def _require_publication(self, prepared, publications):
+        if (len(publications) != 1 or publications[0].payload["generation_id"] != prepared.generation_id
+                or publications[0].payload["request_digest"] != prepared.proof.measurement.request_digest):
+            raise ContextBudgetError("prepared context publication mismatch")
+
+    def _use(self, prepared, invocation_id, terminal_id):
+        return dict(operation_id=self.operation_id, generation_id=prepared.generation_id, invocation_id=invocation_id,
+                    terminal_event_id=terminal_id, request_digest=prepared.proof.measurement.request_digest)
+
+
+def publish_model_return(journal, prepared, returning, *, session, scope):
+    """Publish the returning invocation and its exact context edge in their existing settlement."""
+    from uuid import uuid4
+
+    from branespace.kernel.domain.models.model_invocations import (
+        parse_model_invocation_terminal_payload,
+    )
+
+    read = getattr(type(session), "read_model_settlement_inputs", None)
+    append = getattr(type(session), "append_context_model_use", None)
+    if (type(journal) is not ContextJournal or read is None or append is None
+            or getattr(journal.record_model_use_in_session, "__func__", None) is not _JOURNAL_MODEL_USE
+            or getattr(journal._require_owned, "__func__", None) is not _JOURNAL_OWNERSHIP
+            or _append is not _JOURNAL_APPEND or _link is not _JOURNAL_LINK
+            or require_relation_fact is not _JOURNAL_RELATION_VALIDATOR):
+        return NotImplemented
+    session.require_participants(scope)
+    payload = parse_model_invocation_terminal_payload(returning[0]["payload"])
+    journal._require_model_target(prepared, payload)
+    identity = str(uuid4())
+    use = journal._use(prepared, payload["invocation_id"], identity)
+    inputs = read(session, journal.principal, journal.conversation_id, journal.operation_id, identity,
+                  payload["invocation_id"], prepared.generation_id, scope=scope)
+    if inputs is NotImplemented:
+        return NotImplemented
+    stored, publications, prior = inputs
+    if stored is not None or prior:
+        raise ContextBudgetError("model invocation already has different context evidence")
+    journal._require_publication(prepared, publications)
+    actual = append(session, use, journal.actor_id, scope=scope, returning=returning)
+    if actual is NotImplemented:
+        return NotImplemented
+    session.require_participants(scope)
+    return actual[0][:len(returning)]
+
+
+_JOURNAL_OWNERSHIP = ContextJournal._require_owned
+_JOURNAL_MODEL_USE = ContextJournal.record_model_use_in_session
+_JOURNAL_RELATION_VALIDATOR = require_relation_fact
+_JOURNAL_APPEND = _append
+_JOURNAL_LINK = _link

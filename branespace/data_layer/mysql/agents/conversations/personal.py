@@ -320,7 +320,7 @@ class MySQLPersonalTurnStore:
                         selected.append(record)
                         selected.sort(key=lambda item: item.accepted_event_sequence)
                         del selected[limit:]
-                self._no_work_proof.stage_frontier(observed)
+                self._no_work_proof.stage_frontier(observed, transactions=self._transactions, scope=scope)
                 return tuple(selected)
             proof = self._no_work_proof if reuse_idle else None
             if proof is not None and not proof.eligible(scope):
@@ -348,7 +348,7 @@ class MySQLPersonalTurnStore:
                     witness, _ = self._idle_selection(principal_scope, allowed_profiles, current)
                 proof.stage(witness)
             if observed is not None:
-                self._no_work_proof.stage_frontier(observed)
+                self._no_work_proof.stage_frontier(observed, transactions=self._transactions, scope=scope)
             return tuple(selected)
 
     def next_queued(self, *, principal_scope, allowed_profiles, scope=None):
@@ -563,6 +563,15 @@ class MySQLPersonalTurnStore:
                     terminal=False,
                 ),
             )
+
+    def publish_turn_message(self, registry, content_store, events, message, fields, **transition):
+        from branespace.data_layer.agent_custody.turns.transitions import publish_turn_message
+
+        return publish_turn_message(self, registry, content_store, events, message, fields, **transition)
+
+    publish_reserved_queued_turn = publish_turn_message
+    publish_queued_turn_answer = publish_turn_message
+    publish_constructed_turn_message = publish_turn_message
 
     def append_queued_acceptance(self, events, fields, values, *, principal_scope, allowed_profiles, scope):
         from branespace.data_layer.agent_custody.turns.transitions import append_queued_acceptance

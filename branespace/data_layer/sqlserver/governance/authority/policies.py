@@ -27,6 +27,8 @@ from branespace.kernel.domain.governance.computer_delegation_policy import (
 from branespace.kernel.domain.substrate.settings import SETTING_EVENT_SOURCE, SETTING_EVENT_TYPE
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
+_SETTING_GET = _SettingRows.get
+
 
 class _CanonicalSettingStore:
     def __init__(self, connection, *, transactions, coordinate):
@@ -45,6 +47,15 @@ class _CanonicalSettingStore:
     def _current(self, coordinate=None):
         self._snapshot_required()
         coordinate = self._coordinate if coordinate is None else coordinate
+        from branespace.data_layer.transactions.setting_facts import current_setting
+
+        if (type(self._rows) is _SettingRows and self._rows._connection is self._connection
+                and self._rows._transactions is self._transactions
+                and getattr(self._rows.get, "__func__", None) is _SETTING_GET):
+            observed = current_setting(self, coordinate, dialect="sqlserver", decode_setting=_setting,
+                                       decode_event=_event, encode=encode)
+            if observed is not NotImplemented:
+                return observed
         record = self._rows.get(tuple(coordinate.values()))
         fact = row(
             self._connection,

@@ -62,9 +62,13 @@ def routing_session(execution, *, readonly=False):
         yield PrivateRoutingAttempts(context), context
 
 
-def selected_route(context, *, attempt_id, session_id, selection, family, content_id, key):
+def selected_route(context, *, attempt_id, session_id, selection, family, content_id, key,
+                   conversation=None):
     """Bind the current private routing decision before receipt replay/admission."""
-    conversation = require_session(context, session_id)
+    if conversation is None:
+        conversation = require_session(context, session_id)
+    elif conversation.conversation_id != session_id:
+        raise AgentSessionBusy("Routing target admission changed.")
     if attempt_id is None:
         if context.session.routing_attempts.active_for_conversation(session_id) is not None:
             raise AgentSessionBusy("This conversation has an active routing submission.")

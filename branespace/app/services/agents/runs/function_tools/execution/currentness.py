@@ -665,9 +665,19 @@ class FunctionToolRunCurrentness:
             raise FunctionToolSessionUnavailable("function_tool_session_unavailable")
         self._closed_observing = True
         try:
-            facts = self._scope._run_while_active(lambda: self._selected.observe_move_currentness(
-                self, delivery=True, **selectors,
-            ))
+            def observe():
+                if self._turn is not None:
+                    return self._selected.observe_move_currentness(self, delivery=True, **selectors)
+                # A standalone Run has no personal-turn selector. Use its original
+                # live authority reader and verify the actual Move prefix at release.
+                with self._storage.read("standalone_frame_delivery") as phase:
+                    self._read_boundary((), phase=phase, result_release=True)
+                    moves = tuple(phase.session.runtime.list_moves_for_run(self._run.id))
+                    if (moves != selectors["expected_moves"]
+                            or any(move.state is not MoveState.COMPLETED for move in moves)):
+                        raise FunctionToolSessionUnavailable("function_tool_delivery_prefix_changed")
+
+            facts = self._scope._run_while_active(observe)
             self._require_live_worker(allow_ready=False)
             return facts
         finally:

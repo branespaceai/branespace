@@ -25,22 +25,31 @@ from branespace.kernel.domain.substrate.storage import (
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
-def visit_head_parts(dialect):
+def visit_head_parts(dialect, reservation_time=None):
     """Two small dependency observations in the ordinary entry admission."""
     from branespace.kernel.domain.agents.sessions.deletion import RESTORED_DELETION_EVENT
 
     prefix = "[__core__]." if dialect == "sqlserver" else ""
     bind = ":visit_exclusion_kind" if dialect in {"sqlite", "oracle"} else "%(visit_exclusion_kind)s"
     dual = " FROM dual" if dialect == "oracle" else ""
+    columns = ("v.identity_revision AS visit_identity_revision", "v.has_exclusions AS visit_has_exclusions")
+    parameters = {"visit_exclusion_kind": RESTORED_DELETION_EVENT}
+    expiry = ""
+    if reservation_time is not None:
+        now = ":receipt_now" if dialect in {"sqlite", "oracle"} else "%(receipt_now)s"
+        expiry = (f",CASE WHEN EXISTS (SELECT 1 FROM {prefix}command_idempotency WHERE expires_at<={now}) "
+                  "THEN 1 ELSE 0 END AS has_expired_receipt")
+        columns += ("v.has_expired_receipt AS visit_expired_receipt",)
+        parameters["receipt_now"] = reservation_time
     return (
         ("visit_dependencies AS (SELECT (SELECT revision FROM " + prefix
          + "local_identity_fact_state WHERE singleton=1) AS identity_revision, CASE WHEN EXISTS (SELECT 1 FROM "
          + prefix + "core_history_deletion_exclusions) OR EXISTS (SELECT 1 FROM " + prefix
-         + "events WHERE event_type=" + bind + ") THEN 1 ELSE 0 END AS has_exclusions" + dual + ")",),
+         + "events WHERE event_type=" + bind + ") THEN 1 ELSE 0 END AS has_exclusions" + expiry + dual + ")",),
         ("SELECT 'visit_dependencies' AS record_role,'1' AS record_key,0 AS record_position FROM visit_dependencies",),
-        ("v.identity_revision AS visit_identity_revision", "v.has_exclusions AS visit_has_exclusions"),
+        columns,
         ("LEFT JOIN visit_dependencies v ON k.record_role='visit_dependencies'",),
-        {"visit_exclusion_kind": RESTORED_DELETION_EVENT},
+        parameters,
     )
 
 
@@ -75,6 +84,10 @@ class VisitInputs:
     profile_cursor: object = None
     optional_runtime: bool = False
     optional_profile: bool = False
+    work_signal: bool = False
+    reservation_time: str | None = None
+    private: object | None = None
+    worker: object | None = None
 
 
 def visit_parts(dialect, program):
@@ -82,9 +95,20 @@ def visit_parts(dialect, program):
     from .query_parts import preparation_frontier_part
 
     clock = program.clock if type(program) is VisitInputs else program
-    parts = (visit_head_parts(dialect),) if type(program) is not VisitInputs or program.heads else ()
+    reservation_time = program.reservation_time if type(program) is VisitInputs else None
+    parts = (visit_head_parts(dialect, reservation_time),) if type(program) is not VisitInputs or program.heads else ()
     if type(clock) is ClockComponents:
         parts += (clock.parts(),)
+    if type(program) is VisitInputs and program.private is not None:
+        parts += (program.private.part,)
+        if program.private.model_preset is not None:
+            parts += (program.private.model_preset[1],)
+    if type(program) is VisitInputs and program.worker is not None:
+        parts += program.worker.parts
+    if type(program) is VisitInputs and program.work_signal:
+        from branespace.data_layer.agent_custody.availability.read import work_signal_part
+
+        parts += (work_signal_part(dialect),)
     if type(program) is VisitInputs and program.runtime_cursor is not None:
         parts += (preparation_frontier_part(program.runtime_cursor, 0, runtime_only=True, dialect=dialect,
                                             namespace="visit_runtime", full_event=True),)
@@ -106,12 +130,17 @@ def with_visit_heads(observation, records, program):
     from .fact_readers import ClockComponents
     from .query_parts import unchanged_preparation_frontiers
 
-    visit_heads = None
+    visit_heads = receipt_expiry = None
     if type(program) is not VisitInputs or program.heads:
         heads = [row for row in records if row["record_role"] == "visit_dependencies"]
         if len(heads) != 1 or heads[0]["record_key"] != "1" or heads[0]["record_position"] != 0:
             raise CoreStorageUnavailable("The admitted visit has ambiguous dependency heads.")
         identity, exclusions = heads[0]["visit_identity_revision"], heads[0]["visit_has_exclusions"]
+        if type(program) is VisitInputs and program.reservation_time is not None:
+            expired = heads[0]["visit_expired_receipt"]
+            if type(expired) is not int or expired not in (0, 1):
+                raise CoreStorageUnavailable("Command receipt expiry evidence is invalid.")
+            receipt_expiry = program.reservation_time, bool(expired)
         if type(exclusions) is not int or exclusions not in (0, 1):
             raise CoreStorageUnavailable("The admitted visit has invalid exclusion evidence.")
         if type(identity) is not int or not 0 <= identity < 2**63:
@@ -139,12 +168,32 @@ def with_visit_heads(observation, records, program):
             return cursor
         return None
 
-    runtime = profile = None
+    runtime = profile = work_signal = private_session = model_preset = worker_candidates = None
     if type(program) is VisitInputs:
+        if program.private is not None:
+            from branespace.data_layer.agent_custody.turns.private_visit import private_rows
+
+            private_session = private_rows(program.private, records)
+            if program.private.model_preset is not None:
+                selected = [row for row in records if row["record_role"] == "visit_model_preset"]
+                if len(selected) != 1 or selected[0]["record_position"] != 0 or selected[0]["record_key"] != "1":
+                    raise TransactionScopeError("The requested model preset could not be acquired.")
+                fields, _ = program.private.model_preset
+                model_preset = program.private.request.model_preset_id, {key: selected[0]["mp_" + key] for key in fields}
+        if program.worker is not None:
+            from branespace.data_layer.agent_custody.turns.worker_visit import worker_rows
+
+            worker_candidates = worker_rows(program.worker, records)
         runtime = checked(program.runtime_cursor, "visit_runtime", True, program.optional_runtime)
         profile = checked(program.profile_cursor, "visit_profile", False, program.optional_profile)
+        if program.work_signal:
+            from branespace.data_layer.agent_custody.availability.read import work_signal_value
+
+            work_signal = work_signal_value(records)
     return replace(
-        observation, visit_heads=visit_heads, visit_clock=clock, visit_runtime=runtime, visit_profile=profile
+        observation, visit_heads=visit_heads, visit_clock=clock, visit_runtime=runtime, visit_profile=profile,
+        work_signal=work_signal, receipt_expiry=receipt_expiry, private_session=private_session, model_preset=model_preset,
+        worker_candidates=worker_candidates,
     )
 
 

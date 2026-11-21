@@ -25,12 +25,49 @@ from branespace.kernel.domain.governance.identity import (
     ResourceOwnership,
 )
 from branespace.kernel.domain.model_context.budgets import ModelContextTarget
-from branespace.kernel.domain.substrate.branes import Brane, Relation
+from branespace.kernel.domain.substrate.branes import Brane, Relation, RelationDraft
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.message_content import message_content_payload_from_bytes
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import TransactionScope
+
+
+@dataclass(frozen=True, slots=True)
+class PersonalConversationRead:
+    """Coordinates for the private metadata and queue or turn read that opens an operation."""
+
+    conversation_id: str
+    turn_id: str | None = None
+    queue: str | None = None
+    input_id: str | None = None
+    model_preset_id: str | None = None
+
+    def __post_init__(self):
+        validate_uuid("conversation_id", self.conversation_id)
+        if self.turn_id is not None:
+            validate_uuid("turn_id", self.turn_id)
+        if self.input_id is not None:
+            validate_uuid("input_id", self.input_id)
+        if (self.queue not in (None, "inventory", "submission")
+                or self.turn_id is not None and self.queue is not None
+                or self.input_id is not None and self.queue != "inventory"):
+            raise ValueError("Private conversation read has incompatible selectors.")
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PersonalTurnMessage:
+    """The complete message graph ready at acceptance or answer publication."""
+
+    message_id: str
+    parent: tuple[str, str]
+    nodes: tuple[tuple[str, str], ...]
+    relations: tuple[RelationDraft, ...]
+    schema: str
+    content: bytes
+    preceding_relations: tuple[RelationDraft, ...] = ()
+    preceding_actor_id: str | None = None
+    required_branes: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -150,6 +187,14 @@ class ConversationMetadataStore(Protocol):
     def get_private_session(
         self, conversation_id: str, principal_scope: PrincipalScope
     ) -> AgentSessionRecord | None: ...
+
+    def get_private_session_for_turn(self, conversation_id, principal_scope, turn_id):
+        """The next turn getter may use the facts read under this conversation's owner."""
+        return self.get_private_session(conversation_id, principal_scope)
+
+    def get_private_terminal_notice(self, conversation_id, principal_scope, turn_id, *, turns, events):
+        """Return the private turn and its current event in the publishing transaction."""
+        return NotImplemented
 
     def list_private_sessions(
         self,
@@ -429,6 +474,14 @@ class FunctionToolTurnStore(Protocol):
     """Conversation/Run binding participates in the consuming writer session."""
 
     def by_id(self, turn_id: str) -> FunctionToolTurnRows | None: ...
+
+    def observed_context_selection(self, turn_id: str, *, caller_session):
+        """Return the current operation's selection events and checkpoint ancestry when already acquired."""
+        return NotImplemented
+
+    def consent_facts_for_claim(self, turn_id: str, *, caller_session, claimed: AgentSessionTurnRecord, grants=()):
+        """Use the claimed turn as query selectors and validate the fresh turn in the same acquisition."""
+        return NotImplemented
 
     def consent_facts(
         self, turn_id: str, *, caller_session: object,

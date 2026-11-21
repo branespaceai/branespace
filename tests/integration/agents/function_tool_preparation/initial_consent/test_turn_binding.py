@@ -323,8 +323,9 @@ class FunctionToolTurnBindingTests(unittest.TestCase):
         def observe(frame, event, result):
             if (event == "call" and frame.f_code.co_name == "_acquire"
                     and frame.f_code.co_filename.endswith("/turns/consent_reads.py")):
-                owner = frame.f_back.f_locals
-                acquisitions.append((owner["scope"], owner["phase"], owner["checkpoint"]))
+                transactions = frame.f_locals["session"].transactions
+                scope, phase = transactions._scope, transactions._storage_phase
+                acquisitions.append((scope, phase, phase.read_checkpoint(scope)))
 
         try:
             sys.setprofile(observe)

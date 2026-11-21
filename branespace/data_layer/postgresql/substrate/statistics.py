@@ -20,6 +20,7 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
+from branespace.data_layer.transactions.run_statistics import admitted_run_usage, aggregate_usage
 from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,
     NATIVE_METRICS,
@@ -44,6 +45,7 @@ class PostgreSQLNativeStatsRepository:
         self,
         destination: PostgreSQLDestination,
         *,
+        stats_reader=None,
         expected_identity: CoreStoreIdentity,
         expected_revision: CoreStorageRevision | None = None,
         expected_history: CoreHistoryAdmission | None = None,
@@ -61,6 +63,7 @@ class PostgreSQLNativeStatsRepository:
             )
         ):
             raise CoreStorageUnavailable("Native statistics storage binding is invalid.")
+        self._stats_reader = stats_reader
         self._destination = destination
         self._connection_owner = connection_owner
         self._identity = expected_identity
@@ -173,14 +176,13 @@ class PostgreSQLNativeStatsRepository:
             return {}
         if len(scopes) > 100:
             raise ValueError("Agent statistics read exceeds the session page bound.")
-        result = {scope.invocation_id: NativeStatsAggregate({}, 0, 0, 0) for scope in scopes}
-        if len(result) != len(scopes):
+        if len({scope.invocation_id for scope in scopes}) != len(scopes):
             raise ValueError("Agent statistics scopes must be distinct.")
-        requested = ",".join(
-            '(%s::text COLLATE "C",%s::text COLLATE "C",%s::text COLLATE "C")' for _ in scopes
-        )
-        query = f"""
-            WITH requested(root_id, job_id, run_id) AS (VALUES {requested}),
+        requested = ",".join(f'( %(usage_root{i})s::text COLLATE "C",%(usage_job{i})s::text COLLATE "C",%(usage_run{i})s::text COLLATE "C")' for i in range(len(scopes)))
+        parameters = {f"usage_{name}{i}": getattr(scope, field) for i, scope in enumerate(scopes)
+                      for name, field in (("root", "invocation_id"), ("job", "job_id"), ("run", "run_id"))}
+        parameters.update(input_metric=INPUT_TOKENS, output_metric=OUTPUT_TOKENS)
+        ctes = f"""requested(root_id, job_id, run_id) AS (VALUES {requested}),
             calls AS (
                 SELECT DISTINCT r.root_id,
                     (i.payload_json::jsonb ->> 'child_model_invocation_id') COLLATE "C" AS child_id,
@@ -206,8 +208,8 @@ class PostgreSQLNativeStatsRepository:
                                i.payload_json::jsonb ->> 'invocation_id') COLLATE "C" = r.root_id
             ), per_call AS (
                 SELECT c.root_id, c.child_id,
-                    MAX(v.value) FILTER (WHERE v.metric_id = %s) AS input_tokens,
-                    MAX(v.value) FILTER (WHERE v.metric_id = %s) AS output_tokens
+                    MAX(v.value) FILTER (WHERE v.metric_id = %(input_metric)s) AS input_tokens,
+                    MAX(v.value) FILTER (WHERE v.metric_id = %(output_metric)s) AS output_tokens
                 FROM calls c LEFT JOIN native_stat_observations o
                   ON o.invocation_id = c.child_id COLLATE "C"
                 LEFT JOIN events e ON e.id = o.source_event_id
@@ -221,6 +223,8 @@ class PostgreSQLNativeStatsRepository:
                 LEFT JOIN native_stat_values v ON v.source_event_id = e.id
                 GROUP BY c.root_id, c.child_id
             )
+        """
+        totals = """
             SELECT root_id, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
                 COUNT(*) AS attempted_calls,
                 COUNT(*) FILTER (WHERE input_tokens IS NOT NULL OR output_tokens IS NOT NULL)
@@ -229,23 +233,12 @@ class PostgreSQLNativeStatsRepository:
                     AS incomplete_calls
             FROM per_call GROUP BY root_id
         """
-        parameters = tuple(
-            value for scope in scopes for value in (scope.invocation_id, scope.job_id, scope.run_id)
-        )
+        if self._stats_reader is not None:
+            return admitted_run_usage(self, scopes, dialect="postgresql", ctes=ctes,
+                                      totals=totals, parameters=parameters)
         with self._read() as connection:
-            for row in connection.execute(query, (*parameters, INPUT_TOKENS, OUTPUT_TOKENS)):
-                values = {
-                    metric: int(row[column])
-                    for metric, column in (
-                        (INPUT_TOKENS, "input_tokens"),
-                        (OUTPUT_TOKENS, "output_tokens"),
-                    )
-                    if row[column] is not None
-                }
-                result[row["root_id"]] = NativeStatsAggregate(
-                    values, row["attempted_calls"], row["reported_calls"], row["incomplete_calls"]
-                )
-        return result
+            records = connection.execute("WITH " + ctes + totals, parameters)
+            return aggregate_usage(scopes, records, indexed=False)
 
     def read_daily(
         self,

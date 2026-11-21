@@ -213,13 +213,60 @@ def acquire_command_batch(connection, selectors, *, dialect):
     return tuple(results)
 
 
-def acquire_command_rows(connection, *, identity, brane_id, dialect):
-    """Return one raw rowset envelope without authorizing or reconstructing intent."""
-    rows = _read(connection, command_row_query(dialect), {
+def command_parameters(brane_id, identity):
+    return {
         "command_identity": identity, "command_brane": brane_id,
         "command_schema": PERSONAL_INPUT_CONTENT_SCHEMA_ID,
         "command_tool_family": SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
-    }, dialect=dialect, bound=1)
+    }
+
+
+@lru_cache(maxsize=5)
+def claim_command_parts(dialect):
+    """Add the first queued command's normalized fields to its current inventory."""
+    native = _Native(dialect)
+    def p(name):
+        return 'p."' + name.upper() + '"' if dialect == "oracle" else "p." + name
+    candidate = _limit(
+        "SELECT p.input_id,p.command_object_id FROM " + native.table("conversation_pending_inputs")
+        + " p JOIN rel_set_inputs s ON s.input_id=p.input_id WHERE " + p("mode") + "='queue' AND "
+        + p("state") + "='pending' ORDER BY " + p("position") + ",p.input_id", 1, dialect,
+    )
+    defs, columns = _command_row_parts(dialect)
+    def from_candidate(fragment):
+        for name, field in (("command_identity", "command_object_id"), ("command_brane", "input_id")):
+            fragment = fragment.replace(native.bind(name), "(SELECT " + field + " FROM claim_candidate)")
+        return fragment
+    ctes = ("claim_candidate AS (" + candidate + ")", *(from_candidate(part) for part in defs))
+    fields = tuple(from_candidate(express) + " AS " + name for name, express in columns)
+    ctes += ("claim_command AS (SELECT c.input_id AS claim_id," + ",".join(fields)
+             + " FROM claim_candidate c)",)
+    return ctes, tuple(name for name, _ in columns)
+
+
+def observed_command_rows(owner, dialect, selectors, read):
+    """A checked native input and its decoder can share raw rows until the next mutation."""
+    from branespace.data_layer.transactions.admission_rows import phase_record_observations
+    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    transactions = owner._transactions
+    phase = getattr(transactions, "_storage_phase", None)
+    if (type(phase) is not StorageObservationPhase or phase.session._connection is not owner._connection
+            or phase.scope is not transactions._scope or phase.scope is not None
+            and not fixed_writer_reads_excluded(phase.session)):
+        return read(selectors)
+    seen = phase_record_observations(phase)
+    if seen is None:
+        return read(selectors)
+    keys = tuple(("personal_command_rows", dialect, brane, obj) for brane, obj in selectors)
+    return seen.read_many(keys, lambda missing: read(tuple((key[2], key[3]) for key in missing)))
+
+
+def acquire_command_rows(connection, *, identity, brane_id, dialect):
+    """Return one raw rowset envelope without authorizing or reconstructing intent."""
+    rows = _read(connection, command_row_query(dialect), command_parameters(brane_id, identity),
+                 dialect=dialect, bound=1)
     if len(rows) != 1:
         raise ObjectStoreIntegrityError("Captured command rowset is unavailable.")
     return rows[0]

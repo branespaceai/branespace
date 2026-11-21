@@ -49,6 +49,42 @@ def _rows(connection, sql, parameters, dialect):
         cursor.close()
 
 
+def remember_target_types(session, items):
+    """Keep only the IDs and types that this writer actually selected from branes."""
+    from branespace.data_layer.transactions.admission_rows import phase_record_observations
+    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    phase = getattr(session.transactions, "_storage_phase", None)
+    if (type(phase) is StorageObservationPhase and phase.session is session and phase.scope is not None
+            and fixed_writer_reads_excluded(session)):
+        records = phase_record_observations(phase)
+        if records is not None:
+            values = {("branes", ("existing_type", identity)): kind for identity, kind in items}
+            records.read_many(tuple(values), lambda keys: tuple(values[k] for k in keys))
+
+
+def graph_target_types(store, keys, phase):
+    from branespace.data_layer.transactions.admission_rows import phase_record_observations
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    def acquire(missing):
+        values = []
+        for offset in range(0, len(missing), 100):
+            requested = tuple(key[1][1] for key in missing[offset:offset + 100])
+            for identity, row in zip(requested, store.get_branes(requested), strict=True):
+                if row is None or row.id != identity:
+                    raise BraneValidationError(f"brane not found: {identity}.")
+                values.append(row.brane_type)
+        return tuple(values)
+
+    records = (phase_record_observations(phase) if type(phase) is StorageObservationPhase
+               and phase.session.branes is store else None)
+    selectors = tuple(("branes", ("existing_type", key)) for key in keys)
+    kinds = acquire(selectors) if records is None else records.read_many(selectors, acquire)
+    return dict(zip(keys, kinds, strict=True))
+
+
 def read_exact_branes(connection, identities, *, dialect, decode):
     """A bounded set of primary-key probes, preserving caller order and holes."""
     from branespace.kernel.domain.substrate.branes import require_non_empty
@@ -415,7 +451,7 @@ def _oversized(connection, selector, dialect, decode):
         after = cursor
 
 
-def read_relation_matches(connection, selectors, *, dialect, decode):
+def read_relation_matches(connection, selectors, *, dialect, decode, store=None):
     """Native-only implementation; decode is the adapter's existing row decoder."""
     if dialect not in ("sqlite", "postgresql", "mysql", "oracle", "sqlserver"):
         raise ValueError("Relation set adapter is unavailable.")
@@ -423,6 +459,12 @@ def read_relation_matches(connection, selectors, *, dialect, decode):
         type(selector) not in (RelationMatch, RelationTargetWindow) for selector in selectors
     ):
         raise ValueError("Relation selectors must be an exact tuple of typed selectors.")
+    if store is not None and store._connection is connection:
+        from branespace.data_layer.agent_custody.terminal.run_events import model_relation_windows
+
+        acquired = model_relation_windows(store, selectors, dialect)
+        if acquired is not NotImplemented:
+            return acquired
     selected = tuple((index, selector) for index, selector in enumerate(selectors)
         if type(selector) is RelationMatch or selector.relation_types)
     acquired = []

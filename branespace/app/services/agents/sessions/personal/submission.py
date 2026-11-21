@@ -20,7 +20,6 @@ from branespace.app.services.agents.sessions.contracts.errors import (
 )
 from branespace.app.services.agents.sessions.inputs.admission import (
     accepted_submission,
-    link_accepted_turn,
 )
 from branespace.app.services.agents.sessions.lifecycle.command_support import (
     AGENT_SESSION_ACTOR_ID,
@@ -34,7 +33,10 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
 from branespace.app.services.agents.sessions.lifecycle.completion_graph import (
     _attachment_event_payload,
 )
-from branespace.app.services.agents.sessions.personal.acceptance import record_queued_turn
+from branespace.app.services.agents.sessions.personal.acceptance import (
+    TurnSubmissionReceipt,
+    record_queued_turn,
+)
 from branespace.app.services.agents.sessions.personal.artifacts import require_attachments
 from branespace.app.services.agents.sessions.personal.projections import require_session, turn_view
 from branespace.app.services.agents.sessions.personal.storage import (
@@ -63,6 +65,7 @@ from branespace.kernel.domain.substrate.message_content import (
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.ports.agents.agent_run_composition_presets import read_preset_with_event
+from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
 
 
 def current_selection(session, *, preset_id, preset_revision, model_id):
@@ -118,15 +121,19 @@ def submit_turn(
     timestamp = _timestamp_milliseconds(now)
     receipt_now, expires = _idempotency_timestamps(now)
     with personal_turn_session(
-        service._execution, profiles=SELECTED_SINGLE_MOVE_PROFILES, atomic=True
+        service._execution, profiles=SELECTED_SINGLE_MOVE_PROFILES, atomic=True, reservation_time=receipt_now,
+        private_read=PersonalConversationRead(
+            session_id, queue="submission" if pending_input_admission else None, model_preset_id=preset_id,
+        ),
     ) as context:
         session, transaction_scope = context.session, context.scope
-        conversation = require_session(context, session_id)
+        conversation = require_session(context, session_id, queued_submission=pending_input_admission is not None)
         selection = current_selection(
             session, preset_id=preset_id, preset_revision=preset_revision, model_id=model_id
         )
         route = selected_route(
             context,
+            conversation=conversation,
             attempt_id=routing_attempt_id,
             session_id=session_id,
             selection=selection,
@@ -161,18 +168,9 @@ def submit_turn(
 
             if type(pending_input_admission) is not PersonalPendingInputAdmission:
                 raise AgentSessionConflict("Pending input admission is invalid.")
-            queue_store, queue_record = pending_input_admission.require(
-                service,
-                context,
-                session_id=session_id,
-                preset_id=preset_id,
-                preset_revision=preset_revision,
-                model_id=model_id,
-                text_blocks=text_blocks,
-                authority_scope=authority_scope,
-                idempotency_key=idempotency_key,
-                origin=origin,
-                attachments=attachments,
+            presenter = pending_input_admission.require_submission_presenter(
+                service, context, session_id=session_id, idempotency_key=idempotency_key,
+                origin=origin, attachments=attachments,
                 attachment_egress_confirmed=attachment_egress_confirmed,
             )
         scope = CommandIdempotencyScope(
@@ -211,6 +209,14 @@ def submit_turn(
             now=receipt_now,
             expires_at=expires,
         )
+        if pending_input_admission is not None:
+            # Reserve and accept share this transaction. Validate the current claim
+            # after the reservation write, before interpreting even a duplicate.
+            # A rejected handoff rolls the reservation back with the whole command.
+            queue_store, queue_record = pending_input_admission.require_submission_claim(
+                context, presenter, preset_id=preset_id, preset_revision=preset_revision,
+                model_id=model_id, text_blocks=text_blocks, authority_scope=authority_scope,
+            )
         duplicate_id = _duplicate_invocation_id(reservation)
         if duplicate_id is not None:
             require_routing_replay(route, duplicate_id)
@@ -239,6 +245,13 @@ def submit_turn(
             raise AgentSessionUnavailable("turn submission idempotency is unavailable.")
         if conversation.archived:
             raise AgentSessionConflict("archived sessions cannot accept new turns.")
+        if routing_attempt_id is not None:
+            from branespace.app.services.extensions.management.skills.invocation import (
+                explicit_skill_references,
+            )
+
+            if explicit_skill_references("\n".join(text_blocks)):
+                raise AgentSessionConflict("Skills require an Agent Profile; the legacy single-move Profile cannot load them.")
         if scheduled is not None:
             session.intake.require_scheduled_submission_available(
                 scheduled, route=route, scope=transaction_scope
@@ -251,7 +264,10 @@ def submit_turn(
             raise AgentSessionBusy("this session already has a queued or running turn.")
         require_attachments(service, context, attachments)
         stored_input = PreparedMessageContent(raw_input)
-        record = record_queued_turn(
+        claim = (queue_store, queue_record) if queue_store is not None else None
+        receipt_command = TurnSubmissionReceipt(session.idempotency, reservation.record, scope,
+                                              idempotency_key, selection.agent_provider_id, receipt_now)
+        accepted = record_queued_turn(
             content_store=session.structured_content,
             registry=context.registry,
             transaction_scope=transaction_scope,
@@ -267,29 +283,17 @@ def submit_turn(
             timestamp=timestamp,
             normalized_attachments=attachments,
             attachment_egress_confirmed=attachment_egress_confirmed,
+            queued_claim=claim, submission_receipt=receipt_command,
         )
-        linked = None
-        if queue_store is not None and route is None:
-            linked = link_accepted_turn(queue_store, queue_record, record)
-        session.idempotency.complete(
-            expected_reservation=reservation.record,
-            scope=scope,
-            idempotency_key=idempotency_key,
-            selected_provider_id=selection.agent_provider_id,
-            invocation_id=record.turn_id,
-            trace_event_id=record.accepted_event_id,
-            trace_event_sequence=record.accepted_event_sequence,
-            now=receipt_now,
-        )
+        record, linked = (accepted, None) if claim is None else accepted
+        receipt_command.complete(record)
         complete_scheduled_submission(context, scheduled, record.turn_id)
         if route is not None:
-            session.routing_attempts.advance(
+            route = session.routing_attempts.advance(
                 route, state="submitted", turn_id=record.turn_id, scope=transaction_scope
             )
-        if queue_store is not None and route is not None:
-            linked = link_accepted_turn(queue_store, queue_record, record)
         view = (new_text_turn_view(record, raw_input)
                 if not record.attachments and record.submitted_content_object_id == content_id.value
                 else turn_view(service, context, record))
         result = AgentSessionTurnSubmissionResult(turn=view, duplicate=False)
-    return accepted_submission(result, queue_record, linked), None
+    return accepted_submission(result, queue_record, linked, route=route), None

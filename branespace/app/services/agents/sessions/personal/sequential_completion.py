@@ -6,6 +6,7 @@ retain their bounded function-tool profiles; settlement grants no intake authori
 
 from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
+from functools import partial
 
 from branespace.app.services.agents.conversations.messages.message_graph import (
     MessageGraphWriteError,
@@ -21,13 +22,15 @@ from branespace.app.services.agents.sessions.lifecycle.command_support import (
     _require_current_generation,
 )
 from branespace.app.services.agents.sessions.lifecycle.completion_graph import (
-    _output_artifact_event_payload,
+    completion_event_fields,
+    publish_completed_turn_message,
     record_completed_message_graph,
 )
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_personal_scope,
     require_private_turn_in_session,
 )
+from branespace.app.services.agents.sessions.personal.projections import private_session_for_turn
 from branespace.app.services.agents.sessions.personal.storage import (
     PERSONAL_SEQUENTIAL_SETTLEMENT_PROFILES,
     SELECTED_FUNCTION_TOOL_PROFILES,
@@ -36,11 +39,9 @@ from branespace.app.services.agents.sessions.personal.storage import (
 from branespace.app.services.agents.sessions.personal.turn_state import _cancel_current_turn
 from branespace.bootstrap.adapters.object_store.local.store import LocalObjectStore
 from branespace.kernel.domain.agents.sessions.session_turns import (
-    AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AgentSessionTurnRecord,
     AgentSessionTurnState,
-    turn_event_payload,
 )
 from branespace.kernel.domain.governance.commands import (
     LOCAL_CLI_COMMAND_ORIGIN,
@@ -74,6 +75,12 @@ def sequential_turn_session(provider, *, claimed, expected_history=None, readonl
         acquisition = (provider.session(readonly=True) if readonly
                        else provider.phase_session(expected_history=expected_history))
         with acquisition as owner:
+            if not readonly:
+                from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
+
+                select = getattr(type(owner), "select_private_conversation", None)
+                if select is not None:
+                    select(owner, PersonalConversationRead(claimed.conversation_id, claimed.turn_id))
             boundary = owner.read_snapshot() if readonly else owner.admitted_transaction()
             with boundary as entered:
                 session, scope = (owner, entered) if readonly else entered[:2]
@@ -99,7 +106,7 @@ def sequential_turn_session(provider, *, claimed, expected_history=None, readonl
                     raise AgentSessionUnavailable("Selected sequential settlement is unavailable.")
                 principal = require_personal_scope(session)
                 if (
-                    session.conversations.get_private_session(claimed.conversation_id, principal)
+                    private_session_for_turn(session.conversations, claimed.conversation_id, principal, claimed.turn_id)
                     is None
                 ):
                     raise AgentSessionNotFound("agent session was not found.")
@@ -235,6 +242,20 @@ def publish_sequential_output_in_current_transaction(
         raise AgentSessionUnavailable(
             "sequential Agent Run artifact output could not be stored."
         ) from exc
+    completion = partial(
+        completion_event_fields, current=current, actor_id=actor_id, invocation_id=invocation_id,
+        job_id=job_id, run_id=run_id, move_id=move_id,
+    )
+    if not artifact_drafts:
+        selected = publish_completed_turn_message(
+            turns=turns, registry=registry, content_store=context.session.structured_content,
+            events=events, scope=scope, current=current, content=stored_output,
+            fields_for_message=completion, timestamp=timestamp, reason="Core completed the durable sequential turn.",
+            job_id=job_id, run_id=run_id, move_id=move_id,
+            construction_provenance=construction_provenance,
+        )
+        if selected is not NotImplemented:
+            return selected
     output, output_artifacts = record_completed_message_graph(
         registry=registry, scope=scope, conversation_id=claimed.conversation_id,
         turn_id=claimed.turn_id, content=stored_output, content_store=context.session.structured_content,
@@ -256,29 +277,7 @@ def publish_sequential_output_in_current_transaction(
                 "output_message_id": output.message_id,
             },
         )
-    fields = dict(
-        event_type=AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
-        actor_id=actor_id,
-        source=AGENT_SESSION_TURN_EVENT_SOURCE,
-        payload=turn_event_payload(
-            {
-                "turn_id": claimed.turn_id,
-                "conversation_id": claimed.conversation_id,
-                "output_message_id": output.message_id,
-                "output_content_object_id": output.content_object_id,
-                "agent_run_invocation_id": invocation_id,
-                "job_id": job_id,
-                "run_id": run_id,
-                "move_id": move_id,
-                "model_invocation_terminal_event_id": None,
-                "model_input_message_ids": [],
-                "output_artifacts": [
-                    _output_artifact_event_payload(item) for item in output_artifacts
-                ],
-                "previous_revision": current.revision,
-            }
-        ),
-    )
+    fields = completion(output.message_id, output.content_object_id, output_artifacts)
     write = getattr(type(turns), "append_transition", None)
     if write is not None and scope is not None:
         selected = write(turns, scope=scope, events=events, previous=current, fields=fields,

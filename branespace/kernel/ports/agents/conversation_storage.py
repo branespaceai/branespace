@@ -545,6 +545,10 @@ class ConversationStorageSession(
         """
         ...
 
+    def read_terminal_run_receipt(self, locator, *, scope: TransactionScope):
+        """Classify this single-Move Run and confirm the writer at the same post-write cut."""
+        return NotImplemented
+
     def apply_sequential_terminal(
         self, command: SequentialRunTerminalCommand, *, scope: TransactionScope,
     ) -> SequentialRunTerminalResult:
@@ -811,9 +815,21 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         """Return current scoped grants and their publication frontier in closed custody."""
         return NotImplemented
 
+    def model_run_admission_facts(self, request: RuntimeAuthorityRequest, locator):
+        """Return fresh publication-scoped grants and the exact single-Move lifecycle."""
+        return NotImplemented
+
     def conversation_source_read_facts(self, request, sources):
         """Read the private claim, source graph and linked message bytes at one visibility cut."""
         ...
+
+    def host_preparation_frontiers(self, history, frontiers):
+        """Read an unchanged set of exact preparation cursors in one admitted snapshot."""
+        return NotImplemented
+
+    def host_runtime_changes(self, history, cursor):
+        """Return the runtime changes and optional complete change proof from one private read."""
+        return NotImplemented
 
     def personal_turn_view_facts(self, history, conversation_id, turn_id, profiles, *, include_progress=True):
         """Acquire the current local turn, private content graph and status in one snapshot."""

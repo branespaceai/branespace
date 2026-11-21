@@ -70,6 +70,7 @@ class AgentRunInitializationResult:
     state: str
     reason: str
     lifecycle: AgentRunLifecycle | None
+    rejection: tuple[str, str] | None = None
 
 
 def initialize_agent_run_lifecycle(
@@ -88,6 +89,7 @@ def initialize_agent_run_lifecycle(
     initiator: AgentRunInitiator | None = None,
     execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
     storage_provider=None,
+    http_preparation=None,
 ) -> AgentRunInitializationResult:
     resolved_initiator = _resolve_initiator(
         initiator=initiator,
@@ -124,7 +126,7 @@ def initialize_agent_run_lifecycle(
         app_home=app_home,
         job_payload=job_payload,
         move_payload=move_payload,
-        storage_provider=storage_provider,
+        storage_provider=storage_provider, http_preparation=http_preparation,
     )
 
 
@@ -171,10 +173,11 @@ class AgentRunLifecycleAllocation:
     job: Job | None = None
     run: Run | None = None
     move: Move | None = None
+    intended: AgentRunLifecycle | None = None
 
     @property
     def lifecycle(self) -> AgentRunLifecycle | None:
-        return lifecycle_from_allocated(job=self.job, run=self.run, move=self.move)
+        return lifecycle_from_allocated(job=self.job, run=self.run, move=self.move) or self.intended
 
 
 def initialize_agent_run_lifecycle_in_current_transaction(
@@ -184,6 +187,7 @@ def initialize_agent_run_lifecycle_in_current_transaction(
     job_payload: Mapping[str, Any],
     move_payload: Mapping[str, Any],
     allocation: AgentRunLifecycleAllocation | None = None,
+    _running_rows: bool = False,
 ) -> AgentRunLifecycle:
     """Stage existing canonical lifecycle facts; the caller owns commit and admission.
 
@@ -192,7 +196,7 @@ def initialize_agent_run_lifecycle_in_current_transaction(
     """
     session.require_participants(scope)
     allocation = AgentRunLifecycleAllocation() if allocation is None else allocation
-    if any(value is not None for value in (allocation.job, allocation.run, allocation.move)):
+    if any(value is not None for value in (allocation.job, allocation.run, allocation.move, allocation.intended)):
         raise ValueError("agent lifecycle allocation was already used.")
     job_payload, move_payload, actor_id, provider_id = _validate_agent_run_lifecycle_payload_pair(
         job_payload, move_payload
@@ -201,6 +205,18 @@ def initialize_agent_run_lifecycle_in_current_transaction(
     options = dict(scope=scope, job_type=AGENT_RUN_JOB_TYPE, job_payload=job_payload,
                    move_type=AGENT_RUN_MOVE_TYPE, move_payload=move_payload,
                    job_actor=actor_id, run_actor=provider_id)
+    start = getattr(type(service), "initialize_running_move", None)
+    if _running_rows and start is not None:
+        from uuid import uuid4
+
+        identities = tuple(str(uuid4()) for _ in range(3))
+        allocation.intended = AgentRunLifecycle(*identities)
+        rows = start(service, identities, **options)
+        if rows is not NotImplemented:
+            allocation.job, allocation.run, allocation.move = rows
+            session.require_participants(scope)
+            return allocation.lifecycle
+        allocation.intended = None
     staged = RuntimeAllocation()
     try:
         if (getattr(type(service), "initialize_first_move", None) is None
@@ -219,6 +235,7 @@ def _initialize_agent_run_lifecycle_with_payloads(
     job_payload: Mapping[str, Any],
     move_payload: Mapping[str, Any],
     storage_provider=None,
+    http_preparation=None,
 ) -> AgentRunInitializationResult:
     """Selected storage composition around the caller-owned canonical phase."""
     allocation = AgentRunLifecycleAllocation()
@@ -230,21 +247,32 @@ def _initialize_agent_run_lifecycle_with_payloads(
             ) as provider,
             provider.phase_session() as owner,
         ):
+            from branespace.app.runtime.storage.selection import preparation_admission
+
+            from .invocation import admitted_http_binding
+
+            admission = owner.admitted_transaction() if http_preparation is None else preparation_admission(
+                provider, owner, writer=True, runtime_hint=http_preparation.runtime_loading_result._publication_metadata.cursor)
             with (
-                owner.admitted_transaction() as (session, scope, _),
+                admission as (session, scope, _),
                 atomic_write_command(session.transactions, scope),
             ):
-                initialize_agent_run_lifecycle_in_current_transaction(
-                    session=session,
-                    scope=scope,
-                    job_payload=job_payload,
-                    move_payload=move_payload,
-                    allocation=allocation,
-                )
+                rejection = None if http_preparation is None else admitted_http_binding(http_preparation, session, scope)
+                if rejection is None:
+                    initialize_agent_run_lifecycle_in_current_transaction(
+                        session=session,
+                        scope=scope,
+                        job_payload=job_payload,
+                        move_payload=move_payload,
+                        allocation=allocation,
+                        _running_rows=True,
+                    )
             committed = True
         cleanup = getattr(session, "_fact_cleanup_receipt", None)
         if cleanup is None or cleanup.confirmed is not True:
             raise TransactionOutcomeUnknownError("Lifecycle cleanup is unconfirmed.")
+        if rejection is not None:
+            return AgentRunInitializationResult("rejected", rejection[1], None, rejection)
     except TransactionOutcomeUnknownError:
         return AgentRunInitializationResult(
             state="outcome_unknown",
@@ -311,6 +339,7 @@ def transition_agent_run_lifecycle_in_current_transaction(
     caller_plugin_id: str | None,
     agent_provider_plugin_id: str,
     initiator: AgentRunInitiator | None = None,
+    expected_records=None, closing=None,
 ) -> tuple[Move, Run, Job]:
     resolved_initiator = _resolve_initiator(
         initiator=initiator,
@@ -330,6 +359,14 @@ def transition_agent_run_lifecycle_in_current_transaction(
     options = dict(scope=scope, job_id=lifecycle.job_id, run_id=lifecycle.run_id, move_id=lifecycle.move_id,
                    move_state=move_state, run_state=run_state, job_state=job_state,
                    job_actor=resolved_initiator.actor_id, run_actor=agent_provider_plugin_id)
+    if closing is not None and expected_records is not None and getattr(type(service), "finish_validated_agent_run", None):
+        result = service.finish_validated_agent_run(closing=closing, expected_records=expected_records, **options)
+        if result is not NotImplemented:
+            return result
+    if expected_records is not None and getattr(type(service), "finish_observed_single_move", None) is not None:
+        result = service.finish_observed_single_move(expected_records=expected_records, **options)
+        if result is not NotImplemented:
+            return result
     if getattr(type(service), "finish_single_move", None) is not None:
         result = service.finish_single_move(**options)
         if result is not NotImplemented:

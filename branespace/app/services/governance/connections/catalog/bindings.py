@@ -273,15 +273,17 @@ class PreparedRemoteFunctionTool:
         )
 
     def _require_result_release_with_observations(
-        self, observations, *, _storage_session=None, _transaction_scope=None
+        self, observations, *, _storage_session=None, _transaction_scope=None, _prompt_observations=None,
     ) -> None:
         """Recheck a completed result's authority, without renewing invocation."""
         self._require_source_current(
-            observations, result_release=True, _storage_session=_storage_session, _transaction_scope=_transaction_scope
+            observations, result_release=True, _storage_session=_storage_session, _transaction_scope=_transaction_scope,
+            **({} if _prompt_observations is None else {"_prompt_observations": _prompt_observations}),
         )
 
     def _require_source_current(
-        self, observations, *, result_release, admitted_run=False, _storage_session=None, _transaction_scope=None
+        self, observations, *, result_release, admitted_run=False, _storage_session=None, _transaction_scope=None,
+        _prompt_observations=None,
     ):
         try:
             with self._catalog._mounted.open_operation_scope() as scope:
@@ -317,7 +319,8 @@ class PreparedRemoteFunctionTool:
                             admitted_run=admitted_run,
                             _storage_session=_storage_session, _transaction_scope=_transaction_scope,
                             **({} if sources is None else {"_source_inputs": sources}),
-                            _prompt_observations=borrowed_prompt_observations(observations),
+                            _prompt_observations=(_prompt_observations if _prompt_observations is not None
+                                                  else borrowed_prompt_observations(observations)),
                         )
                     self._require_binding_observation_current(
                         observations[key], result_release=result_release, admitted_run=admitted_run
@@ -717,7 +720,8 @@ def prepare_public_context_sources(live, selected, sources):
                 or catalog._provider is not selected.storage.provider):
             return None
         selector = PublicCatalogSelector(value["source_id"], value["observed_catalog_revision"],
-                                         tool._readiness_revision, value["remote_client_options_snapshot_id"])
+                                         tool._readiness_revision, value["remote_client_options_snapshot_id"],
+                                         tool._selected_definitions)
         entries.append((tool, captured, selector))
     return _PublicContextSources(live, selected, sources, tuple(entries), inputs,
                                  time.time_ns() // 1_000_000, time.monotonic_ns())
@@ -776,7 +780,7 @@ class _PublicContextSources:
         result = {}
         for tool, captured, selector in self.entries:
             key = (tool._catalog, selector.revision, selector.snapshot_id,
-                   selector.readiness_revision, True, False)
+                   selector.readiness_revision, selector.selected_definitions, True, False)
             if key not in result:
                 with runtime.namespace_observation(facts.runtime_changes) as namespace:
                     item, _ = _materialize_public_saved(

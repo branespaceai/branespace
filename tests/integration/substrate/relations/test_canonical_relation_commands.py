@@ -37,6 +37,104 @@ from tests.support.substrate.home import initialized_home, sqlite_storage_provid
 
 
 class CanonicalRelationCommandContract:
+    def test_routing_lifecycle_writes_each_event_projection_and_link_together(self):
+        from branespace.kernel.domain.agents.routing.attempts import (
+            ROUTING_ATTEMPT_EVENT,
+            RoutingAttempt,
+            RoutingAttemptConflict,
+            RoutingTarget,
+        )
+
+        provider, endpoints = self.graph_inputs()
+        conversation, turn = (participant.target_id for participant in endpoints.participants[:2])
+        initial = RoutingAttempt(str(uuid4()), conversation, "preset_" + "a" * 32, "rev_" + "b" * 32,
+                                 "sha256:" + uuid4().hex * 2, "sha256:" + "c" * 64, "e" * 64)
+        target = RoutingTarget("basic", "agent.run.composition_preset.model_only.v1",
+                               "preset_" + "d" * 32, "rev_" + "f" * 32)
+        transitions = (dict(state="classifying"), dict(state="selected", selected_target=target),
+                       dict(state="dispatching"), dict(state="submitted", turn_id=turn))
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with (provider.phase_session(expected_history=self.command_history) as owner,
+              owner.admitted_transaction() as (session, scope, _), meter.enabled()):
+            store = session.routing_attempts
+            with meter.measure("reserved"):
+                record, created = store.reserve(initial, scope=scope)
+            self.assertTrue(created)
+            self.assertEqual(record, initial)
+            for changes in transitions:
+                with meter.measure(changes["state"]):
+                    advanced = store.advance(record, scope=scope, **changes)
+                self.assertEqual(advanced, record.advance(**changes))
+                record = advanced
+            with self.assertRaises(RoutingAttemptConflict):
+                store.advance(initial, scope=scope, state="classifying")
+        for state in ("reserved", *(item["state"] for item in transitions)):
+            writes = [call for call in meter.calls if call["window"] == state and call["method"] == "execute"
+                      and not call["driver_internal"] and any(site.endswith((":_document_write", ":_postgres_graph",
+                                                                            ":_server_graph")) for site in call["sites"])]
+            self.assertEqual(len(writes), 1, state)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.routing_attempts.get(initial.attempt_id), record)
+            with meter.enabled(), meter.measure("request"):
+                self.assertEqual(session.routing_attempts.by_request(initial.request_key_digest), record)
+            request_reads = [call for call in meter.calls if call["window"] == "request"
+                             and call["method"] == "execute" and not call["driver_internal"]
+                             and any(site.endswith((":_by_requests", ":_get_many")) for site in call["sites"])
+                             and any(site.endswith(":_read") for site in call["sites"])]
+            self.assertEqual(len(request_reads), 1)
+            events = session.events.list_events_by_type(event_types=(ROUTING_ATTEMPT_EVENT,))
+            self.assertEqual([event.payload["state"] for event in events if event.payload["attempt_id"] == initial.attempt_id],
+                             ["reserved", "classifying", "selected", "dispatching", "submitted"])
+
+    def test_run_provenance_appends_relation_then_trace_in_one_native_write(self):
+        from branespace.kernel.domain.agents.runs.agent_run_facts import (
+            agent_run_model_inference_relation_participants,
+        )
+        from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+            AGENT_RUN_CAPABILITY_NAME,
+            AGENT_RUN_INVOKE_COMMAND,
+        )
+        from branespace.kernel.domain.agents.runs.capability_invocation_traces import (
+            CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+            CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
+            capability_invocation_trace_payload,
+        )
+
+        provider, _ = self.graph_inputs()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        actor, caller = "fixture.agent", "fixture.caller"
+        participants = agent_run_model_inference_relation_participants(
+            move_id=str(uuid4()), model_inference_intent_event_id=str(uuid4()),
+            model_invocation_started_event_id=str(uuid4()), model_invocation_terminal_event_id=str(uuid4()),
+            model_inference_trace_event_id=str(uuid4()),
+        )
+        payload = capability_invocation_trace_payload(
+            invocation_id=str(uuid4()), command_name=AGENT_RUN_INVOKE_COMMAND, command_origin="local.http",
+            caller_plugin_id=caller, capability_name=AGENT_RUN_CAPABILITY_NAME, requested_provider_id=actor,
+            selected_provider_id=actor, selected_provider_plugin_id=actor, selected_capability_name=AGENT_RUN_CAPABILITY_NAME,
+            selected_risk_class="high", invocation_state="succeeded", invocation_reason="agent_run_completed",
+            provider_error_type=None, provider_error_reason=None, response_error=None,
+        )
+        fields = dict(actor_id=caller, source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
+                      event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, payload=payload)
+        with (provider.phase_session(expected_history=self.command_history) as owner,
+              owner.admitted_transaction() as (session, scope, _), meter.enabled(), meter.measure("provenance")):
+            result = session.brane_commands.publish_agent_run_provenance(
+                scope=scope, participants=participants, actor_id=actor, trace=fields,
+            )
+            self.assertIsNot(result, NotImplemented)
+        calls = [call for call in meter.calls if call["window"] == "provenance" and call["method"] == "execute"
+                 and not call["driver_internal"] and any(site.endswith(":write_graph") for site in call["sites"])]
+        self.assertEqual(len(calls), 2)  # one write and one post-trigger receipt
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            trace = session.events.get_event(result.id)
+            relations = session.events.list_events_by_type(event_types=(RELATION_CREATED_EVENT_TYPE,))
+            published, = (event for event in relations if event.payload.get("participants")
+                          == relation_participants_payload(participants))
+            self.assertLess(published.sequence, trace.sequence)
+            self.assertEqual(trace.payload, payload)
+            self.assertEqual(session.relations.get_relation(published.payload["relation_id"]).participants, participants)
+
     def test_caught_fragment_failure_forces_rollback_of_the_indivisible_command(self):
         from branespace.data_layer.transactions import operation_fragment
         from branespace.kernel.ports.substrate.transactions import atomic_write_command
@@ -340,6 +438,179 @@ class CanonicalRelationCommandContract:
                 scope=scope, relations=(draft, draft), actor_id=None,
             )
         self.assert_graph(provider, (draft,) * 3, (single, *batch))
+
+    def test_message_graph_publishes_exact_shared_body_and_ordered_input_lineage(self):
+        from branespace.kernel.domain.substrate.objects import ObjectId
+
+        provider, template = self.graph_inputs()
+        parent = template.participants[0].target_id
+        content = '{"text":"café"}'.encode()
+        schema = "fixture.message.v1"
+        nodes = tuple(str(uuid4()) for _ in range(2))
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        for count, child in enumerate(nodes, start=1):
+            edge = replace(template, participants=(template.participants[0],
+                           replace(template.participants[1], target_id=child)))
+            with (provider.phase_session(expected_history=self.command_history) as owner,
+                  owner.admitted_transaction() as (session, scope, _), meter.enabled(), meter.measure(child)):
+                self.assertTrue(session.brane_commands.supports_linked_content(scope, session.structured_content))
+                branes, links = session.brane_commands.create_linked_branes_in_current_transaction(
+                    scope=scope, nodes=((child, "fixture.message"),), parent=(parent, "fixture.graph.endpoint"),
+                    relations=(edge,), actor_id="fixture.operator", preceding_relations=(template,),
+                    preceding_actor_id="fixture.agent", required_branes=((parent, "fixture.graph.endpoint"),),
+                    structured_content=(session.structured_content, child, schema, content),
+                )
+            calls = [call for call in meter.calls if call["window"] == child and call["method"] == "execute"
+                     and not call["driver_internal"] and any(site.endswith(":write_graph") for site in call["sites"])]
+            self.assertEqual(len(calls), 2)
+            with provider.session(readonly=True) as session, session.read_snapshot():
+                created, linked = session.events.get_events((branes[0].source_event_id, links[0].source_event_id))
+                prior = session.events.list_events_by_type(event_types=(RELATION_CREATED_EVENT_TYPE,))
+                input_sequences = [e.sequence for e in prior if e.actor_id == "fixture.agent"]
+                self.assertEqual(len(input_sequences), count)
+                self.assertLess(max(input_sequences), created.sequence)
+                self.assertLess(created.sequence, linked.sequence)
+                self.assertEqual((created.actor_id, linked.actor_id), ("fixture.operator", "fixture.operator"))
+                self.assertEqual(session.structured_content.read(
+                    brane_id=child, schema_id=schema, object_id=ObjectId.from_bytes(content), max_bytes=len(content)
+                ), content)
+        self.assertTrue(meter.report()["valid"])
+
+    def test_text_acceptance_publishes_graph_and_turn_together_and_rolls_back_together(self):
+        self.check_message_acceptance(with_claim=False)
+
+    def test_text_acceptance_links_the_exact_queue_claim_in_the_same_driver_write(self):
+        self.check_message_acceptance(with_claim=True)
+
+    def check_message_acceptance(self, *, with_claim):
+        from datetime import UTC, datetime
+
+        from branespace.app.services.agents.conversations.messages.message_graph import (
+            prepare_text_blocks_content,
+        )
+        from branespace.app.services.agents.sessions.lifecycle.session_mutations import (
+            create_session,
+        )
+        from branespace.app.services.agents.sessions.personal.acceptance import record_queued_turn
+        from branespace.app.services.agents.sessions.personal.storage import PersonalTurnAccess
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from branespace.kernel.domain.agents.sessions.session_turns import (
+            AGENT_SESSION_CONVERSATION_HISTORY_EXECUTION_PROFILE as profile,
+        )
+        from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnSelection
+        from branespace.kernel.domain.governance.identity import PrincipalScope
+        from branespace.kernel.domain.substrate.message_content import MESSAGE_CONTENT_SCHEMA_ID
+
+        provider = self.provider()
+        with provider.session() as session, session.transaction() as scope:
+            local = initialize_local_identity_in_session(session, scope=scope)
+            history = session.admitted_history
+        principal = PrincipalScope(local.principal_id, local.private_space_id)
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        conversation = create_session(
+            app_home=home, storage_provider=provider, clock=lambda: datetime(2026, 10, 6, 12, tzinfo=UTC),
+            authority_scope="personal-native-proof", idempotency_key=str(uuid4()),
+            actor_id="local.node.operator", origin="local.http",
+        ).session.session_id
+        selection = AgentSessionTurnSelection("preset_" + "a" * 32, "rev_" + "b" * 32, "Native",
+            "example.agent", "example.agent", "example.model", "example.model", "synthetic")
+        content = prepare_text_blocks_content(("committed text",))
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        class Abort(Exception):
+            pass
+
+        claim = None
+        if with_claim:
+            from branespace.kernel.domain.agents.sessions.pending_inputs import PendingInput
+            from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+            from branespace.kernel.domain.substrate.objects import ObjectId
+            from tests.support.substrate.structured_content import create_managed_command
+
+            with provider.session() as session, session.transaction() as scope:
+                preset = create_managed_command(session, scope)
+            raw = canonical_json_bytes(dict(family="ordinary", submission=dict(
+                preset_id=preset.preset_id, preset_revision=preset.preset_revision,
+                goal=[dict(type="text", text="Synthetic pending input")],
+            )))
+            with (provider.phase_session(expected_history=history) as owner,
+                  owner.admitted_transaction() as (session, scope, _)):
+                store = session.personal_inputs.bound(principal, scope)
+                pending = store.put(PendingInput(str(uuid4()), conversation, "queue", 1, "pending", 1,
+                                                 ObjectId.from_bytes(raw).value, "b" * 64), content=raw)
+                claim = store.advance(pending, state="dispatching")
+
+        def accept(label):
+            with (provider.phase_session(expected_history=history) as owner,
+                  owner.admitted_transaction() as (session, scope, _),
+                  meter.enabled(), meter.measure(label)):
+                queued = (session.personal_inputs.bound(principal, scope), claim) if with_claim else None
+                result = record_queued_turn(
+                    registry=session.brane_commands, content_store=session.structured_content,
+                    transaction_scope=scope, events=session.events,
+                    turns=PersonalTurnAccess(session.personal_turns, principal, (profile,), scope),
+                    session_id=conversation, selection=selection, conversation_authority_selection=selection,
+                    stored_input=content, execution_profile=profile, origin="local.http", actor_id="local.node.operator",
+                    timestamp="2026-10-06T12:00:01.000Z",
+                    queued_claim=queued,
+                )
+                if with_claim:
+                    result, linked = result
+                    self.assertEqual(linked, claim.advance(state="running", turn_id=result.turn_id))
+                if label == "abort":
+                    raise Abort(result)
+                return result
+
+        with self.assertRaises(Abort) as aborted:
+            accept("abort")
+        lost = aborted.exception.args[0]
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.turns.get(lost.turn_id))
+            self.assertIsNone(session.branes.get_brane(lost.submitted_message_id))
+            self.assertIsNone(session.events.get_event(lost.accepted_event_id))
+            if with_claim:
+                with session.personal_inputs.reader(principal) as queue:
+                    self.assertEqual(queue.get(claim.input_id), claim)
+        turn = accept("commit")
+        if with_claim:
+            other = create_session(
+                app_home=home, storage_provider=provider, clock=lambda: datetime(2026, 10, 6, 13, tzinfo=UTC),
+                authority_scope="personal-native-proof", idempotency_key=str(uuid4()),
+                actor_id="local.node.operator", origin="local.http",
+            ).session.session_id
+            with (provider.phase_session(expected_history=history) as owner,
+                  owner.admitted_transaction() as (session, scope, _)):
+                queue = session.personal_inputs.bound(principal, scope)
+                facts, missing = queue.snapshot_for_enqueue(conversation, str(uuid4()))
+                self.assertIsNone(missing)
+                self.assertEqual((facts.session.latest_turn_id, facts.inputs[0].turn_id), (turn.turn_id, turn.turn_id))
+                other_facts, previous = queue.snapshot_for_enqueue(other, claim.input_id)
+                self.assertEqual(other_facts.session.conversation_id, other)
+                self.assertEqual(previous, claim.advance(state="running", turn_id=turn.turn_id))
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.turns.get(turn.turn_id), turn)
+            if with_claim:
+                with session.personal_inputs.reader(principal) as queue:
+                    self.assertEqual(queue.get(claim.input_id), claim.advance(state="running", turn_id=turn.turn_id))
+            message = session.branes.get_brane(turn.submitted_message_id)
+            created, accepted = session.events.get_events((message.source_event_id, turn.accepted_event_id))
+            self.assertLess(created.sequence, accepted.sequence)
+            self.assertEqual(accepted.sequence, turn.accepted_event_sequence)
+            self.assertEqual(session.structured_content.read(
+                brane_id=message.id, schema_id=MESSAGE_CONTENT_SCHEMA_ID, object_id=content.object_id,
+                max_bytes=len(content.content),
+            ), content.content)
+        for label in ("abort", "commit"):
+            writes = [call for call in meter.calls if call["window"] == label and call["method"] == "execute"
+                      and not call["driver_internal"] and any(s.endswith(":write_graph") for s in call["sites"])
+                      and any(s.endswith(":publish_turn_message") for s in call["sites"])
+                      and not any(s.endswith(":_receipt") for s in call["sites"])]
+            self.assertEqual(len(writes), 1)
+            if with_claim:
+                self.assertFalse(any(call["window"] == label and any(s.endswith(":write_state") for s in call["sites"])
+                                     for call in meter.calls))
+        self.assertTrue(meter.report()["valid"])
 
     def test_relation_set_preserves_every_row_at_its_declared_bounds(self):
         provider, draft = self.graph_inputs()

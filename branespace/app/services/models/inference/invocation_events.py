@@ -416,15 +416,15 @@ def record_model_invocation_terminal_event_in_current_transaction(
     terminal_state: str, terminal_reason: str, provider_error_type: str | None,
     provider_error_reason: str | None, response_error: str | None, scope=None,
 ) -> Event:
-    payload = _terminal_event_payload(
-        context=context, terminal_state=terminal_state, terminal_reason=terminal_reason,
-        provider_error_type=provider_error_type, provider_error_reason=provider_error_reason,
-        response_error=response_error,
-    )
-    return _append_model_event(
-        events=events, scope=scope, event_type=_TERMINAL_EVENT_TYPES[terminal_state],
-        actor_id=context.caller_plugin_id, source=MODEL_INVOCATION_EVENT_SOURCE, payload=payload,
-    )
+    fields = model_terminal_fields(context=context, terminal_state=terminal_state, terminal_reason=terminal_reason,
+        provider_error_type=provider_error_type, provider_error_reason=provider_error_reason, response_error=response_error)
+    return _append_model_event(events=events, scope=scope, **fields)
+
+
+def model_terminal_fields(*, context, terminal_state, **metadata):
+    return dict(event_type=_TERMINAL_EVENT_TYPES[terminal_state], actor_id=context.caller_plugin_id,
+                source=MODEL_INVOCATION_EVENT_SOURCE,
+                payload=_terminal_event_payload(context=context, terminal_state=terminal_state, **metadata))
 
 
 def _terminal_event_payload(

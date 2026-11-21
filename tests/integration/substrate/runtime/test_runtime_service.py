@@ -263,6 +263,36 @@ if __name__ == "__main__":
 
 
 class InitialMoveContract:
+    def test_observed_terminal_prefix_cannot_replace_durable_parent_payloads(self):
+        from dataclasses import replace
+
+        from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+        provider, history = self.selected()
+        allocation = RuntimeAllocation()
+        with (provider.phase_session(expected_history=history) as owner,
+              owner.admitted_transaction() as (session, scope, _)):
+            self.start(session, scope, allocation)
+        with (provider.phase_session(readonly=True, expected_history=history) as owner,
+              owner.admitted_read() as (session, _)):
+            before = session.runtime.single_move_rows(allocation.job.id)
+            events = session.events.list_events_for_job_or_run(job_id=before.job.id, run_id=before.run.id)
+
+        with (self.assertRaises(TransactionScopeError),
+              provider.phase_session(expected_history=history) as owner,
+              owner.admitted_transaction() as (session, scope, _)):
+            session.runtime_commands.finish_observed_single_move(
+                scope=scope, job_id=before.job.id, run_id=before.run.id, move_id=before.move.id,
+                expected_records=(replace(before.job, payload={"foreign": True}), before.run, before.move),
+                job_state=JobState.COMPLETED, run_state=RunState.COMPLETED, move_state=MoveState.COMPLETED,
+                job_actor="fixture.submitter", run_actor="fixture.worker",
+            )
+        with (provider.phase_session(readonly=True, expected_history=history) as owner,
+              owner.admitted_read() as (session, _)):
+            self.assertEqual(session.runtime.single_move_rows(allocation.job.id), before)
+            self.assertEqual(session.events.list_events_for_job_or_run(job_id=before.job.id, run_id=before.run.id),
+                             events)
+
     def selected(self):
         provider = self.provider()
         with provider.session(readonly=True) as session, session.read_snapshot():
@@ -275,6 +305,37 @@ class InitialMoveContract:
             job_payload={"marker": "雪"}, move_payload={"choice": [3, 7]},
             job_actor="fixture.submitter", run_actor="fixture.worker")
         self.assertIs(result, True)
+
+    def test_move_receipt_reads_its_actual_parents_and_exact_moves_in_one_call(self):
+        from unittest.mock import patch
+        from uuid import uuid4
+
+        from branespace.kernel.ports.extensions.runtime import RuntimeAllocation
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        provider, history = self.selected()
+        allocated = RuntimeAllocation()
+        with provider.phase_session(expected_history=history) as owner, owner.admitted_transaction() as (session, scope, _):
+            self.start(session, scope, allocated)
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with provider.phase_session(readonly=True, expected_history=history) as owner, owner.admitted_read() as (session, _):
+            store = session.runtime
+            job = store.get_job(allocated.job.id)
+            run = store.get_run(allocated.run.id)
+            move = store.get_move(allocated.move.id)
+            missing = str(uuid4())
+            with meter.enabled(), meter.measure("receipt"):
+                self.assertEqual(store.get_job_run_moves(job.id, run.id, (missing, move.id)),
+                                 (job, run, (None, move)))
+            with meter.enabled(), meter.measure("prefix"):
+                self.assertEqual(store.get_job_run_moves(job.id, run.id, prefix_limit=2), (job, run, (move,)))
+            self.assertEqual(store.get_job_run_moves(missing, missing, prefix_limit=1), (None, None, ()))
+            with patch.object(store, "get_move", wraps=store.get_move):
+                self.assertIs(store.get_job_run_moves(job.id, run.id, (move.id,)), NotImplemented)
+        for window in ("receipt", "prefix"):
+            self.assertEqual(meter.report()["windows"][window]["product"]["execute"], 1)
 
     def test_initial_lifecycle_writes_six_ordered_facts_and_independent_parents(self):
         from tests.integration.extensions.authorization.costs.portable_driver_calls import (

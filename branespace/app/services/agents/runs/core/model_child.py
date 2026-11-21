@@ -36,6 +36,7 @@ from branespace.app.services.models.inference.bindings import (
 from branespace.app.services.models.inference.invocation_events import (
     ModelInvocationEventContext,
     model_invocation_context_from_prepared,
+    model_terminal_fields,
     record_model_invocation_terminal_event_in_current_transaction,
     terminal_metadata_from_result,
 )
@@ -159,12 +160,8 @@ def _execute_owned_model_child(
             failure = revalidate_strict_model_prepared(prepared, storage_phase=phase)
             if failure is not None:
                 return incomplete_attempt(failure, child_model_invocation_id=child_invocation_id)
-            intent = append_model_intent_in_current_transaction(
-                session=phase.session, scope=phase.scope, context=context,
-                intent_payload=intent_payload,
-            )
-            started = append_model_started_in_current_transaction(
-                session=phase.session, scope=phase.scope, context=context,
+            intent, started = append_model_start_in_current_transaction(
+                session=phase.session, scope=phase.scope, context=context, intent_payload=intent_payload,
             )
     except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
         return incomplete_attempt("outcome_unknown", child_model_invocation_id=child_invocation_id)
@@ -220,11 +217,8 @@ def _execute_owned_model_child(
         with storage.write("single_model.settle") as phase:
             result, terminal, trace = append_model_terminal_and_trace_in_current_transaction(
                 session=phase.session, scope=phase.scope, context=context, result=result,
+                context_journal=context_journal, prepared_context=prepared_context,
             )
-            if context_journal is not None:
-                context_journal.record_model_use_in_session(
-                    prepared_context, terminal, session=phase.session, scope=phase.scope,
-                )
     except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
         return incomplete_attempt(
             "outcome_unknown", child_model_invocation_id=child_invocation_id,
@@ -299,16 +293,7 @@ def revalidate_strict_model_prepared(prepared, *, storage_phase) -> str | None:
     return None
 
 
-def append_model_intent_in_current_transaction(
-    *,
-    session: ConversationStorageSession,
-    scope: TransactionScope,
-    context: ModelInvocationEventContext,
-    intent_payload: Mapping[str, Any],
-) -> Event:
-    """Append tentative intent after the caller admits the canonical parent."""
-    session.require_participants(scope)
-    _model_started_payload(context)
+def _model_intent_payload(context, intent_payload):
     parser = (
         parse_agent_run_memory_aware_model_inference_intent_payload
         if intent_payload.get("schema_id") == AGENT_RUN_MEMORY_AWARE_MODEL_INFERENCE_INTENT_SCHEMA_ID
@@ -327,6 +312,37 @@ def append_model_intent_in_current_transaction(
     }
     if any(payload[key] != value for key, value in expected.items()):
         raise ValueError("Model child intent does not match invocation context.")
+    return payload
+
+
+def append_model_start_in_current_transaction(*, session, scope, context, intent_payload):
+    """The acknowledged intent and model start belong to the same pre-dispatch writer."""
+    session.require_participants(scope)
+    started = dict(event_type=MODEL_INVOCATION_STARTED_EVENT_TYPE, source=MODEL_INVOCATION_EVENT_SOURCE,
+                   actor_id=context.caller_plugin_id, payload=_model_started_payload(context))
+    intent = dict(event_type=AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE, source=AGENT_RUN_EVENT_SOURCE,
+                  actor_id=context.caller_plugin_id, payload=_model_intent_payload(context, intent_payload))
+    append = getattr(session, "append_single_model_start", None)
+    if callable(append):
+        result = append(intent, started, scope=scope)
+        if result is not NotImplemented:
+            session.require_participants(scope)
+            return result
+    return tuple(_append_event_in_current_transaction(session=session, scope=scope, **event)
+                 for event in (intent, started))
+
+
+def append_model_intent_in_current_transaction(
+    *,
+    session: ConversationStorageSession,
+    scope: TransactionScope,
+    context: ModelInvocationEventContext,
+    intent_payload: Mapping[str, Any],
+) -> Event:
+    """Append tentative intent after the caller admits the canonical parent."""
+    session.require_participants(scope)
+    _model_started_payload(context)
+    payload = _model_intent_payload(context, intent_payload)
     return _append_event_in_current_transaction(
         session=session,
         scope=scope,
@@ -361,6 +377,8 @@ def append_model_terminal_and_trace_in_current_transaction(
     scope: TransactionScope,
     context: ModelInvocationEventContext,
     result: CapabilityProviderInvocationResult,
+    context_journal=None,
+    prepared_context=None,
 ) -> tuple[CapabilityProviderInvocationResult, Event, Event]:
     """Append closed child evidence after caller-owned attempt/replay admission.
 
@@ -371,6 +389,18 @@ def append_model_terminal_and_trace_in_current_transaction(
     _validate_result_identity(context, result)
     normalized, terminal_reason = validate_model_result(result)
     metadata = terminal_metadata_from_result(normalized, terminal_reason=terminal_reason)
+    trace_fields = dict(event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, actor_id=context.caller_plugin_id,
+                        source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE, payload=trace_payload_from_result(normalized))
+    if context_journal is not None:
+        from branespace.app.services.models.context.journal import publish_model_return
+
+        fields = model_terminal_fields(context=context, terminal_state=metadata.terminal_state,
+            terminal_reason=metadata.terminal_reason, provider_error_type=metadata.provider_error_type,
+            provider_error_reason=metadata.provider_error_reason, response_error=metadata.response_error)
+        published = publish_model_return(context_journal, prepared_context, (fields, trace_fields),
+                                         session=session, scope=scope)
+        if published is not NotImplemented:
+            return normalized, *published
     terminal = _append_model_terminal_in_current_transaction(
         session=session,
         scope=scope,
@@ -381,14 +411,9 @@ def append_model_terminal_and_trace_in_current_transaction(
         provider_error_reason=metadata.provider_error_reason,
         response_error=metadata.response_error,
     )
-    trace = _append_event_in_current_transaction(
-        session=session,
-        scope=scope,
-        event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-        actor_id=context.caller_plugin_id,
-        source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE,
-        payload=trace_payload_from_result(normalized),
-    )
+    trace = _append_event_in_current_transaction(session=session, scope=scope, **trace_fields)
+    if context_journal is not None:
+        context_journal.record_model_use_in_session(prepared_context, terminal, session=session, scope=scope)
     return normalized, terminal, trace
 
 

@@ -55,8 +55,12 @@ class NotificationService:
         self.transactions.require_active(scope)
         if type(draft) is not NotificationDraft:
             raise TypeError("publication requires an exact notification draft")
-        self.store.require_ready()
-        current = self.store.get(draft.notification_id)
+        read = getattr(type(self.store), "publication_candidate", None)
+        if callable(read):
+            current = read(self.store, draft.notification_id)
+        else:
+            self.store.require_ready()
+            current = self.store.get(draft.notification_id)
         if current is not None:
             if current.draft != draft:
                 raise NotificationConflict("notification identity has different immutable facts")

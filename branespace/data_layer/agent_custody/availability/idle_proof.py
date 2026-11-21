@@ -62,6 +62,7 @@ class NoWorkLease:
         self._active_snapshot = False
         self._pending = self._settled = None
         self._pending_frontier = self._settled_frontier = None
+        self._writer_frontier = None
         self._pending_conversation = self._settled_conversation = self._writer_conversation = None
         self._failed = False
         self._unstarted = None
@@ -135,9 +136,14 @@ class NoWorkLease:
             return (self._observed.frontier if self._observed is not None
                     and self._owner._slot is self._observed and not self._failed else None)
 
-    def stage_frontier(self, value):
+    def stage_frontier(self, value, *, transactions=None, scope=None):
         if self.can_stage:
             self._pending_frontier = value
+        elif (scope is not None and transactions is not None and not self._readonly
+                and not self._failed and transactions.pristine_writer(scope)):
+            # The audit saw only previously committed work. Later writes in this
+            # transaction belong to the next delta. Publish after commit and clean close.
+            self._writer_frontier = scope, value
 
     def stage(self, witness):
         if self.can_stage:
@@ -157,6 +163,7 @@ class NoWorkLease:
         self._active_snapshot = False
         self._pending = self._settled = None
         self._pending_frontier = self._settled_frontier = None
+        self._writer_frontier = None
         self._pending_conversation = self._settled_conversation = self._writer_conversation = None
         if self._observed is not None:
             self._owner._invalidate(self._observed)
@@ -169,17 +176,23 @@ class NoWorkLease:
             self.fail()
         elif not self._failed and self._observed is not None:
             conversation = self._settled_conversation
+            frontier = self._settled_frontier
+            if self._writer_frontier is not None:
+                scope, value = self._writer_frontier
+                if getattr(scope, "outcome", getattr(scope, "_outcome", None)) == "committed":
+                    frontier = value
             if self._writer_conversation is not None:
                 scope, key = self._writer_conversation
                 if getattr(scope, "_outcome", None) == "committed":
                     conversation = key
-            global_selection = self._settled is not None or self._settled_frontier is not None
+            global_selection = self._settled is not None or frontier is not None
             if global_selection or conversation is not None:
                 self._owner._publish(
                     self._observed, self._settled if global_selection else self._observed.witness,
-                    self._settled_frontier if global_selection else self._observed.frontier,
+                    frontier if global_selection else self._observed.frontier,
                     conversation or self._observed.empty_conversation,
                 )
         self._pending = self._settled = None
         self._pending_frontier = self._settled_frontier = None
+        self._writer_frontier = None
         self._pending_conversation = self._settled_conversation = self._writer_conversation = None

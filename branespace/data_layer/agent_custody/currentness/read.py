@@ -57,16 +57,16 @@ from branespace.kernel.ports.tools.currentness import (
 )
 
 
-def _read_model_facts(session, request, *, dialect, graph_adapter):
+def _metadata_plan(request, dialect, *, grant_selectors=None, settings_ids=None):
     # This operation owns the complete query plan. The original profile/grant
     # decoders consume its rows; repository getters do not open sub-observations.
     native_profiles = import_module(
         "branespace.data_layer.sqlite.agents.sequential_presets.current"
         if dialect == "sqlite" else f"branespace.data_layer.{dialect}.agents.profiles.reads"
     )
-    settings_ids = request.settings_plugin_ids
+    settings_ids = request.settings_plugin_ids if settings_ids is None else settings_ids
     selected_settings = settings_ids[:8]
-    selected_grants = request.grants[:_GRANTS_PER_STATEMENT]
+    selected_grants = (request.grants if grant_selectors is None else grant_selectors)[:_GRANTS_PER_STATEMENT]
     frontiers = ((request.profile_cursor, False), (request.runtime_cursor, True))
     metadata_parts = (
         *profile_query_parts((request.expected_profile.preset_id,), dialect=dialect,
@@ -78,6 +78,12 @@ def _read_model_facts(session, request, *, dialect, graph_adapter):
           for index, (cursor, runtime_only) in enumerate(frontiers)),
     )
     metadata_bound = 38 + len(selected_grants) + len(selected_settings)
+    return native_profiles, selected_settings, selected_grants, frontiers, metadata_parts, metadata_bound
+
+
+def _read_model_facts(session, request, *, dialect, graph_adapter):
+    native_profiles, _, selected_grants, frontiers, metadata_parts, metadata_bound = _metadata_plan(request, dialect)
+    settings_ids = request.settings_plugin_ids
     acquired = graph_adapter.acquire_currentness(session, request)
     if acquired is NotImplemented:
         job, run, delegation, moves, prefix = acquire_parents(session, request, dialect=dialect)
@@ -124,22 +130,9 @@ def _read_model_facts(session, request, *, dialect, graph_adapter):
 
 
 def _decode_metadata(session, request, records, *, dialect, native_profiles, selected_grants, frontiers):
-    profiles, grant_rows, frontier_rows = [], [], []
-    for row in records:
-        role = row["record_role"]
-        if role in {"profile", "event", "binding"}:
-            profiles.append(row)
-        elif role.startswith("currentness_grant_"):
-            grant_rows.append(row)
-        elif role.startswith("model_preparation_"):
-            frontier_rows.append(row)
-        else:
-            raise TransactionScopeError("Selected Run metadata has an unrequested owner.")
-    _, profile = next(decode_current_profiles(
-        session.agent_profile_presets, (request.expected_profile.preset_id,), profiles,
-        event_decoder=native_profiles.event_from_row if dialect == "sqlite" else native_profiles._event,
-    ))
-    grants = decode_grant_records(selected_grants, grant_rows, dialect=dialect)
+    profile, grants, frontier_rows = _decode_profile_and_grants(
+        session, request, records, dialect, native_profiles, selected_grants
+    )
     grants += acquire_grants(session, request.grants[len(selected_grants):], dialect=dialect)
     phase = owned_storage_phase(session.transactions, None)
     if phase is None or phase.session is not session or phase.observation.history != request.history:
@@ -158,6 +151,130 @@ def _decode_metadata(session, request, records, *, dialect, native_profiles, sel
     )
 
 
+def _decode_profile_and_grants(session, request, records, dialect, native_profiles, selected_grants):
+    profiles, grant_rows, frontier_rows = [], [], []
+    for row in records:
+        role = row["record_role"]
+        if role in {"profile", "event", "binding"}:
+            profiles.append(row)
+        elif role.startswith("currentness_grant_"):
+            grant_rows.append(row)
+        elif role.startswith("model_preparation_"):
+            frontier_rows.append(row)
+        else:
+            raise TransactionScopeError("Selected Run metadata has an unrequested owner.")
+    _, profile = next(decode_current_profiles(
+        session.agent_profile_presets, (request.expected_profile.preset_id,), profiles,
+        event_decoder=native_profiles.event_from_row if dialect == "sqlite" else native_profiles._event,
+    ))
+    grants = decode_grant_records(selected_grants, grant_rows, dialect=dialect)
+    return profile, grants, frontier_rows
+
+
+def _closed_model_facts(provider, request, dialect, graph_adapter, context_adapter, known):
+    """Read the current grant, profile, Run and turn in the same native statement."""
+    from branespace.data_layer.agent_custody.context_currentness.disclosure import (
+        model_context_parts,
+        model_context_result,
+    )
+    from branespace.data_layer.transactions.admission import closed_fact_session
+    from branespace.data_layer.transactions.fact_readers import (
+        closed_components,
+        closed_payload_rows,
+        fixed_fact_program,
+    )
+
+    components = closed_components(provider, dialect)
+    if not fixed_fact_program(components):
+        return NotImplemented
+    history = request.history
+    with closed_fact_session(provider, history, components) as session:
+        selected = graph_adapter.model_selectors(request)
+        plan = graph_adapter.selection_parts(session, selected, parents_request=request)
+        if plan is NotImplemented:
+            return NotImplemented
+        _, graph_parts, graph_bound = plan
+        context_parts, context_plan = (), None
+        grant_selectors, settings_ids = request.grants, request.settings_plugin_ids
+        if request.context is not None:
+            context_plan = model_context_parts(session, request, graph_parts, context_adapter)
+            if context_plan is NotImplemented:
+                return NotImplemented
+            context_parts = context_plan[0]
+            authority = request.context.authority
+            grant_selectors = tuple(dict.fromkeys((*grant_selectors, *authority.scoped_grants)))
+            settings_ids = tuple(dict.fromkeys((*settings_ids, *authority.settings_plugin_ids)))
+            if len(grant_selectors) > _GRANTS_PER_STATEMENT or len(settings_ids) > 8:
+                return NotImplemented
+        native_profiles, plugins, grants, frontiers, metadata, metadata_bound = _metadata_plan(
+            request, dialect, grant_selectors=grant_selectors, settings_ids=settings_ids,
+        )
+        acquired = closed_payload_rows(
+            session, components, history, (*graph_parts, *metadata, *context_parts),
+            previous_clock=None if known is None else known[3].value.clock,
+            retain=not (request.fresh_authority or request.context is not None and request.context.fresh_authority),
+            maximum_rows=256 + graph_bound + metadata_bound + (0 if context_plan is None else context_plan[1][0] + 2),
+        )
+        if acquired is NotImplemented:
+            return NotImplemented
+        observation, clock, rows = acquired
+        if known is not None:
+            retained = current_facts(known, request, observation, session._fact_retention_scope.namespace, clock)
+            if retained is not None:
+                return retained
+        graph_rows, metadata_rows, settings, context_rows = [], [], [], []
+        for row in rows:
+            role = row["record_role"]
+            if role.startswith("authority_settings_"):
+                settings.append(row)
+            elif role in {"profile", "binding", "event"} or role.startswith(("currentness_grant_", "model_preparation_")):
+                metadata_rows.append(row)
+            elif context_plan is not None and role.startswith(("ctx_", "authority_cursor_")):
+                context_rows.append(row)
+            else:
+                graph_rows.append(row)
+                if context_plan is not None and role in ("iv_ownership", "iv_ownership_graph"):
+                    context_rows.append(row)
+        if len(graph_rows) > graph_bound or len(metadata_rows) + len(settings) > metadata_bound:
+            raise TransactionScopeError("Selected Run acquisition exceeds its bounded evidence.")
+        if len(settings) != len(plugins):
+            raise TransactionScopeError("Selected Run settings are incomplete.")
+        profile, grant_rows, frontier_rows = _decode_profile_and_grants(
+            session, request, metadata_rows, dialect, native_profiles, grants
+        )
+        if not unchanged_preparation_frontiers(frontiers, frontier_rows, observation, namespace="model_preparation"):
+            return NotImplemented
+        graph = graph_adapter._decode(graph_rows, selected, history, session.ownership, request)
+        owned = graph_adapter.model_graph(session, request, selected, graph)
+        if owned is NotImplemented:
+            return NotImplemented
+        graph, private, ownership = owned
+        changes = ProfilePreparationChanges(observation.cursor, frozenset(), False, None)
+        selected_settings = tuple((plugin, _authority_settings_decode(
+            [row for row in settings if row["record_role"] == f"authority_settings_{i}_row"], plugin, i, dialect=dialect
+        )) for i, plugin in enumerate(plugins))
+        model_request = request if context_plan is None else replace(request, context=None)
+        model = FunctionToolCurrentnessFacts(
+            model_request, history, *graph.parents, graph.moves, graph.move_prefix, graph.turn, graph.identity,
+            private, ownership, (), profile, grant_rows[:len(request.grants)], changes, changes,
+            settings=selected_settings[:len(request.settings_plugin_ids)],
+        )
+        result = model
+        if context_plan is not None:
+            context = model_context_result(
+                session, request.context, context_adapter, context_plan, context_rows,
+                observation, model, grant_rows, selected_settings,
+            )
+            if context is NotImplemented:
+                return NotImplemented
+            result = replace(model, request=request, context=context)
+            if clock is not None:
+                remember(session, model_request, model, clock, observation=observation)
+        if clock is not None:
+            remember(session, request, result, clock, observation=observation)
+        return detached(result)
+
+
 def acquire_function_tool_currentness(
     provider, request, *, dialect, graph_adapter, context_graph_adapter,
 ):
@@ -172,7 +289,21 @@ def acquire_function_tool_currentness(
     if catalogs:
         request = replace(request, public_catalogs=())
     expected_history = read_history_pin(provider.expected_history, request.history)
-    known = known_facts(provider, request, dialect=dialect)
+    fresh = request.fresh_authority or (request.context is not None and request.context.fresh_authority)
+    known = None if fresh else known_facts(provider, request, dialect=dialect)
+    if (all(globals()[name] is original for name, original in _MODEL_READERS)
+            and not catalogs and not request.expected_turn.attachments
+            and not request.read_steering_inputs and len(request.grants) <= _GRANTS_PER_STATEMENT
+            and len(request.settings_plugin_ids) <= 8 and expected_history.transition_event_id is None):
+        try:
+            result = _closed_model_facts(provider, request, dialect, graph_adapter, context_graph_adapter, known)
+        except BaseException:
+            if known is not None:
+                discard(known)
+            raise
+        if result is not NotImplemented:
+            return result
+
     def reuse(observation, namespace, clock):
         if clock is None:
             discard(known)
@@ -195,10 +326,11 @@ def acquire_function_tool_currentness(
             else:
                 # Catalog rows are never retained. The unchanged request may
                 # reuse its existing raw backing only against this read's clock.
-                result = retained_model_facts(session, provider, request, clock, dialect=dialect) if catalogs else None
+                result = (retained_model_facts(session, provider, request, clock, dialect=dialect)
+                          if catalogs and not fresh else None)
                 if result is None:
                     model_request = request if request.context is None else replace(request, context=None)
-                    model = None if request.context is None else retained_model_facts(
+                    model = None if fresh or request.context is None else retained_model_facts(
                         session, provider, model_request, clock, dialect=dialect,
                     )
                     if model is None:
@@ -209,9 +341,10 @@ def acquire_function_tool_currentness(
                                       model_request.expected_profile.preset_id, model.profile),
                     )
                     result = replace(model, request=request, context=context)
-                    if context is not None:
+                    if context is not None and not fresh:
                         remember(session, model_request, model, clock)
-                    remember(session, request, result, clock)
+                    if not fresh:
+                        remember(session, request, result, clock)
     except BaseException:
         if known is not None:
             discard(known)
@@ -252,10 +385,18 @@ def _read_public_catalogs(session, selectors, *, dialect):
     result = []
     for selector in selectors:
         facts = read(selector.revision, source_id=selector.source_id,
-                     readiness_revision=selector.readiness_revision, scope=None)
+                     readiness_revision=selector.readiness_revision, scope=None,
+                     selected_definitions=selector.selected_definitions)
         if facts is NotImplemented:
             return NotImplemented
         if type(facts) is not PublicSavedBindingFacts:
             raise TransactionScopeError("Public catalog facts are malformed.")
         result.append(facts)
     return tuple(result)
+
+
+# A substituted native participant owns its own read and cleanup behavior.
+_MODEL_READERS = tuple((name, globals()[name]) for name in (
+    "_read_model_facts", "acquire_grants", "acquire_parents", "acquire_turns", "acquire_attachments",
+    "acquire_steering_inputs", "retained_currentness_acquisition", "read_context_currentness",
+))

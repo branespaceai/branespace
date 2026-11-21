@@ -315,6 +315,10 @@ def project_relations(owner, created, *, source_fields=(), new_events=()):
 
 
 def _require_event_receipt(record, event_id, expected, previous_sequence):
+    return checked_event_receipt(record, event_id, expected, previous_sequence).sequence
+
+
+def checked_event_receipt(record, event_id, expected, previous_sequence):
     from branespace.data_layer.transactions.event_commands import read_stored_event
 
     event = read_stored_event({
@@ -326,7 +330,7 @@ def _require_event_receipt(record, event_id, expected, previous_sequence):
             or event.actor_id != expected["actor_id"] or event.source != expected["source"]
             or event.payload != expected["payload"]):
         raise TransactionScopeError("Canonical relation event differs from its ordered command.")
-    return event.sequence
+    return event
 
 
 def projection_documents(created, new_events):

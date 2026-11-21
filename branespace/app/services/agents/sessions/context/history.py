@@ -272,6 +272,7 @@ def _materialize_bounded_conversation_history(
         AgentRunConversationHistorySource(
             messages=tuple(source_messages),
             truncated=False,
+            selected_turns=tuple(candidate for candidate, *_ in ordered) if len(ordered) <= 512 else (),
         ),
         selected_turns,
     )
@@ -459,12 +460,17 @@ def matches_turn_view_graph(conversation_id, turn, nodes, edges):
     return True
 
 
-def _require_history_graphs(branes, relations, conversation_id, candidates, read_graph_counts=None,
-                            creation_events=None):
+def history_graph_request(conversation_id, candidates):
     plans = tuple(_history_graph_selectors(conversation_id, candidate) for candidate in candidates)
     required = tuple(item for brane_set, _, _ in plans for item in brane_set)
     selectors = tuple(selector for _, group, _ in plans for selector in group)
     expected_counts = tuple(count for _, _, counts in plans for count in counts)
+    return required, selectors, expected_counts
+
+
+def _require_history_graphs(branes, relations, conversation_id, candidates, read_graph_counts=None,
+                            creation_events=None):
+    required, selectors, expected_counts = history_graph_request(conversation_id, candidates)
     if creation_events is not None:
         # A private transcript also proves unique ownership of each turn and
         # message. Replace the exact-match lookup with its stricter target window.
@@ -475,7 +481,7 @@ def _require_history_graphs(branes, relations, conversation_id, candidates, read
         selectors = tuple(RelationTargetWindow("brane", selector.participants[-1].target_id,
                                                (selector.relation_type,), 2)
                           if type(selector) is RelationMatch else selector for selector in selectors)
-    elif plans:
+    elif candidates:
         session = getattr(read_graph_counts, "__self__", None)
         if (session is not None and getattr(session, "branes", None) is branes
                 and getattr(session, "relations", None) is relations):

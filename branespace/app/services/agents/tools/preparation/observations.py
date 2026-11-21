@@ -34,6 +34,55 @@ class _Answer:
     deadline: float
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class PendingInputCancellation:
+    session_id: str
+    routing_attempt_id: str | None
+    idempotency_key: str
+    stop: object
+
+    def require_running(self, _value=None):
+        if self.stop.is_set():
+            raise ValueError("preparation_cancelled")
+
+    def __call__(self, session):
+        from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
+            require_personal_scope,
+        )
+
+        self.require_running()
+        session.require_coherent_read()
+        principal = require_personal_scope(session)
+        input_id = self.idempotency_key.removeprefix("pending-input-")
+        pending_command = input_id != self.idempotency_key
+        read = getattr(type(session.personal_inputs), "preparation_input", None) if pending_command else None
+        if self.routing_attempt_id is None and read is not None:
+            result = read(session.personal_inputs, principal, self.session_id, input_id)
+            if result is not NotImplemented:
+                owner, pending = result
+                if owner is None:
+                    raise ValueError("preparation_conversation_unavailable")
+                if pending is None or pending.session_id != self.session_id or pending.state in {"held", "removed"}:
+                    raise ValueError("preparation_input_unavailable")
+                return
+        if session.ownership.get_owned(self.session_id, principal) is None:
+            raise ValueError("preparation_conversation_unavailable")
+        if self.routing_attempt_id is not None:
+            route = session.routing_attempts.get(self.routing_attempt_id)
+            if (route is None or route.session_id != self.session_id or route.cancellation_requested
+                    or route.state == "cancelled"):
+                raise ValueError("preparation_route_unavailable")
+        if pending_command:
+            with session.personal_inputs.reader(principal) as inputs:
+                pending = inputs.get(input_id)
+                if pending is None or pending.session_id != self.session_id or pending.state in {"held", "removed"}:
+                    raise ValueError("preparation_input_unavailable")
+
+
+_PENDING_CHECK = PendingInputCancellation.__call__
+_PENDING_RUNNING = PendingInputCancellation.require_running
+
+
 class PreparationObservations:
     """One thread's prompt owner; human waits discard facts and completion closes it."""
 
@@ -92,12 +141,18 @@ class PreparationObservations:
                 if type(cursor) is ProfilePreparationChangeCursor:
                     self._profile_cursor = cursor
 
-    def admission(self, owner, *, writer=False, runtime_cursor=None):
+    def require_input_current(self, session):
+        self.require_open()
+        if self._read_cancellation is not None:
+            self._read_cancellation(session)
+
+    def admission(self, owner, *, writer=False, runtime_cursor=None, reservation_time=None):
         from branespace.app.runtime.storage.selection import preparation_admission
 
         cursor = self._runtime_cursor if runtime_cursor is None else runtime_cursor
         return preparation_admission(self.provider, owner, writer=writer,
-                                     runtime_hint=cursor, profile_hint=self._profile_cursor)
+                                     runtime_hint=cursor, profile_hint=self._profile_cursor,
+                                     reservation_time=reservation_time)
 
     def close(self):
         self._closed = True
@@ -279,6 +334,39 @@ class PreparationObservations:
     def __exit__(self, *_):
         self.close()
 
+    def _checked_host_frontier(self, cursor):
+        from branespace.app.runtime.storage.managed_history import has_native_phase_reader
+
+        check = self._read_cancellation
+        cached = (self._answers.get((("pending_input", check), PROMPT_DEPENDENCIES))
+                  if type(check) is PendingInputCancellation else None)
+        can_check = (check is None or cached is not None and cached.version is not None
+                     and type(check).__call__ is _PENDING_CHECK and type(check).require_running is _PENDING_RUNNING)
+        reader = getattr(type(self.provider), "host_runtime_changes", None)
+        if (cursor is not None and can_check and self._stage is None and reader is not None
+                and has_native_phase_reader(self.provider)):
+            revision = self._discard_revision
+            if check is not None:
+                check.require_running()
+            with self.decode_events():
+                result = reader(self.provider, self.history, cursor)
+            if result is not NotImplemented and revision == self._discard_revision:
+                value, proof = result
+                if check is None or (type(proof) is CorePromptReadObservation and proof == cached.version
+                                     and monotonic() < cached.deadline):
+                    self.require_open()
+                    if check is not None:
+                        check.require_running()
+                    return value
+        return NotImplemented
+
+    def _host_runtime_changes(self, publication, cursor):
+        value = self._checked_host_frontier(publication.cursor)
+        if value is not NotImplemented:
+            return value
+        with self.stage(runtime_cursor=cursor, host_only=True) as stage:
+            return stage.runtime_namespace(publication)
+
     @contextmanager
     def host_runtime(self, publications):
         """Hand bounded raw runtime facts to an explicitly host-only caller.
@@ -301,8 +389,8 @@ class PreparationObservations:
             return
         read_cancellation = self._read_cancellation is not None and self._runtime_depth == 0
         if not publications or any(value is None for value in publications):
-            if read_cancellation:
-                with self.stage():
+            if read_cancellation and self._checked_host_frontier(self._runtime_cursor) is NotImplemented:
+                with self.stage(host_only=True):
                     pass
             with observe_runtime_publications(publications) as observed:
                 yield observed
@@ -320,16 +408,14 @@ class PreparationObservations:
                 raise ValueError("host_preparation_runtime_owner_changed")
             # One current database proof per host stage. Nested pure validators
             # share this cut; the next callback/effect owner opens its own cut.
-            with self.stage(runtime_cursor=cursors[0]) as stage:
-                value = stage.runtime_namespace(publication)
+            value = self._host_runtime_changes(publication, cursors[0])
             version = None if self._changes is None else self._changes.capture(None)
 
             def refresh():
                 nonlocal value, version
                 self.require_open()
                 if self._changes is None or not self._changes.current(version, publishing=True):
-                    with self.stage() as stage:
-                        value = stage.runtime_namespace(publication)
+                    value = self._host_runtime_changes(publication, publication.cursor)
                     version = None if self._changes is None else self._changes.capture(None)
                     return (value,) * len(observed._entries)
                 return None
@@ -392,7 +478,7 @@ class PreparationObservations:
                 observed.close()
 
     @contextmanager
-    def stage(self, *, read_cancellation=None, runtime_cursor=None):
+    def stage(self, *, read_cancellation=None, runtime_cursor=None, host_only=False):
         self.require_open()
         if self._stage is not None:
             raise ValueError("host_preparation_stage_already_open")
@@ -415,9 +501,15 @@ class PreparationObservations:
                 if stage.proof is not None and (type(stage.proof) is not CorePromptReadObservation
                                                or stage.proof.history != self.history):
                     raise ValueError("prompt_observation_invalid")
-                # Cancellation is a stored fact: never answer it from reuse.
-                if self._read_cancellation is not None:
-                    self._read_cancellation(session)
+                check = self._read_cancellation
+                if host_only and type(check) is PendingInputCancellation:
+                    # This cut only constructs host metadata. The checked private
+                    # input is valid for the exact database proof; local stop and
+                    # all subsequent release owners still run their own checks.
+                    stage.answer(("pending_input", check), dependencies=PROMPT_DEPENDENCIES,
+                                 read=check, require_local=check.require_running)
+                else:
+                    self.require_input_current(session)
                 if read_cancellation is not None and read_cancellation is not self._read_cancellation:
                     read_cancellation(session)
                 yield stage

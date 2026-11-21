@@ -12,7 +12,11 @@ from branespace.data_layer.agent_custody.currentness.invocation_parts import (
 from branespace.data_layer.agent_custody.currentness.invocation_private import (
     decode_private_ownership,
 )
-from branespace.data_layer.agent_custody.currentness.parents import _read, decode_parents
+from branespace.data_layer.agent_custody.currentness.parents import (
+    _read,
+    decode_parents,
+    observe_runtime_parents,
+)
 from branespace.data_layer.agent_custody.turns.graph import decode_turn_graph
 from branespace.data_layer.agent_custody.turns.private_owner import require_turn_ownership
 from branespace.data_layer.agent_custody.turns.records import SELECTION_FIELDS, TURN_FIELDS
@@ -137,12 +141,19 @@ class InvocationGraphAdapter:
         expected = request.expected_turn
         if expected.attachments:
             return NotImplemented
-        selected = FunctionToolInvocationCurrentnessRequest(
+        selected = self.model_selectors(request)
+        graph = self.acquire(session, selected, scope=None, parents_request=request)
+        return self.model_graph(session, request, selected, graph)
+
+    def model_selectors(self, request):
+        expected = request.expected_turn
+        return FunctionToolInvocationCurrentnessRequest(
             request.history, request.job_id, request.run_id, request.delegation_id,
             expected.turn_id, expected.conversation_id, expected.accepted_event_sequence,
             expected.execution_profile,
         )
-        graph = self.acquire(session, selected, scope=None, parents_request=request)
+
+    def model_graph(self, session, request, selected, graph):
         if graph is NotImplemented:
             return NotImplemented
         require_local_scope(graph.identity, request.expected_principal)
@@ -178,6 +189,42 @@ class InvocationGraphAdapter:
             if phase.session is not session:
                 raise TransactionScopeError("Invocation graph belongs to another admitted phase.")
             phase.require_scope(scope)
+        selection = self.selection_parts(session, request, parents_request=parents_request)
+        if selection is NotImplemented:
+            return NotImplemented
+        history, parts, maximum = selection
+
+        def acquire():
+            sql, parameters = statement(parts, dialect=self.dialect, maximum_rows=maximum)
+            records = _read(
+                session._connection, sql, parameters, dialect=self.dialect, bound=maximum
+            )
+            facts = self._decode(records, request, history, session.ownership, parents_request)
+            if facts is not NotImplemented:
+                observe_runtime_parents(session, request, records)
+            return facts
+
+        if phase is None or scope is not None:
+            return acquire()
+        from branespace.data_layer.transactions.phase import read_observed_record
+
+        # These are canonical native facts, never an invocation admission. Each
+        # caller still checks its request and its own fresh boundary. An owned
+        # callback mutation retires the phase's observation segment. Writers
+        # always acquire fresh facts here. Their bounded invocation-parent owner
+        # already owns any exact callback-interval handoff; layering a second
+        # writer memo adds native checks and cannot prove foreign-write absence
+        # on READ COMMITTED engines.
+        # Replaced native readers took the ordinary path above on every access.
+        return read_observed_record(session.function_tool_turns, participant="function_tool_turns", key=(
+            "invocation_graph", self.dialect, request.history, request.job_id, request.run_id,
+            request.delegation_id, request.turn_id, request.conversation_id,
+            request.accepted_event_sequence, request.execution_profile,
+            None if parents_request is None else parents_request.prefix_read_limit,
+        ), read=acquire)
+
+    def selection_parts(self, session, request, *, parents_request=None):
+        """Build the native graph only for the selected participants and their pinned history."""
         owners = (
             session.function_tool_turns,
             session.turns,
@@ -244,42 +291,18 @@ class InvocationGraphAdapter:
             != history.identity.store_id
         ):
             raise TransactionScopeError("Invocation graph has another admitted history.")
-        def acquire():
-            parts = invocation_parts(
-                request,
-                dialect=self.dialect,
-                identity_parts=self.identity.current_identity_query_parts,
-                challenge_fields=self.challenges.CHALLENGE_COLUMNS,
-                ownership_columns=self.ownership._FACT_COLUMNS,
-                parents_request=parents_request,
-            )
-            maximum = MAXIMUM_ROWS + (
-                0 if parents_request is None else parents_request.prefix_read_limit + 1
-            )
-            sql, parameters = statement(parts, dialect=self.dialect, maximum_rows=maximum)
-            records = _read(
-                session._connection, sql, parameters, dialect=self.dialect, bound=maximum
-            )
-            return self._decode(records, request, history, session.ownership, parents_request)
-
-        if phase is None or scope is not None:
-            return acquire()
-        from branespace.data_layer.transactions.phase import read_observed_record
-
-        # These are canonical native facts, never an invocation admission. Each
-        # caller still checks its request and its own fresh boundary. An owned
-        # callback mutation retires the phase's observation segment. Writers
-        # always acquire fresh facts here. Their bounded invocation-parent owner
-        # already owns any exact callback-interval handoff; layering a second
-        # writer memo adds native checks and cannot prove foreign-write absence
-        # on READ COMMITTED engines.
-        # Replaced native readers took the ordinary path above on every access.
-        return read_observed_record(function, participant="function_tool_turns", key=(
-            "invocation_graph", self.dialect, request.history, request.job_id, request.run_id,
-            request.delegation_id, request.turn_id, request.conversation_id,
-            request.accepted_event_sequence, request.execution_profile,
-            None if parents_request is None else parents_request.prefix_read_limit,
-        ), read=acquire)
+        parts = invocation_parts(
+            request,
+            dialect=self.dialect,
+            identity_parts=self.identity.current_identity_query_parts,
+            challenge_fields=self.challenges.CHALLENGE_COLUMNS,
+            ownership_columns=self.ownership._FACT_COLUMNS,
+            parents_request=parents_request,
+        )
+        maximum = MAXIMUM_ROWS + (
+            0 if parents_request is None else parents_request.prefix_read_limit + 1
+        )
+        return history, parts, maximum
 
     def _decode(self, records, request, history, ownership_reader, parents_request=None):
         def rows(role):

@@ -81,6 +81,14 @@ class MessageGraphWriteUnconfirmedError(RuntimeError):
     """A write may have committed; do not automatically repeat the operation."""
 
 
+@dataclass(frozen=True, slots=True)
+class PreparedModelInputLineage:
+    message_ids: tuple[str, ...]
+    terminal_event_id: str
+    relation_type: str
+    actor_id: str | None
+
+
 @dataclass(frozen=True)
 class MessageGraphRecord:
     message_id: str
@@ -252,17 +260,24 @@ def record_message_graph_in_current_transaction(
 
 def record_message_graph_with_links(
     *, registry, scope, conversation_id, content, content_store, actor_id, links_for_message=None,
-    planned_links=False, preceding_branes=(),
+    planned_links=False, preceding_branes=(), preceding_input=None,
 ):
     """Publish the message and its caller's adjacent canonical links in the same writer."""
     if type(content) is not PreparedMessageContent:
         raise MessageGraphWriteError("message content is invalid.")
+    supports = getattr(registry, "supports_linked_content", None)
+    publication = None
+    if (callable(supports) and (links_for_message is None or planned_links)
+            and supports(scope, content_store) is True):
+        publication = (content_store, MESSAGE_CONTENT_SCHEMA_ID, content.content)
     record, links = _record_linked_message(
         registry=registry, scope=scope, conversation_id=conversation_id,
         content_object_id=content.object_id.value, content_size_bytes=content.size_bytes,
         actor_id=actor_id, links_for_message=links_for_message, planned_links=planned_links,
-        preceding_branes=preceding_branes,
+        preceding_branes=preceding_branes, preceding_input=preceding_input, publication=publication,
     )
+    if publication is not None:
+        return record, links
     stored = content_store.publish(
         brane_id=record.message_id,
         schema_id=MESSAGE_CONTENT_SCHEMA_ID,
@@ -290,19 +305,52 @@ def supports_message_graph(registry, scope):
     return check is not None and registry.supports_linked_brane_creation(scope) is True
 
 
+def prepare_turn_message(conversation_id, content, links, *, preceding_branes=(), preceding_input=None):
+    from branespace.kernel.ports.agents.personal_turns import PersonalTurnMessage
+    from branespace.kernel.services.branes.service import new_id
+
+    if type(content) is not PreparedMessageContent:
+        raise MessageGraphWriteError("message content is invalid.")
+    key = new_id()
+    return PersonalTurnMessage(
+        message_id=key, parent=(conversation_id, CORE_CONVERSATION_BRANE_TYPE),
+        nodes=(*preceding_branes, (key, CORE_MESSAGE_BRANE_TYPE)),
+        relations=_message_relations(conversation_id, key, content.object_id.value, links(key)),
+        schema=MESSAGE_CONTENT_SCHEMA_ID, content=content.content,
+        preceding_relations=(() if preceding_input is None else model_input_links(
+            preceding_input.message_ids, preceding_input.terminal_event_id, preceding_input.relation_type)),
+        preceding_actor_id=None if preceding_input is None else preceding_input.actor_id,
+        required_branes=(() if preceding_input is None else tuple(
+            (identity, CORE_MESSAGE_BRANE_TYPE) for identity in preceding_input.message_ids)),
+    )
+
+
 def _record_linked_message(
     *, registry, scope, conversation_id, content_object_id, content_size_bytes, actor_id, links_for_message,
-    planned_links=False, preceding_branes=(),
+    planned_links=False, preceding_branes=(), preceding_input=None, publication=None,
 ):
-    if preceding_branes or (links_for_message is None or planned_links) and supports_message_graph(registry, scope):
+    if (publication or preceding_input or preceding_branes
+            or (links_for_message is None or planned_links) and supports_message_graph(registry, scope)):
         from branespace.kernel.services.branes.service import new_id
 
         message_id = new_id()
         additional = () if links_for_message is None else tuple(links_for_message(message_id))
         drafts = _message_relations(conversation_id, message_id, content_object_id, additional)
+        prefix = {}
+        if publication is not None:
+            store, schema, raw = publication
+            prefix["structured_content"] = (store, message_id, schema, raw)
+        if preceding_input is not None:
+            prefix.update(
+                preceding_relations=model_input_links(
+                    preceding_input.message_ids, preceding_input.terminal_event_id, preceding_input.relation_type
+                ),
+                preceding_actor_id=preceding_input.actor_id,
+                required_branes=tuple((identity, CORE_MESSAGE_BRANE_TYPE) for identity in preceding_input.message_ids),
+            )
         _, relations = registry.create_linked_branes_in_current_transaction(
             scope=scope, nodes=(*preceding_branes, (message_id, CORE_MESSAGE_BRANE_TYPE)), relations=drafts,
-            parent=(conversation_id, CORE_CONVERSATION_BRANE_TYPE), actor_id=actor_id,
+            parent=(conversation_id, CORE_CONVERSATION_BRANE_TYPE), actor_id=actor_id, **prefix,
         )
     else:
         conversation = registry.get_brane(conversation_id)
@@ -458,9 +506,13 @@ def record_message_model_invocation_relations_in_current_transaction(
     return tuple(relation_ids)
 
 
+def model_input_links(message_ids, terminal_event_id, relation_type):
+    return tuple(_event_link(identity, terminal_event_id, "model_invocation_event", relation_type)
+                 for identity in message_ids)
+
+
 def _write_model_invocation_links(registry, scope, message_ids, terminal_event_id, relation_type, actor_id):
-    drafts = tuple(_event_link(identity, terminal_event_id, "model_invocation_event", relation_type)
-                   for identity in message_ids)
+    drafts = model_input_links(message_ids, terminal_event_id, relation_type)
     write = getattr(registry, "create_relations_in_current_transaction", None)
     if callable(write):
         results = write(scope=scope, actor_id=actor_id, relations=drafts)

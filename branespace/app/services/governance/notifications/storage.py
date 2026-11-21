@@ -36,16 +36,19 @@ def notification_service(storage):
 
 
 @contextmanager
-def notification_storage(provider, *, readonly=False, expected_history=None, require_active=None):
+def notification_storage(provider, *, readonly=False, expected_history=None, require_active=None, private_read=None):
     """Keep proof and publication with the same selected storage owner."""
     if not readonly and require_active is None:
         # Core owns the complete writer. Its ordinary admission brackets the
         # proof and publication; no preliminary storage read is needed.
-        with (
-            provider.phase_session(expected_history=expected_history) as owner,
-            owner.transaction() as (storage, scope),
-        ):
-            yield storage, scope, require_local_notification_scope(storage)
+        with provider.phase_session(expected_history=expected_history) as owner:
+            select = getattr(type(owner), "select_private_conversation", None)
+            if select is not None and private_read is not None:
+                select(owner, private_read)
+            admitted = getattr(type(owner), "admitted_transaction", None)
+            with (owner.transaction() if admitted is None else admitted(owner)) as opened:
+                storage, scope = opened[:2]
+                yield storage, scope, require_local_notification_scope(storage)
         _require_cleanup(storage)
         return
     if require_active is not None:

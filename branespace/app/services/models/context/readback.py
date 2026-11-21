@@ -210,12 +210,13 @@ def read_generation(journal, *, read_source, summaries_only=False):
         )
 
 
-def _generation_metadata(events, publication, *, has_legacy_units=None):
-    window = events.read_context_record_window(
-        namespace=publication.payload.get("parent_operation_id"),
-        event_type=CONTEXT_GENERATION_PUBLISHED,
-        before_sequence=publication.sequence,
-    )
+def _generation_metadata(events, publication, *, has_legacy_units=None, window=None):
+    if window is None:
+        window = events.read_context_record_window(
+            namespace=publication.payload.get("parent_operation_id"),
+            event_type=CONTEXT_GENERATION_PUBLISHED,
+            before_sequence=publication.sequence,
+        )
     # A modern publication cannot also claim a conflicting legacy unit graph.
     if has_legacy_units is None:
         has_legacy_units = bool(events.list_events_by_type(
@@ -350,6 +351,8 @@ def require_recorded_generation_use(
     turn_id,
     source_message_ids,
     read_generation_use=None,
+    observed_use=None,
+    generation_window=None,
 ):
     """Verify normalized derived-input provenance inside the turn owner's writer.
 
@@ -367,8 +370,9 @@ def require_recorded_generation_use(
     terminal_id = terminal.id
     from branespace.kernel.ports.models.context_journal import RecordedGenerationUse
 
-    acquired = (None if read_generation_use is None else
-                read_generation_use(terminal_id, terminal.payload.get("invocation_id")))
+    acquired = observed_use
+    if acquired is None and read_generation_use is not None:
+        acquired = read_generation_use(terminal_id, terminal.payload.get("invocation_id"))
     grouped = type(acquired) is RecordedGenerationUse
     if grouped:
         links = () if acquired.link is None else (acquired.link,)
@@ -434,6 +438,7 @@ def require_recorded_generation_use(
     if "record" in publications[0].payload:
         rows = _generation_metadata(
             events, publications[0], has_legacy_units=acquired.has_legacy_units if grouped else None,
+            window=generation_window,
         )
         if publications[0].payload.get("conversation_id") != conversation_id:
             raise ContextBudgetError("context generation conversation binding invalid")

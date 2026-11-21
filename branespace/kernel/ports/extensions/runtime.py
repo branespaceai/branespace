@@ -20,6 +20,24 @@ class RuntimeReadError(RuntimeError):
     """Runtime inspection could not return a complete valid page."""
 
 
+@dataclass(frozen=True, slots=True)
+class RunInspectionPrefix:
+    """One Job, its unique Run and that Run's entire bounded Move inventory."""
+
+    job: Job
+    run: Run
+    moves: tuple[Move, ...]
+
+
+def inspection_prefix(store, job_id):
+    acquire = getattr(store, "read_inspection_prefix", None)
+    if acquire is not None:
+        result = acquire(job_id)
+        if type(result) is RunInspectionPrefix:
+            return result
+    return None
+
+
 RUNTIME_READ_FAILED_REASON = "runtime state could not be read."
 
 
@@ -61,6 +79,21 @@ class RuntimeCommands(Protocol):
     acknowledges their complete successful writes, never arbitrary caller work.
     """
 
+    def initialize_running_move(
+        self, identities: tuple[str, str, str], *, scope: TransactionScope, job_type: str,
+        job_payload: Mapping[str, Any], move_type: str, move_payload: Mapping[str, Any],
+        job_actor: str | None, run_actor: str | None,
+    ) -> tuple[Job, Run, Move] | NotImplementedType:
+        """Start the given identities and return the post-write running records."""
+        return NotImplemented
+
+    def advance_sequence_move(
+        self, *, scope: TransactionScope, run: Run, ordinal: int, move_type: str,
+        payload: Mapping[str, Any], actor_id: str | None, target: MoveState, current: Move | None = None,
+    ) -> Move | NotImplementedType:
+        """Allocate/start or settle the exact next Move and its ordered lifecycle events."""
+        return NotImplemented
+
     def create_job_in_current_transaction(
         self,
         *,
@@ -100,6 +133,10 @@ class RuntimeCommands(Protocol):
 
 
 class RuntimeStore(Protocol):
+    def read_inspection_prefix(self, job_id: str) -> RunInspectionPrefix | NotImplementedType:
+        """Return a complete short prefix or decline for the ordinary paged reader."""
+        return NotImplemented
+
     def read_jobs(self, *, limit: int) -> tuple[Job, ...]: ...
 
     def read_jobs_for_invocation(
@@ -154,6 +191,10 @@ class RuntimeStore(Protocol):
     ) -> Move: ...
 
     def get_move(self, move_id: str) -> Move | None: ...
+
+    def get_job_run_moves(self, job_id: str, run_id: str, move_ids: tuple[str, ...] = (), *, prefix_limit=None):
+        """Read the parents with exact Moves or a bounded, ordered Run prefix at one cut."""
+        return NotImplemented
 
     def update_move_state(self, *, move_id: str, state: MoveState) -> Move: ...
 

@@ -626,15 +626,18 @@ def admitted_publication_read(provider, owner, publication):
     return owner.admitted_read()
 
 
-def preparation_admission(provider, owner, *, writer, runtime_hint, profile_hint=None):
+def preparation_admission(provider, owner, *, writer, runtime_hint, profile_hint=None, reservation_time=None):
     """Supply an optional cursor only to the exact selected phase implementation."""
     from branespace.data_layer.transactions.phase import DeferredStorageSession
 
     method = owner.admitted_transaction if writer else owner.admitted_read
-    if (runtime_hint is not None or profile_hint is not None) and type(owner) is DeferredStorageSession:
+    has_selectors = runtime_hint is not None or profile_hint is not None or reservation_time is not None
+    if has_selectors and type(owner) is DeferredStorageSession:
         from .managed_history import has_native_phase_reader
 
         if has_native_phase_reader(provider):
+            if writer and reservation_time is not None:
+                return owner.command_reservation(reservation_time, runtime_hint=runtime_hint, profile_hint=profile_hint)
             return method(runtime_hint=runtime_hint, profile_hint=profile_hint)
     return method()
 

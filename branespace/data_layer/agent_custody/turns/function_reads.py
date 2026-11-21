@@ -77,17 +77,25 @@ def _attachment_parts(turn_id, *, dialect):
 
 def read_function_turn(connection, *, dialect, turn_id, turns=None, current=None):
     turn_id = validate_uuid("turn_id", turn_id)
+    parts, challenge_records = function_turn_parts(turn_id, dialect)
+    sql, parameters = statement(parts, dialect=dialect, maximum_rows=_MAXIMUM_ROWS)
+    records = _read(connection, sql, parameters, dialect=dialect, bound=_MAXIMUM_ROWS)
+    return decode_function_turn(records, dialect, turns, current, challenge_records)
+
+
+def function_turn_parts(turn_id, dialect):
     challenge_records = import_module(f"branespace.data_layer.{dialect}." + (
         "agents.challenges.records" if dialect == "sqlite" else "sequential.challenge_records"
     ))
-    sql, parameters = statement((
+    return (
         turn_projection_parts(turn_id, dialect=dialect),
         turn_graph_parts(dialect=dialect, turn_id=turn_id),
         turn_challenge_parts(dialect=dialect, challenge_fields=challenge_records.CHALLENGE_COLUMNS),
         _attachment_parts(turn_id, dialect=dialect),
-    ), dialect=dialect, maximum_rows=_MAXIMUM_ROWS)
-    records = _read(connection, sql, parameters, dialect=dialect, bound=_MAXIMUM_ROWS)
+    ), challenge_records
 
+
+def decode_function_turn(records, dialect, turns, current, challenge_records):
     def rows(role):
         return tuple(row for row in records if row["record_role"] == role)
 

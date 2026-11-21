@@ -30,12 +30,13 @@ from branespace.app.services.agents.sessions.personal.turn_state import (
     cancel_turn_in_current_transaction,
     reconcile_interrupted_turns_in_current_transaction,
 )
+from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
 
 
 def prepare_worker_inventory(service):
     with (
         personal_operation("durable worker inventory could not be prepared."),
-        personal_turn_session(service._execution, readonly=True) as context,
+        personal_turn_session(service._execution, readonly=True, worker_read=True) as context,
     ):
         context.turns.next_queued()
 
@@ -43,10 +44,10 @@ def prepare_worker_inventory(service):
 def claim_next_turn(service, *, generation_id, work_observed=False, return_backlog=False):
     with personal_operation("next durable turn could not be claimed."):
         if not work_observed:
-            with personal_turn_session(service._execution, readonly=True) as context:
+            with personal_turn_session(service._execution, readonly=True, worker_read=True) as context:
                 if context.turns.next_queued() is None:
                     return (None, False) if return_backlog else None
-        with personal_turn_session(service._execution, atomic=True) as context:
+        with personal_turn_session(service._execution, atomic=True, worker_read=True) as context:
             if return_backlog:
                 queued, more = context.turns.queued_for_claim()
             else:
@@ -88,7 +89,7 @@ def cancel_turn(service, *, session_id, turn_id, _remote_control=None, **kwargs)
             # which are outside the admitted personal command program.
             service._execution, profiles=service._execution.view_profiles, admitted_writer=False
         ) as context:
-            require_session(context, session_id)
+            require_session(context, session_id, turn_id=turn_id)
             current = inspect_turn(service, context, turn_id)
             if current is None or current.conversation_id != session_id:
                 raise AgentSessionNotFound("agent session turn was not found.")
@@ -136,6 +137,8 @@ def run_turn_phase(
     *,
     lineage=False,
     publishes_message=False,
+    queued_answer=None,
+    selected_history=(),
     sequential=False,
     expected_history=None,
     **kwargs,
@@ -151,7 +154,8 @@ def run_turn_phase(
             expected_history=expected_history,
         )
         if sequential
-        else personal_turn_session(service._execution, atomic=True)
+        else personal_turn_session(service._execution, atomic=True, private_read=PersonalConversationRead(
+            kwargs["claimed"].conversation_id, kwargs["claimed"].turn_id))
     )
     with (
         personal_operation("durable personal turn could not be settled."),
@@ -164,7 +168,7 @@ def run_turn_phase(
                 (session.admitted_history if expected_history is None else expected_history),
                 scope=context.scope,
             )
-            require_session(context, claimed.conversation_id)
+            require_session(context, claimed.conversation_id, turn_id=claimed.turn_id)
             from branespace.app.services.agents.sessions.lifecycle.command_support import _utc_now
             from branespace.app.services.agents.sessions.personal.completion import (
                 complete_turn_in_current_transaction,
@@ -186,6 +190,7 @@ def run_turn_phase(
             kwargs["artifact_principal_scope"] = context.principal_scope
         if publishes_message:
             kwargs["content_store"] = session.structured_content
+            context.turns.queued_answer = queued_answer
         if lineage:
             kwargs["lineage_participants"] = ModelLineageParticipants(
                 idempotency=session.idempotency,
@@ -194,6 +199,11 @@ def run_turn_phase(
                 relations=session.relations,
                 read_graph_counts=getattr(session, "history_graph_counts", None),
                 read_generation_use=getattr(session, "read_recorded_generation_use", None),
+                read_answer_inputs=getattr(session, "read_turn_answer_inputs", None),
+                read_answer_with_dispatch=getattr(session, "read_answer_with_dispatch", None),
+                read_answer_publication=getattr(session, "read_answer_publication", None),
+                read_answer_history=getattr(session, "read_answer_history", None),
+                selected_history=selected_history,
             )
         return phase(
             events=session.events,

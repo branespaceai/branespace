@@ -163,30 +163,11 @@ def _require_role_context(profile, computer, surface, expires, *, storage_sessio
 
 
 def preparation_input_cancellation(*, session_id, routing_attempt_id, idempotency_key, stop):
-    """Fresh pre-acceptance cancellation; no result or request lives in a cache."""
-    def require_current(session):
-        from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
-            require_personal_scope,
-        )
+    from branespace.app.services.agents.tools.preparation.observations import (
+        PendingInputCancellation,
+    )
 
-        if stop.is_set():
-            raise ValueError("preparation_cancelled")
-        session.require_coherent_read()
-        principal = require_personal_scope(session)
-        if session.ownership.get_owned(session_id, principal) is None:
-            raise ValueError("preparation_conversation_unavailable")
-        if routing_attempt_id is not None:
-            route = session.routing_attempts.get(routing_attempt_id)
-            if (route is None or route.session_id != session_id or route.cancellation_requested
-                    or route.state == "cancelled"):
-                raise ValueError("preparation_route_unavailable")
-        if idempotency_key.startswith("pending-input-"):
-            with session.personal_inputs.reader(principal) as inputs:
-                pending = inputs.get(idempotency_key.removeprefix("pending-input-"))
-                if (pending is None or pending.session_id != session_id
-                        or pending.state in {"held", "removed"}):
-                    raise ValueError("preparation_input_unavailable")
-    return require_current
+    return PendingInputCancellation(session_id, routing_attempt_id, idempotency_key, stop)
 
 
 def prepare_function_tool_cli_roles(**selectors):
@@ -368,28 +349,42 @@ def _prepare_roles(
             document = profile.record.document
             memory = None
             if document.memory_mode.value == "bound":
-                selections = _bound_memory_selections(
-                    (
-                        document.memory_recall_provider_id,
-                        document.memory_observe_provider_id,
-                        document.memory_scope_id,
-                    ),
-                    app_home=profile.home,
-                    source_roots=profile.source_roots,
+                from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+                    _retain_published_runtime_participant,
+                )
+
+                # Recall, Observe and their model roles are constructed from the
+                # same mounted generation. Enrol their exact selectors as each
+                # is resolved. The native read closes before construction runs.
+                participant = _retain_published_runtime_participant(
+                    home=profile.home, plugin_source_roots=profile.source_roots,
                     runtime_snapshot=profile.agent.generation,
-                    host_observations=observations,
-                )
-                memory = _prepare_sequential_bound_memory(
-                    app_home=profile.home,
-                    source_roots=profile.source_roots,
+                    selected_plugin_ids=(document.agent_provider_plugin_id,),
                     mounted_runtime=mounted_runtime,
-                    worker_facet=profile.agent.role.facet,
-                    model_provider_id=document.model_provider_id,
-                    model_id=document.model_id,
-                    recall_selection=selections[0],
-                    observe_selection=selections[1],
-                    host_observations=observations,
                 )
+                with observations.host_runtime((participant,)):
+                    selections = _bound_memory_selections(
+                        (
+                            document.memory_recall_provider_id,
+                            document.memory_observe_provider_id,
+                            document.memory_scope_id,
+                        ),
+                        app_home=profile.home,
+                        source_roots=profile.source_roots,
+                        runtime_snapshot=profile.agent.generation,
+                        host_observations=observations,
+                    )
+                    memory = _prepare_sequential_bound_memory(
+                        app_home=profile.home,
+                        source_roots=profile.source_roots,
+                        mounted_runtime=mounted_runtime,
+                        worker_facet=profile.agent.role.facet,
+                        model_provider_id=document.model_provider_id,
+                        model_id=document.model_id,
+                        recall_selection=selections[0],
+                        observe_selection=selections[1],
+                        host_observations=observations,
+                    )
                 resources.callback(memory.revoke)
 
             def checked_binding():
@@ -397,7 +392,7 @@ def _prepare_roles(
                     _require_computer_source,
                 )
 
-                with observations.stage() as stage:
+                with observations.stage(host_only=True) as stage:
                     _require_role_context(profile, computer, surface, expires,
                                           storage_session=stage.session, preliminary=True)
                     if not _grant_review_only:

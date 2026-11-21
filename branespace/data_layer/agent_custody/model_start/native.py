@@ -3,10 +3,15 @@
 from dataclasses import replace
 
 from branespace.data_layer.agent_custody.currentness.parents import acquire_parents
+from branespace.data_layer.agent_custody.model_start import fragments as _fragments
 from branespace.data_layer.agent_custody.model_start.fragments import (
     MoveStartEvents,
     MoveStartPhase,
-    MoveStartRuntime,
+    start_move,
+)
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+    command_implementations_current,
 )
 from branespace.data_layer.transactions.observations import same_canonical_facts
 from branespace.data_layer.transactions.phase import StorageObservationPhase
@@ -14,13 +19,11 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_native_tool
     SEQUENTIAL_NATIVE_TOOL_EVENT_SOURCE,
     SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE,
 )
-from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.ports.tools.native_start import (
     FunctionToolNativeStartCommand,
     FunctionToolNativeStartResult,
 )
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 
 def apply_native_move(session, command, *, scope, dialect):
@@ -78,22 +81,17 @@ def _require_parents(session, command, *, dialect):
 
 
 def _write(phase, command):
-    session, scope = phase.session, phase.scope
     events = MoveStartEvents(phase)
-    runtime = RuntimeService(
-        runtime=MoveStartRuntime(phase, run=command.run), events=events, transactions=session.transactions,
-    )
-    move = runtime.create_move_in_current_transaction(
-        scope=scope, run_id=command.run.id, move_type=command.move_type,
-        payload=command.move_metadata, actor_id=command.actor_id,
-    )
-    if move.sequence != len(command.prefix) + 1:
-        raise TransactionScopeError("Native intent allocated a different ordinal.")
-    move = runtime.transition_move_in_current_transaction(
-        scope=scope, move_id=move.id, state=MoveState.RUNNING, actor_id=command.actor_id,
-    )
+    move, *recorded = start_move(phase, command, command.move_type,
+                                 native=command_implementations_current(_COMMAND_IMPLEMENTATIONS))
+    if recorded:
+        return FunctionToolNativeStartResult(command, move, *recorded)
     intent = events.append(
         event_type=SEQUENTIAL_NATIVE_TOOL_INTENT_EVENT_TYPE, actor_id=command.actor_id,
         source=SEQUENTIAL_NATIVE_TOOL_EVENT_SOURCE, payload=command.intent_payload(move.id),
     )
     return FunctionToolNativeStartResult(command, move, intent)
+
+
+_COMMAND_IMPLEMENTATIONS = (capture_command_implementations(globals())
+                            + capture_command_implementations(vars(_fragments)))

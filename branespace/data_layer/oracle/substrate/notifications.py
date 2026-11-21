@@ -7,6 +7,10 @@ from contextlib import contextmanager
 
 from oracledb import Connection, Error
 
+from branespace.data_layer.agent_custody.graph_sets.notifications import (
+    projection_readiness,
+    publication_candidate,
+)
 from branespace.data_layer.oracle.database.records import insert
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import (
@@ -84,35 +88,14 @@ class OracleNotificationRepository:
         except Error as exc:
             raise NotificationsUnavailable("notification projection is unavailable") from exc
 
+    publication_candidate = publication_candidate
+
     def require_ready(self) -> None:
         self._ready()
 
-    def _ready(self):
-        """Compare native physical evidence with the independent app marker."""
+    def _ready(self, notification_id=None):
         try:
-            row = native_row(
-                self._connection,
-                "SELECT p.*,s.actual_notices,s.actual_attention,s.actual_inbox,s.actual_unread,"
-                "(SELECT COALESCE(MAX(sequence),0) FROM events "
-                "WHERE source='kernel.notifications') AS canonical_sequence,"
-                "(SELECT COALESCE(MAX(last_event_sequence),0) FROM notification_attention) "
-                "AS latest_attention FROM notification_projection p "
-                "LEFT JOIN notification_projection_state s ON s.singleton=p.singleton "
-                "WHERE p.singleton=1",
-            )
-            if row is None or any(
-                row[left] != row[right]
-                for left, right in (
-                    ("event_sequence", "canonical_sequence"),
-                    ("event_sequence", "latest_attention"),
-                    ("notice_count", "actual_notices"),
-                    ("notice_count", "actual_attention"),
-                    ("inbox_count", "actual_inbox"),
-                    ("unread_count", "actual_unread"),
-                )
-            ):
-                raise NotificationsUnavailable("notification projection is incomplete")
-            return row
+            return projection_readiness(self._connection, dialect="oracle", notification_id=notification_id)
         except Error as exc:
             raise NotificationsUnavailable("notification projection is unavailable") from exc
 
@@ -377,4 +360,9 @@ def _event(row, prefix) -> Event:
 
 _PUBLICATION_METHODS = tuple(
     (name, getattr(OracleNotificationRepository, name)) for name in ("require_ready", "get", "put")
+)
+
+
+OracleNotificationRepository._publication_readers = tuple(
+    (name, getattr(OracleNotificationRepository, name)) for name in ("_ready", "require_ready", "get", "_read_snapshot")
 )

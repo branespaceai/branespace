@@ -73,6 +73,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
     validate_session_title,
     validate_uuid,
 )
+from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 
 
 class AgentSessionService:
@@ -106,6 +107,8 @@ class AgentSessionService:
         # the exact operation that encounters them.
         self._ready_verified = False
         self.terminal_turn_listener = None
+        self.queued_answer_owner = None
+        self._accepted_submission = None
 
     @property
     def _execution(self):
@@ -379,7 +382,7 @@ class AgentSessionService:
             actor_id=actor_id,
             origin=origin,
         )
-        publish_agent_turn_completion(turn_id, storage_provider=self._execution.provider)
+        publish_agent_turn_completion(turn_id, storage_provider=self._execution.provider, conversation_id=session_id)
         return result
 
     def list_sessions(
@@ -564,7 +567,25 @@ class AgentSessionService:
             self._publish_terminal(result)
         return result
 
-    def _publish_terminal(self, record, *, expected_history=None):
+    def _queued_answer(self, turn):
+        from branespace.app.services.agents.sessions.personal.storage import QueuedAnswerInput
+
+        if turn.command_origin == LOCAL_HTTP_COMMAND_ORIGIN:
+            # The Web tool worker owns a separate service from the queue scheduler.
+            # An acknowledged link only locates the input. The answer writer
+            # checks its current private graph, state and exact revision.
+            from branespace.app.services.agents.sessions.inputs.admission import _LinkedSubmission
+
+            if type(self._accepted_submission) is _LinkedSubmission:
+                locator = self._accepted_submission.running_input_for(turn)
+                if locator is not None:
+                    return QueuedAnswerInput(locator)
+            owner = self.queued_answer_owner
+            if owner is not None:
+                return QueuedAnswerInput(owner.linked_input_for_answer(turn.conversation_id, turn.turn_id))
+        return None
+
+    def _publish_terminal(self, record, *, expected_history=None, queued_answer=None):
         from branespace.kernel.domain.agents.sessions.session_turns import (
             TERMINAL_AGENT_SESSION_TURN_STATES,
         )
@@ -573,9 +594,14 @@ class AgentSessionService:
             # A scheduling failure cannot change the committed turn. The ordinary
             # queue-revision subscription and restart recovery still reconcile it.
             with suppress(Exception):
-                self.terminal_turn_listener(record.conversation_id, record.turn_id)
+                owner = self.queued_answer_owner
+                if (queued_answer is not None and queued_answer.settled is not None and owner is not None
+                        and self.terminal_turn_listener == owner.offer_terminal_turn):
+                    owner.offer_terminal_turn(record.conversation_id, record.turn_id, settled=queued_answer.settled)
+                else:
+                    self.terminal_turn_listener(record.conversation_id, record.turn_id)
         publish_agent_turn_completion(record.turn_id, storage_provider=self._execution.provider,
-                                      expected_history=expected_history)
+                                      expected_history=expected_history, conversation_id=record.conversation_id)
 
     def claim_next_turn(self, *, generation_id: str, _work_observed=False, _return_backlog=False):
         from branespace.app.services.agents.sessions.personal.operations import claim_next_turn
@@ -607,6 +633,7 @@ class AgentSessionService:
         model_input_message_ids: Sequence[str] = (),
         agent_run_authority_scope: str,
         actor_id: str | None = AGENT_SESSION_ACTOR_ID,
+        _selected_history=(),
     ) -> AgentSessionTurnRecord:
         from branespace.app.services.agents.sessions.personal.completion import (
             complete_turn_in_current_transaction,
@@ -618,11 +645,14 @@ class AgentSessionService:
 
         if claimed.execution_profile not in SELECTED_SINGLE_MOVE_PROFILES:
             self._execution.require_legacy()
+        queued_answer = self._queued_answer(claimed)
         result = run_turn_phase(
             self,
             complete_turn_in_current_transaction,
             lineage=True,
             publishes_message=True,
+            queued_answer=queued_answer,
+            selected_history=_selected_history,
             claimed=claimed,
             generation_id=generation_id,
             response_payload=response_payload,
@@ -633,7 +663,7 @@ class AgentSessionService:
             actor_id=actor_id,
         )
         if result is not None:
-            self._publish_terminal(result)
+            self._publish_terminal(result, queued_answer=queued_answer)
         return result
 
     def complete_sequential_turn(
@@ -655,6 +685,7 @@ class AgentSessionService:
 
         if claimed.execution_profile not in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
             self._execution.require_legacy()
+        queued_answer = self._queued_answer(claimed)
         result = completion.complete_sequential_turn(
             app_home=self._app_home,
             clock=self._clock,
@@ -667,8 +698,9 @@ class AgentSessionService:
             _constructed_output=_constructed_output,
             storage_provider=self._execution.provider,
             expected_history=expected_history,
+            queued_answer=queued_answer,
         )
-        self._publish_terminal(result, expected_history=expected_history)
+        self._publish_terminal(result, expected_history=expected_history, queued_answer=queued_answer)
         return result
 
     def fail_turn(

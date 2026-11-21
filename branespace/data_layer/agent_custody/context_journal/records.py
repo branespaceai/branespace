@@ -28,13 +28,29 @@ def read_record_window(connection, *, namespace, event_type, before_sequence, di
     native = _Native(dialect)
     bind = native.bind
     parameters = {"record_namespace": namespace, "record_type": event_type}
-    predicate = native.match("parent_operation_id", value=bind("record_namespace"))
+    before = None
     if before_sequence is not None:
         parameters["record_before"] = before_sequence
-        predicate += " AND e.sequence<=" + bind("record_before")
+        before = bind("record_before")
+    query = window_select(native, bind("record_type"), bind("record_namespace"), before)
+    limit = CHECKPOINT_INTERVAL + 1
+    if event_type != CONTEXT_GENERATION_PUBLISHED:
+        return tuple(decode(row) for row in _read(connection, query, parameters, dialect=dialect, bound=limit))
+    parameters["record_start"] = CONTEXT_OPERATION_STARTED
+    ctes, packed = generation_window_parts(native, query, bind("record_start"), bind("record_type"))
+    sql = "WITH " + ",".join(ctes) + " SELECT p.*," + packed + " AS operation_facts FROM record_window p ORDER BY p.sequence DESC"
+    return generation_window(_read(connection, sql, parameters, dialect=dialect, bound=limit), decode)
+
+
+def window_select(native, kind, namespace, before):
+    """The exact descending checkpoint window, usable with a bound key or a selected event."""
+    predicate = native.match("parent_operation_id", value=namespace)
+    if before is not None:
+        predicate += " AND e.sequence<=" + before
+    dialect = native.dialect
     limit = CHECKPOINT_INTERVAL + 1
     query = (
-        f"SELECT e.* FROM {native.table('events')} e WHERE e.event_type={bind('record_type')} "
+        f"SELECT e.* FROM {native.table('events')} e WHERE e.event_type={kind} "
         f"AND ({predicate}) ORDER BY e.sequence DESC"
     )
     query += (
@@ -44,11 +60,11 @@ def read_record_window(connection, *, namespace, event_type, before_sequence, di
         if dialect == "oracle"
         else f" LIMIT {limit}"
     )
-    if event_type != CONTEXT_GENERATION_PUBLISHED:
-        return tuple(
-            decode(row)
-            for row in _read(connection, query, parameters, dialect=dialect, bound=limit)
-        )
+    return query
+
+
+def generation_window_parts(native, query, start_type, publication_type):
+    dialect = native.dialect
     # Both operation and generation selectors participate: a foreign operation
     # carrying this generation ID must not disappear behind the expected ID.
     fields = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
@@ -61,7 +77,7 @@ def read_record_window(connection, *, namespace, event_type, before_sequence, di
     ids = " UNION ".join(
         f"SELECT p.id AS record_id,e.id AS evidence_id FROM record_window p "
         f"{join} {native.table('events')} e ON ({native.match(key, value=value)}) "
-        f"WHERE e.event_type IN ({bind('record_start')},{bind('record_type')})"
+        f"WHERE e.event_type IN ({start_type},{publication_type})"
         for key, value in selectors
     )
     evidence = (
@@ -75,23 +91,29 @@ def read_record_window(connection, *, namespace, event_type, before_sequence, di
         "f.record_id=p.id AND f.ordinal<=3",
         dialect=dialect,
     )
-    query = (
-        "WITH record_window AS ("
-        + query
-        + "),record_evidence_ids AS ("
-        + ids
-        + "),"
-        + evidence
-        + " SELECT p.*,"
-        + packed
-        + " AS operation_facts FROM record_window p ORDER BY p.sequence DESC"
-    )
-    parameters["record_start"] = CONTEXT_OPERATION_STARTED
+    return [f"record_window AS ({query})", f"record_evidence_ids AS ({ids})", evidence], packed
+
+
+def generation_window(rows, decode):
     result = []
-    for row in _read(connection, query, parameters, dialect=dialect, bound=limit):
+    for row in rows:
         event = decode(row)
         require_generation_record(
             event, tuple(decode(fact) for fact in unpack(row["operation_facts"]))
         )
         result.append(event)
     return tuple(result)
+
+
+def publication_window_part(dialect, namespace):
+    native = _Native(dialect)
+    kind = native.bind("record_type")
+    query = window_select(native, kind, native.bind("record_namespace"), None)
+    ctes, packed = generation_window_parts(native, query, native.bind("record_start"), kind)
+    fields = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
+    return (ctes,
+            ["SELECT 'publication_window' AS record_role,id AS record_key,sequence AS record_position FROM record_window"],
+            [*(f"p.{name} AS window_{name}" for name in fields), packed + " AS window_operation_facts"],
+            ["LEFT JOIN record_window p ON k.record_role='publication_window' AND p.id=k.record_key"],
+            dict(record_namespace=namespace, record_start=CONTEXT_OPERATION_STARTED,
+                 record_type=CONTEXT_GENERATION_PUBLISHED))

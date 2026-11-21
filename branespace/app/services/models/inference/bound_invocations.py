@@ -534,16 +534,24 @@ def _invoke_current_model_inference(
         return _bound_result("unavailable")
     try:
         with model_invocation_events._model_fact_transaction(runtime) as (session, scope):
-            terminal = model_invocation_events.record_model_invocation_terminal_event_in_current_transaction(
-                events=session.events, scope=scope, context=event_context,
-                **_terminal_metadata(result_state, provider_failure_code=provider_failure_code),
-            )
+            metadata = _terminal_metadata(result_state, provider_failure_code=provider_failure_code)
+            published = NotImplemented
             if native is not None:
-                journal.record_model_use_in_session(native, terminal, session=session, scope=scope)
-            checkpoint = session.transactions.phase_checkpoint(scope)
-            if session.events.get_event(terminal.id) != terminal:
-                raise ValueError("model terminal receipt is invalid")
-            session.transactions.require_phase_unchanged(scope, checkpoint)
+                from branespace.app.services.models.context.journal import publish_model_return
+
+                fields = model_invocation_events.model_terminal_fields(context=event_context, **metadata)
+                published = publish_model_return(journal, native, (fields,), session=session, scope=scope)
+            if published is NotImplemented:
+                terminal = model_invocation_events.record_model_invocation_terminal_event_in_current_transaction(
+                    events=session.events, scope=scope, context=event_context, **metadata)
+                if native is not None:
+                    journal.record_model_use_in_session(native, terminal, session=session, scope=scope)
+                checkpoint = session.transactions.phase_checkpoint(scope)
+                if session.events.get_event(terminal.id) != terminal:
+                    raise ValueError("model terminal receipt is invalid")
+                session.transactions.require_phase_unchanged(scope, checkpoint)
+            else:
+                (terminal,) = published
     except TransactionOutcomeUnknownError, TransactionCommittedCleanupError:
         report_failure("outcome_unknown", provider_failure_code)
         return _bound_result_with_trace(

@@ -115,11 +115,16 @@ class AgentCompletionNotificationTests(unittest.TestCase):
         self.assertEqual(notices(self.home), first)
         self.assertIsNone(self.service.claim_next_turn(generation_id=new_worker_generation_id()))
 
-    def test_completion_writer_uses_captured_history_with_one_current_head_read(self):
+    def test_completion_writer_verifies_captured_history_and_reads_private_terminal_facts_once(self):
         from dataclasses import replace
         from uuid import uuid4
 
-        from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryStore
+        from branespace.data_layer.agent_custody.turns.private_owner import read_private_session
+        from branespace.data_layer.sqlite.runtime.history import (
+            SQLiteHistoryStore,
+            _read_current_admission,
+        )
+        from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
         from tests.support.agents.performance.timer import StageTimer
 
         submitted = self.submit()
@@ -134,14 +139,33 @@ class AgentCompletionNotificationTests(unittest.TestCase):
             expected_history=replace(history, identity=replace(history.identity, store_id=str(uuid4()))),
         )
         self.assertEqual(notices(self.home), ())
-        timer = StageTimer()
+        from branespace.data_layer.agent_custody.graph_sets.command import _receipt
+        from branespace.data_layer.agent_custody.graph_sets.notifications import NoticeProjection
+        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from tests.support.agents.performance.budgets import statement_executions
+
+        timer = StageTimer(capture_statement_callsites=True)
+        timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
+        timer.watch(NoticeProjection.write_document, kind="stage", label="notice_write")
+        timer.watch(_receipt, kind="stage", label="notice_receipt")
+        timer.watch(_read_current_admission, kind="count", label="history_admission")
         timer.watch(SQLiteHistoryStore._heads, kind="count", label="history_heads")
+        timer.watch(read_private_session, kind="count", label="private_owner")
+        timer.watch(SQLiteEventStore.get_event, kind="count", label="individual_event")
         with timer:
             publish_agent_turn_completion(
                 terminal.turn_id, storage_provider=self.provider, expected_history=history,
+                conversation_id=submitted.session_id,
             )
-        self.assertEqual(sum(row["calls"] for row in timer.snapshot()["calls"]
-                             if row["boundary"] == "history_heads"), 1)
+        snapshot = timer.snapshot()
+        self.assertEqual(statement_executions(snapshot, stage="notice_write"), 1)
+        self.assertEqual(statement_executions(snapshot, stage="notice_receipt"), 1)
+        calls = {row["boundary"]: row["calls"] for row in snapshot["calls"]}
+        self.assertGreaterEqual(calls.get("history_admission", 0), 1)
+        self.assertLessEqual(calls["history_admission"], 3)
+        self.assertLessEqual(calls.get("history_heads", 0), 1)
+        self.assertEqual(calls.get("private_owner"), 1)
+        self.assertEqual(calls.get("individual_event", 0), 0)
         items = notices(self.home)
         self.assertEqual(len(items), 1)
         self.assertEqual(items[0].source_key, f"{terminal.turn_id}:{terminal.latest_event_id}")

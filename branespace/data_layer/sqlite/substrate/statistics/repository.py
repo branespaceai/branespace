@@ -12,6 +12,7 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.data_layer.sqlite.transactions.resources import ordinary_connection
 from branespace.data_layer.sqlite.transactions.snapshots import sqlite_read_snapshot
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.transactions.run_statistics import admitted_run_usage, aggregate_usage
 from branespace.kernel.domain.substrate.native_stats import (
     INPUT_TOKENS,
     NATIVE_METRICS,
@@ -35,11 +36,13 @@ class SQLiteNativeStatsRepository:
         self,
         path: Path,
         *,
+        stats_reader=None,
         expected_identity: CoreStoreIdentity | None = None,
         expected_revision: CoreStorageRevision | None = None,
         expected_history: CoreHistoryAdmission | None = None,
         connection_owner=None,
     ) -> None:
+        self._stats_reader = stats_reader
         self._path = path
         self._connection_owner = connection_owner
         self._identity = expected_identity
@@ -103,16 +106,17 @@ class SQLiteNativeStatsRepository:
             return {}
         if len(scopes) > 100:
             raise ValueError("Agent statistics read exceeds the session page bound.")
-        result = {scope.invocation_id: NativeStatsAggregate({}, 0, 0, 0) for scope in scopes}
-        if len(result) != len(scopes):
+        if len({scope.invocation_id for scope in scopes}) != len(scopes):
             raise ValueError("Agent statistics scopes must be distinct.")
         # Existing Job/Run identity indexes bound intent reads. The exact indexed
         # CASE expression bounds started-event lookups; no ledger-wide scan or
         # per-turn query is needed. DISTINCT prevents repeated facts multiplying
         # consumption, and metric rows are collapsed before counting calls.
-        requested = ",".join("(?,?,?)" for _ in scopes)
-        sql = f"""
-            WITH requested(root_id, job_id, run_id) AS (VALUES {requested}),
+        requested = ",".join(f"(:usage_root{i},:usage_job{i},:usage_run{i})" for i in range(len(scopes)))
+        parameters = {f"usage_{name}{i}": getattr(scope, field) for i, scope in enumerate(scopes)
+                      for name, field in (("root", "invocation_id"), ("job", "job_id"), ("run", "run_id"))}
+        parameters.update(input_metric=INPUT_TOKENS, output_metric=OUTPUT_TOKENS)
+        ctes = f"""requested(root_id, job_id, run_id) AS (VALUES {requested}),
             calls AS (
                 SELECT DISTINCT r.root_id,
                     json_extract(i.payload_json, '$.child_model_invocation_id') AS child_id,
@@ -138,8 +142,8 @@ class SQLiteNativeStatsRepository:
                                json_extract(i.payload_json, '$.invocation_id')) = r.root_id
             ), per_call AS (
                 SELECT c.root_id, c.child_id,
-                    MAX(CASE WHEN v.metric_id = ? THEN v.value END) AS input_tokens,
-                    MAX(CASE WHEN v.metric_id = ? THEN v.value END) AS output_tokens
+                    MAX(CASE WHEN v.metric_id = :input_metric THEN v.value END) AS input_tokens,
+                    MAX(CASE WHEN v.metric_id = :output_metric THEN v.value END) AS output_tokens
                 FROM calls c LEFT JOIN native_stat_observations o ON o.invocation_id = c.child_id
                 LEFT JOIN events e ON e.id = o.source_event_id
                     AND e.event_type = 'kernel.native_stats.recorded'
@@ -150,29 +154,20 @@ class SQLiteNativeStatsRepository:
                 LEFT JOIN native_stat_values v ON v.source_event_id = e.id
                 GROUP BY c.root_id, c.child_id
             )
+        """
+        totals = """
             SELECT root_id, SUM(input_tokens) AS input_tokens, SUM(output_tokens) AS output_tokens,
                 COUNT(*) AS attempted_calls,
                 SUM(input_tokens IS NOT NULL OR output_tokens IS NOT NULL) AS reported_calls,
                 SUM(input_tokens IS NULL OR output_tokens IS NULL) AS incomplete_calls
             FROM per_call GROUP BY root_id
         """
-        parameters = tuple(
-            value for scope in scopes for value in (scope.invocation_id, scope.job_id, scope.run_id)
-        )
+        if self._stats_reader is not None:
+            return admitted_run_usage(self, scopes, dialect="sqlite", ctes=ctes,
+                                      totals=totals, parameters=parameters)
         with self._reader() as connection:
-            for row in connection.execute(sql, (*parameters, INPUT_TOKENS, OUTPUT_TOKENS)):
-                values = {
-                    metric: row[column]
-                    for metric, column in (
-                        (INPUT_TOKENS, "input_tokens"),
-                        (OUTPUT_TOKENS, "output_tokens"),
-                    )
-                    if row[column] is not None
-                }
-                result[row["root_id"]] = NativeStatsAggregate(
-                    values, row["attempted_calls"], row["reported_calls"], row["incomplete_calls"]
-                )
-        return result
+            records = connection.execute("WITH " + ctes + totals, parameters)
+            return aggregate_usage(scopes, records, indexed=False)
 
     def record(self, observation: NativeStatsObservation) -> None:
         # Let short concurrent reads/writes finish instead of losing valid

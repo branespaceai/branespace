@@ -631,6 +631,7 @@ class FunctionToolWebTurn:
                     )
                     terminal = execute_function_tool_web_turn(
                         custody,
+                        accepted_submission=submitted,
                         presenter_ready=self._presenter_ready,
                         artifact_presenter_ready=self._artifact_presenter_ready,
                         activity_sink=activity,

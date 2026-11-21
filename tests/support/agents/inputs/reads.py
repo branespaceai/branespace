@@ -1,6 +1,7 @@
 """Assertions over the selected, durable pending-input reader and writer."""
 
 import json
+from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.agents.sessions.personal.storage import (
@@ -11,6 +12,9 @@ from branespace.app.services.agents.sessions.personal.storage import (
 
 def assert_owned_queue_stage_acquires_input_graph_once_until_write(case):
     from branespace.data_layer.agent_custody.inputs import personal_reads
+    from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+        PortableDriverCalls,
+    )
 
     record = case.record()
     other = case.record(record.session_id)
@@ -28,11 +32,19 @@ def assert_owned_queue_stage_acquires_input_graph_once_until_write(case):
             case.assertTrue(store._current_input(record))
             case.assertEqual(store.command(record), json.loads(case.input_content))
             case.assertEqual(graphs.call_count, 1)
-            from branespace.data_layer.agent_custody.currentness import parents
-
-            with patch.object(parents, "_read", wraps=parents._read) as receipts:
+            meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+            with meter.enabled(), meter.measure("advance"):
                 changed = store.advance(record, state="dispatching")
-            case.assertEqual(sum("p.latest_event_id=e.id" in call.args[1] for call in receipts.call_args_list), 1)
+            report = meter.report()
+            case.assertTrue(report["valid"])
+            # One conditional write and one canonical receipt, including when
+            # the receipt and the writer's final admission share a statement.
+            for operation in ("write_state", "acknowledge_state"):
+                case.assertEqual(sum(
+                    row["method"] == "execute" and any(site.endswith(":" + operation) for site in row["sites"])
+                    for row in report["calls"]
+                ), 1, operation)
+            case.assertEqual(changed, record.advance(state="dispatching"))
             case.assertEqual(store.get(record.input_id), changed)
             case.assertEqual(graphs.call_count, 1)
     with (personal_turn_session(execution, readonly=True) as current,

@@ -17,6 +17,7 @@ from branespace.app.services.agents.runs.core.lifecycle import (
 )
 from branespace.app.services.agents.runs.core.model_child import (
     append_model_intent_in_current_transaction,
+    append_model_start_in_current_transaction,
     append_model_started_in_current_transaction,
     append_model_terminal_and_trace_in_current_transaction,
     bound_provider_result,
@@ -498,6 +499,33 @@ class LifecycleStorageContract:
             finally:
                 self.session.events = original
         self.assertEqual(self.session.events.list_events(), before)
+
+    def test_model_start_pair_is_ordered_and_rolls_back_together(self):
+        with self.session.transactions.transaction() as scope:
+            lifecycle = self.initialize(self.session, scope)
+        before = self.session.events.list_events()
+        context = child_context(self.facts)
+        intent = child_intent(self.facts, lifecycle, self.operation_id, context)
+
+        def start(scope, child):
+            return append_model_start_in_current_transaction(
+                session=self.session, scope=scope, context=child, intent_payload=intent,
+            )
+
+        with self.assertRaises(ValueError), self.session.transactions.transaction() as scope:
+            start(scope, replace(context, invocation_id=identifier()))
+        with self.assertRaisesRegex(RuntimeError, "abort start"):
+            with self.session.transactions.transaction() as scope:
+                start(scope, context)
+                raise RuntimeError("abort start")
+        self.assertEqual(self.session.events.list_events(), before)
+        with self.session.transactions.transaction() as scope:
+            accepted, started = start(scope, context)
+        self.assertEqual(accepted.payload["child_model_invocation_id"], context.invocation_id)
+        self.assertEqual(started.payload["invocation_id"], context.invocation_id)
+        self.assertLess(accepted.sequence, started.sequence)
+        self.assertEqual(self.session.events.get_event(accepted.id), accepted)
+        self.assertEqual(self.session.events.get_event(started.id), started)
 
     def test_foreign_runtime_and_scope_reject_before_facts(self):
         with self.open_session() as other:

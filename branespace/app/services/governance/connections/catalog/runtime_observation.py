@@ -110,7 +110,7 @@ def report_catalog_review_failure(error, *, phase):
         )
 
 
-def _catalog_read_session(owner):
+def _catalog_read_session(owner, *, runtime_cursor=None):
     """Use the mounted publication's prior history pin for this metadata phase.
 
     Initial unenrolled providers may carry only their storage revision. Their
@@ -120,7 +120,7 @@ def _catalog_read_session(owner):
     """
     publication = owner._mounted.loading_result._publication_metadata
     return connection_read_session(owner._provider,
-        expected_history=None if publication is None else publication.history)
+        expected_history=None if publication is None else publication.history, runtime_cursor=runtime_cursor)
 
 
 @contextmanager

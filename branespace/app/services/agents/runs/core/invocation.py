@@ -105,19 +105,6 @@ INITIALIZATION_UNAVAILABLE_REASON = "agent run lifecycle initialization failed."
 
 
 @dataclass(frozen=True, slots=True)
-class _AgentRunAdmissionPreview:
-    app_home: Path
-    decision: CommandDecision
-    request: AgentRunRequest | AgentRunContextualRequest = field(repr=False)
-    execution_profile: str
-    requested_agent_provider_id: str
-    requested_model_provider_id: str
-    selected_agent_provider_id: str
-    selected_model_id: str
-    _storage_provider: Any = field(repr=False, compare=False, kw_only=True)
-
-
-@dataclass(frozen=True, slots=True)
 class _PreparedAgentRunInvocation:
     app_home: Path
     decision: CommandDecision
@@ -131,6 +118,10 @@ class _PreparedAgentRunInvocation:
     selected_model_id: str
     execution_profile: str
     _storage_provider: Any = field(repr=False, compare=False, kw_only=True)
+
+    @property
+    def selected_agent_provider_id(self):
+        return self.binding.agent_provider_id
 
 
 class AgentRunAuthorityUnavailable(RuntimeError):
@@ -312,6 +303,32 @@ def _prepare_agent_run_invocation(
         )
         owners.pop_all()
         return result
+
+
+def read_initialized_run(preparation, locator):
+    if not current_http_preparation(preparation):
+        return NotImplemented
+    prepared, runtime = preparation.binding, preparation.runtime_loading_result
+    try:
+        binding = revalidate_prepared_agent_run_binding(runtime_snapshot=runtime, prepared=prepared)
+    except (AgentRunBindingError, OSError, RuntimeError, ValueError):
+        return NotImplemented
+    try:
+        combined = read_published_scoped_admission(
+            preparation.app_home, storage_provider=preparation._storage_provider,
+            runtime_loading_result=runtime, selectors=exact_agent_run_grant_selectors(binding), run_locator=locator)
+    except (PermissionGrantReadError, ScopedPermissionGrantReadError):
+        # Reacquire through the ordinary readers to distinguish a broken Run
+        # from an unavailable grant. No provider has been entered.
+        return NotImplemented
+    if combined is NotImplemented:
+        return NotImplemented
+    authority, run = combined
+    try:
+        require_exact_agent_run_grant_records(binding, tuple(fact.record for fact in authority.scoped_grants))
+    except AgentRunAuthorityUnavailable:
+        binding = None
+    return run, binding
 
 
 def revalidate_agent_run_operation(
@@ -502,6 +519,50 @@ def invocation_result(
         trace_event_id=None if trace_event is None else trace_event.id,
         trace_event_sequence=None if trace_event is None else trace_event.sequence,
     )
+
+
+def admitted_http_binding(preparation, session, scope):
+    """Recheck the reserved HTTP request in the writer creating its Job, Run and Move."""
+    from .model_authority import (
+        AUTHORITY_SERVICE_UNAVAILABLE_REASON,
+        AgentRunModelAuthorityRejected,
+        AgentRunModelAuthorityUnavailable,
+    )
+    runtime, prepared = preparation.runtime_loading_result, preparation.binding
+    try:
+        current = revalidate_prepared_agent_run_binding(runtime_snapshot=runtime, prepared=prepared)
+    except AgentRunHandlerMissingError:
+        return "handler_missing", HANDLER_MISSING_REASON
+    except (AgentRunBindingError, OSError, RuntimeError, ValueError):
+        return "not_routed", NOT_ROUTED_REASON
+    exact = exact_agent_run_grant_selectors(current)
+    requirements = ()
+    if agent_run_execution_profile_uses_conversation_history(current.execution_profile):
+        requirements = derived_from_prepared(app_home=preparation.app_home, prepared=current).requirements
+    selectors = tuple(dict.fromkeys((*exact, *(r.grant() for r in requirements))))
+    try:
+        with runtime_authority_snapshot(home=preparation.app_home, runtime_loading_result=runtime,
+                storage_provider=preparation._storage_provider, storage_session=session, transaction_scope=scope):
+            _require_grant_set(session, runtime, current, exact, requirements, selectors)
+    except (AgentRunAuthorityUnavailable, AgentRunModelAuthorityRejected, PermissionGrantReadError):
+        return "admission_denied", ADMISSION_DENIED_REASON
+    except (AgentRunModelAuthorityUnavailable, ScopedPermissionGrantReadError):
+        return "unavailable", AUTHORITY_SERVICE_UNAVAILABLE_REASON
+    return None
+
+
+def current_http_preparation(preparation):
+    from .model_authority import (
+        _HISTORY_AUTHORITY_READER,
+        require_prepared_agent_run_conversation_history_authority,
+    )
+
+    return (type(preparation) is _PreparedAgentRunInvocation
+            and preparation.decision.allowed and preparation.decision.origin == LOCAL_HTTP_COMMAND_ORIGIN
+            and preparation.decision.command_name == AGENT_RUN_INVOKE_COMMAND
+            and preparation.binding.caller_plugin_id is None and has_native_scoped_reader(preparation._storage_provider)
+            and preparation.runtime_loading_result._publication_metadata is not None
+            and require_prepared_agent_run_conversation_history_authority is _HISTORY_AUTHORITY_READER)
 
 
 def require_initial_grants(*, home, runtime, prepared, storage_provider):

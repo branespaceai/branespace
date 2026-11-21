@@ -101,10 +101,14 @@ class SQLiteAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
         )
         self._projection = current_projection(self, dialect="sqlite", event=event_from_row)
 
-    def get_for_binding_digest(self, binding_digest):
+    def get_for_binding_digest(self, binding_digest, *, _resource_source=False):
         """Read only an exact current binding; superseded generations are absent."""
         digest(binding_digest)
+        if _resource_source:
+            return self._projection.current(binding_digest=binding_digest, resource_source=True)
         return self._projection.current(binding_digest=binding_digest)
+
+    _original_binding_reader = get_for_binding_digest
 
     def authorization_id_for_connection(self, connection_id, authorization_profile_id):
         """Read a unique canonical lookup coordinate; this does not prove readiness."""

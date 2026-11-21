@@ -182,13 +182,18 @@ def _require_bounds(job_id, after_sequence, page_limit):
 
 def read_run_rows(storage, *, job_id, after_sequence, page_limit, validate_moves):
     """Inspect all facts in bounded chunks, retaining only one requested page."""
-    job = storage.runtime.get_job(job_id)
+    from branespace.kernel.ports.extensions.runtime import inspection_prefix
+
+    from .selected_facts import inspection_move_chunks
+
+    acquired = inspection_prefix(storage.runtime, job_id) if validate_moves is validate_sequential_inspection_move_chunk else None
+    job = storage.runtime.get_job(job_id) if acquired is None else acquired.job
     if job is None:
         return None
     if job.job_type != SEQUENTIAL_AGENT_RUN_JOB_TYPE:
         raise ValueError("sequential inspection Job type is invalid.")
     metadata = validate_recorded_sequential_agent_run_job_metadata(job.payload)
-    runs = storage.runtime.read_runs_for_job(job_id=job.id, limit=2)
+    runs = storage.runtime.read_runs_for_job(job_id=job.id, limit=2) if acquired is None else (acquired.run,)
     if len(runs) != 1:
         raise ValueError("sequential inspection Run is not unique.")
     run = runs[0]
@@ -203,15 +208,13 @@ def read_run_rows(storage, *, job_id, after_sequence, page_limit, validate_moves
         or prefix.run_id != run.id
     ):
         raise ValueError("sequential inspection root is contradictory.")
-    total = storage.runtime.count_moves_for_run(run_id=run.id)
+    total = storage.runtime.count_moves_for_run(run_id=run.id) if acquired is None else len(acquired.moves)
     if type(total) is not int or not 0 <= total < 2**63 or total != prefix.move_count:
         raise ValueError("sequential Move count is contradictory.")
     page, count, completed, prior, states = [], 0, 0, None, Counter()
     computer_count, prior_recall = 0, None
     root_facts, memory_facts, operations = set(), set(), {}
-    while chunk := storage.runtime.read_moves_for_run(
-        run_id=run.id, after_sequence=count, limit=100
-    ):
+    for chunk in inspection_move_chunks(storage.runtime, run.id, acquired):
         if len(chunk) > 100:
             raise ValueError("sequential inspection exceeds its read bound.")
         facts = []

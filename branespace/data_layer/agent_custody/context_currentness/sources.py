@@ -76,6 +76,14 @@ def read_source_material(session, sources, *, conversation_id, adapter, graph_re
         return NotImplemented
     ctes, selected, _, parameters = source_graph_query(sources, adapter.dialect, include_bodies=True)
     query = "WITH " + ",".join(ctes) + " " + selected + " ORDER BY i.selector_index"
+    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    phase = session.transactions._storage_phase
+    acquisition = getattr(phase, "_context_publication", None)
+    current_writer = (type(phase) is StorageObservationPhase and phase.session is session and phase.scope is not None
+                      and acquisition is not None and fixed_writer_reads_excluded(session))
+    cut = phase.read_checkpoint(phase.scope) if current_writer else None
     records = _read(session._connection, query, parameters, dialect=adapter.dialect, bound=len(sources))
     graphs = decode_source_graphs(records, sources, adapter.dialect)
     if any(graph.message is None or graph.message.brane_type != "core.message" for graph in graphs):
@@ -83,8 +91,17 @@ def read_source_material(session, sources, *, conversation_id, adapter, graph_re
     if any(row["body_id"] != source.source_revision or row["body_text"] is None
            for row, source in zip(records, sources, strict=True)):
         return graphs, None
-    return graphs, tuple(verified_structured_content(ObjectId(source.source_revision), row["body_size"],
-        row["body_text"]) for row, source in zip(records, sources, strict=True))
+    bodies = tuple(verified_structured_content(ObjectId(source.source_revision), row["body_size"], row["body_text"])
+                   for row, source in zip(records, sources, strict=True))
+    if current_writer:
+        phase.require_read_unchanged(phase.scope, cut)
+        known = getattr(phase, "_publication_source_rows", None)
+        targets = {graph.message.id for graph in graphs}
+        if known is not None and known[0] is acquisition and known[1] == cut:
+            targets.update(known[2])
+        if len(targets) <= 4096:
+            phase._publication_source_rows = acquisition, cut, frozenset(targets)
+    return graphs, bodies
 
 
 def source_graph_query(sources, dialect, *, include_bodies=False):

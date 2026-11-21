@@ -31,9 +31,9 @@ def receipt_source_ids(rows):
     return sources
 
 
-def receipt_rows(storage, job_id):
+def receipt_rows(storage, job_id, *, acquired=None):
     """Internal first half of the complete prefix proof in selected.read_run_rows."""
-    job = storage.runtime.get_job(job_id)
+    job = storage.runtime.get_job(job_id) if acquired is None else acquired.job
     if job is None:
         return None
     if job.job_type != SEQUENTIAL_AGENT_RUN_JOB_TYPE:
@@ -41,7 +41,7 @@ def receipt_rows(storage, job_id):
     metadata = validate_recorded_sequential_agent_run_job_metadata(job.payload)
     if metadata["execution_profile"] not in SELECTED_FUNCTION_TOOL_PROFILES:
         raise FunctionToolRunReadError("selected_inspection_profile_unavailable")
-    runs = storage.runtime.read_runs_for_job(job_id=job.id, limit=2)
+    runs = storage.runtime.read_runs_for_job(job_id=job.id, limit=2) if acquired is None else (acquired.run,)
     if len(runs) != 1:
         raise ValueError("selected_inspection_run_not_unique")
     run = runs[0]

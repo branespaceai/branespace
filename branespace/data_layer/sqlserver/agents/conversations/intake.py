@@ -159,12 +159,12 @@ class SQLServerDirectIntakeGuard:
             pending_actor_ids=actors,
         )
 
-    def _facts(self, conversation_id, *, claims=None):
+    def _facts(self, conversation_id, *, claims=None, command=None):
         raw_events, rows, _ = read_current_intake(
             lambda sql, params: native_rows(self._connection, sql, params),
             conversation_id,
             dialect="sqlserver",
-            claims=claims,
+            claims=claims, command=command,
         )
         events = [_event(row) for row in raw_events]
         for row in rows[0]:
@@ -173,3 +173,6 @@ class SQLServerDirectIntakeGuard:
             self._connection, self._transactions
         )._current_intake(events, rows[2])
         return events, rows
+
+
+_CLAIM_INTAKE = (SQLServerDirectIntakeGuard, SQLServerDirectIntakeGuard._facts)

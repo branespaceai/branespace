@@ -164,6 +164,7 @@ def read_published_permission_grants(
 
 def read_published_scoped_admission(
     home, *, storage_provider, runtime_loading_result, selectors, permission_request=None, context=None,
+    run_locator=None,
 ):
     """One fresh publication-bound acquisition, closed before the caller applies policy."""
     from branespace.app.runtime.storage.managed_history import has_native_scoped_reader
@@ -191,11 +192,25 @@ def read_published_scoped_admission(
     try:
         request = RuntimeAuthorityRequest(publication.history, (publication.cursor,), (),
                                           selectors, permission_request=permission_request)
-        result = (storage_provider.scoped_admission_facts(request) if context is None
-                  else storage_provider.model_disclosure_facts(request, context))
+        if run_locator is not None:
+            from branespace.kernel.services.agent_runs.facts import AgentRunFactValidationResult
+
+            acquire = getattr(storage_provider, "model_run_admission_facts", None)
+            if context is not None or acquire is None:
+                return NotImplemented
+            result = acquire(request, run_locator)
+        else:
+            result = (storage_provider.scoped_admission_facts(request) if context is None
+                      else storage_provider.model_disclosure_facts(request, context))
         if result is NotImplemented:
             return NotImplemented
-        if context is None:
+        if run_locator is not None:
+            facts, run = result
+            if (type(run) is not AgentRunFactValidationResult or run.job is None or run.run is None or run.move is None
+                    or (run.agent_run_invocation_id, run.job.id, run.run.id, run.move.id) !=
+                    (run_locator.agent_run_invocation_id, run_locator.job_id, run_locator.run_id, run_locator.move_id)):
+                return NotImplemented
+        elif context is None:
             facts = result
         else:
             facts, projection = result

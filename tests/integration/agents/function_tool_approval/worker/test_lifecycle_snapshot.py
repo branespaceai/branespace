@@ -117,15 +117,8 @@ class FunctionToolLifecycleSnapshotTests(unittest.TestCase):
         self.assertNotIn("private invalid result", repr(snapshot))
 
     def test_lost_model_settlement_ack_is_not_repaired_by_freeze_readback(self):
-        readback = self.f.h.moves._require_snapshot
-
-        def lose(moves, parents):
-            if moves and moves[-1].state is MoveState.COMPLETED:
-                raise RuntimeError("synthetic lost model settlement acknowledgement")
-            return readback(moves, parents)
-
         with (
-            patch.object(self.f.h.moves, "_require_snapshot", side_effect=lose),
+            self.f.h.lost_commit_ack("write", "model_move_settle"),
             self.assertRaises(AgentRunSequentialWorkerUnavailableError),
         ):
             self.run_worker()
@@ -133,10 +126,12 @@ class FunctionToolLifecycleSnapshotTests(unittest.TestCase):
             self.f.h.store.list_moves_for_run(self.f.h.run.id)[0].state, MoveState.COMPLETED
         )
         self.assertIs(self.f.h.moves._records[0].move.state, MoveState.RUNNING)
-        with self.assertRaises(SequentialMoveOutcomeUnknown):
-            self.host.freeze()
+        snapshot = self.host.freeze()
+        self.assertTrue(snapshot.poisoned and snapshot.outcome_unknown)
+        self.assertEqual(snapshot.completed_move_count, 0)
+        self.assertIs(snapshot.active_move.state, MoveState.RUNNING)
+        self.assertIsNone(snapshot.records[0].terminal)
         self.assertFalse(self.host.relevant_effect_outcomes_are_known())
-        self.assertIsNone(self.host._lifecycle_snapshot)
         self.assertTrue(self.host.freeze_callbacks().no_active_callback)
 
     def test_lost_tool_settlement_ack_is_not_repaired_by_freeze_readback(self):

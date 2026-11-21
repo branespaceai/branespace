@@ -152,7 +152,7 @@ class ConstructedFunctionToolTurnTests(unittest.TestCase):
                 ),
             ),
         ):
-            scenario.setUp(public_submission=True)
+            scenario.setUp()
         return scenario
 
     def test_explicit_zero_stage_tool_run_publishes_one_canonical_turn(self):

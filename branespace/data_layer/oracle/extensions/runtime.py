@@ -164,10 +164,23 @@ class OracleRuntimeStore:
 
     _parent_readers = (get_job, get_run)
 
+    def read_inspection_prefix(self, job_id):
+        from branespace.data_layer.agent_custody.terminal.inspection import read_inspection_prefix
+
+        return read_inspection_prefix(self, job_id, dialect="oracle", originals=_INSPECTION_READERS,
+                                      decoders=(_job, _run, _move))
+
     def single_move_rows(self, job_id: str):
         from branespace.data_layer.agent_custody.currentness.parents import single_move_rows
 
         return single_move_rows(self, job_id, dialect="oracle", original=_SINGLE_MOVE_READERS,
+                                decoders=(_job, _run, _move))
+
+    def read_single_move_evidence(self, job_id, *, events, roots, windows, child_types, relations, move_id, _admission=None):
+        from branespace.data_layer.agent_custody.currentness.parents import single_move_rows
+
+        return single_move_rows(self, job_id, dialect="oracle", original=_SINGLE_MOVE_READERS,
+                                evidence=(events, roots, windows, child_types, relations, move_id), admission=_admission,
                                 decoders=(_job, _run, _move))
 
     def get_job_and_run(self, job_id: str, run_id: str):
@@ -176,6 +189,15 @@ class OracleRuntimeStore:
         return read_runtime_parents(
             self, job_id, run_id, dialect="oracle", readers=self._parent_readers,
             decode_job=_job, decode_run=_run,
+        )
+
+    def get_job_run_moves(self, job_id, run_id, move_ids=(), *, prefix_limit=None):
+        from branespace.data_layer.agent_custody.currentness.parents import read_runtime_parents
+
+        return read_runtime_parents(
+            self, job_id, run_id, dialect="oracle", readers=self._parent_readers,
+            decode_job=_job, decode_run=_run, decode_move=_move,
+            move_ids=move_ids, prefix_limit=prefix_limit, move_readers=_MOVE_RECEIPT_READERS,
         )
 
     def list_runs_for_job(self, job_id: str) -> tuple[Run, ...]:
@@ -344,6 +366,14 @@ def _move(record) -> Move:
 
 
 _INITIAL_RUNTIME_IMPLEMENTATIONS = OracleRuntimeStore, capture_command_implementations(globals())
+_MOVE_RECEIPT_READERS = tuple((name, getattr(OracleRuntimeStore, name)) for name in (
+    "get_job_and_run", "get_move", "list_moves_for_run",
+))
+_INSPECTION_READERS = tuple((name, getattr(OracleRuntimeStore, name)) for name in (
+    "get_job", "read_runs_for_job", "read_moves_for_run", "count_moves_for_run",
+))
+_MODEL_EVIDENCE_READER = OracleRuntimeStore.read_single_move_evidence
 _SINGLE_MOVE_READERS = tuple((name, getattr(OracleRuntimeStore, name)) for name in (
+    "single_move_rows",
     "get_job", "list_jobs", "list_runs_for_job", "list_moves_for_run", "read_jobs_for_agent_invocation",
 ))

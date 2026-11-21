@@ -87,7 +87,7 @@ class ContextGraph:
         link(link_kind, (("operation", operation_id), ("generation", identity)))
         facts.extend(dict(event_type=k, source=s, actor_id=actor, payload=v) for k, s, v in terminal)
         writer = RelationProjectionWriter(self.phase.session._connection, self.phase.session.transactions, self.dialect)
-        result = write_graph(writer, self.phase.session.events, tuple(facts), allowed=event_sets._ALLOWED,
+        result = write_graph(writer, self.phase.session.events, tuple(facts), allowed=event_sets._ALLOWED, confirm_writer=True,
             nodes=((identity, kind, 0),), links=tuple(edges),
             owners=((identity, principal.principal_id, principal.private_space_id, owner, 1),))
         return NotImplemented if result is NotImplemented else result[0][-1]
@@ -161,6 +161,10 @@ class PublicationGraph(ContextGraph):
             created.add(derived.unit.handle)
         for unit in command.units:
             target(unit)
+        # Source material was read and verified under this same excluded writer.
+        # Earlier summaries and any sources supplied by a custom validator still
+        # go through the ordinary primary-key check.
+        targets.difference_update(getattr(phase, "_publication_source_ids", ()))
         self._require_targets(tuple(sorted(targets)))
 
 

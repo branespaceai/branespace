@@ -29,6 +29,7 @@ from branespace.kernel.domain.tools.agent.authority.scopes import (
     UNIFIED_FUNCTION_TOOLS_PROFILE,
 )
 from branespace.kernel.ports.agents.personal_pending_inputs import PersonalQueueControl
+from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
 
 STEER_PROFILES = frozenset(
     {
@@ -66,12 +67,12 @@ class PendingInputs:
             yield store
 
     @contextmanager
-    def content_transaction(self, *, readonly=False, wait_for_locks=True, atomic=False):
+    def content_transaction(self, *, readonly=False, wait_for_locks=True, atomic=False, private_read=None):
         """Bind private records and their content to one selected snapshot/writer."""
         if self._closed:
             raise PendingInputConflict("Pending input service is closed.")
         with personal_turn_session(self.execution, readonly=readonly, wait_for_locks=wait_for_locks,
-                                   admitted_writer=True, atomic=atomic) as context:
+                                   admitted_writer=True, atomic=atomic, private_read=private_read) as context:
             if readonly:
                 with context.session.personal_inputs.reader(context.principal_scope) as reader:
                     yield context, reader
@@ -216,10 +217,14 @@ class PendingInputs:
         ).hexdigest()
         raw = self._content(command)
         content_id = ObjectId.from_bytes(raw).value
-        with self.content_transaction(atomic=True) as (context, store):
-            facts = store.snapshot_facts(session_id)
+        private = PersonalConversationRead(session_id, queue="inventory", input_id=input_id)
+        with self.content_transaction(atomic=True, private_read=private) as (context, store):
+            acquire = getattr(type(store), "snapshot_for_enqueue", None)
+            if acquire is None:
+                facts, previous = store.snapshot_facts(session_id), store.get(input_id)
+            else:
+                facts, previous = acquire(store, session_id, input_id)
             session = facts.session
-            previous = store.get(input_id)
             if previous is not None:
                 if previous.session_id != session_id or previous.request_digest != digest:
                     raise PendingInputConflict("This request identity was already used.")
@@ -441,13 +446,16 @@ class PendingInputs:
     def claim(self, session_id, *, wait_for_locks=True, store=None,
               _return_command=False, content=None, _settle_routing=False, _terminal_offer=None):
         if store is None:
-            with self.content_transaction(wait_for_locks=wait_for_locks, atomic=True) as (context, current):
+            private = PersonalConversationRead(session_id, queue="inventory")
+            with self.content_transaction(wait_for_locks=wait_for_locks, atomic=True,
+                                          private_read=private) as (context, current):
                 return self.claim(session_id, store=current, _return_command=_return_command,
                                   content=context.session.structured_content,
                                   _settle_routing=_settle_routing, _terminal_offer=_terminal_offer)
         # A routing settlement may already own this principal-bound writer.
         # The store enforces its scope; no claim escapes before its owner commits.
-        facts = store.snapshot_facts(session_id)
+        snapshot = getattr(type(store), "snapshot_for_claim", None) if _return_command else None
+        facts = store.snapshot_facts(session_id) if snapshot is None else snapshot(store, session_id)
         if _terminal_offer is not None and len(facts.inputs) == 1 and facts.latest_route is None:
             item = facts.inputs[0]
             turn = dict(facts.turns).get(item.turn_id)

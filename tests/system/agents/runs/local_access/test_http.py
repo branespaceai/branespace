@@ -222,6 +222,11 @@ class LocalHttpAgentRunTests(unittest.TestCase):
         self.assertIsNone(duplicate.response_payload)
 
     def test_admitted_run_completes_once_and_duplicate_does_not_replay_output(self) -> None:
+        from branespace.data_layer.agent_custody.terminal.validation import read_model_run_admission
+        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from tests.support.agents.performance.budgets import statement_executions
+        from tests.support.agents.performance.timer import StageTimer
+
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             source_root = root / "plugins"
@@ -230,7 +235,12 @@ class LocalHttpAgentRunTests(unittest.TestCase):
             activate_direct_plugins(app_home, source_root)
             grant_model_authority(app_home, source_root)
 
-            first = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
+            timer = StageTimer(capture_statement_callsites=True)
+            timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
+            timer.watch(read_model_run_admission, kind="stage", label="model_run_admission")
+            with timer:
+                first = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
+            self.assertEqual(statement_executions(timer.snapshot(), stage="model_run_admission"), 1)
             duplicate = invoke_fixture(app_home, source_root, goal=PRIVATE_GOAL)
 
             self.assertEqual(first.result_state, "completed", first)

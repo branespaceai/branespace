@@ -112,6 +112,7 @@ def _write_agent_run_memory_selection(
                             events=events,
                             relations=relations,
                             job_id=lifecycle.job_id,
+                            locator=identity,
                         )
                         _require_selection_prefix(
                             before,
@@ -133,6 +134,7 @@ def _write_agent_run_memory_selection(
                             events=events,
                             relations=relations,
                             job_id=lifecycle.job_id,
+                            locator=identity,
                         )
                         _require_selection_prefix(
                             after_append,

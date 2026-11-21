@@ -524,6 +524,7 @@ class SelectedFunctionToolCurrentness:
                             read_steering_inputs=read_steering_inputs and boundary == 1,
                             context=context_request if boundary == 1 else None,
                             public_catalogs=() if public is None else public.selectors,
+                            fresh_authority=provider_entry or not pure_context,
                             settings_plugin_ids=() if memory_request is None else memory_request.settings_plugin_ids,
                         )
                     except BaseException:
@@ -631,6 +632,7 @@ class SelectedFunctionToolCurrentness:
                 observation = profile._capture_configuration_observation()
                 try:
                     request = FunctionToolMoveCurrentnessRequest(
+                        fresh_authority=True,
                         acquisition_id=str(uuid4()), history=self.history,
                         job_id=live._job.id, run_id=live._run.id,
                         delegation_id=live._delegation.delegation_id,
@@ -765,9 +767,22 @@ class SelectedFunctionToolCurrentness:
             raise _FunctionToolCurrentnessReadUnavailable("function_tool_session_computer_unavailable")
         _require_typed_authorizations(live._profile, selected=sources)
         observations = {} if public_catalogs is None else public_catalogs[0].observations(*public_catalogs[1:])
+        from branespace.app.services.governance.connections.catalog.bindings import (
+            _PUBLIC_CONTEXT_METHODS,
+            PreparedRemoteFunctionTool,
+        )
+
+        prompt = getattr(self.storage, "_prompt_observations", None)
         for tool in live._profile.remote_tools:
             if tool.binding.digest in sources:
-                tool._require_result_release_with_observations(observations)
+                read = tool._require_result_release_with_observations
+                if (prompt is not None and public_catalogs is None and type(tool) is PreparedRemoteFunctionTool
+                        and tool._catalog._provider is prompt.provider
+                        and all(getattr(getattr(tool, name), "__func__", None) is method
+                                for name, method in _PUBLIC_CONTEXT_METHODS)):
+                    read(observations, _prompt_observations=prompt)
+                else:
+                    read(observations)
         if remote is not None:
             with self.storage.read("model_remote_authority_after") as phase:
                 remote.require_in_session(phase.session)

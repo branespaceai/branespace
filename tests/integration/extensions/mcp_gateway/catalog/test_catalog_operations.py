@@ -146,6 +146,29 @@ class CatalogOperationPersistenceTests(unittest.TestCase):
             "mark_dispatch_started", expected=expected, dispatched_at_epoch_ms=1_000_001
         )
 
+    def test_admitted_reservation_publishes_the_exact_causal_graph_in_one_write(self):
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import PortableDriverCalls
+
+        provider = sqlite_storage_provider(self.home)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with (
+            provider.phase_session(expected_history=history) as owner,
+            owner.admitted_transaction() as (session, scope, _),
+            meter.enabled(),
+            meter.measure("reservation"),
+        ):
+            result = session.catalog_operations.reserve(scope=scope, record=self.record)
+        writes = [
+            call for call in meter.calls if call["method"] == "execute"
+            and any("/graph_sets/command.py:" in site and site.endswith(":write_graph") for site in call["sites"])
+            and not any(site.endswith(":_receipt") for site in call["sites"])
+        ]
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(self.read(), result)
+        self.assertEqual(self.dispatch(result).record, result.record)
+
     def test_latest_catalog_set_aligns_holes_duplicates_and_chunk_crossings(self):
         reserved = self.reserve()
         selector = (self.record.payload["authority_scope"]["remote_source_id"], self.record.payload["connection_id"])

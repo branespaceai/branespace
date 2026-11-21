@@ -4,8 +4,14 @@ from dataclasses import dataclass, replace
 from importlib import import_module
 from sys import modules as loaded_modules
 from types import FunctionType
+from uuid import uuid4
 
 from branespace.data_layer.agent_custody.currentness import parents
+from branespace.data_layer.agent_custody.graph_sets.command import (
+    original_graph_command,
+    write_graph,
+)
+from branespace.data_layer.agent_custody.graph_sets.write import RelationProjectionWriter
 from branespace.data_layer.transactions.canonical_commands import (
     ObservedBraneCommands,
     ObservedRuntimeCommands,
@@ -33,13 +39,18 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
     MODEL_INVOCATION_EVENT_SOURCE,
 )
+from branespace.kernel.domain.substrate.branes import RelationDraft
 from branespace.kernel.ports.substrate.relations import RelationTargetWindow
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.ports.tools.model_settlement import (
     FunctionToolModelSettlementCommand,
     FunctionToolModelSettlementResult,
 )
-from branespace.kernel.services.branes.service import BraneRegistryService
+from branespace.kernel.services.branes.service import (
+    BraneRegistryService,
+    existing_relation_brane_ids,
+    prepare_relation_creation_events,
+)
 from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 
@@ -113,28 +124,75 @@ def _parents(session, command, *, dialect):
     return moves[-1]
 
 
-def _write(phase, command, move):
-    session, scope = phase.session, phase.scope
-    terminal = session.events.append(event_type=MODEL_INVOCATION_COMPLETED_EVENT_TYPE,
-        actor_id=command.actor_id, source=MODEL_INVOCATION_EVENT_SOURCE, payload=command.terminal_payload)
-    trace = session.events.append(event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE,
-        actor_id=command.actor_id, source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE, payload=command.trace_payload)
-    participants = agent_run_model_inference_relation_participants(move_id=move.id,
-        model_inference_intent_event_id=command.intent_id,
-        model_invocation_started_event_id=command.started_id,
-        model_invocation_terminal_event_id=terminal.id, model_inference_trace_event_id=trace.id)
-    windows = session.relations.read_matches(tuple(RelationTargetWindow(
+def _relation_windows(session, participants):
+    return session.relations.read_matches(tuple(RelationTargetWindow(
         item.target_type.value, item.target_id, (AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,), 2,
     ) for item in participants))
-    # The command's conditional graph precondition is the same five empty
-    # target windows required by the ordinary model relation owner.
+
+
+def _model_participants(command, move, terminal_id, trace_id):
+    return agent_run_model_inference_relation_participants(
+        move_id=move.id, model_inference_intent_event_id=command.intent_id,
+        model_invocation_started_event_id=command.started_id,
+        model_invocation_terminal_event_id=terminal_id, model_inference_trace_event_id=trace_id,
+    )
+
+
+def _settlement_graph(phase, command, move, terminal_fields, trace_fields):
+    if not original_graph_command():
+        return NotImplemented
+    session = phase.session
+    terminal_id, trace_id = str(uuid4()), str(uuid4())
+    participants = _model_participants(command, move, terminal_id, trace_id)
+    draft = RelationDraft(AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE, participants)
+    ((relation_id, relation_fields),) = prepare_relation_creation_events(
+        drafts=(draft,), existing_brane_ids=existing_relation_brane_ids(session.branes, participants),
+        actor_id=command.actor_id,
+    )
+    facts = terminal_fields, trace_fields, relation_fields
+    writer = RelationProjectionWriter(session._connection, session.transactions, phase._dialect)
+    receipt = write_graph(
+        writer, session.events, facts, nodes=(), links=((relation_id, draft, 2),),
+        allowed={(fact["event_type"], fact["source"]) for fact in facts},
+        event_id_prefix=(terminal_id, trace_id),
+    )
+    if receipt is NotImplemented:
+        return NotImplemented
+    (terminal, trace, _), _, links = receipt
+    relation = links[relation_id]
+    # Each endpoint must have been unused before this insertion. Check all five
+    # against the actual projection, including competing or trigger-created edges.
+    if _relation_windows(session, participants) != ((relation,),) * len(participants):
+        raise TransactionScopeError("Model relation participant is already used.")
+    return terminal, trace, relation
+
+
+def _scalar_graph(phase, command, move, terminal_fields, trace_fields):
+    session = phase.session
+    terminal = session.events.append(**terminal_fields)
+    trace = session.events.append(**trace_fields)
+    participants = _model_participants(command, move, terminal.id, trace.id)
+    windows = _relation_windows(session, participants)
     if len(windows) != len(participants) or any(windows):
         raise TransactionScopeError("Model relation participant is already used.")
     branes = BraneRegistryService(branes=session.branes, relations=session.relations,
                                  events=session.events, transactions=session.transactions)
-    relation = branes.create_relation_in_current_transaction(scope=scope,
+    relation = branes.create_relation_in_current_transaction(scope=phase.scope,
         relation_type=AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,
         participants=participants, actor_id=command.actor_id)
+    return terminal, trace, relation
+
+
+def _write(phase, command, move):
+    session, scope = phase.session, phase.scope
+    terminal_fields = dict(event_type=MODEL_INVOCATION_COMPLETED_EVENT_TYPE, actor_id=command.actor_id,
+                           source=MODEL_INVOCATION_EVENT_SOURCE, payload=command.terminal_payload)
+    trace_fields = dict(event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, actor_id=command.actor_id,
+                        source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE, payload=command.trace_payload)
+    graph = _settlement_graph(phase, command, move, terminal_fields, trace_fields)
+    if graph is NotImplemented:
+        graph = _scalar_graph(phase, command, move, terminal_fields, trace_fields)
+    terminal, trace, relation = graph
     runtime = RuntimeService(runtime=_ModelSettlementRuntime(phase, move),
                              events=session.events, transactions=session.transactions)
     move = runtime.transition_move_in_current_transaction(scope=scope, move_id=move.id,
@@ -228,3 +286,47 @@ _COMMAND_IMPLEMENTATIONS = _implementations(
 
 _FIXED_FUNCTIONS = tuple((name, value) for name, value in tuple(globals().items())
                          if type(value) is FunctionType)
+
+
+def append_single_model_start(session, intent, started, *, scope, dialect):
+    from branespace.data_layer.agent_custody.graph_sets.command import (
+        original_graph_command,
+        write_graph,
+    )
+    from branespace.data_layer.agent_custody.graph_sets.ordered_events import original_event_store
+    from branespace.data_layer.agent_custody.graph_sets.write import RelationProjectionWriter
+    from branespace.data_layer.transactions.phase import poison_failed_fragment, repository_write
+    from branespace.kernel.domain.agents.runs.agent_run_primitives import (
+        AGENT_RUN_EVENT_SOURCE,
+        AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,
+    )
+    from branespace.kernel.domain.models.model_invocations import (
+        MODEL_INVOCATION_EVENT_SOURCE,
+        MODEL_INVOCATION_STARTED_EVENT_TYPE,
+    )
+    from branespace.kernel.domain.substrate.events import validate_optional_actor_id
+
+    phase = session.transactions._storage_phase
+    writer = RelationProjectionWriter(session._connection, session.transactions, dialect)
+    if (type(phase) is not StorageObservationPhase or phase.session is not session or scope is None
+            or phase.scope is not scope or not original_graph_command() or not original_event_store(writer, session.events)):
+        return NotImplemented
+    events = (intent, started)
+    kinds = ((AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE, AGENT_RUN_EVENT_SOURCE),
+             (MODEL_INVOCATION_STARTED_EVENT_TYPE, MODEL_INVOCATION_EVENT_SOURCE))
+    if (any(type(event) is not dict or set(event) != {"event_type", "source", "actor_id", "payload"}
+            for event in events)
+            or tuple((event["event_type"], event["source"]) for event in events) != kinds
+            or intent["actor_id"] != started["actor_id"]
+            or intent["payload"]["child_model_invocation_id"] != started["payload"]["invocation_id"]):
+        raise TransactionScopeError("Model start differs from its ordered inference intent.")
+    validate_optional_actor_id(intent["actor_id"])
+    phase.require_scope(scope)
+    session.transactions.require_active_for_connection(scope, connection=session._connection)
+    store = session.events
+    preserved = frozenset.intersection(*(frozenset(store._prompt_event_preserved(
+        event["event_type"], event["source"], event["payload"]
+    )) for event in events))
+    with poison_failed_fragment(phase), repository_write(store, scope, prompt_unchanged=preserved):
+        result = write_graph(writer, store, events, allowed=set(kinds), nodes=(), links=(), confirm_writer=True)
+    return result if result is NotImplemented else result[0]

@@ -22,6 +22,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 from branespace.kernel.domain.substrate.branes import RelationTargetType
 from branespace.kernel.domain.substrate.notifications import NotificationDraft, NotificationEvidence
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
 from branespace.kernel.ports.substrate.transactions import atomic_write_command
 
 _TURN_NOTICES = {
@@ -53,20 +54,30 @@ _TURN_NOTICES = {
 
 
 def publish_agent_turn_completion(
-    turn_id: str, *, storage_provider: ConversationStorageProvider, expected_history=None
+    turn_id: str, *, storage_provider: ConversationStorageProvider, expected_history=None, conversation_id=None
 ) -> None:
     """Observe one terminal turn; never copy request, response, or error text."""
     try:
         with notification_storage(
-            storage_provider, expected_history=expected_history
+            storage_provider, expected_history=expected_history,
+            private_read=PersonalConversationRead(conversation_id, turn_id) if conversation_id is not None else None,
         ) as (storage, scope, principal):
-            turn = storage.turns.get(turn_id)
+            acquire = getattr(type(storage.conversations), "get_private_terminal_notice", None)
+            current = (acquire(storage.conversations, conversation_id, principal, turn_id,
+                               turns=storage.turns, events=storage.events)
+                       if conversation_id is not None and callable(acquire) else NotImplemented)
+            if current is NotImplemented:
+                turn = storage.turns.get(turn_id)
+                if turn is None or turn.state not in _TURN_NOTICES:
+                    return
+                if storage.conversations.get_private_session(turn.conversation_id, principal) is None:
+                    return
+                event = storage.events.get_event(turn.latest_event_id)
+            else:
+                turn, event = current
             if turn is None or turn.state not in _TURN_NOTICES:
                 return
-            if storage.conversations.get_private_session(turn.conversation_id, principal) is None:
-                return
             event_type, title, body, severity = _TURN_NOTICES[turn.state]
-            event = storage.events.get_event(turn.latest_event_id)
             if (
                 event is None
                 or event.source != AGENT_SESSION_TURN_EVENT_SOURCE

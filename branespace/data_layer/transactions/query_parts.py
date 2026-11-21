@@ -162,10 +162,51 @@ def _owner_statement(ctes, owners, *, dialect, maximum_rows):
         + " UNION ALL ".join(branches)
         + (
             ") AS phase_owners" if dialect == "sqlserver" else
-            f") LIMIT {maximum_rows + 1}" if dialect == "sqlite" else
+            f") AS phase_owners LIMIT {maximum_rows + 1}" if dialect in ("sqlite", "mysql") else
             ") FETCH FIRST :closed_maximum_rows ROWS ONLY"
         )
     )
+
+
+def conditional_clock_parts(clock_part, parts, known_clock, *, dialect):
+    """Always return this statement's clock. Fetch payload rows only on a miss."""
+    if known_clock is None:
+        return (*parts, clock_part)
+    ctes, keys, columns, joins, parameters = clock_part
+    selectors = "record_role,record_key,record_position"
+    evidence = ("SELECT k.record_role,k.record_key,k.record_position," + ",".join(columns)
+                + " FROM (" + " UNION ".join(keys) + ") k " + " ".join(joins))
+    values = (known_clock,) if type(known_clock) is int else known_clock
+    names = ("revision",) if len(values) == 1 else ("namespace", "revision", "commit_scn")[:len(values)]
+    if not 1 <= len(values) == len(names) <= 3:
+        raise ValueError("Invalid committed clock coordinates.")
+    bind = (lambda name: ":" + name) if dialect in ("oracle", "sqlite") else (lambda name: "%(" + name + ")s")
+    conditions = [f"committed_change_{name}={bind('known_clock_' + name)}" for name in names]
+    params = {**parameters, **{"known_clock_" + name: value for name, value in zip(names, values, strict=True)}}
+    coordinates = tuple(column.rsplit(" AS ", 1)[1] for column in columns)
+    clock = (
+        [*ctes, "retained_payload_clock AS (" + evidence + ")",
+         "retained_payload_hit AS (SELECT 1 AS matched FROM retained_payload_clock WHERE "
+         + " AND ".join(conditions) + ")"],
+        ["SELECT " + selectors + " FROM retained_payload_clock"],
+        [f"rc.{name} AS {name}" for name in coordinates],
+        ["LEFT JOIN retained_payload_clock rc ON k.record_role=rc.record_role AND k.record_key=rc.record_key"],
+        params,
+    )
+    # Keep every owner's original joins and selectors. An absent or damaged clock
+    # still reaches the adapter's clock decoder and cannot authorize a cached answer.
+    gated = [clock]
+    for index, part in enumerate(parts):
+        definitions, selectors, fields, links, bindings = part
+        if not selectors:
+            gated.append(part)
+            continue
+        source = f"retained_candidates_{index}"
+        candidates = source + "(record_role,record_key,record_position) AS (" + " UNION ".join(selectors) + ")"
+        query = f"SELECT record_role,record_key,record_position FROM {source} "
+        gated.append(([*definitions, candidates], [query + "WHERE NOT EXISTS (SELECT 1 FROM retained_payload_hit)"],
+                      fields, links, bindings))
+    return tuple(gated)
 
 
 def statement(parts, *, dialect, maximum_rows, independent_owners=False):
@@ -210,7 +251,7 @@ def _compiled_statement(parts, dialect, maximum_rows, independent_owners):
         owners.append((part_keys, selected, part_joins))
     if not ctes or not keys or not columns:
         raise ValueError
-    if dialect in ("oracle", "sqlserver") or dialect == "sqlite" and independent_owners:
+    if dialect in ("oracle", "sqlserver") or dialect in ("sqlite", "mysql") and independent_owners:
         return _owner_statement(ctes, owners, dialect=dialect, maximum_rows=maximum_rows)
     ctes.append("closed_keys AS (" + " UNION ".join(keys) + ")")
     return ("WITH " + ", ".join(ctes) + " SELECT "

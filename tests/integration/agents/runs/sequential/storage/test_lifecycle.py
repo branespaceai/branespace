@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -103,6 +104,11 @@ class SelectedLifecycleContract:
     def test_owned_phase_commits_canonical_lifecycle_and_rolls_back_a_failed_creation(self):
         with self.provider.session(readonly=True) as reader, reader.read_snapshot():
             history = reader.history.current()
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[6])
         with closing(RunStorage(self.provider, history)) as owner:
             with (
                 self.assertRaisesRegex(LookupError, "creation interrupted"),
@@ -110,7 +116,7 @@ class SelectedLifecycleContract:
             ):
                 self.initialize(phase.session, phase.scope)
                 raise LookupError("creation interrupted")
-            with owner.write("fixture.initialize") as phase:
+            with owner.write("fixture.initialize") as phase, meter.enabled(), meter.measure("initialize"):
                 job, run, delegation = self.initialize(phase.session, phase.scope)
             with owner.read("fixture.readback") as phase:
                 self.assertEqual(phase.session.runtime.list_jobs(), (job,))
@@ -121,6 +127,16 @@ class SelectedLifecycleContract:
                 self.assertEqual(len(phase.session.events.list_events_by_type(
                     event_types=("kernel.run.created",),
                 )), 1)
+
+        calls = [call for call in meter.calls if call["method"] == "execute" and not call["driver_internal"]
+                 and any(site.endswith(":initialize_sequential_parents") for site in call["sites"])]
+        # Two set mutations and their exact native readbacks. Nested savepoint
+        # controls are separate, and remain in the end-to-end performance timer.
+        issued = [call for call in calls if any(
+            site.endswith((":allocate", ":advance", ":read_receipt")) for site in call["sites"]
+        )]
+        self.assertEqual(len(issued), 4)
+        self.assertTrue(meter.report()["valid"])
 
     def test_delegation_input_callback_cannot_smuggle_a_write_into_the_command(self):
         with self.provider.session(readonly=True) as reader, reader.read_snapshot():

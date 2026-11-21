@@ -196,6 +196,7 @@ def execute_function_tool_web_turn(
     custody,
     *,
     presenter_ready,
+    accepted_submission=None,
     artifact_presenter_ready=None,
     activity_sink=None,
     computer_process_gates=None,
@@ -218,6 +219,7 @@ def execute_function_tool_web_turn(
     return _execute_turn(
         custody,
         execute_function_tool_web_launch,
+        accepted_submission=accepted_submission,
         presenter_ready=presenter_ready,
         artifact_presenter_ready=artifact_presenter_ready,
         activity_sink=activity_sink,
@@ -227,7 +229,7 @@ def execute_function_tool_web_turn(
     )
 
 
-def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, **launch_options):
+def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, accepted_submission=None, **launch_options):
     if (
         type(custody) is not FunctionToolInitialLaunchCustody
         or current_thread() is not custody._thread
@@ -244,6 +246,7 @@ def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, **launch_o
         app_home=profile.home, plugin_source_roots=profile.source_roots, storage_provider=provider,
         execution_storage=PersonalExecutionStorage(provider, expected_history=history),
     )
+    service._accepted_submission = accepted_submission
     construction = (
         FunctionToolTurnConstruction(custody)
         if custody._prepared.construction is not None

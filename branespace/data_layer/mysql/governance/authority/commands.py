@@ -6,12 +6,20 @@ import hashlib
 import json
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
+from types import MappingProxyType
 
 from pymysql import Connection
 
 from branespace.data_layer.mysql.database.statements import execute, row
 from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
-from branespace.data_layer.transactions.phase import repository_write
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+    command_implementations_current,
+)
+from branespace.data_layer.transactions.command_receipts import (
+    command_receipt_write,
+    expiry_already_checked,
+)
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyRecordState,
@@ -44,13 +52,45 @@ _DUPLICATES = {
 }
 
 
+_RECEIPT_OPERATIONS = MappingProxyType({
+    "prune": "DELETE FROM command_idempotency WHERE expires_at <= %(now)s",
+    "reserve": """
+        INSERT INTO command_idempotency (
+            storage_key, command_name, command_origin, authority_scope,
+            caller_plugin_id, capability_name, requested_provider_id, profile_namespace,
+            idempotency_key, request_digest, state, selected_provider_id, invocation_id,
+            trace_event_id, trace_event_sequence, failure_category, failure_reason,
+            created_at, updated_at, expires_at
+        ) VALUES (
+            %(storage_key)s, %(command_name)s, %(command_origin)s, %(authority_scope)s,
+            %(caller_plugin_id)s, %(capability_name)s, %(requested_provider_id)s, %(profile_namespace)s,
+            %(idempotency_key)s, %(request_digest)s, %(state)s, %(selected_provider_id)s, %(invocation_id)s,
+            %(trace_event_id)s, %(trace_event_sequence)s, %(failure_category)s, %(failure_reason)s,
+            %(created_at)s, %(updated_at)s, %(expires_at)s
+        )
+        """,
+    "finish": """
+        UPDATE command_idempotency SET state=%(state)s,
+            selected_provider_id=%(selected_provider_id)s, invocation_id=%(invocation_id)s,
+            trace_event_id=%(trace_event_id)s, trace_event_sequence=%(trace_event_sequence)s,
+            failure_category=%(failure_category)s, failure_reason=%(failure_reason)s,
+            updated_at=%(updated_at)s
+        WHERE storage_key=%(storage_key)s AND state='in_progress'
+        """,
+})
+
+
 class MySQLCommandIdempotencyRegistry:
     def __init__(self, connection: Connection, transactions: MySQLUnitOfWork) -> None:
         self._connection = connection
         self._transactions = transactions
 
-    def _write(self, statement, parameters):
-        with repository_write(self, self._transactions._scope):
+    def _write(self, operation, parameters):
+        statement = _RECEIPT_OPERATIONS[operation]
+        original = command_implementations_current(_RECEIPT_IMPLEMENTATIONS, participants=(self,))
+        if original and operation == "prune" and expiry_already_checked(self, parameters["now"]):
+            return 0
+        with command_receipt_write(self, self._transactions._scope, original=original):
             return execute(self._connection, statement, parameters)
 
     def get(
@@ -112,7 +152,7 @@ class MySQLCommandIdempotencyRegistry:
             expires_at=normalized_expires,
         )
         self._write(
-            "DELETE FROM command_idempotency WHERE expires_at <= %(now)s",
+            "prune",
             {"now": normalized_now},
         )
         existing = self._read(scope=scope, idempotency_key=record.idempotency_key, lock=True)
@@ -129,22 +169,7 @@ class MySQLCommandIdempotencyRegistry:
             )
         parameters = _parameters(record)
         self._write(
-            (
-                "\n            INSERT INTO command_idempotency (\n                storage_key, "
-                "command_name, command_origin, authority_scope,\n                "
-                "caller_plugin_id, capability_name, requested_provider_id, profile_namespace,\n "
-                "               idempotency_key, request_digest, state, selected_provider_id, "
-                "invocation_id,\n                trace_event_id, trace_event_sequence, "
-                "failure_category, failure_reason,\n                created_at, updated_at, "
-                "expires_at\n            ) VALUES (\n                %(storage_key)s, "
-                "%(command_name)s, %(command_origin)s, %(authority_scope)s,\n                "
-                "%(caller_plugin_id)s, %(capability_name)s, %(requested_provider_id)s, "
-                "%(profile_namespace)s,\n                %(idempotency_key)s, "
-                "%(request_digest)s, %(state)s, %(selected_provider_id)s, %(invocation_id)s,\n  "
-                "              %(trace_event_id)s, %(trace_event_sequence)s, "
-                "%(failure_category)s, %(failure_reason)s,\n                %(created_at)s, "
-                "%(updated_at)s, %(expires_at)s\n            )\n            "
-            ),
+            "reserve",
             parameters,
         )
         if self.get(scope=scope, idempotency_key=record.idempotency_key) != record:
@@ -262,16 +287,7 @@ class MySQLCommandIdempotencyRegistry:
                 "command idempotency reservation is no longer current."
             )
         count = self._write(
-            (
-                "\n            UPDATE command_idempotency SET state=%(state)s,\n                "
-                "selected_provider_id=%(selected_provider_id)s, "
-                "invocation_id=%(invocation_id)s,\n                "
-                "trace_event_id=%(trace_event_id)s, trace_event_sequence=%(trace_event_sequence"
-                ")s,\n                failure_category=%(failure_category)s, "
-                "failure_reason=%(failure_reason)s,\n                updated_at=%(updated_at)s\n "
-                "           WHERE storage_key=%(storage_key)s AND state='in_progress'\n         "
-                "   "
-            ),
+            "finish",
             {
                 "storage_key": storage_key,
                 "state": state.value,
@@ -324,3 +340,6 @@ def _canonical_timestamp(field_name: str, value: str) -> str:
             f"{field_name} must be a canonical UTC timestamp with second precision."
         )
     return normalized
+
+
+_RECEIPT_IMPLEMENTATIONS = capture_command_implementations(globals())

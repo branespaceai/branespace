@@ -133,10 +133,18 @@ class MySQLAgentRunCompositionPresetStore:
 
     def get(self, preset_id):
         with self._snapshot():
+            from branespace.data_layer.agent_custody.currentness.profiles import (
+                admitted_preset_projection,
+            )
+
+            preset_id = validate_preset_id(preset_id)
+            observed = admitted_preset_projection(self, preset_id, _record)
+            if observed is not NotImplemented:
+                return observed
             value = row(
                 self._connection,
                 f"SELECT * FROM {_TABLE} WHERE preset_id=%(preset_id)s",
-                {"preset_id": validate_preset_id(preset_id)},
+                {"preset_id": preset_id},
             )
             return None if value is None else _record(value)
 

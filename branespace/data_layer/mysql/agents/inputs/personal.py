@@ -672,7 +672,13 @@ class MySQLPersonalPendingInputStore(PersonalInputReceiptReads):
                     write_state(self, record, previous, state_event)
                 return acknowledge_state(self, record, previous, state_event)
             with repository_write(self, self._scope, prompt_unchanged=preserved):
-                event, graph_written = self._append_input_graph(record, previous, grouped=group_links)
+                event, graph_written, published, input_written, capture = self._append_input_graph(
+                    record, previous, grouped=group_links, content=content,
+                )
+            phase = self._transactions._storage_phase
+            from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+            verify_capture = input_written and fixed_writer_reads_excluded(phase.session)
+            cut = phase.read_checkpoint(self._scope) if verify_capture else None
             if content is not None:
                 # This exact personal envelope was detached and checked above.
                 # Only its fixed content/snapshot writers inherit these domains.
@@ -682,8 +688,18 @@ class MySQLPersonalPendingInputStore(PersonalInputReceiptReads):
                 ):
                     if record.mode == "steer":
                         self._steering.publish(brane_id=record.input_id, raw=content, scope=self._scope)
+                    elif published is not None:
+                        kwargs = {"capture": capture} if verify_capture and capture is not None else {}
+                        self._commands.capture_published(brane_id=record.input_id, stored=published,
+                                                         raw=content, scope=self._scope, **kwargs)
                     else:
                         self._commands.publish(brane_id=record.input_id, raw=content, scope=self._scope)
+            if input_written:
+                # A hit in normalized command capture is read-only. An unknown
+                # or newly written command takes the original current readback.
+                if verify_capture and phase.read_checkpoint(self._scope) == cut:
+                    return record
+                return self.get(record.input_id)
             with repository_write(self, self._scope, prompt_unchanged=preserved):
                 if not graph_written:
                     self._write_input_links(record, previous, event.id, grouped=group_links)
@@ -737,14 +753,15 @@ class MySQLPersonalPendingInputStore(PersonalInputReceiptReads):
         return None if latest_row is None else event_from_row(latest_row).payload.get("turn_id")
 
     @_native_operation
-    def require_claim(self, record):
+    def require_claim(self, record, *, _command=None):
         self._owner(record.session_id)
         current = self.get(record.input_id)
         if current != record or record.state != "dispatching" or record.mode != "queue":
             raise PendingInputConflict("Personal queue claim changed.")
         if self.latest_turn(record.session_id).active_turn_id is not None:
             raise PendingInputConflict("Personal conversation has an active turn.")
-        events, rows = self._intake._facts(record.session_id, claims={"pending": record.input_id})
+        events, rows = self._intake._facts(record.session_id, claims={"pending": record.input_id},
+                                         **({} if _command is None else {"command": _command}))
         require_personal_pending_intake_available(
             record=record,
             events=events,

@@ -14,6 +14,10 @@ from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
     current_catalog_authority,
     saved_binding_guard,
 )
+from branespace.data_layer.agent_custody.graph_sets.catalog_reservations import (
+    publish_reservation,
+    reservation_participants,
+)
 from branespace.data_layer.agent_custody.graph_sets.catalog_selection import (
     selected_currentness_query,
 )
@@ -48,18 +52,11 @@ from branespace.data_layer.transactions.observations import (
     read_graph_observation,
 )
 from branespace.kernel.domain.governance.scoped_permissions import (
-    SCOPED_PERMISSION_EVENT_SOURCE,
-    SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
     ScopedPermissionGrantStatus,
 )
-from branespace.kernel.domain.substrate.branes import Brane, RelationParticipant, RelationTargetType
+from branespace.kernel.domain.substrate.branes import Brane, RelationTargetType
 from branespace.kernel.domain.substrate.connections import (
-    CONNECTION_CREATED_EVENT_TYPE,
-    CONNECTION_EVENT_SOURCE,
-    CONNECTION_UPDATED_EVENT_TYPE,
     connection_binding_digest,
-    parse_connection_created_payload,
-    parse_connection_updated_payload,
 )
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
@@ -348,6 +345,22 @@ class MySQLCatalogOperationStore:
     def can_read_saved_binding_guard(self):
         return binding_guard_ready(self, dialect="mysql", implementations=_SAVED_READERS)
 
+    def acquire_client_selection(self, source_id, connection_id, *, include_saved=True):
+        from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+            acquire_client_selection,
+        )
+
+        return acquire_client_selection(self, source_id, connection_id, dialect="mysql",
+                                        implementations=_SAVED_READERS, include_saved=include_saved)
+
+    def acquire_client_selection_for_grant(self, source_id, connection_id, grant):
+        from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+            acquire_client_selection,
+        )
+
+        return acquire_client_selection(self, source_id, connection_id, dialect="mysql",
+                                        implementations=_SAVED_READERS, grant=grant)
+
     def saved_binding_guard(self, original):
         return saved_binding_guard(self, original, dialect="mysql", implementations=_SAVED_READERS)
 
@@ -524,6 +537,9 @@ class MySQLCatalogOperationStore:
             if self.get(identity) is not None:
                 raise CatalogCompareAndSetLost("catalog_operation_identity_reused")
             self._require_current(record)
+            published = publish_reservation(self, scope, record, fact, dialect="mysql", implementations=_SAVED_READERS)
+            if published is not NotImplemented:
+                return published
             event = self._append(CATALOG_EVENTS[0], fact)
             with catalog_projection_write(self, self._branes, _PROJECTION_WRITERS):
                 self._branes.create_brane(
@@ -727,29 +743,7 @@ class MySQLCatalogOperationStore:
             if row is None or revision >= first.sequence:
                 raise ValueError
             parent_events.append(_event(row))
-        connection, grant = parent_events
-        if connection.source != CONNECTION_EVENT_SOURCE:
-            raise ValueError
-        if connection.event_type == CONNECTION_CREATED_EVENT_TYPE:
-            payload = parse_connection_created_payload(connection.payload)
-        elif connection.event_type == CONNECTION_UPDATED_EVENT_TYPE:
-            payload = parse_connection_updated_payload(connection.payload)
-        else:
-            raise ValueError
-        if payload["connection_id"] != value["connection_id"] or (
-            grant.source,
-            grant.event_type,
-        ) != (SCOPED_PERMISSION_EVENT_SOURCE, SCOPED_PERMISSION_GRANTED_EVENT_TYPE):
-            raise ValueError
-        expected_grant = asdict(record.grant) | {"authority_scope": value["authority_scope"]}
-        if grant.payload != expected_grant:
-            raise ValueError
-        return (
-            RelationParticipant("operation", RelationTargetType.BRANE, value["operation_id"], 1),
-            RelationParticipant("connection", RelationTargetType.EVENT, connection.id, 2),
-            RelationParticipant("grant", RelationTargetType.EVENT, grant.id, 3),
-            RelationParticipant("reservation", RelationTargetType.EVENT, first.id, 4),
-        )
+        return reservation_participants(record, first.id, *parent_events)
 
     @staticmethod
     def _require_brane(brane, first):

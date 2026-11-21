@@ -6,7 +6,7 @@ from branespace.data_layer.agent_custody.model_start import fragments as _fragme
 from branespace.data_layer.agent_custody.model_start.fragments import (
     MoveStartEvents,
     MoveStartPhase,
-    MoveStartRuntime,
+    start_move,
 )
 from branespace.data_layer.agent_custody.terminal.model_settlement import ModelSettlementAdapter
 from branespace.data_layer.transactions.canonical_commands import (
@@ -28,7 +28,6 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_contract_pr
     AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
     SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE,
 )
-from branespace.kernel.domain.extensions.runtime import MoveState
 from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_EVENT_SOURCE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
@@ -39,7 +38,6 @@ from branespace.kernel.ports.tools.model_start import (
     FunctionToolModelStartFacts,
     FunctionToolModelStartResult,
 )
-from branespace.kernel.services.extensions.runtime.service import RuntimeService
 
 
 def apply_model_move(session, command, *, scope, dialect, write_program=None):
@@ -111,20 +109,11 @@ def _require_facts(admitted, command):
 
 
 def _write(phase, command):
-    session, scope = phase.session, phase.scope
     events = MoveStartEvents(phase)
-    runtime = RuntimeService(
-        runtime=MoveStartRuntime(phase, run=command.run), events=events, transactions=session.transactions,
-    )
-    move = runtime.create_move_in_current_transaction(
-        scope=scope, run_id=command.run.id, move_type=AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
-        payload=command.move_metadata, actor_id=command.actor_id,
-    )
-    if move.sequence != len(command.prefix) + 1:
-        raise TransactionScopeError("Model start allocated a different ordinal.")
-    move = runtime.transition_move_in_current_transaction(
-        scope=scope, move_id=move.id, state=MoveState.RUNNING, actor_id=command.actor_id,
-    )
+    move, *recorded = start_move(phase, command, AGENT_RUN_SEQUENTIAL_MODEL_INFERENCE_MOVE_TYPE,
+                                 native=command_implementations_current(_COMMAND_IMPLEMENTATIONS))
+    if recorded:
+        return FunctionToolModelStartResult(command, move, *recorded)
     selection = events.append(event_type=SEQUENTIAL_MODEL_INPUT_SELECTION_EVENT_TYPE, actor_id=command.actor_id,
         source=AGENT_RUN_EVENT_SOURCE, payload=command.selection_payload(move.id))
     intent = events.append(event_type=AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,

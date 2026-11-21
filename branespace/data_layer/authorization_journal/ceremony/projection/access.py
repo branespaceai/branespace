@@ -198,7 +198,7 @@ def current_records(projection, authorization_id, operation_id, **selectors):
         projection._event, authorization_id, operation_id, tuple(sorted(selectors.items()))), read)
 
 
-def prompt_current(projection, authorization_id, operation_id, **selectors):
+def prompt_current(projection, authorization_id, operation_id, *, resource_source=False, **selectors):
     """Use only an explicitly bound prompt owner and the original native readers."""
     from branespace.data_layer.authorization_journal.ceremony.acquisition.reuse import (
         ordinary_decoders,
@@ -223,5 +223,5 @@ def prompt_current(projection, authorization_id, operation_id, **selectors):
     if session.transactions is not journal._transactions or session._connection is not journal._db:
         raise AuthorizationCeremonyUnavailable
     phase.require_scope(phase.scope)
-    return True, read_prompt_current(projection, session, observations,
-                                    authorization_id, operation_id, selectors)
+    return True, read_prompt_current(projection, session, observations, authorization_id, operation_id,
+                                     selectors, resource_source=resource_source)

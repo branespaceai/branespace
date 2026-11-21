@@ -138,17 +138,25 @@ class _CanonicalSettingStore:
         if self._transactions._scope is not None:
             self._transactions.require_writable(self._connection)
             return
-        isolation = self._connection.execute("SHOW transaction_isolation").fetchone()
-        readonly = self._connection.execute("SHOW transaction_read_only").fetchone()
+        mode = self._connection.execute(
+            "SELECT current_setting('transaction_isolation') AS isolation, "
+            "current_setting('transaction_read_only') AS read_only"
+        ).fetchone()
         if (
-            isolation["transaction_isolation"] != "repeatable read"
-            or readonly["transaction_read_only"] != "on"
+            mode["isolation"] != "repeatable read"
+            or mode["read_only"] != "on"
         ):
             raise ValueError("canonical_setting_snapshot_required")
 
     def _current(self, coordinate=None):
         self._snapshot_required()
         coordinate = self._coordinate if coordinate is None else coordinate
+        from branespace.data_layer.transactions.setting_facts import current_setting
+
+        observed = current_setting(self, coordinate, dialect="postgresql", decode_setting=_setting,
+                                   decode_event=_event, encode=encode)
+        if observed is not NotImplemented:
+            return observed
         row = self._connection.execute(
             "SELECT * FROM settings WHERE scope_type = %s AND scope_id = %s AND key = %s",
             tuple(coordinate.values()),

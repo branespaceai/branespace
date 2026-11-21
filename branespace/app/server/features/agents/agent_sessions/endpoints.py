@@ -97,8 +97,6 @@ def compose_session_endpoints(
         else None
     )
 
-    if pending_inputs is not None:
-        service.terminal_turn_listener = pending_inputs.offer_terminal_turn
     if worker is not None:
         worker.pending_input_owner = pending_inputs
 

@@ -443,6 +443,7 @@ class _BoundFunctionToolModel:
         if (
             profile is None or profile._configuration is None
             or type(self.session) is not FunctionToolRunCurrentness
+            or self.session._turn is None
         ):
             return self._require_generic_current_boundary(
                 move=move, require_move=require_move, require_closed_current=require_closed_current,
@@ -468,8 +469,8 @@ class _BoundFunctionToolModel:
                 context_request=context_request, provider_entry=provider_entry,
             ).context
         if read_steering_inputs:
-            return require_closed_current(read_steering_inputs=True)
-        require_closed_current()
+            return require_closed_current(read_steering_inputs=True, provider_entry=provider_entry)
+        require_closed_current(provider_entry=provider_entry)
 
     @property
     def history_text(self):

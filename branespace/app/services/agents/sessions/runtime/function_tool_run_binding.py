@@ -137,6 +137,27 @@ def read_bound_function_tool_turn_in_session(*, consent, challenge, storage):
         raise FunctionToolTurnBindingUnavailable() from None
 
 
+def claimed_consent_facts(storage, turn_id, claimed, profile, binding, memory):
+    """Acquire the current private turn, its input graph and the selected grant rows together."""
+    from branespace.app.services.agents.sessions.context.function_tool_context import (
+        context_grant_selectors,
+    )
+
+    store = storage.function_tool_turns
+    if type(store).__getattribute__ is not object.__getattribute__:
+        return NotImplemented
+    reader = vars(type(store)).get("consent_facts")
+    if type(reader) is not FunctionType or "consent_facts" in vars(store):
+        return NotImplemented
+    hinted = vars(type(store)).get("consent_facts_for_claim")
+    if claimed is not None and type(hinted) is FunctionType and "consent_facts_for_claim" not in vars(store):
+        _, selectors = context_grant_selectors(profile, binding, memory)
+        facts = hinted(store, turn_id, caller_session=storage, claimed=claimed, grants=selectors)
+        if facts is not NotImplemented:
+            return facts
+    return reader(store, turn_id, caller_session=storage)
+
+
 def _turn_for_consent(connection, consent, *, storage):
     plan = consent.prepare_result.plan.payload
     if connection is not None:
@@ -145,14 +166,9 @@ def _turn_for_consent(connection, consent, *, storage):
         consent.remote.require_in_session(storage)
     metadata = plan["request"]["metadata"]["branespace.conversation_turn.v1"]
     store = storage.function_tool_turns
-    reader = None
-    if type(store).__getattribute__ is object.__getattribute__:
-        descriptor = vars(type(store)).get("consent_facts")
-        if type(descriptor) is FunctionType and "consent_facts" not in vars(store):
-            reader = descriptor.__get__(store, type(store))
-    facts = NotImplemented if reader is None else reader(
-        metadata["turn_id"], caller_session=storage,
-    )
+    owner = getattr(consent.conversation_source, "context_owner", None)
+    claimed = getattr(owner, "claimed", None)
+    facts = claimed_consent_facts(storage, metadata["turn_id"], claimed, consent.profile, consent.binding, consent.memory)
     if facts is NotImplemented:
         rows = store.by_id(metadata["turn_id"])
     elif facts is None:

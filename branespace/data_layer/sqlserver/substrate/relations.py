@@ -65,7 +65,7 @@ class SQLServerRelationStore:
 
         self._transactions.require_readable(self._connection)
         return read_relation_matches(
-            self._connection, selectors, dialect='sqlserver', decode=_relation
+            self._connection, selectors, store=self, dialect='sqlserver', decode=_relation
         )
 
     def get_relations(self, relation_ids) -> dict[str, Relation]:

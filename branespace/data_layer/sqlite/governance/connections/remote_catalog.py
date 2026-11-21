@@ -13,6 +13,10 @@ from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
     current_catalog_authority,
     saved_binding_guard,
 )
+from branespace.data_layer.agent_custody.graph_sets.catalog_reservations import (
+    publish_reservation,
+    reservation_participants,
+)
 from branespace.data_layer.agent_custody.graph_sets.catalogs import (
     catalog_projection_write,
     catalog_projection_writers,
@@ -47,21 +51,14 @@ from branespace.data_layer.sqlite.transactions.native import native_sqlite_conne
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.data_layer.transactions.observations import (
     graph_reader_implementations,
+    native_readers_match,
     read_graph_observation,
 )
 from branespace.kernel.domain.governance.scoped_permissions import (
-    SCOPED_PERMISSION_EVENT_SOURCE,
-    SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
     ScopedPermissionGrantStatus,
 )
-from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.connections import (
-    CONNECTION_CREATED_EVENT_TYPE,
-    CONNECTION_EVENT_SOURCE,
-    CONNECTION_UPDATED_EVENT_TYPE,
     connection_binding_digest,
-    parse_connection_created_payload,
-    parse_connection_updated_payload,
 )
 from branespace.kernel.domain.tools.agent.values.json_values import parse_bounded_json
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
@@ -338,6 +335,17 @@ class SQLiteCatalogOperationStore:
         """Repair and post-write checks always reconstruct inside the same envelope."""
         require_correlation_id(operation_id)
         with self._read_snapshot():
+            if (
+                self._memo_eligible()
+                and native_readers_match((self, self._events, self._branes, self._relations),
+                                         _GRAPH_READERS, self._connection)
+                and type(native_sqlite_connection(self._connection)) is sqlite3.Connection
+                and self._connection.row_factory is sqlite3.Row
+                and self._connection.text_factory is str
+            ):
+                actual = read_catalog_batch(self, (operation_id,), dialect="sqlite")
+                if actual is not NotImplemented:
+                    return actual[0]
             return self._get_snapshot(operation_id)
 
     def _get_snapshot(self, operation_id: str) -> CatalogOperation | None:
@@ -482,6 +490,22 @@ class SQLiteCatalogOperationStore:
 
     def can_read_saved_binding_guard(self):
         return binding_guard_ready(self, dialect="sqlite", implementations=_SAVED_READERS)
+
+    def acquire_client_selection(self, source_id, connection_id, *, include_saved=True):
+        from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+            acquire_client_selection,
+        )
+
+        return acquire_client_selection(self, source_id, connection_id, dialect="sqlite",
+                                        implementations=_SAVED_READERS, include_saved=include_saved)
+
+    def acquire_client_selection_for_grant(self, source_id, connection_id, grant):
+        from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+            acquire_client_selection,
+        )
+
+        return acquire_client_selection(self, source_id, connection_id, dialect="sqlite",
+                                        implementations=_SAVED_READERS, grant=grant)
 
     def saved_binding_guard(self, original):
         return saved_binding_guard(self, original, dialect="sqlite", implementations=_SAVED_READERS)
@@ -630,6 +654,9 @@ class SQLiteCatalogOperationStore:
             if self.get(identity) is not None:
                 raise CatalogCompareAndSetLost("catalog_operation_identity_reused")
             self._require_current(record)
+            published = publish_reservation(self, scope, record, fact, dialect="sqlite", implementations=_SAVED_READERS)
+            if published is not NotImplemented:
+                return published
             event = self._append(CATALOG_EVENTS[0], fact)
             with catalog_projection_write(self, self._branes, _PROJECTION_WRITERS):
                 self._branes.create_brane(
@@ -828,29 +855,7 @@ class SQLiteCatalogOperationStore:
             if row is None or revision >= first.sequence:
                 raise ValueError
             parent_events.append(event_from_row(row))
-        connection, grant = parent_events
-        if connection.source != CONNECTION_EVENT_SOURCE:
-            raise ValueError
-        if connection.event_type == CONNECTION_CREATED_EVENT_TYPE:
-            payload = parse_connection_created_payload(connection.payload)
-        elif connection.event_type == CONNECTION_UPDATED_EVENT_TYPE:
-            payload = parse_connection_updated_payload(connection.payload)
-        else:
-            raise ValueError
-        if payload["connection_id"] != value["connection_id"] or (
-            grant.source,
-            grant.event_type,
-        ) != (SCOPED_PERMISSION_EVENT_SOURCE, SCOPED_PERMISSION_GRANTED_EVENT_TYPE):
-            raise ValueError
-        expected_grant = asdict(record.grant) | {"authority_scope": value["authority_scope"]}
-        if grant.payload != expected_grant:
-            raise ValueError
-        return (
-            RelationParticipant("operation", RelationTargetType.BRANE, value["operation_id"], 1),
-            RelationParticipant("connection", RelationTargetType.EVENT, connection.id, 2),
-            RelationParticipant("grant", RelationTargetType.EVENT, grant.id, 3),
-            RelationParticipant("reservation", RelationTargetType.EVENT, first.id, 4),
-        )
+        return reservation_participants(record, first.id, *parent_events)
 
     @staticmethod
     def _require_brane(brane, first):

@@ -4,6 +4,7 @@ The canonical source and physical projection are both candidates. Settled
 history is inspected by explicit owner queries, not by every new submission.
 """
 
+from dataclasses import dataclass
 from functools import lru_cache
 
 from branespace.data_layer.agent_custody.turns.graph import _Native
@@ -140,8 +141,16 @@ _PROJECTIONS = (
 )
 
 
-@lru_cache(maxsize=5)
-def _intake_query(dialect):
+@dataclass(slots=True)
+class IntakeCommand:
+    """Inert command fields selected alongside the head that owns this input."""
+    brane_id: str
+    object_id: str
+    rows: dict | None = None
+
+
+@lru_cache(maxsize=10)
+def _intake_query(dialect, with_command=False):
     ctes = ["intake_boundary AS (SELECT COALESCE(MAX(sequence),0) AS boundary_seq FROM events "
             "WHERE event_type='kernel.storage.history_transitioned.v1')"]
     selectors, joins = [], []
@@ -156,13 +165,25 @@ def _intake_query(dialect):
             field = '"' + name.upper() + '"' if dialect == "oracle" else name
             columns.append(f"{alias}.{field} AS {alias}_{name}")
     ctes.append("intake_members AS (" + " UNION ALL ".join(selectors) + ")")
-    return ("WITH " + ",".join(ctes) + " SELECT " + ",".join(columns)
-            + " FROM intake_boundary b LEFT JOIN intake_members k ON 1=1 "
-              "LEFT JOIN events e ON e.id=k.latest_event_id "
-            + " ".join(joins) + " ORDER BY k.family,e.sequence,k.record_id")
+    order = "k.family,e.sequence,k.record_id"
+    source = (" FROM intake_boundary b LEFT JOIN intake_members k ON 1=1 "
+              "LEFT JOIN events e ON e.id=k.latest_event_id " + " ".join(joins))
+    if not with_command:
+        return "WITH " + ",".join(ctes) + " SELECT " + ",".join(columns) + source + " ORDER BY " + order
+
+    from .command_rowsets import _command_row_parts
+
+    definitions, fields = _command_row_parts(dialect)
+    columns.append("ROW_NUMBER() OVER (ORDER BY " + order + ") AS intake_position")
+    ctes.append("claimed_intake AS (SELECT " + ",".join(columns) + source + ")")
+    # An input may compete with many other intake heads. Transfer its command
+    # bytes only on the first row, including the empty-inventory sentinel.
+    attached = [f"CASE WHEN i.intake_position=1 THEN {sql} END AS cmd_{name}" for name, sql in fields]
+    return ("WITH " + ",".join((*ctes, *definitions)) + " SELECT i.*," + ",".join(attached)
+            + " FROM claimed_intake i ORDER BY i.intake_position")
 
 
-def read_current_intake(read, conversation_id, *, dialect, claims=None):
+def read_current_intake(read, conversation_id, *, dialect, claims=None, command=None):
     """One cut for all three owners, including canonical-only and projection-only candidates."""
     if dialect not in {"sqlite", "postgresql", "mysql", "oracle", "sqlserver"}:
         raise ValueError("Unknown intake SQL dialect.")
@@ -170,9 +191,19 @@ def read_current_intake(read, conversation_id, *, dialect, claims=None):
     if set(claims) - {"routing", "pending", "occurrence"}:
         raise ValueError("Unknown intake claim kind.")
     parameters = {**{"claim_" + row[0]: claims.get(row[0]) for row in _FAMILIES}, "conversation": conversation_id}
-    rows = read(_intake_query(dialect), parameters)
+    if command is not None:
+        from .command_rowsets import command_parameters
+
+        if type(command) is not IntakeCommand or command.brane_id != claims.get("pending") or command.rows is not None:
+            raise PendingInputConflict("Captured command differs from the claimed intake.")
+        parameters.update(command_parameters(command.brane_id, command.object_id))
+    rows = read(_intake_query(dialect, command is not None), parameters)
     if not rows:
         raise PendingInputConflict("Current intake history is unavailable.")
+    if command is not None:
+        if rows[0]["intake_position"] != 1:
+            raise PendingInputConflict("Captured command row is unavailable.")
+        command.rows = {key[4:]: rows[0][key] for key in rows[0].keys() if key.startswith("cmd_")}
     events, projections = ({}, {}, {}), ({}, {}, {})
     counts = [0, 0, 0]
     for row in rows:

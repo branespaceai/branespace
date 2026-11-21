@@ -504,7 +504,8 @@ class RemoteToolClientOptionsCatalog:
         return record
 
     def _revalidate_selection(self, selection, generation, *, _storage_session=None,
-                              _source_inputs=None, _transaction_scope=None, _prompt_observations=None):
+                              _source_inputs=None, _transaction_scope=None, _prompt_observations=None,
+                              _catalog_grant=None):
         """Check sealed operation metadata without renewing its original selection token.
 
         The owning operation must separately retain its private identity and deadline.
@@ -521,7 +522,7 @@ class RemoteToolClientOptionsCatalog:
                 _storage_session=_storage_session,
                 _source_inputs=_source_inputs,
                 _transaction_scope=_transaction_scope,
-                _selection_check=(selection, generation, _prompt_observations),
+                _selection_check=(selection, generation, _prompt_observations, _catalog_grant),
             )
             if result is not True:
                 raise RemoteToolClientOptionsConflict("remote_client_selection_stale")
@@ -641,6 +642,14 @@ class RemoteToolClientOptionsCatalog:
             raise ValueError
         manifests = {record.manifest.id: record.manifest for record in discovery.records}
         _require_remote_catalog_packages(manifests)
+        store = getattr(storage, "catalog_operations", None)
+        acquire = getattr(type(store), "acquire_client_selection", None)
+        with_grant = getattr(type(store), "acquire_client_selection_for_grant", None)
+        prepared = NotImplemented
+        if with_grant is not None and selection_check is not None and selection_check[3] is not None:
+            prepared = with_grant(store, source_id, connection_id, selection_check[3])
+        if prepared is NotImplemented and acquire is not None:
+            acquire(store, source_id, connection_id, include_saved=selection_check is not None)
         connection, connection_revision = storage.connections.get_active_with_event_revision(
             connection_id
         )
@@ -669,7 +678,7 @@ class RemoteToolClientOptionsCatalog:
         if selection_check is None:
             return read()
         from .prompt_observation import checked_selection
-        expected, selected_generation, observations = selection_check
+        expected, selected_generation, observations, _ = selection_check
         return checked_selection(self, read, expected=expected, generation=selected_generation,
             storage=storage, observations=observations, published_inputs=published_inputs)
 

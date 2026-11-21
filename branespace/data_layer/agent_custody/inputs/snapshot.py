@@ -54,9 +54,14 @@ class QueueSessionHeads:
     """The native metadata reader may return the canonical queue heads in the same result."""
     inventory: bool
     rows: tuple | None = None
+    include_latest: bool = False
+    latest: dict | None = None
+    requested_input_id: str | None = None
+    input_absent: bool = False
+    include_route: bool = False
 
 
-def queue_heads_query(native, session_id, principal, inventory, creation):
+def queue_heads_query(native, session_id, principal, inventory, creation, *, include_route=False):
     table = native.table("events")
     session_key = native.bind("session_id")
     values = {"session_id": session_id}
@@ -72,20 +77,21 @@ def queue_heads_query(native, session_id, principal, inventory, creation):
     fields = ("e.*,wf.sequence AS wf_sequence,wf.id AS wf_id,"
               "wf.turn_projection_revision AS wf_revision,wf.has_active AS wf_active")
     joins = " LEFT JOIN (" + worker_frontier_query(native) + ") wf ON 1=1"
+    match = native.match("session_id", value=session_key)
+    if inventory or include_route:
+        fields += (f",CASE WHEN EXISTS (SELECT 1 FROM {native.table('conversation_routing_attempts')} "
+                   f"WHERE conversation_id={session_key}) OR EXISTS (SELECT 1 FROM {table} e "
+                   f"WHERE e.event_type={native.bind('route')} AND ({match})) THEN 1 ELSE 0 END AS has_route")
+        values["route"] = ROUTING_ATTEMPT_EVENT
     if inventory:
         from branespace.data_layer.agent_custody.inputs.personal_reads import deletion_presence
 
         values.update(deletion_principal=principal.principal_id, deletion_space=principal.private_space_id)
         fields += "," + deletion_presence(native, session_key) + " AS has_deletion"
-        match = native.match("session_id", value=session_key)
-        for label, relation, field, kind in (
-            ("control", "conversation_input_controls", "session_id", CONTROL_EVENT),
-            ("route", "conversation_routing_attempts", "conversation_id", ROUTING_ATTEMPT_EVENT),
-        ):
-            fields += (f",CASE WHEN EXISTS (SELECT 1 FROM {native.table(relation)} WHERE {field}={session_key}) "
-                       f"OR EXISTS (SELECT 1 FROM {table} e WHERE e.event_type={native.bind(label)} AND "
-                       f"({match})) THEN 1 ELSE 0 END AS has_{label}")
-            values[label] = kind
+        fields += (f",CASE WHEN EXISTS (SELECT 1 FROM {native.table('conversation_input_controls')} "
+                   f"WHERE session_id={session_key}) OR EXISTS (SELECT 1 FROM {table} e "
+                   f"WHERE e.event_type={native.bind('control')} AND ({match})) THEN 1 ELSE 0 END AS has_control")
+        values["control"] = CONTROL_EVENT
     query = (f"SELECT {fields} FROM {table} e{joins} WHERE e.id={creation} "
              + "OR e.sequence IN (" + ",".join(heads) + ")")
     return query, values
@@ -105,8 +111,10 @@ def _session_heads(store, session, *, inventory=False, acquired=None):
         sql, values = queue_heads_query(
             native, session.conversation_id, store._principal_scope, inventory, native.bind("creation")
         )
-        rows = _read(store._connection, sql + " ORDER BY e.sequence",
-                     dict(values, creation=session.source_event_id), dialect=adapter.dialect, bound=4)
+        def read():
+            return _read(store._connection, sql + " ORDER BY e.sequence",
+                         dict(values, creation=session.source_event_id), dialect=adapter.dialect, bound=4)
+        rows = _queue_head_rows(store, session, inventory, read)
     else:
         rows = acquired
     if rows and rows[0]["wf_revision"] is not None:
@@ -134,7 +142,45 @@ def _session_heads(store, session, *, inventory=False, acquired=None):
     return creation, tuple(metadata.values()), latest_turn, presence
 
 
-def read_latest_turn_facts(store, session_id, *, history_floor=0, inventory=False):
+def _queue_head_rows(store, session, inventory, read):
+    from branespace.data_layer.transactions.phase import read_observed_record
+
+    return read_observed_record(store._conversations, participant="conversations",
+                                key=("queue_heads", session.conversation_id, session.source_event_id,
+                                     store._principal_scope, inventory), read=read)
+
+
+def read_submission_session(store, session_id):
+    """Read private metadata and its queue evidence at the accepting writer's first lookup."""
+    adapter = store._input_reads
+    if not adapter.eligible(store) or not adapter.session_reads_current(store):
+        return NotImplemented
+    store._require_writer()
+    phase = store._transactions._storage_phase
+    if (type(phase) is not StorageObservationPhase or phase.scope is not store._scope
+            or phase.session.conversations is not store._conversations
+            or not fixed_writer_reads_excluded(phase.session)):
+        return NotImplemented
+    cut = phase.read_checkpoint(store._scope)
+    heads = QueueSessionHeads(False, include_latest=True, include_route=True)
+    session = store._conversations.get_private_session(session_id, store._principal_scope, _queue_heads=heads)
+    if session is not None and heads.rows is not None:
+        phase.require_read_unchanged(store._scope, cut)
+        _queue_head_rows(store, session, False, lambda: heads.rows)
+        if heads.rows and all(type(row["has_route"]) is int and row["has_route"] == 0 for row in heads.rows):
+            from branespace.data_layer.agent_custody.inputs.routing_reads import (
+                observed_active_route,
+            )
+
+            observed_active_route(phase.session.routing_attempts, session_id, lambda: None)
+        if heads.latest is not None:
+            from branespace.data_layer.agent_custody.turns.personal_reads import observe_queue_turn
+
+            observe_queue_turn(store, session, heads.latest)
+    return session
+
+
+def read_latest_turn_facts(store, session_id, *, history_floor=0, inventory=False, requested_input_id=None):
     """Return the session and its checked turns within the caller's native operation.
 
     These detached records are local data for one composition, not a reusable
@@ -150,7 +196,9 @@ def read_latest_turn_facts(store, session_id, *, history_floor=0, inventory=Fals
               and type(adapter) is PersonalInputReadAdapter and adapter.session_reads_current(store))
     if not joined:
         store._owner(session_id)
-    heads = QueueSessionHeads(inventory) if joined else None
+    heads = None
+    if joined:
+        heads = QueueSessionHeads(inventory, include_latest=True, requested_input_id=requested_input_id)
     cut = phase.read_checkpoint(phase.scope) if joined else None
     session = store._conversations.get_private_session(
         session_id, store._principal_scope, **({"_queue_heads": heads} if joined else {})
@@ -163,6 +211,9 @@ def read_latest_turn_facts(store, session_id, *, history_floor=0, inventory=Fals
         store._owner(session_id)
     if heads is not None and heads.rows is not None:
         phase.require_read_unchanged(phase.scope, cut)
+        if heads.input_absent:
+            adapter.observe(store, ("canonical_input_set", (requested_input_id,), False),
+                            lambda: ((None, False),))
     creation, metadata, latest_turn, presence = _session_heads(
         store, session, inventory=inventory and joined, acquired=None if heads is None else heads.rows
     )
@@ -178,6 +229,11 @@ def read_latest_turn_facts(store, session_id, *, history_floor=0, inventory=Fals
         raise PendingInputConflict("Personal conversation lost its canonical latest turn.")
     turns = {} if active is None else {active.turn_id: active}
     if session.latest_turn_id is not None:
+        if heads is not None and heads.latest is not None and session.latest_turn_id not in turns:
+            from branespace.data_layer.agent_custody.turns.personal_reads import observe_queue_turn
+
+            phase.require_read_unchanged(phase.scope, cut)
+            observe_queue_turn(store, session, heads.latest)
         latest = _selected_turn(store, session.latest_turn_id, turns)
         if (
             latest is None
@@ -191,7 +247,7 @@ def read_latest_turn_facts(store, session_id, *, history_floor=0, inventory=Fals
     return (session, turns, presence) if inventory else (session, turns)
 
 
-def read_snapshot_facts(store, session_id):
+def read_snapshot_facts(store, session_id, *, requested_input_id=None, include_claim_command=False):
     from branespace.data_layer.agent_custody.inputs.personal_reads import (
         PersonalInputReadAdapter,
         read_personal_list,
@@ -203,7 +259,9 @@ def read_snapshot_facts(store, session_id):
             and (phase.scope is None or fixed_writer_reads_excluded(phase.session)) and adapter.eligible(store)):
         cut = phase.checkpoint(phase.scope)
         floor = (store._require().transition_sequence or 0) if adapter.dialect == "sqlite" else 0
-        session, turns, presence = read_latest_turn_facts(store, session_id, history_floor=floor, inventory=True)
+        session, turns, presence = read_latest_turn_facts(
+            store, session_id, history_floor=floor, inventory=True, requested_input_id=requested_input_id,
+        )
     else:
         session, turns = store._latest_turn_facts(session_id)
         presence = None
@@ -211,12 +269,12 @@ def read_snapshot_facts(store, session_id):
         phase.require_read_unchanged(phase.scope, cut)
         if presence[2] == 0 and store._operation_admission is not None:
             store._operation_admission[2][(session_id, store._principal_scope)] = False
-    if presence is not None and session.latest_turn_id in turns:
+    if presence is not None and (session.latest_turn_id in turns or include_claim_command):
         # The exact latest turn already passed personal origin/profile checks in
         # this cut. A busy record from another execution owner cannot enter here.
-        latest = turns[session.latest_turn_id]
+        known = {session.latest_turn_id: turns[session.latest_turn_id]} if session.latest_turn_id in turns else {}
         records = read_personal_list(store, session_id, active=True, adapter=adapter,
-                                     known_turns={latest.turn_id: latest})
+                                     known_turns=known, include_claim_command=include_claim_command)
     else:
         records = store.list(session_id)
     if presence is not None:

@@ -173,7 +173,7 @@ def acquire_context_currentness(provider, request, *, dialect, graph_adapter):
     request = detached(request)
     request.__post_init__()
     expected = read_history_pin(provider.expected_history, request.history)
-    known = known_facts(provider, request, dialect=dialect)
+    known = None if request.fresh_authority else known_facts(provider, request, dialect=dialect)
     def reuse(observation, namespace, clock):
         if clock is None:
             discard(known)
@@ -181,6 +181,20 @@ def acquire_context_currentness(provider, request, *, dialect, graph_adapter):
         return current_facts(known, request, observation, namespace, clock)
 
     try:
+        if (type(graph_adapter) is ContextGraphAdapter and expected.transition_event_id is None
+                and (type(request.owner) is not ConversationContextSelector
+                     or not request.owner.claimed.attachments and request.owner.claimed.command_origin != "remote.channel")
+                and all(globals().get(name) is value for name, value in _READ_PROGRAM)):
+            from branespace.data_layer.agent_custody.context_currentness.disclosure import (
+                closed_context_facts,
+            )
+            from branespace.data_layer.transactions.fact_readers import closed_components
+
+            components = closed_components(provider, dialect)
+            if fixed_fact_program(components):
+                result = closed_context_facts(provider, request, components, graph_adapter, known)
+                if result is not NotImplemented:
+                    return result
         with retained_currentness_acquisition(
             provider, history=expected, dialect=dialect, reuse=None if known is None else reuse,
         ) as (session, history, clock, retained):
@@ -190,7 +204,8 @@ def acquire_context_currentness(provider, request, *, dialect, graph_adapter):
                 result = retained
             else:
                 result = read_context_currentness(session, request, dialect=dialect, graph_adapter=graph_adapter)
-                remember(session, request, result, clock)
+                if not request.fresh_authority:
+                    remember(session, request, result, clock)
     except BaseException:
         if known is not None:
             discard(known)

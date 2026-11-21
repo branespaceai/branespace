@@ -100,35 +100,98 @@ def profile_query_parts(identities, *, dialect, event_match):
     return tuple(parts)
 
 
-def model_preset_with_event(store, preset_id, *, dialect, head, kinds, projection, event, readers):
-    """Acquire independent projection and event rows, including either orphan."""
+def _model_preset_query(preset_id, dialect, head, kinds):
     from branespace.data_layer.agent_custody.context_currentness.parts import (
         EVENT_FIELDS,
         MODEL_PRESET_FIELDS,
     )
     from branespace.data_layer.agent_custody.turns.graph import _Native
 
+    native = _Native(dialect)
+    names = ("created", "replaced", "deleted", "preset_id")
+    values = {"mp_" + key: value for key, value in zip(names, (*kinds, preset_id), strict=True)}
+    for name in names:
+        old = ("?" if dialect == "sqlite" else "%s") if dialect in ("sqlite", "postgresql") else native.bind(name)
+        head = head.replace(old, native.bind("mp_" + name), 1)
+    columns = [f"p.{field} AS preset_{field}" for field in MODEL_PRESET_FIELDS]
+    columns.extend(f"e.{field} AS event_{field}" for field in EVENT_FIELDS)
+    seed = "SELECT 1 AS marker" + (" FROM dual" if dialect == "oracle" else "")
+    query = ("SELECT " + ",".join(columns) + " FROM (" + seed + ") a LEFT JOIN "
+             + native.table("agent_run_model_only_composition_presets") + " p ON p.preset_id="
+             + native.bind("mp_preset_id") + " LEFT JOIN mp_event e ON 1=1")
+    return "mp_event AS (" + head + ")", query, values
+
+
+def model_preset_visit(store, preset_id, dialect):
+    if preset_id is None:
+        return None
+    try:
+        preset_id = validate_preset_id(preset_id)
+    except AgentRunCompositionPresetValidationError:
+        return None
+    module = import_module(type(store).__module__)
+    readers = getattr(module, "_MODEL_PRESET_READERS", None)
+    if (readers is None or getattr(store.get, "__func__", None) is not readers[0]
+            or getattr(store.latest_event, "__func__", None) is not readers[1]):
+        return None
+    kinds = (module._MUTATION_TYPES if dialect in ("sqlite", "postgresql") else
+             tuple(module._KINDS[key] for key in ("created", "replaced", "deleted")))
+    cte, selection, values = _model_preset_query(preset_id, dialect, module._LATEST_PRESET_EVENT, kinds)
+    from branespace.data_layer.agent_custody.context_currentness.parts import (
+        EVENT_FIELDS,
+        MODEL_PRESET_FIELDS,
+    )
+
+    fields = tuple("preset_" + key for key in MODEL_PRESET_FIELDS) + tuple("event_" + key for key in EVENT_FIELDS)
+    part = ((cte, "mp_selected AS (" + selection + ")"),
+            ("SELECT 'visit_model_preset' AS record_role,'1' AS record_key,0 AS record_position FROM mp_selected",),
+            tuple(f"mp.{key} AS mp_{key}" for key in fields),
+            ("LEFT JOIN mp_selected mp ON k.record_role='visit_model_preset'",), values)
+    return fields, part
+
+
+def admitted_model_preset(store, preset_id):
+    from branespace.data_layer.transactions.admission_rows import initial_writer_admission
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    phase = getattr(getattr(store, "_transactions", None), "_storage_phase", None)
+    if (type(phase) is not StorageObservationPhase or phase._entry_visit is not phase.observation
+            or phase.session.presets is not store or store._connection is not phase.session._connection):
+        return None
+    observed = phase.observation.model_preset
+    if observed is None or observed[0] != preset_id:
+        return None
+    phase.require_scope(phase.scope)
+    if phase.scope is not None and initial_writer_admission(phase) is None:
+        return None
+    return observed[1]
+
+
+def _preset_projection(row, projection):
+    from branespace.data_layer.agent_custody.context_currentness.parts import MODEL_PRESET_FIELDS
+
+    return None if row["preset_preset_id"] is None else projection({f: row["preset_" + f] for f in MODEL_PRESET_FIELDS})
+
+
+def admitted_preset_projection(store, preset_id, projection):
+    row = admitted_model_preset(store, preset_id)
+    return NotImplemented if row is None else _preset_projection(row, projection)
+
+
+def model_preset_with_event(store, preset_id, *, dialect, head, kinds, projection, event, readers):
+    """Acquire independent projection and event rows, including either orphan."""
+    from branespace.data_layer.agent_custody.context_currentness.parts import EVENT_FIELDS
+
     if (getattr(store.get, "__func__", None) is not readers[0]
             or getattr(store.latest_event, "__func__", None) is not readers[1]):
         return store.get(preset_id), store.latest_event(preset_id)
-    native = _Native(dialect)
-    values = dict(zip(("created", "replaced", "deleted"), kinds, strict=True), preset_id=validate_preset_id(preset_id))
-    if dialect in ("sqlite", "postgresql"):
-        marker = "?" if dialect == "sqlite" else "%s"
-        for name in values:
-            head = head.replace(marker, native.bind(name), 1)
-    columns = [f"p.{field} AS preset_{field}" for field in MODEL_PRESET_FIELDS]
-    columns.extend(f"e.{field} AS event_{field}" for field in EVENT_FIELDS)
-    seed = "SELECT 1 AS marker" + (" FROM DUAL" if dialect == "oracle" else "")
-    sql = ("WITH preset_event AS (" + head + ") SELECT " + ",".join(columns) + " FROM (" + seed + ") a "
-           "LEFT JOIN " + native.table("agent_run_model_only_composition_presets")
-           + " p ON p.preset_id=" + native.bind("preset_id") + " LEFT JOIN preset_event e ON 1=1")
-    (row,) = _read(store._connection, sql, values, dialect)
-    selected = (
-        None if row["preset_preset_id"] is None else projection({f: row["preset_" + f] for f in MODEL_PRESET_FIELDS})
-    )
+    preset_id = validate_preset_id(preset_id)
+    row = admitted_model_preset(store, preset_id)
+    if row is None:
+        cte, selection, values = _model_preset_query(preset_id, dialect, head, kinds)
+        (row,) = _read(store._connection, "WITH " + cte + " " + selection, values, dialect)
     latest = None if row["event_id"] is None else event({f: row["event_" + f] for f in EVENT_FIELDS})
-    return selected, latest
+    return _preset_projection(row, projection), latest
 
 
 def _read(connection, sql, parameters, dialect):

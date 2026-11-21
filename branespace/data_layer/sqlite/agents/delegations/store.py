@@ -14,6 +14,7 @@ from branespace.data_layer.sqlite.serialization.json_codec import (
     encode_canonical_json,
 )
 from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.data_layer.transactions.phase import repository_write
 from branespace.kernel.domain.agents.sequential.admission.sequential_run_delegations import (
     SEQUENTIAL_RUN_DELEGATION_SCHEMA_ID,
@@ -422,3 +423,8 @@ def _require_uuid(field_name: str, value: object) -> str:
             f"{field_name} must be a canonical RFC 4122 UUID."
         )
     return value
+
+
+_PINNED_RUNTIME_IMPLEMENTATIONS = (
+    SQLiteSequentialInitializationRuntimeStore, capture_command_implementations({"runtime": SQLiteSequentialInitializationRuntimeStore})
+)

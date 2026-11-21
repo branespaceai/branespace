@@ -197,7 +197,7 @@ def saved_binding_observation(
                             }),
                         )
                     else:
-                        authority, grant, recipient = owner._authority._derive_authority(
+                        authority, grant, recipient, _ = owner._authority._derive_authority(
                             selected,
                             generation,
                             admission=False,
@@ -547,7 +547,7 @@ def _materialize_public_saved(
             or selected.connection_revision != record["connection_revision"]
             or observed is not generation):
         raise ValueError
-    authority, grant, recipient = owner._authority._derive_authority(
+    authority, grant, recipient, _ = owner._authority._derive_authority(
         selected, generation, admission=False, maintenance=maintenance,
         _source_inputs=source_inputs, _namespace_observation=namespace,
     )
@@ -610,7 +610,10 @@ def _saved_source_reader(owner, generation, source_inputs, storage_session, tran
             custody = lifetime.enter_context(owner._provider.phase_session(
                 readonly=True, expected_history=generation._publication_metadata.history,
             ))
-            storage_session, _ = lifetime.enter_context(custody.admitted_read())
+            admission = (prompt_observations.admission(custody)
+                         if prompt_observations is not None and prompt_observations.provider is owner._provider
+                         else custody.admitted_read())
+            storage_session, _ = lifetime.enter_context(admission)
         namespace = None
         if closed:
             changes = storage_session.preparation_changes.read(

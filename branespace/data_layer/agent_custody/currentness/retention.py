@@ -110,16 +110,18 @@ def retained_model_facts(session, provider, request, clock, *, dialect):
     )
 
 
-def remember(session, request, facts, clock):
+def remember(session, request, facts, clock, *, observation=None):
     scope = getattr(session, "_fact_retention_scope", None)
     if scope is not None and clock is not None:
         key = fact_key(request)
         value = FunctionToolFactValue(clock, _with_request(facts, key.request))
         scope.remember(key, value.head, value)
-        _remember_returned_profile_head(session, scope, key, value)
+        phase = session.transactions._storage_phase
+        head = observation if observation is not None else None if phase is None else phase.observation
+        _remember_returned_profile_head(scope, key, value, head)
 
 
-def _remember_returned_profile_head(session, scope, key, value):
+def _remember_returned_profile_head(scope, key, value, observation):
     """The same snapshot also proves its exact head-to-itself empty interval.
 
     This additional exact selector remains charged to the existing owner and
@@ -128,12 +130,11 @@ def _remember_returned_profile_head(session, scope, key, value):
     """
     facts = value.facts
     head = facts.profile_changes.cursor
-    phase = session.transactions._storage_phase
     if (
         key.request.profile_cursor == head
         or facts.profile_changes.invalidate_all or facts.runtime_changes.invalidate_all
         or head != facts.runtime_changes.cursor
-        or phase is None or head != phase.observation.cursor
+        or observation is None or head != observation.cursor
     ):
         return
     advanced = replace(key.request, profile_cursor=head)

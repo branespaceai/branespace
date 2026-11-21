@@ -98,9 +98,17 @@ class PostgreSQLAgentRunCompositionPresetStore:
         return self._required(preset_id)
 
     def get(self, preset_id):
+        from branespace.data_layer.agent_custody.currentness.profiles import (
+            admitted_preset_projection,
+        )
+
+        preset_id = validate_preset_id(preset_id)
+        observed = admitted_preset_projection(self, preset_id, _record)
+        if observed is not NotImplemented:
+            return observed
         row = self._connection.execute(
             "SELECT * FROM agent_run_model_only_composition_presets WHERE preset_id = %s",
-            (validate_preset_id(preset_id),),
+            (preset_id,),
         ).fetchone()
         return None if row is None else _record(row)
 

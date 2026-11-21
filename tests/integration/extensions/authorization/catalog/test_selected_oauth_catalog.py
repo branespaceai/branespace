@@ -404,6 +404,28 @@ class SelectedOAuthCatalogContract(CallbackRecoveryFixture):
             self.assertEqual(len(requests), 0)
             vault.assert_not_called()
 
+    def test_grant_revoked_during_vault_read_prevents_catalog_transmission(self):
+        with self.authorized():
+            read_secret = self.vault.read_secret
+            revoked = []
+
+            def read_then_revoke(reference):
+                value = read_secret(reference)
+                if not revoked:
+                    revoked.append(True)
+                    catalog_grant_command(self.authority, action="revoke",
+                                          authority_requirement_id=self.review.authority_requirement_id)
+                return value
+
+            with (patch.object(self.vault, "read_secret", read_then_revoke),
+                  fault_server(self.http, lambda body, _: reply(body, {"tools": [tool()]})) as requests):
+                result = self.discover()
+            self.assertEqual(revoked, [True])
+            self.assertEqual((result.status, result.dispatch_status), ("rejected", "started"))
+            self.assertIsNone(result.response)
+            self.assertEqual(self.read_catalog(result.operation_id).state, "rejected")
+            self.assertEqual(len(requests), 0)
+
     def test_saved_metadata_uses_binding_generation_after_access_token_refresh(self):
         with self.authorized(expires_in=180, allow_refresh=True):
             with fault_server(self.http, lambda body, _: reply(body, {"tools": [tool()]})):
@@ -593,6 +615,35 @@ class PostgreSQLTypedMetadataTests(TypedMetadataContract, unittest.TestCase):
 class SQLiteSelectedOAuthCatalogTests(SelectedOAuthCatalogContract, unittest.TestCase):
     setUp = SelectionFixture.sqlite_setup
     reopen = storage.SQLiteConversationStorageTests.reopen
+
+    def test_connection_source_and_selection_share_their_current_read(self):
+        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from branespace.kernel.domain.tools.remote.client_selections import (
+            remote_client_selection_id,
+        )
+        from tests.support.agents.performance.budgets import statement_executions
+        from tests.support.agents.performance.timer import StageTimer
+
+        _, custom, _ = self.custom()
+        connection_id = self.connection.connection_id
+        for source_id in (self.source_id, custom["source_id"]):
+            for include_saved in (False, True):
+                with (self.subTest(source=source_id, saved=include_saved),
+                      self.provider.phase_session(readonly=True) as visit,
+                      visit.admitted_read() as (session, _)):
+                    timer = StageTimer(capture_statement_callsites=True)
+                    timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
+                    with timer:
+                        session.catalog_operations.acquire_client_selection(
+                            source_id, connection_id, include_saved=include_saved)
+                        connection, _ = session.connections.get_active_with_event_revision(connection_id)
+                        self.assertEqual(connection.connection_id, connection_id)
+                        if source_id == custom["source_id"]:
+                            self.assertEqual(session.remote_sources.get(source_id).connection_id, connection_id)
+                        if include_saved:
+                            selection_id = remote_client_selection_id(connection_id=connection_id, source_id=source_id)
+                            self.assertIsNone(session.remote_client_selections.get(selection_id))
+                    self.assertEqual(statement_executions(timer.snapshot()), 1)
 
 
 @unittest.skipUnless(

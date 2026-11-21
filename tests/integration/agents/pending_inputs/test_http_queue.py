@@ -1,3 +1,4 @@
+import asyncio
 import json
 import sqlite3
 import tempfile
@@ -68,8 +69,10 @@ class HttpQueueTests(unittest.TestCase):
             patch.object(self.endpoint._executor, "submit", return_value=Future()) as dispatch,
         ):
             self.endpoint._poll_once()
-        self.assertEqual([call.kwargs for call in visits.call_args_list],
-                         [{"wait_for_locks": False}])
+        from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
+
+        visits.assert_called_once_with(wait_for_locks=False, atomic=True,
+            private_read=PersonalConversationRead(self.session_id, queue="inventory"))
         dispatch.assert_called_once()
         self.assertEqual(
             self.endpoint.snapshot(session_id=self.session_id)["items"][0]["state"], "dispatching"
@@ -309,6 +312,77 @@ class HttpQueueTests(unittest.TestCase):
             self.endpoint._futures[self.session_id].result(timeout=5)
         self.assertEqual(reads, [self.command["input_id"]])
         self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
+
+    def test_acceptance_decodes_the_command_observed_with_the_current_claim(self):
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        response = self.client.post(self.path, json=self.command, headers=self.headers)
+        self.assertEqual(response.status_code, 202, response.text)
+        claimed = self.endpoint.service.claim(self.session_id)
+        self.assertEqual(claimed.state, "dispatching")
+        calls = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with self.endpoint.service.content_transaction(atomic=True) as (_, store):
+            expected = store.command(claimed)
+            with calls.enabled(), calls.measure("claim"):
+                observed, command = store.claim_command(claimed)
+            self.assertEqual((observed, command), (claimed, expected))
+            with self.assertRaises(PendingInputConflict):
+                store.claim_command(replace(claimed, revision=claimed.revision + 1))
+        sites = {site.rsplit(":", 1)[-1] for call in calls.calls if call["method"] == "execute"
+                 for site in call["sites"]}
+        self.assertIn("read_current_intake", sites)
+        self.assertNotIn("acquire_command_rows", sites)
+
+    def test_queue_acceptance_finishes_its_reservation_in_the_turn_command(self):
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        self.assertEqual(self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202)
+        claimed = self.endpoint.service.claim(self.session_id)
+        calls = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with calls.enabled(), calls.measure("acceptance"):
+            self.assertTrue(self.endpoint._dispatch(claimed))
+        writers = {site.rsplit(":", 1)[-1] for call in calls.calls if call["method"] == "execute"
+                   for site in call["sites"]}
+        self.assertIn("write_document", writers)
+        scalar_finishes = [row for row in calls.calls if row["method"] == "execute" and any(
+            "command_idempotency" in site and site.endswith(":complete") for site in row["sites"])]
+        self.assertEqual(scalar_finishes, [])
+        with self.endpoint.service.transaction(readonly=True) as reader:
+            turn_id = reader.get(claimed.input_id).turn_id
+            row = reader._connection.execute(
+                "SELECT c.state,c.invocation_id,c.trace_event_id,c.trace_event_sequence,t.accepted_event_id,"
+                "t.accepted_event_sequence FROM command_idempotency c JOIN conversation_agent_turns t "
+                "ON t.turn_id=c.invocation_id WHERE t.turn_id=?", (turn_id,),
+            ).fetchone()
+            self.assertEqual(tuple(row), ("completed", turn_id, row[4], row[5], row[4], row[5]))
+
+    def test_rewritten_acceptance_receipt_rolls_back_turn_and_link(self):
+        self.assertEqual(self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202)
+        claimed = self.endpoint.service.claim(self.session_id)
+        from branespace.data_layer.agent_custody.turns.transitions import _GraphTurn
+
+        publish, rewritten = _GraphTurn.write_document, []
+        def tamper(turn, writer, graph, event, input_args=()):
+            publish(turn, writer, graph, event, input_args)
+            if turn.reservation is not None:
+                changed = writer.connection.execute(
+                    "UPDATE command_idempotency SET request_digest=? WHERE trace_event_id=? AND state='completed'",
+                    ("sha256:" + "a" * 64, event[0]),
+                )
+                rewritten.append(changed.rowcount)
+                changed.close()
+        with patch.object(_GraphTurn, "write_document", tamper):
+            self.endpoint._dispatch(claimed)
+        self.assertEqual(rewritten, [1])
+        with self.endpoint.service.transaction(readonly=True) as reader:
+            self.assertIsNone(reader.get(claimed.input_id).turn_id)
+            self.assertEqual(reader._connection.execute(
+                "SELECT COUNT(*) FROM conversation_agent_turns WHERE conversation_id=?", (self.session_id,),
+            ).fetchone()[0], 0)
 
     def test_pause_during_claim_keeps_owned_handoff_and_stops_next_conversation(self):
         self.assertEqual(self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202)
@@ -565,6 +639,93 @@ class HttpQueueTests(unittest.TestCase):
         duplicate = self.client.post(self.path, json=self.command, headers=self.headers)
         self.assertEqual(duplicate.status_code, 202, duplicate.text)
         self.assertEqual(self.service.get_session(session_id=self.session_id).summary.turn_count, 1)
+
+    def test_answer_commits_the_exact_running_input_before_notifying_the_scheduler(self):
+        self._finish_queued_answer(stale=False)
+
+    def test_stale_queue_locator_allows_answer_and_leaves_ordinary_recovery_available(self):
+        self._finish_queued_answer(stale=True)
+
+    def test_restart_uses_the_durable_queue_link_to_settle_with_the_answer(self):
+        self._finish_queued_answer(stale=False, restarted=True)
+
+    def test_worker_with_only_the_acceptance_receipt_settles_its_own_input(self):
+        from branespace.app.server.features.agents.agent_sessions.worker import AgentSessionWorker
+        from tests.support.agents.runs.session_service import _SuccessfulAgentRunCommand
+
+        command = _SuccessfulAgentRunCommand(app_home=self.service.app_home)
+        generation = str(uuid4())
+        worker = AgentSessionWorker(service=self.service, command=command, authority_scope=AUTHORITY_SCOPE,
+                                    generation_id=generation)
+        self.assertEqual(self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202)
+        item = self.endpoint.service.claim(self.session_id)
+        submit = self.service.submit_turn
+        receipts = []
+
+        def accepted(**values):
+            result = submit(**values)
+            receipts.append(result)
+            return result
+
+        with patch.object(self.service, "submit_turn", accepted):
+            self.assertTrue(self.endpoint._dispatch(item))
+        turn = self.service.claim_next_turn(generation_id=generation)
+        receipt, = receipts
+        self.assertEqual(receipt.running_input_for(turn), (item.input_id, 3))
+        self.assertIsNone(receipt.running_input_for(replace(turn, turn_id=str(uuid4()))))
+        self.service.queued_answer_owner = self.service.terminal_turn_listener = None
+        self.service._accepted_submission = receipt
+        asyncio.run(worker._execute_claim(turn))
+        with self.endpoint.service.transaction(readonly=True) as reader:
+            settled = reader.get(item.input_id)
+        self.assertEqual((settled.state, settled.revision, settled.turn_id), ("completed", 4, turn.turn_id))
+        self.assertEqual(command.invocation_count, 1)
+
+    def _finish_queued_answer(self, *, stale, restarted=False):
+        from branespace.app.server.features.agents.agent_sessions.worker import AgentSessionWorker
+        from tests.support.agents.runs.session_service import _SuccessfulAgentRunCommand
+
+        command = _SuccessfulAgentRunCommand(app_home=self.service.app_home)
+        generation = str(uuid4())
+        worker = AgentSessionWorker(service=self.service, command=command, authority_scope=AUTHORITY_SCOPE,
+                                    generation_id=generation)
+        self.assertEqual(self.client.post(self.path, json=self.command, headers=self.headers).status_code, 202)
+        item = self.endpoint.service.claim(self.session_id)
+        self.assertTrue(self.endpoint._dispatch(item))
+        turn = self.service.claim_next_turn(generation_id=generation)
+        key = self.session_id, turn.turn_id
+        locator = self.endpoint.linked_input_for_answer(*key)
+        self.assertEqual(locator, (item.input_id, 3))
+        if restarted:
+            del self.endpoint._linked_turns[key]
+        if stale:
+            self.endpoint._linked_turns[key] = item.input_id, 2
+        self.service.queued_answer_owner = self.endpoint
+        received = []
+        notify = self.endpoint.offer_terminal_turn
+
+        def observe(session_id, turn_id, **values):
+            with self.endpoint.service.transaction(readonly=True) as reader:
+                received.append((reader.get(item.input_id), values.get("settled")))
+            return notify(session_id, turn_id, **values)
+
+        with patch.object(self.endpoint, "offer_terminal_turn", observe):
+            self.service.terminal_turn_listener = self.endpoint.offer_terminal_turn
+            asyncio.run(worker._execute_claim(turn))
+        self.assertEqual(command.invocation_count, 1)
+        self.assertEqual(self.service.get_turn(session_id=self.session_id, turn_id=turn.turn_id).state, "completed")
+        self.assertEqual(len(received), 1)
+        observed, receipt = received[0]
+        if stale:
+            self.assertIsNone(receipt)
+            self.assertEqual((observed.state, observed.revision), ("running", 3))
+            with self.endpoint.service.transaction() as writer:
+                recovered, _ = writer.settle_linked_input(self.session_id, *locator, turn.turn_id)
+            self.assertEqual((recovered.state, recovered.revision), ("completed", 4))
+        else:
+            self.assertEqual((observed.state, observed.revision, observed.turn_id), ("completed", 4, turn.turn_id))
+            self.assertEqual(receipt, observed)
+            self.assertNotIn(key, self.endpoint._linked_turns)
 
     def test_missing_origin_and_presenter_are_rejected_before_admission(self):
         for missing in ("Origin", "Branespace-Presenter-Session-Id"):
@@ -899,6 +1060,130 @@ class QueuePromptDomainTests(unittest.TestCase):
                 store.set_control(conversation, expected_revision=0, paused=True)
         self.assert_preserved(pause)
 
+    def test_private_entry_answers_only_its_conversation_at_the_original_cut(self):
+        from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        selected, other = self.conversation(), self.conversation()
+        execution = PersonalExecutionStorage(self.storage, expected_history=self.storage.expected_history)
+        with personal_turn_session(execution, readonly=True) as current:
+            first = current.session.conversations.get_private_session(selected, current.principal_scope)
+        self.assertIsNotNone(first)
+        calls = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with personal_turn_session(execution, private_read=PersonalConversationRead(selected)) as current:
+            store, principal = current.session.conversations, current.principal_scope
+            with calls.enabled(), calls.measure("selected"):
+                self.assertEqual(store.get_private_session(selected, principal), first)
+            with calls.enabled(), calls.measure("other"):
+                self.assertEqual(store.get_private_session(other, principal).conversation_id, other)
+            current.session.events.append_in_current_transaction(
+                scope=current.scope, event_type="scope.changed", source="test", actor_id=None, payload={})
+            with calls.enabled(), calls.measure("later"):
+                self.assertEqual(store.get_private_session(selected, principal), first)
+        reads = [row for row in calls.calls if row["method"] == "execute"]
+        self.assertEqual({row["window"] for row in reads}, {"other", "later"})
+
+    def test_admitted_model_preset_reads_only_its_selector_until_the_first_write(self):
+        from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        conversation = self.conversation()
+        selected, other = ("preset_" + value * 32 for value in ("a", "b"))
+        execution = PersonalExecutionStorage(self.storage, expected_history=self.storage.expected_history)
+        with personal_turn_session(execution, readonly=True) as current:
+            current.session.conversations.get_private_session(conversation, current.principal_scope)
+        calls = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with personal_turn_session(execution, private_read=PersonalConversationRead(
+            conversation, model_preset_id=selected
+        )) as current:
+            presets = current.session.presets
+            with calls.enabled(), calls.measure("selected"):
+                self.assertIsNone(presets.get(selected))
+                self.assertEqual(presets.get_with_latest_event(selected), (None, None))
+            with calls.enabled(), calls.measure("other"):
+                self.assertIsNone(presets.get(other))
+            current.session.events.append_in_current_transaction(
+                scope=current.scope, event_type="scope.changed", source="test", actor_id=None, payload={},
+            )
+            with calls.enabled(), calls.measure("after write"):
+                self.assertEqual(presets.get_with_latest_event(selected), (None, None))
+        self.assertEqual([row["window"] for row in calls.calls if row["method"] == "execute"],
+                         ["other", "after write"])
+
+    def test_command_receipts_preserve_existing_owner_reads_in_the_same_writer(self):
+        from branespace.data_layer.agent_custody.turns.private_owner import read_private_session
+        from branespace.kernel.domain.governance.command_idempotency import CommandIdempotencyScope
+        from tests.support.agents.performance.timer import StageTimer
+
+        conversation = self.conversation()
+        execution = PersonalExecutionStorage(self.storage, expected_history=self.storage.expected_history)
+        before = self.observations()
+        timer = StageTimer()
+        timer.watch(read_private_session, kind="count", label="private_session")
+        with personal_turn_session(execution) as current, timer:
+            session = current.session
+            private = session.conversations.get_private_session(conversation, current.principal_scope)
+            self.assertIsNotNone(private)
+            key = dict(scope=CommandIdempotencyScope("receipt.test", "local.http", "test"),
+                       idempotency_key="receipt-observation")
+            reservation = session.idempotency.reserve(
+                **key, request_digest="sha256:" + "f" * 64, now="2026-01-01T00:00:00Z",
+                expires_at="2026-01-02T00:00:00Z", selected_provider_id=None, invocation_id=None,
+            )
+            self.assertEqual(session.conversations.get_private_session(conversation, current.principal_scope), private)
+            completed = session.idempotency.complete(
+                **key, expected_reservation=reservation.record, now="2026-01-01T00:00:01Z",
+                selected_provider_id=None, invocation_id=None, trace_event_id=None, trace_event_sequence=None,
+            )
+            self.assertEqual(session.idempotency.get(**key), completed)
+            self.assertEqual(session.conversations.get_private_session(conversation, current.principal_scope), private)
+        calls = [row for row in timer.snapshot()["calls"] if row["boundary"] == "private_session"]
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(self.observations(), before)
+
+    def test_reservation_uses_its_exact_entry_expiry_and_reclaims_an_expired_key(self):
+        from branespace.kernel.domain.governance.command_idempotency import (
+            CommandIdempotencyReservationState,
+            CommandIdempotencyScope,
+        )
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        execution = PersonalExecutionStorage(self.storage, expected_history=self.storage.expected_history)
+        key = dict(scope=CommandIdempotencyScope("receipt.expiry", "local.http", "test"),
+                   idempotency_key="receipt-expiry")
+        t0, t1, t2 = (f"2026-01-0{day}T00:00:00Z" for day in (1, 2, 3))
+
+        def reserve(admitted, now, end, digest):
+            meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+            with (personal_turn_session(execution, reservation_time=admitted) as current,
+                  meter.enabled(), meter.measure("reserve")):
+                result = current.session.idempotency.reserve(
+                    **key, request_digest="sha256:" + digest * 64, now=now, expires_at=end,
+                    selected_provider_id=None, invocation_id=None,
+                )
+            pruned = any(call["method"] == "execute" and any(site.endswith(":_prune_expired") for site in call["sites"])
+                         for call in meter.calls)
+            return result, pruned
+
+        first, pruned = reserve(t0, t0, t1, "a")
+        self.assertEqual(first.state, CommandIdempotencyReservationState.RESERVED)
+        self.assertFalse(pruned)
+        duplicate, pruned = reserve(t0, t0, t1, "a")
+        self.assertEqual(duplicate.state, CommandIdempotencyReservationState.DUPLICATE_IN_PROGRESS)
+        self.assertFalse(pruned)
+        fresh, pruned = reserve(t0, t1, t2, "b")
+        self.assertEqual(fresh.state, CommandIdempotencyReservationState.RESERVED)
+        self.assertTrue(pruned)
+        fresh, pruned = reserve(t2, t2, "2026-01-04T00:00:00Z", "c")
+        self.assertEqual(fresh.state, CommandIdempotencyReservationState.RESERVED)
+        self.assertTrue(pruned)
+
     def test_queue_reorder_retains_unrelated_domains(self):
         record = self.record()
         with self.transaction() as (_, store, __):
@@ -908,6 +1193,25 @@ class QueuePromptDomainTests(unittest.TestCase):
             with self.transaction() as (_, store, __):
                 store.advance(record, position=2)
         self.assert_preserved(reorder)
+
+    def test_enqueue_reads_normalized_command_fields_with_the_publication_receipt(self):
+        from branespace.data_layer.agent_custody.inputs.command_rowsets import acquire_command_rows
+        from tests.support.agents.performance.timer import StageTimer
+
+        inputs = PendingInputs(self.home, execution=PersonalExecutionStorage(
+            self.storage, expected_history=self.storage.expected_history))
+        self.addCleanup(inputs.close)
+        initial = self.record()
+        command = json.loads(self.input_content)
+        with self.transaction() as (_, store, __):
+            store.put(initial, content=self.input_content)
+        timer = StageTimer()
+        timer.watch(acquire_command_rows, kind="count", label="standalone_capture")
+        with timer:
+            another = inputs.enqueue(session_id=initial.session_id, input_id=str(uuid4()), mode="queue", command=command)
+        self.assertEqual(another.command_object_id, initial.command_object_id)
+        self.assertFalse(any(call["boundary"] == "standalone_capture" for call in timer.snapshot()["calls"]))
+        self.assertEqual(inputs.command(another), command)
 
     def test_enqueue_and_claim_keep_checked_connection_and_grant_facts(self):
         record = self.record()
@@ -941,6 +1245,24 @@ class QueuePromptDomainTests(unittest.TestCase):
         self.assertEqual(claimed.input_id, record.input_id)
         self.assertEqual(checked_facts(), before)
         self.assertEqual(reads, {"catalog": 1, "authorization": 1})
+
+    def test_fifo_claim_loads_the_first_command_with_its_validated_input(self):
+        from branespace.data_layer.agent_custody.inputs.command_rowsets import acquire_command_rows
+        from tests.support.agents.performance.timer import StageTimer
+
+        record = self.record()
+        inputs = PendingInputs(self.home, execution=PersonalExecutionStorage(
+            self.storage, expected_history=self.storage.expected_history,
+        ))
+        self.addCleanup(inputs.close)
+        command = json.loads(self.input_content)
+        queued = inputs.enqueue(session_id=record.session_id, input_id=record.input_id, mode="queue", command=command)
+        timer = StageTimer()
+        timer.watch(acquire_command_rows, kind="count", label="standalone_command")
+        with timer:
+            claimed, payload = inputs.claim(queued.session_id, _return_command=True)
+        self.assertEqual((claimed.input_id, claimed.state, payload), (queued.input_id, "dispatching", command))
+        self.assertFalse(any(call["boundary"] == "standalone_command" for call in timer.snapshot()["calls"]))
 
     def test_failed_personal_capture_invalidates_domains_and_rolls_back(self):
         record = self.record()

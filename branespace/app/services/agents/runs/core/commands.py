@@ -65,11 +65,12 @@ from .dtos import AgentRunInvocationResult
 from .invocation import (
     INITIALIZATION_UNAVAILABLE_REASON,
     PAYLOAD_INVALID_REASON,
-    _AgentRunAdmissionPreview,
     _prepare_agent_run_invocation,
     _PreparedAgentRunInvocation,
+    current_http_preparation,
     current_model_disclosure,
     invocation_result,
+    read_initialized_run,
     revalidate_agent_run_child_authority,
     revalidate_agent_run_operation,
 )
@@ -88,6 +89,8 @@ from .terminal_values import (
     lifecycle_identity,
 )
 from .terminalization import write_failure_terminal, write_success_terminal
+
+_RUN_ADMISSION_READERS = (permission_read_session, validate_agent_run_facts, revalidate_agent_run_operation)
 
 
 def invoke_agent_run(
@@ -180,7 +183,18 @@ def _invoke_agent_run_from_local_http_with_id(
     execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
     conversation_history_source: AgentRunConversationHistorySourceReader | None = None,
     storage_provider=None,
+    _preparation=None,
 ) -> AgentRunInvocationResult:
+    if _preparation is not None and current_http_preparation(_preparation):
+        if (_preparation.runtime_loading_result is not runtime_loading_result or _preparation._storage_provider is not storage_provider
+                or _preparation.decision.origin != LOCAL_HTTP_COMMAND_ORIGIN or _preparation.app_home != home
+                or _preparation.request.payload != request_payload or _preparation.requested_agent_provider_id != agent_provider_id
+                or _preparation.requested_model_provider_id != model_provider_id or _preparation.selected_model_id != model_id
+                or _preparation.execution_profile != execution_profile or _preparation.vault is not vault
+                or _preparation.source_roots != tuple(plugin_source_roots)):
+            raise ValueError("Reserved Agent Run differs from its prepared request.")
+        return _invoke_prepared_agent_run(_preparation, agent_run_invocation_id=agent_run_invocation_id,
+            activity_sink=activity_sink, conversation_history_source=conversation_history_source, reserved=True)
     return _invoke_agent_run(
         home=home,
         caller_plugin_id=None,
@@ -214,7 +228,7 @@ def _prepare_agent_run_from_local_http(
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
     execution_profile: str = AGENT_RUN_EXECUTION_PROFILE,
     storage_provider=None,
-) -> tuple[_AgentRunAdmissionPreview, PluginRuntimeLoadingResult] | AgentRunInvocationResult:
+) -> tuple[_PreparedAgentRunInvocation, PluginRuntimeLoadingResult] | AgentRunInvocationResult:
     prepared = _prepare_agent_run_invocation(
         home=home,
         caller_plugin_id=None,
@@ -233,18 +247,7 @@ def _prepare_agent_run_from_local_http(
     )
     if isinstance(prepared, AgentRunInvocationResult):
         return prepared
-    preview = _AgentRunAdmissionPreview(
-        app_home=prepared.app_home,
-        decision=prepared.decision,
-        request=prepared.request,
-        execution_profile=prepared.execution_profile,
-        requested_agent_provider_id=prepared.requested_agent_provider_id,
-        requested_model_provider_id=prepared.requested_model_provider_id,
-        selected_agent_provider_id=prepared.binding.agent_provider_id,
-        selected_model_id=prepared.selected_model_id,
-        _storage_provider=prepared._storage_provider,
-    )
-    return preview, prepared.runtime_loading_result
+    return prepared, prepared.runtime_loading_result
 
 
 def _invoke_agent_run(
@@ -309,6 +312,7 @@ def _invoke_prepared_agent_run(
     agent_run_invocation_id: str | None = None,
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     conversation_history_source: AgentRunConversationHistorySourceReader | None = None,
+    reserved=False,
 ) -> AgentRunInvocationResult:
     app_home = preparation.app_home
     decision = preparation.decision
@@ -354,7 +358,13 @@ def _invoke_prepared_agent_run(
         initiator=prepared.initiator,
         execution_profile=preparation.execution_profile,
         storage_provider=storage_provider,
+        **({"http_preparation": preparation} if reserved else {}),
     )
+    if initialized.rejection is not None:
+        state, reason = initialized.rejection
+        return invocation_result(app_home=app_home, decision=decision, caller_plugin_id=caller_plugin_id,
+            agent_provider_id=agent_provider_id, model_provider_id=model_provider_id, model_id=model_id,
+            state=state, reason=reason)
     if initialized.state == "outcome_unknown":
         return invocation_result(
             app_home=app_home,
@@ -383,17 +393,21 @@ def _invoke_prepared_agent_run(
 
     current = None
     try:
-        with permission_read_session(
-            app_home, storage_provider, runtime_loading_result=preparation.runtime_loading_result,
-        ) as session:
-            initialized_facts = validate_agent_run_facts(
-                runtime=session.runtime, events=session.events,
-                relations=session.relations, job_id=lifecycle.job_id,
-            )
-            current = revalidate_agent_run_operation(
-                prepared=prepared, runtime_loading_result=preparation.runtime_loading_result,
-                storage_session=session,
-            )
+        locator = lifecycle_identity(lifecycle=lifecycle, agent_run_invocation_id=agent_run_invocation_id)
+        result = NotImplemented
+        if reserved and (permission_read_session, validate_agent_run_facts,
+                                                   revalidate_agent_run_operation) == _RUN_ADMISSION_READERS:
+            result = read_initialized_run(preparation, locator)
+        if result is NotImplemented:
+            with permission_read_session(
+                app_home, storage_provider, runtime_loading_result=preparation.runtime_loading_result,
+            ) as session:
+                initialized_facts = validate_agent_run_facts(runtime=session.runtime, events=session.events,
+                    relations=session.relations, job_id=lifecycle.job_id, locator=locator)
+                current = revalidate_agent_run_operation(prepared=prepared,
+                    runtime_loading_result=preparation.runtime_loading_result, storage_session=session)
+        else:
+            initialized_facts, current = result
     except PermissionGrantReadError:
         # Initialization committed, but no provider has been entered. The
         # closure writer must independently prove the exact running prefix;

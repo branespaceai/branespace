@@ -6,12 +6,20 @@ import hashlib
 import json
 from dataclasses import asdict, replace
 from datetime import UTC, datetime
+from types import MappingProxyType
 
 from oracledb import Connection
 
 from branespace.data_layer.oracle.database.statements import execute, row
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
-from branespace.data_layer.transactions.phase import repository_write
+from branespace.data_layer.transactions.canonical_commands import (
+    capture_command_implementations,
+    command_implementations_current,
+)
+from branespace.data_layer.transactions.command_receipts import (
+    command_receipt_write,
+    expiry_already_checked,
+)
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecord,
     CommandIdempotencyRecordState,
@@ -45,16 +53,67 @@ _DUPLICATES = {
 }
 
 
+_RECEIPT_OPERATIONS = MappingProxyType({
+    "prune": "DELETE FROM command_idempotency WHERE expires_at <= :now",
+    "reserve": """
+        INSERT INTO command_idempotency (
+            storage_key, command_name, command_origin, authority_scope,
+            caller_plugin_id, capability_name, requested_provider_id, profile_namespace,
+            idempotency_key, request_digest, state, selected_provider_id, invocation_id,
+            trace_event_id, trace_event_sequence, failure_category, failure_reason,
+            created_at, updated_at, expires_at
+        ) SELECT
+            :storage_key, :command_name, :command_origin, :authority_scope,
+            :caller_plugin_id, :capability_name, :requested_provider_id, :profile_namespace,
+            :idempotency_key, :request_digest, :state, :selected_provider_id, :invocation_id,
+            :trace_event_id, :trace_event_sequence, :failure_category, :failure_reason,
+            :created_at, :updated_at, :expires_at
+        FROM dual WHERE NOT EXISTS (
+            SELECT 1 FROM command_idempotency WHERE storage_key=:storage_key
+        )
+        """,
+    "finish": """
+        UPDATE command_idempotency SET state=:state,
+            selected_provider_id=:selected_provider_id, invocation_id=:invocation_id,
+            trace_event_id=:trace_event_id, trace_event_sequence=:trace_event_sequence,
+            failure_category=:failure_category, failure_reason=:failure_reason,
+            updated_at=:updated_at
+        WHERE
+        """,
+})
+
+
 class OracleCommandIdempotencyRegistry:
     def __init__(self, connection: Connection, transactions: OracleUnitOfWork) -> None:
         self._connection = connection
         self._transactions = transactions
 
-    def _write(self, statement, parameters):
+    def _write(self, operation, parameters, *, expected=None):
+        statement = _RECEIPT_OPERATIONS[operation]
+        if operation == "finish":
+            predicates = ["storage_key=:storage_key"]
+            previous = _parameters(expected)
+            previous.pop("storage_key")
+            bindings = {}
+            for name, value in previous.items():
+                if value is None:
+                    predicates.append(name + " IS NULL")
+                    continue
+                bind = "old_" + name
+                bindings[bind] = value
+                if name in _RECEIPT_CLOBS:
+                    predicates.append(f"DBMS_LOB.COMPARE({name},:{bind})=0")
+                else:
+                    predicates.append(f"{name}=:{bind}")
+            statement += " " + " AND ".join(predicates)
+            parameters = bindings | parameters
         # INSERT ... SELECT and DBMS_LOB.COMPARE consume SQL expressions.
         # The native expression binder preserves long Unicode values as LOBs.
         clob_binds = tuple(name for name in parameters if name.removeprefix("old_") in _RECEIPT_CLOBS)
-        with repository_write(self, self._transactions._scope):
+        original = command_implementations_current(_RECEIPT_IMPLEMENTATIONS, participants=(self,))
+        if original and operation == "prune" and expiry_already_checked(self, parameters["now"]):
+            return 0
+        with command_receipt_write(self, self._transactions._scope, original=original):
             return execute(self._connection, statement, parameters, clob_parameters=clob_binds)
 
     def get(
@@ -110,29 +169,13 @@ class OracleCommandIdempotencyRegistry:
             expires_at=normalized_expires,
         )
         self._write(
-            "DELETE FROM command_idempotency WHERE expires_at <= :now",
+            "prune",
             {"now": normalized_now},
         )
         # The Core writer serializes reservations. The unique key also fences
         # an independent insert. Read the actual row for both outcomes.
         inserted = self._write(
-            """
-            INSERT INTO command_idempotency (
-                storage_key, command_name, command_origin, authority_scope,
-                caller_plugin_id, capability_name, requested_provider_id, profile_namespace,
-                idempotency_key, request_digest, state, selected_provider_id, invocation_id,
-                trace_event_id, trace_event_sequence, failure_category, failure_reason,
-                created_at, updated_at, expires_at
-            ) SELECT
-                :storage_key, :command_name, :command_origin, :authority_scope,
-                :caller_plugin_id, :capability_name, :requested_provider_id, :profile_namespace,
-                :idempotency_key, :request_digest, :state, :selected_provider_id, :invocation_id,
-                :trace_event_id, :trace_event_sequence, :failure_category, :failure_reason,
-                :created_at, :updated_at, :expires_at
-            FROM dual WHERE NOT EXISTS (
-                SELECT 1 FROM command_idempotency WHERE storage_key=:storage_key
-            )
-            """,
+            "reserve",
             _parameters(record),
         )
         existing = self.get(scope=scope, idempotency_key=record.idempotency_key)
@@ -257,29 +300,9 @@ class OracleCommandIdempotencyRegistry:
         )
         # A separate SELECT FOR UPDATE advances Oracle's transaction step even
         # before the UPDATE. Match the entire expected row in the mutation.
-        predicates = ["storage_key=:storage_key"]
-        previous = _parameters(expected)
-        previous.pop("storage_key")
-        bindings = {}
-        for name, value in previous.items():
-            if value is None:
-                predicates.append(name + " IS NULL")
-                continue
-            bind = "old_" + name
-            bindings[bind] = value
-            if name in _RECEIPT_CLOBS:
-                predicates.append(f"DBMS_LOB.COMPARE({name},:{bind})=0")
-            else:
-                predicates.append(f"{name}=:{bind}")
         count = self._write(
-            """
-            UPDATE command_idempotency SET state=:state,
-                selected_provider_id=:selected_provider_id, invocation_id=:invocation_id,
-                trace_event_id=:trace_event_id, trace_event_sequence=:trace_event_sequence,
-                failure_category=:failure_category, failure_reason=:failure_reason,
-                updated_at=:updated_at
-            WHERE """ + " AND ".join(predicates),
-            bindings | {
+            "finish",
+            {
                 "storage_key": storage_key,
                 "state": state.value,
                 "selected_provider_id": selected_provider_id,
@@ -290,6 +313,7 @@ class OracleCommandIdempotencyRegistry:
                 "failure_reason": failure_reason,
                 "updated_at": finished.updated_at,
             },
+            expected=expected,
         )
         stored = self.get(scope=scope, idempotency_key=idempotency_key)
         if count == 0:
@@ -336,3 +360,6 @@ def _canonical_timestamp(field_name: str, value: str) -> str:
             f"{field_name} must be a canonical UTC timestamp with second precision."
         )
     return normalized
+
+
+_RECEIPT_IMPLEMENTATIONS = capture_command_implementations(globals())

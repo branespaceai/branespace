@@ -4,6 +4,7 @@ import re
 import struct
 import unittest
 from dataclasses import replace
+from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -15,6 +16,9 @@ from branespace.kernel.ports.memory.corpus import (
     MemoryRetainedItem,
 )
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
+)
 from tests.integration.relevance.storage.fixture import (
     MySQLVectorFixture,
     OracleVectorFixture,
@@ -223,6 +227,34 @@ class MemoryCorpusContract:
             self.assertEqual(seen, sorted(item.memory_id for item in items))
             kwargs["exclude_causal_id"] = obs.causal_exclusion_id
             self.assertEqual(store.read_page(**kwargs), ())
+
+    def test_corpus_snapshot_reads_generation_and_high_water_in_one_statement(self):
+        owner, observation, generation, items = self.facts()
+        for populated in (False, True):
+            if populated:
+                self.publish((owner, observation, generation, items))
+            meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+            with self.provider.session() as session, session.read_snapshot():
+                with meter.enabled(), meter.measure("snapshot"):
+                    snapshot = session.memory_corpus.snapshot(owner=owner)
+            report = meter.report()
+            self.assertTrue(report["valid"])
+            self.assertEqual(report["windows"]["snapshot"]["product"]["execute"], 1)
+            self.assertEqual(snapshot.generation, generation if populated else None)
+            self.assertEqual(snapshot.high_water_sequence > 0, populated)
+
+    def test_retained_receipt_reads_all_eight_items_in_one_statement(self):
+        facts = self.facts(count=8)
+        owner, observation, _, _ = facts
+        published = self.publish(facts)
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with self.provider.session() as session, session.read_snapshot():
+            with meter.enabled(), meter.measure("receipt"):
+                actual = session.memory_corpus.read_receipt(owner=owner, observation_id=observation.observation_id)
+        self.assertEqual(actual, published)
+        report = meter.report()
+        self.assertTrue(report["valid"])
+        self.assertEqual(report["windows"]["receipt"]["product"]["execute"], 1)
 
     def test_stale_generation_and_unrelated_transaction_are_rejected(self):
         facts = self.facts()

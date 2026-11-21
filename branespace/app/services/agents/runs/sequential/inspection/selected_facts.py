@@ -108,6 +108,18 @@ _ROLE_TYPES = {
 }
 
 
+def inspection_move_chunks(runtime, run_id, acquired):
+    """A complete short prefix already includes the evidence of end-of-inventory."""
+    if acquired is not None:
+        if acquired.moves:
+            yield acquired.moves
+        return
+    count = 0
+    while chunk := runtime.read_moves_for_run(run_id=run_id, after_sequence=count, limit=100):
+        yield chunk
+        count += len(chunk)
+
+
 def read_move_evidence(storage, moves, *, invocation_id, include_runtime=False):
     """Batch independent role windows, then dependent model-child windows.
 

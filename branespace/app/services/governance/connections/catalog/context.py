@@ -7,6 +7,7 @@ from threading import current_thread
 
 from branespace.app.services.governance.connections.catalog.credentials import (
     create_catalog_bearer_custody,
+    release_catalog_oauth,
 )
 from branespace.app.services.governance.connections.catalog.runtime_observation import (
     report_catalog_review_failure,
@@ -113,6 +114,10 @@ class _CatalogContext:
 
     def require_oauth_access_token(self):
         try:
+            if self._bearer is None:
+                released = release_catalog_oauth(self)
+                if released is not NotImplemented:
+                    return released
             self._require_live()
             if self._bearer is None:
                 self._bearer = create_catalog_bearer_custody(self)
@@ -155,7 +160,7 @@ class _CatalogContext:
         self._poisoned = True
         raise RemoteCatalogContextUnavailable
 
-    def _require_live(self):
+    def _require_local(self):
         # Check thread before touching runtime locks: a provider may join a
         # misbehaving callback thread while holding its own invocation scope.
         if (
@@ -170,6 +175,9 @@ class _CatalogContext:
         ):
             raise RemoteCatalogContextUnavailable
         self._scope._run_while_active(lambda: None)
+
+    def _require_live(self):
+        self._require_local()
         if self._require_parent_current is not None:
             try:
                 self._require_parent_current()
@@ -183,3 +191,7 @@ class _CatalogContext:
         if self._bearer is not None:
             self._bearer.close()
         self._raw_admission = None
+
+
+_RELEASE_METHODS = tuple((name, getattr(_CatalogContext, name)) for name in
+                         ("_require_live", "_require_local", "require_oauth_access_token"))

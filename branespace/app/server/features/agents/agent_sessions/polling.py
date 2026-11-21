@@ -27,6 +27,7 @@ class AgentWorkPolling:
         self._value = None
         self._relevance_listeners = set()
         self._observing = False
+        self._fresh_on_resume = False
         self._hold = None
         self._wake = Event()
         self._changes = (provider.local_changes
@@ -91,10 +92,16 @@ class AgentWorkPolling:
         with self._condition:
             if self._stop.is_set() or self._hold is not None:
                 return True
+            if self._fresh_on_resume:
+                reconcile, self._fresh_on_resume = True, False
             self._observing = True
         value = None
         try:
-            value = self._provider.agent_work_availability(due_at=timestamp(datetime.now(UTC)))
+            take = getattr(type(self._changes), "take_committed_agent_work", None)
+            if take is not None and not reconcile:
+                value = take(self._changes, self._provider)
+            if value is None:
+                value = self._provider.agent_work_availability(due_at=timestamp(datetime.now(UTC)))
             if type(value) is not AgentWorkAvailability:
                 value = None
         except Exception:
@@ -158,6 +165,7 @@ class AgentWorkPolling:
         with self._condition:
             self._require_hold(hold)
             self._hold = None
+            self._fresh_on_resume = True
             self._wake.set()
 
     def stop(self):
@@ -188,10 +196,24 @@ class _Subscription:
             with self._owner._condition:
                 self._drained = accepted_sequence, self._owner._reconciliation
 
+    def acknowledge_pending(self, observed):
+        """The writer settled or claimed this revision's sole candidate conversation."""
+        if (self._kind == "pending" and type(observed) is AgentWorkAvailability
+                and observed.pending_inputs and observed.pending_session is not None
+                and observed.pending_revision is not None):
+            with self._owner._condition:
+                self._drained = observed.pending_revision, self._last_reconciliation, observed.pending_session
+
     def _consume_drained(self):
         owner, value = self._owner, self._owner._value
-        if (self._drained is not None and not self._interrupted and value is not None
-                and value.queued_turns and self._drained == (value.queued_revision, owner._reconciliation)):
+        if self._drained is None or self._interrupted or value is None:
+            return False
+        if self._kind == "pending":
+            matches = (value.pending_inputs and self._drained ==
+                       (value.pending_revision, owner._reconciliation, value.pending_session))
+        else:
+            matches = value.queued_turns and self._drained == (value.queued_revision, owner._reconciliation)
+        if matches:
             self._sequence = self._current_sequence()
             return True
         return False
@@ -251,7 +273,7 @@ class _Subscription:
         self._last_reconciliation = owner._reconciliation
         if value is None or owner._stop.is_set() or owner._hold is not None:
             raise CoreStorageUnavailable("Agent work observation is unavailable.")
-        if interrupted and not changed:
+        if interrupted and (not changed or self._kind == "pending" and self._consume_drained()):
             return None
         return value
 

@@ -470,8 +470,20 @@ class AgentSessionWorker:
             )
             return
 
+        selected_history = ()
+
         def invoke():
             with ExitStack() as lifetime:
+                def read_history(authority_revalidator):
+                    nonlocal selected_history
+                    source = self._service.read_bounded_conversation_history(
+                        claimed=claimed, generation_id=self._generation_id,
+                        authority_revalidator=authority_revalidator,
+                        context_activity_sink=core_activity_sink, _prompt_lifetime=lifetime,
+                    )
+                    selected_history = getattr(source, "selected_turns", ())
+                    return source
+
                 return self._command.invoke(
                     authority_scope=self._authority_scope,
                     idempotency_key=_agent_run_idempotency_key(claimed.turn_id),
@@ -481,14 +493,7 @@ class AgentSessionWorker:
                     request_payload=request_payload,
                     activity_sink=agent_activity_sink,
                     execution_profile=claimed.execution_profile,
-                    conversation_history_source=lambda authority_revalidator: (
-                        self._service.read_bounded_conversation_history(
-                            claimed=claimed,
-                            generation_id=self._generation_id,
-                            authority_revalidator=authority_revalidator,
-                            context_activity_sink=core_activity_sink, _prompt_lifetime=lifetime,
-                        )
-                    ),
+                    conversation_history_source=read_history,
                 )
 
         try:
@@ -522,8 +527,13 @@ class AgentSessionWorker:
             and _projection_response_identity_matches(projection)
         ):
             try:
+                completion = self._service.complete_turn
+                history = {}
+                if (getattr(completion, "__func__", None) is AgentSessionService.complete_turn
+                        and type(selected_history) is tuple and selected_history):
+                    history["_selected_history"] = selected_history
                 await asyncio.to_thread(
-                    self._service.complete_turn,
+                    completion, **history,
                     claimed=claimed,
                     generation_id=self._generation_id,
                     response_payload=projection.response_payload,

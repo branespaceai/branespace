@@ -58,7 +58,7 @@ class MySQLRelationStore:
 
         self._transactions.require_readable(self._connection)
         return read_relation_matches(
-            self._connection, selectors, dialect='mysql', decode=_relation
+            self._connection, selectors, store=self, dialect='mysql', decode=_relation
         )
 
     def get_relations(self, relation_ids) -> dict[str, Relation]:

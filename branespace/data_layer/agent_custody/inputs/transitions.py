@@ -18,6 +18,34 @@ from branespace.kernel.domain.agents.sessions.pending_inputs import (
 )
 
 
+def input_column(dialect, name):
+    return '"' + name.upper() + '"' if dialect == "oracle" else name
+
+
+def input_publication_sql(writer, record, event_id):
+    native = _Native(writer.dialect)
+    values = dict(record.payload(), latest_event_id=event_id)
+    arguments = ",".join(native.bind("pi_" + key) for key in values)
+    columns = ",".join(input_column(writer.dialect, key) for key in values)
+    # PostgreSQL's CTEs share one snapshot. Depend on the preceding body-reference
+    # INSERT explicitly so every FK is satisfied even when the body already existed.
+    if writer.dialect == "postgresql":
+        source = f"SELECT {arguments} FROM written_body_ref WHERE brane_id={native.bind('pi_input_id')}"
+    else:
+        source = f"VALUES ({arguments})"
+    return (f"INSERT INTO {native.table('conversation_pending_inputs')} ({columns}) {source}",
+            {"pi_" + k: v for k, v in values.items()})
+
+
+def write_input_publication(writer, arguments):
+    if writer.dialect == "sqlite":
+        writer.connection.execute("INSERT INTO pending_input_publications VALUES (?,?,?,?,?,?,?,?,?)",
+                                  arguments).close()
+    else:
+        from branespace.data_layer.mysql.database.statements import execute
+        execute(writer.connection, "CALL core_publish_pending_input(%s,%s,%s,%s,%s,%s,%s,%s,%s)", arguments)
+
+
 def prepare_state_write(store, record, previous, content, preserved):
     if (not preserved or content is not None or previous is None
             or previous.command_object_id != record.command_object_id or previous.position != record.position
@@ -162,11 +190,33 @@ def acknowledge_state(store, record, previous, event, *, checked_turn=None):
         joined = (f" JOIN {native.table('relations')} r ON r.id={native.bind('link_id')} "
                   f"JOIN {native.table('relation_participants')} m ON m.relation_id=r.id ")
         bindings["link_id"] = link["relation_id"]
-    rows = _read(store._connection,
-        "SELECT e.*," + ",".join(projected) + extra + f" FROM {native.table('events')} e "
-        f"JOIN {native.table('conversation_pending_inputs')} p ON p.latest_event_id=e.id " + joined +
-        f"WHERE e.id={native.bind('eid')} AND p.input_id={native.bind('input_id')}",
-        bindings, dialect=native.dialect, bound=2 if link else 1)
+    from_where = (
+        f" FROM {native.table('events')} e JOIN {native.table('conversation_pending_inputs')} p "
+        f"ON p.latest_event_id=e.id {joined} WHERE e.id={native.bind('eid')} "
+        f"AND p.input_id={native.bind('input_id')}"
+    )
+    rows = NotImplemented
+    if link is None and record.state in {"dispatching", "completed"}:
+        from branespace.data_layer.transactions.admission import writer_receipt_records
+        from branespace.data_layer.transactions.fact_readers import installed_fact_components
+
+        # The queued claim or settlement ends in this immutable receipt. Read
+        # the native writer witness with it while the mutation is still excluded.
+        event_fields = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
+        names = (*event_fields, *("input_" + name for name in fields))
+        part = (
+            ("input_receipt AS (SELECT " + ",".join(["e." + name for name in event_fields] + projected)
+             + from_where + ")",),
+            ("SELECT 'input_receipt' AS record_role,id AS record_key,0 AS record_position FROM input_receipt",),
+            tuple("ir." + name + " AS ir_" + name for name in names),
+            ("LEFT JOIN input_receipt ir ON k.record_role='input_receipt' AND ir.id=k.record_key",), bindings,
+        )
+        current = writer_receipt_records(phase, installed_fact_components(native.dialect), (part,), 1)
+        if current is not NotImplemented:
+            rows = tuple({name: row["ir_" + name] for name in names} for row in current)
+    if rows is NotImplemented:
+        rows = _read(store._connection, "SELECT e.*," + ",".join(projected) + extra + from_where,
+                     bindings, dialect=native.dialect, bound=2 if link else 1)
     if len(rows) == (2 if link else 1):
         receipt = store._input_reads.decode(rows[0])
         if link:

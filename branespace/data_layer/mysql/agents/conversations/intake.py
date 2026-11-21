@@ -157,12 +157,12 @@ class MySQLDirectIntakeGuard:
             pending_actor_ids=actors,
         )
 
-    def _facts(self, conversation_id, *, claims=None):
+    def _facts(self, conversation_id, *, claims=None, command=None):
         raw_events, rows, _ = read_current_intake(
             lambda sql, params: native_rows(self._connection, sql, params),
             conversation_id,
             dialect="mysql",
-            claims=claims,
+            claims=claims, command=command,
         )
         events = [_event(row) for row in raw_events]
         for row in rows[0]:
@@ -171,3 +171,6 @@ class MySQLDirectIntakeGuard:
             events, rows[2]
         )
         return events, rows
+
+
+_CLAIM_INTAKE = (MySQLDirectIntakeGuard, MySQLDirectIntakeGuard._facts)

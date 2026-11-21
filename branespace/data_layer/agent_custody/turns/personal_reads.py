@@ -96,14 +96,8 @@ def read_personal_turn_set(personal, turn_ids, *, conversation_id, principal_sco
 
 def _inventory_rows(connection, identities, *, dialect, page=None):
     """One set of projections, bounded lifecycle facts and attachment witnesses."""
-    from branespace.data_layer.agent_custody.graph_sets.rowsets import (
-        oracle_packed_array,
-        packed_rows,
-        unpack,
-    )
-
     native = _Native(dialect)
-    bind, table = native.bind, native.table
+    bind = native.bind
     dual = " FROM dual" if dialect == "oracle" else ""
     if page is None:
         parameters = {f"ptr_id_{i}": value for i, value in enumerate(identities)}
@@ -120,6 +114,22 @@ def _inventory_rows(connection, identities, *, dialect, page=None):
         requested = [*ctes, "requested AS (" + selection + ")"]
         bound = page["limit"]
         order = " ORDER BY q.accepted_sequence " + ("DESC" if page["terminal"] else "ASC")
+    ctes, statement = inventory_query(native, requested, parameters)
+    records = _read(connection, "WITH " + ",".join(ctes) + " " + statement + order,
+                    parameters, dialect=dialect, bound=bound)
+    if page is not None:
+        identities = tuple(validate_uuid("turn_id", row["inventory_turn_id"]) for row in records)
+    return inventory_records(records, identities)
+
+
+def inventory_query(native, requested, parameters):
+    """Select each requested turn, its ordered lifecycle and its attachment evidence."""
+    from branespace.data_layer.agent_custody.graph_sets.rowsets import (
+        oracle_packed_array,
+        packed_rows,
+    )
+
+    dialect, bind, table = native.dialect, native.bind, native.table
     cohort = "history_transition_id" if dialect == "sqlite" else "history_id"
     fields = (*TURN_FIELDS, *SELECTION_FIELDS, cohort)
     kinds = {f"ptr_kind_{i}": kind for i, kind in enumerate(TURN_EVENT_TYPES)}
@@ -164,8 +174,7 @@ def _inventory_rows(connection, identities, *, dialect, page=None):
             "attachments a", "a.turn_id=q.turn_id AND a.ordinal<=9", dialect=dialect)
         first_sequence = "(SELECT MIN(sequence) FROM lifecycle l WHERE l.selected_turn_id=q.turn_id)"
         last_sequence = "(SELECT MAX(sequence) FROM lifecycle l WHERE l.selected_turn_id=q.turn_id)"
-    query = ("WITH " + ",".join(ctes)
-        + " SELECT " + hint + "q.turn_id AS inventory_turn_id,"
+    query = ("SELECT " + hint + "q.turn_id AS inventory_turn_id,"
         + ",".join(f"t.{name} AS ctx_turn_{name}" for name in fields)
         + "," + event_rows + " AS lifecycle_rows," + attachment_rows + " AS attachment_rows,"
         + f"CASE WHEN EXISTS (SELECT 1 FROM {table('core_history_deletion_exclusions')}) "
@@ -182,9 +191,13 @@ def _inventory_rows(connection, identities, *, dialect, page=None):
         + f"LEFT JOIN {table('conversation_agent_turns')} t ON t.turn_id=q.turn_id" + joins)
     parameters.update(ptr_exclusion_kind=RESTORED_DELETION_EVENT,
         ptr_attachment_kind=CORE_CONVERSATION_TURN_INPUT_ARTIFACT_VERSION_RELATION_TYPE)
-    records = _read(connection, query + order, parameters, dialect=dialect, bound=bound)
-    if page is not None:
-        identities = tuple(validate_uuid("turn_id", row["inventory_turn_id"]) for row in records)
+    return ctes, query
+
+
+def inventory_records(records, identities):
+    from branespace.data_layer.agent_custody.graph_sets.rowsets import unpack
+
+    attachment_fields = (*_ATTACHMENT_FIELDS, "relation_id", "egress_confirmed")
     if len(records) != len(identities) or {r["inventory_turn_id"] for r in records} != set(identities) or (
         len(set(identities)) != len(identities)
     ):
@@ -204,6 +217,57 @@ def _inventory_rows(connection, identities, *, dialect, page=None):
             "ptr_exclusions", "ptr_transition", "ptr_attachment_graph")}})
         selected[record["inventory_turn_id"]] = tuple(rows)
     return tuple(selected[identity] for identity in identities)
+
+
+def observe_queue_turn(store, conversation, row):
+    """Supply the registered getter with the turn already read beside its private owner."""
+    if not store._input_reads.eligible(store):
+        return
+    personal = store._personal_turns
+    reader = getattr(personal, "_read_adapter", None)
+    current = store._require()
+    if (type(reader) is not PersonalTurnReadAdapter or not reader._share_records(personal)
+            or not reader._inventory_program(personal, current)):
+        return
+    principal = store._principal_scope
+    ownership = store._ownership.get_owned(conversation.conversation_id, principal)
+    if ownership is None:
+        raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
+    observe_private_turn(personal, principal, current, ownership, conversation.latest_turn_id, row)
+
+
+def observe_private_turn(personal, principal, current, ownership, identity, row, *, notice=None):
+    from branespace.data_layer.transactions.admission_rows import (
+        phase_record_observations,
+        read_observed_record,
+    )
+
+    reader = personal._read_adapter
+    phase = personal._transactions._storage_phase
+    if (phase is None or phase_record_observations(phase) is None
+            or type(reader) is not PersonalTurnReadAdapter or not reader._inventory_program(personal, current)
+            or not reader._share_records(personal)):
+        return
+    facts, = inventory_records((row,), (identity,))
+    key = (identity, principal, current, None)
+    def related(record):
+        if record is None or record is NotImplemented:
+            return {}
+        additional = {(*key, ownership, False): record}
+        if record.command_origin != "remote.channel":
+            additional[(*key, None, True)] = record
+        return additional
+    record = read_observed_record(personal, participant="personal_turns",
+        key=(*key, None, False), read=lambda: reader._decode(personal, facts, principal, current, ownership),
+        related=related)
+    if (notice is not None and type(record) is AgentSessionTurnRecord and record.turn_id == identity
+            and not record.attachments and record.command_origin == "local.http"
+            and record.conversation_id == ownership.resource_id):
+        latest = [item for item in facts if item["record_role"] == "ctx_lifecycle"
+                  and item["ctx_event_id"] == record.latest_event_id]
+        if len(latest) == 1:
+            event = event_decoder(reader.dialect)({name: latest[0]["ctx_event_" + name] for name in EVENT_FIELDS})
+            notice.append((record, event))
 
 
 def read_history_page(personal, conversation_id, before_sequence, limit, principal, profiles, current):
@@ -392,13 +456,19 @@ class PersonalTurnReadAdapter:
         identities = tuple(validate_uuid("turn_id", value) for value in identities)
         if len(set(identities)) != len(identities):
             raise AgentSessionTurnValidationError("Personal inventory contains duplicate turns.")
+
         def read(keys):
-            selected = []
+            if not keys:
+                return ()
             requested = tuple(key[0] for key in keys)
-            for offset in range(0, len(requested), 100):
-                facts = _inventory_rows(personal._connection, requested[offset:offset + 100], dialect=self.dialect)
-                selected.extend(self._decode(personal, rows, principal, current, ownership) for rows in facts)
-            return tuple(selected)
+            from branespace.data_layer.agent_custody.context_journal.answer_history import (
+                observed_inventory,
+            )
+
+            facts = observed_inventory(personal, requested) if self._share_records(personal) else None
+            if facts is None:
+                facts = _inventory_rows(personal._connection, requested, dialect=self.dialect)
+            return tuple(self._decode(personal, rows, principal, current, ownership) for rows in facts)
 
         keys = tuple((identity, principal, current, None, ownership, False) for identity in identities)
         if not self._share_records(personal):

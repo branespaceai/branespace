@@ -118,6 +118,7 @@ class ContextCurrentnessRequest:
     principal: PrincipalScope
     conversation_id: str
     owner: ConversationContextSelector | RoutingContextSelector
+    fresh_authority: bool = False
 
     def __post_init__(self):
         if (
@@ -126,6 +127,7 @@ class ContextCurrentnessRequest:
             or type(self.authority) is not RuntimeAuthorityRequest
             or type(self.principal) is not PrincipalScope
             or type(self.owner) not in {ConversationContextSelector, RoutingContextSelector}
+            or type(self.fresh_authority) is not bool
         ):
             raise ValueError("Context currentness request is invalid.")
         self.authority.__post_init__()

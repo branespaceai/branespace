@@ -16,7 +16,7 @@ def connection_storage(
 
 
 @contextmanager
-def connection_read_session(provider, *, expected_history=None):
+def connection_read_session(provider, *, expected_history=None, runtime_cursor=None):
     """One admitted snapshot for the complete current metadata read.
 
     Repositories share its history and standing facts. The native owner still
@@ -32,9 +32,13 @@ def connection_read_session(provider, *, expected_history=None):
         with provider.session(readonly=True) as storage, storage.read_snapshot():
             yield storage
         return
-    with (provider.phase_session(readonly=True, expected_history=expected_history) as owner,
-          owner.admitted_read() as (storage, _)):
-        yield storage
+    from branespace.app.runtime.storage.selection import preparation_admission
+
+    with provider.phase_session(readonly=True, expected_history=expected_history) as owner:
+        boundary = (owner.admitted_read() if runtime_cursor is None else
+                    preparation_admission(provider, owner, writer=False, runtime_hint=runtime_cursor))
+        with boundary as (storage, _):
+            yield storage
 
 
 class CurrentConnectionTransaction:

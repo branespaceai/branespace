@@ -235,6 +235,20 @@ def catalog_coordinate_parts(bind, dialect):
     )
 
 
+def catalog_recipient_parts(bind, authorization_id):
+    """Read the denial row for the same authorization's current binding."""
+    return (
+        ("catalog_recipient AS (SELECT h.authorization_id,h.binding_digest,CASE WHEN EXISTS "
+         "(SELECT 1 FROM oauth_recipient_rejections r WHERE r.binding_digest=h.binding_digest) "
+         "THEN h.binding_digest END AS rejected_digest FROM oauth_ceremony_heads h WHERE h.authorization_id="
+         + bind("catalog_authorization") + " AND h.binding_digest IS NOT NULL)",),
+        (_key("catalog_recipient", "authorization_id", "catalog_recipient"),),
+        ("cr.binding_digest AS recipient_binding", "cr.rejected_digest AS recipient_rejected"),
+        ("LEFT JOIN catalog_recipient cr ON k.record_role='catalog_recipient' AND cr.authorization_id=k.record_key",),
+        {"catalog_authorization": authorization_id},
+    )
+
+
 def current_input_query_parts(roots, *, bind, dialect):
     """Return CTEs, scalar keys, outer columns/joins and named parameters.
 

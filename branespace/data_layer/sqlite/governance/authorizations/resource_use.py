@@ -13,6 +13,7 @@ from branespace.data_layer.authorization_journal.resource.resource_custody impor
     require_tool_custody_closure,
     tool_custody_closure_receipt,
 )
+from branespace.data_layer.authorization_journal.source.provenance import resource_binding
 from branespace.data_layer.sqlite.agents.delegations.tool_invocations import (
     SQLiteToolInvocationStore,
 )
@@ -98,13 +99,13 @@ def require_recipient_current(database, transactions, binding_digest):
     """Read denial rows once per unchanged phase; decide on every call."""
     def read():
         row = database.execute(
-            "SELECT 1 FROM oauth_recipient_rejections WHERE binding_digest = ? LIMIT 1",
+            "SELECT binding_digest FROM oauth_recipient_rejections WHERE binding_digest = ? LIMIT 1",
             (binding_digest,),
         ).fetchone()
         return None if row is None else dict(row)
 
     rejection = (read_phase_authority(transactions, database,
-        (__name__, "recipient_rejection", binding_digest), read)
+        ("oauth_recipient_rejection", "sqlite", binding_digest), read)
         if type(binding_digest) is str else read())
     if rejection is not None:
         raise OAuthResourceUseUnavailable
@@ -389,7 +390,7 @@ def _resource_reservation_state(
         require_presenter_decision=unavailable,
         require_coordinator_start=unavailable,
     )
-    snapshot = journal.get_for_binding_digest(binding_digest)
+    snapshot = resource_binding(journal, binding_digest)
     selections = SQLiteAuthorizationRegistrationSelectionStore(
         database, transactions=transactions, require_choice_current=unavailable
     )

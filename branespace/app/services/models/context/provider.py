@@ -1,7 +1,7 @@
 """Exact admitted compaction capability and settings for a saved Profile."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from uuid import uuid4
 
@@ -296,6 +296,7 @@ class BoundCompactionProvider:
                 or current_request != request):
             raise ContextBudgetError("context currentness selectors changed")
         if facts is None:
+            request = replace(request, fresh_authority=True)
             facts = self.storage.context_currentness_facts(request)
         return self.require_facts(facts, request=request, publication=publication)
 

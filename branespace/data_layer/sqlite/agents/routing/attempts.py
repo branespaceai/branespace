@@ -5,6 +5,7 @@ from contextlib import closing, nullcontext
 from uuid import UUID, uuid5
 
 from branespace.data_layer.agent_custody.inputs.routing_reads import RoutingReadAdapter
+from branespace.data_layer.agent_custody.inputs.routing_writes import publish_route
 from branespace.data_layer.sqlite.runtime.history import SQLiteHistoryReader
 from branespace.data_layer.sqlite.substrate.branes.store import SQLiteBraneStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore, event_from_row
@@ -108,14 +109,18 @@ class SQLiteRoutingAttemptStore:
 
     def _is_current(self, record):
         # Call only after get() has proved the projection against canonical facts.
-        return bool(
-            self._db.execute(
-                "SELECT history_transition_id IS "
-                + _CURRENT_TRANSITION
-                + " FROM conversation_routing_attempts WHERE attempt_id = ?",
-                (record.attempt_id,),
-            ).fetchone()[0]
-        )
+        from branespace.data_layer.transactions.admission_rows import read_observed_record
+
+        def read():
+            return bool(self._db.execute(
+                "SELECT history_transition_id IS " + _CURRENT_TRANSITION
+                + " FROM conversation_routing_attempts WHERE attempt_id = ?", (record.attempt_id,),
+            ).fetchone()[0])
+
+        if not _ROUTING_READS.eligible(self):
+            return read()
+        return read_observed_record(self, participant="routing_attempts", key=("current_history", record.attempt_id),
+                                    read=read)
 
     def _records(
         self, projected, canonical, values=(), *, limit=2, descending=False, current_only=False
@@ -218,8 +223,21 @@ class SQLiteRoutingAttemptStore:
 
     def active_for_conversation(self, session_id):
         require_correlation_id(session_id)
+        from branespace.data_layer.agent_custody.inputs.routing_reads import observed_active_route
+
+        if _ROUTING_READS.eligible(self):
+            record = observed_active_route(self, session_id, lambda: self._active_for_conversation(session_id))
+        else:
+            record = self._active_for_conversation(session_id)
+        if record is not None and (
+            record.session_id != session_id or record.state not in ROUTING_ACTIVE_STATES
+        ):
+            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
+        return record
+
+    def _active_for_conversation(self, session_id):
         active = "state IN ('reserved', 'classifying', 'selected', 'dispatching')"
-        record = self._one(
+        return self._one(
             self._records(
                 "conversation_id = ? AND " + active,
                 "session_id = ? AND " + active,
@@ -227,11 +245,6 @@ class SQLiteRoutingAttemptStore:
                 current_only=True,
             )
         )
-        if record is not None and (
-            record.session_id != session_id or record.state not in ROUTING_ACTIVE_STATES
-        ):
-            raise RoutingAttemptConflict("routing_attempt_inventory_invalid")
-        return record
 
     def pending(self):
         active = "state IN ('reserved', 'classifying', 'selected', 'dispatching')"
@@ -257,16 +270,19 @@ class SQLiteRoutingAttemptStore:
 
     def reserve(self, record, *, scope=None):
         self._writer(scope)
+        if type(record) is not RoutingAttempt or record.revision != 1 or record.state != "reserved":
+            raise RoutingAttemptConflict("routing_attempt_reservation_invalid")
+        previous = self.by_request(record.request_key_digest)
+        if previous is not None:
+            if previous.request_digest != record.request_digest:
+                raise RoutingAttemptConflict("routing_attempt_request_changed")
+            return previous, False
+        if self.active_for_conversation(record.session_id) is not None:
+            raise RoutingAttemptConflict("routing_conversation_busy")
+        written = publish_route(self, _ROUTING_READS, None, record, scope)
+        if written is not NotImplemented:
+            return written, True
         with repository_write(self, scope):
-            if type(record) is not RoutingAttempt or record.revision != 1 or record.state != "reserved":
-                raise RoutingAttemptConflict("routing_attempt_reservation_invalid")
-            previous = self.by_request(record.request_key_digest)
-            if previous is not None:
-                if previous.request_digest != record.request_digest:
-                    raise RoutingAttemptConflict("routing_attempt_request_changed")
-                return previous, False
-            if self.active_for_conversation(record.session_id) is not None:
-                raise RoutingAttemptConflict("routing_conversation_busy")
             event = self._append(record)
             self._branes.create_brane(
                 brane_id=record.attempt_id, brane_type=ROUTING_ATTEMPT_BRANE, source_event_id=event.id
@@ -301,8 +317,11 @@ class SQLiteRoutingAttemptStore:
             raise RoutingAttemptConflict("routing_attempt_revision_changed")
         if not self._is_current(expected):
             raise RoutingAttemptConflict("routing_attempt_history_changed")
+        current = expected.advance(**changes)
+        written = publish_route(self, _ROUTING_READS, expected, current, scope)
+        if written is not NotImplemented:
+            return written
         with repository_write(self, scope):
-            current = expected.advance(**changes)
             event = self._append(current)
             self._db.execute(
                 """UPDATE conversation_routing_attempts SET state = ?, revision = ?, turn_id = ?,
@@ -389,4 +408,7 @@ class SQLiteRoutingAttemptStore:
 
 
 
-_ROUTING_READS = RoutingReadAdapter(SQLiteRoutingAttemptStore, "sqlite")
+_ROUTING_READS = RoutingReadAdapter(
+    SQLiteRoutingAttemptStore, "sqlite",
+    write_stores=(SQLiteEventStore, SQLiteBraneStore, SQLiteRelationStore),
+)

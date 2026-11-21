@@ -7,6 +7,7 @@ from functools import partial
 from typing import Any
 
 from branespace.app.services.agents.conversations.messages.message_graph import (
+    prepare_turn_message,
     record_message_graph_with_links,
 )
 from branespace.app.services.agents.sessions.contracts.errors import (
@@ -19,12 +20,15 @@ from branespace.kernel.domain.agents.runs.agent_run_artifacts import (
     AgentRunArtifactDraft,
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
+    AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
+    AGENT_SESSION_TURN_EVENT_SOURCE,
     CORE_CONVERSATION_TURN_EXECUTED_AS_AGENT_RUN_RELATION_TYPE,
     CORE_CONVERSATION_TURN_GENERATED_ARTIFACT_VERSION_RELATION_TYPE,
     CORE_CONVERSATION_TURN_GENERATED_MESSAGE_RELATION_TYPE,
     CORE_MESSAGE_GENERATED_BY_AGENT_RUN_RELATION_TYPE,
     AgentSessionTurnAttachment,
     AgentSessionTurnOutputArtifact,
+    turn_event_payload,
 )
 from branespace.kernel.domain.substrate.branes import (
     RelationDraft,
@@ -146,9 +150,49 @@ def _record_turn_execution_relation(
     )
 
 
+def completion_event_fields(
+    message_id, content_id, artifacts, *, current, actor_id, invocation_id, job_id, run_id,
+    move_id, terminal_id=None, input_ids=(),
+):
+    return dict(
+        event_type=AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
+        actor_id=actor_id,
+        source=AGENT_SESSION_TURN_EVENT_SOURCE,
+        payload=turn_event_payload(
+            dict(turn_id=current.turn_id, conversation_id=current.conversation_id,
+                 output_message_id=message_id, output_content_object_id=content_id,
+                 agent_run_invocation_id=invocation_id, job_id=job_id, run_id=run_id,
+                 move_id=move_id, model_invocation_terminal_event_id=terminal_id,
+                 model_input_message_ids=list(input_ids), previous_revision=current.revision,
+                 output_artifacts=[_output_artifact_event_payload(item) for item in artifacts])
+        ),
+    )
+
+
+def publish_completed_turn_message(
+    *, turns, registry, content_store, events, scope, current, content, fields_for_message,
+    timestamp, reason, job_id, run_id, move_id, preceding_input=None, construction_provenance=None,
+):
+    method = "publish_turn_message" if construction_provenance is None else "publish_constructed_turn_message"
+    publish = getattr(type(turns), method, None)
+    if publish is None:
+        return NotImplemented
+    links = partial(_execution_relation_drafts, turn_id=current.turn_id, job_id=job_id,
+                    run_id=run_id, move_id=move_id)
+    message = prepare_turn_message(
+        current.conversation_id, content, links, preceding_input=preceding_input,
+    )
+    fields = fields_for_message(message.message_id, content.object_id.value, ())
+    return publish(
+        turns, scope=scope, registry=registry, content_store=content_store, events=events,
+        message=message, fields=fields, previous=current, timestamp=timestamp, reason=reason,
+        **({} if construction_provenance is None else {"construction_provenance": construction_provenance}),
+    )
+
+
 def record_completed_message_graph(
     *, registry, scope, conversation_id, turn_id, content, content_store,
-    job_id, run_id, move_id, actor_id, drafts, stored_objects, ownership, principal_scope,
+    job_id, run_id, move_id, actor_id, drafts, stored_objects, ownership, principal_scope, preceding_input=None,
 ):
     if len(drafts) != len(stored_objects):
         raise AgentSessionUnavailable("Agent Run artifact output custody is incomplete.")
@@ -157,6 +201,7 @@ def record_completed_message_graph(
     output, _ = record_message_graph_with_links(
         registry=registry, scope=scope, conversation_id=conversation_id, content=content,
         content_store=content_store, actor_id=actor_id, links_for_message=None if drafts else links, planned_links=True,
+        preceding_input=preceding_input,
     )
     if not drafts:
         return output, ()

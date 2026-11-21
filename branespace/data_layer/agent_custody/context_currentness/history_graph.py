@@ -48,7 +48,7 @@ def _counts_query(dialect):
         exact.extend(("typeof(r.schema_version)='integer'", "typeof(r.weight) IN ('real','integer')"))
     hint = "/*+ LEADING(s a r) USE_NL(a r p1 p2) */ " if dialect == "oracle" else ""
     return (
-        ",history_hits AS (SELECT " + hint + "s.selector_index,COUNT(*) AS hit_count,"
+        "history_hits AS (SELECT " + hint + "s.selector_index,COUNT(*) AS hit_count,"
         "SUM(CASE WHEN " + " AND ".join(exact) + " THEN 1 ELSE 0 END) AS exact_count "
         "FROM rel_set_history_edges s " + join + " " + members + " a ON "
         + _equal("a.target_type", "s.target_type", dialect) + " AND "
@@ -56,8 +56,8 @@ def _counts_query(dialect):
         + " r ON r.id=a.relation_id AND " + _equal("r.relation_type", "s.relation_type", dialect)
         + f" LEFT JOIN {members} p1 ON p1.relation_id=r.id AND p1.position=1"
         + f" LEFT JOIN {members} p2 ON p2.relation_id=r.id AND p2.position=2"
-        + size_join + " GROUP BY s.selector_index)"
-        " SELECT (SELECT COUNT(*) FROM rel_set_history_branes s " + join + " " + branes + " b ON "
+        + size_join + " GROUP BY s.selector_index)",
+        "SELECT (SELECT COUNT(*) FROM rel_set_history_branes s " + join + " " + branes + " b ON "
         + _equal("b.id", "s.identity_id", dialect) + " WHERE " + _equal("b.brane_type", "s.brane_kind", dialect)
         + " AND " + _normal_text("b.source_event_id", dialect) + " AND " + _normal_text("b.created_at", dialect)
         + ") AS brane_count,(SELECT COUNT(*) FROM rel_set_history_edges s LEFT JOIN history_hits h "
@@ -77,6 +77,29 @@ def history_graph_counts(session, required, selectors, expected, *, adapter):
     if (not adapter.source_readers or not native_readers_match(owners, adapter.source_readers, session._connection)
             or any(getattr(module, name) is not original for module, name, original in adapter.functions)):
         return None
+    session.require_coherent_read()
+    from branespace.data_layer.agent_custody.context_journal.answer_history import (
+        observed_graph_counts,
+    )
+
+    rows = observed_graph_counts(session, required, selectors, expected)
+    if rows is None:
+        query = history_count_statement(required, selectors, expected, adapter.dialect)
+        if query is None:
+            return None
+        ctes, counts, parameters = query
+        rows = _rows(session._connection, "WITH " + ",".join(ctes) + " " + counts, parameters, adapter.dialect)
+    if len(rows) != 1 or any(type(rows[0][key]) is not int for key in ("brane_count", "graph_count")):
+        raise TransactionScopeError("Bounded history graph counts are malformed.")
+    if rows[0]["brane_count"] == len(required):
+        from branespace.data_layer.agent_custody.graph_sets.read import remember_target_types
+
+        remember_target_types(session, required)
+    return rows[0]["brane_count"], rows[0]["graph_count"]
+
+
+def history_count_statement(required, selectors, expected, dialect):
+    """Compose exact graph counts for the history reader or the answer's coherent acquisition."""
     if not 2 <= len(required) <= 8192 or not 1 <= len(selectors) == len(expected) <= 16384:
         return None
     # Both endpoints of the same unique edge can have independent windows.
@@ -117,14 +140,9 @@ def history_graph_counts(session, required, selectors, expected, *, adapter):
     if any(len(value.encode("utf-8")) > 4000 for record in (*required, *edges)
            for value in record if type(value) is str):
         return None
-    session.require_coherent_read()
-    dialect = adapter.dialect
     branes, first = selector_table("history_branes", required, ("identity_id", "brane_kind"), dialect=dialect)
     fields = ("selector_index", "match_count", "relation_type", "target_type", "target_id",
               "p1_role", "p1_target_type", "p1_target_id", "p2_role", "p2_target_type", "p2_target_id")
     relations, second = selector_table("history_edges", edges, fields, dialect=dialect)
-    sql = "WITH " + branes + "," + relations + _counts_query(dialect)
-    rows = _rows(session._connection, sql, first | second, dialect)
-    if len(rows) != 1 or any(type(rows[0][key]) is not int for key in ("brane_count", "graph_count")):
-        raise TransactionScopeError("Bounded history graph counts are malformed.")
-    return rows[0]["brane_count"], rows[0]["graph_count"]
+    hits, counts = _counts_query(dialect)
+    return (branes, relations, hits), counts, first | second

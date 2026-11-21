@@ -244,7 +244,7 @@ def _submit_function_tool_turn(
                 and isinstance(idempotency_key, str)
                 and (
                     _pending_input_request is not None
-                    or (_routing_attempt_id is not None and not service._execution._legacy_allowed)
+                    or _routing_attempt_id is not None
                     or (
                         _routing_attempt_id is None
                         and not idempotency_key.startswith(("pending-input-", "routed-turn-"))
@@ -349,7 +349,7 @@ def _submit_turn(
         and _function_tool_profile is None
         and _function_tool_web_roles is None
         and _function_tool_generation_id is None
-        and (_routing_attempt_id is None or not service._execution._legacy_allowed)
+        and (_routing_attempt_id is None or actor_id == AGENT_SESSION_ACTOR_ID or not service._execution._legacy_allowed)
     )
     if plain and (
         not linked_key
@@ -769,7 +769,8 @@ def _submit_turn(
                     record_queued_turn,
                 )
 
-                record = record_queued_turn(
+                joined_claim = (queue_store, queue_record) if queue_store is not None and origin == "local.http" else None
+                accepted = record_queued_turn(
                     content_store=storage.structured_content,
                     registry=registry,
                     transaction_scope=transaction_scope,
@@ -787,17 +788,17 @@ def _submit_turn(
                     attachment_egress_confirmed=attachment_egress_confirmed,
                     web_presenter_session_id=web_presenter_session_id,
                     run_limits=run_limits,
+                    **({"queued_claim": joined_claim} if joined_claim is not None else {}),
                 )
-                accepted_event = events.get_event(record.accepted_event_id)
-                assert accepted_event is not None
+                record, linked = (accepted, None) if joined_claim is None else accepted
                 idempotency.complete(
                     expected_reservation=reservation.record,
                     scope=scope,
                     idempotency_key=idempotency_key,
                     selected_provider_id=selection.agent_provider_id,
                     invocation_id=record.turn_id,
-                    trace_event_id=accepted_event.id,
-                    trace_event_sequence=accepted_event.sequence,
+                    trace_event_id=record.accepted_event_id,
+                    trace_event_sequence=record.accepted_event_sequence,
                     now=idempotency_now,
                 )
                 if idempotency_key.startswith("pending-input-"):
@@ -816,13 +817,13 @@ def _submit_turn(
                     )
                 else:
                     complete_scheduled_submission(context, scheduled, record.turn_id)
-                    routing.advance(
+                    routing_attempt = routing.advance(
                         routing_attempt,
                         state="submitted",
                         turn_id=record.turn_id,
                         scope=transaction_scope,
                     )
-                if queue_store is not None:
+                if queue_store is not None and joined_claim is None:
                     linked = queue_store.advance(queue_record, state="running", turn_id=record.turn_id)
                 if function_tools:
                     record = claim_turn_in_current_transaction(
@@ -847,7 +848,7 @@ def _submit_turn(
     from branespace.app.services.agents.sessions.inputs.admission import accepted_submission
 
     result = AgentSessionTurnSubmissionResult(turn=service._turn_view(record), duplicate=False)
-    return accepted_submission(result, queue_record, linked), record if function_tools else None
+    return accepted_submission(result, queue_record, linked, route=routing_attempt), record if function_tools else None
 
 
 def claim_turn_in_current_transaction(

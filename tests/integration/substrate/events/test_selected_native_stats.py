@@ -35,7 +35,12 @@ from branespace.data_layer.sqlite.substrate.statistics.repository import SQLiteN
 from branespace.kernel.domain.capabilities.capability_invocations import (
     CapabilityInvocationRequestEnvelope,
 )
-from branespace.kernel.domain.substrate.native_stats import INPUT_TOKENS, OUTPUT_TOKENS
+from branespace.kernel.domain.substrate.native_stats import (
+    INPUT_TOKENS,
+    OUTPUT_TOKENS,
+    AgentRunStatsScope,
+    NativeStatsAggregate,
+)
 from branespace.kernel.domain.substrate.status import KernelStatus
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.services.substrate.events.token_usage import token_usage_summary
@@ -205,6 +210,7 @@ class SelectedNativeStatisticsTests(unittest.TestCase):
         for operation in (
             lambda: self.repository.record(observation()),
             lambda: token_usage_summary(self.repository, days=30, today=self.today),
+            lambda: self.repository.read_agent_runs((AgentRunStatsScope(*(str(uuid4()) for _ in range(3))),)),
         ):
             with self.assertRaises(CoreStorageUnavailable):
                 operation()
@@ -214,6 +220,19 @@ class SelectedNativeStatisticsTests(unittest.TestCase):
             ).reported_calls,
             0,
         )
+
+    def test_admitted_usage_reads_the_whole_run_page_in_one_statement(self):
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        scopes = tuple(AgentRunStatsScope(*(str(uuid4()) for _ in range(3))) for _ in range(3))
+        expected = {scope.invocation_id: NativeStatsAggregate({}, 0, 0, 0) for scope in scopes}
+        self.assertEqual(self.repository.read_agent_runs(scopes), expected)
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with meter.enabled(), meter.measure("run_page"):
+            self.assertEqual(self.repository.read_agent_runs(scopes), expected)
+        self.assertEqual(meter.report()["windows"]["run_page"]["product"]["execute"], 1)
 
     def test_unsettled_maintenance_is_not_a_reporting_admission(self):
         before = self.selected.binding

@@ -9,10 +9,10 @@ from branespace.data_layer.oracle.database.event_queries import EXECUTION_LOOKUP
 
 _JOB_LOCATOR = EXECUTION_LOOKUPS["job_id"].replace("payload_json", "i.payload_json")
 
-AGENT_RUN_QUERY = (
+AGENT_RUN_CTES = (
     "\n"
-    "WITH requested AS (\n"
-    "    SELECT * FROM JSON_TABLE(:requested,'$[*]' COLUMNS (\n"
+    "requested AS (\n"
+    "    SELECT * FROM JSON_TABLE(:usage_requested,'$[*]' COLUMNS (\n"
     "        root_index FOR ORDINALITY, root_id CLOB PATH '$.root_id',\n"
     "        job_id CLOB PATH '$.job_id',run_id CLOB PATH '$.run_id'))\n"
     "), calls AS (\n"
@@ -81,6 +81,8 @@ AGENT_RUN_QUERY = (
     "    LEFT JOIN native_stat_values output_value ON output_value.source_event_id=e.id\n"
     "      AND output_value.metric_id=:output_metric\n"
     ")\n"
+)
+AGENT_RUN_TOTALS = (
     "SELECT root_index,SUM(input_tokens) AS input_tokens,SUM(output_tokens) AS output_tokens,\n"
     "    COUNT(*) AS attempted_calls,\n"
     "    SUM(CASE WHEN input_tokens IS NOT NULL OR output_tokens IS NOT NULL THEN 1 ELSE 0 END) AS "
@@ -89,6 +91,8 @@ AGENT_RUN_QUERY = (
     "incomplete_calls\n"
     "FROM per_call GROUP BY root_index\n"
 )
+
+AGENT_RUN_QUERY = "WITH " + AGENT_RUN_CTES + AGENT_RUN_TOTALS
 
 _VALUES_FILTER = """
 FROM native_stat_values v JOIN events e ON e.id=v.source_event_id

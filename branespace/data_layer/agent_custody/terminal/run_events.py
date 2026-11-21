@@ -31,8 +31,37 @@ def _original_relations(relations, connection, dialect):
                     for name, original in module._MODEL_RELATION_READERS))
 
 
+def _relation_cut(store):
+    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
 
-def model_run_candidates(connection, runtime, roots, child_types, *, relations, move_id, dialect, decode):
+    phase = getattr(getattr(store, "_transactions", None), "_storage_phase", None)
+    if (type(phase) is StorageObservationPhase and phase.session.relations is store
+            and store._connection is phase.session._connection and store._transactions is phase.session.transactions
+            and not phase._repository_write_depth
+            and (phase.scope is None or fixed_writer_reads_excluded(phase.session))):
+        return phase, phase._read_record_witness()
+    return None
+
+
+def model_relation_windows(store, selectors, dialect):
+    """Return only absences already included in the current complete model graph."""
+    from branespace.kernel.ports.substrate.relations import RelationTargetWindow
+
+    phase = getattr(getattr(store, "_transactions", None), "_storage_phase", None)
+    saved = getattr(phase, "_empty_model_edges", None)
+    if (saved is None or type(selectors) is not tuple
+            or not _original_relations(store, store._connection, dialect)
+            or any(type(item) is not RelationTargetWindow
+                   or item.relation_types != (AGENT_RUN_MODEL_INFERENCE_RELATION_TYPE,)
+                   or (item.target_type, item.target_id) not in saved[1] for item in selectors)
+            or _relation_cut(store) != saved[0]):
+        return NotImplemented
+    return ((),) * len(selectors)
+
+
+def model_run_candidates(connection, runtime, roots, child_types, *, relations, move_id, dialect, decode,
+                         parents=None, admission=None, parent_columns=()):
     """Select all roots, both sides of child correlation and the outer trace together.
 
     A full window, invalid child key or oversized result returns to the original
@@ -95,19 +124,41 @@ def model_run_candidates(connection, runtime, roots, child_types, *, relations, 
     top = f"TOP ({_LIMIT + 1}) " if dialect == "sqlserver" else ""
     columns = ",".join([*(f"r.{name} AS edge_{name}" for name in _HEADER),
                         *(f"p.{name} AS member_{name}" for name in _MEMBER)])
-    sql = ("WITH " + ",".join(tables) + f" SELECT {top}k.part,e.*," + columns + ","
+    objects = "objects"
+    ancestry_fields = ancestry_join = ""
+    if parents is not None:
+        parent_query, parameters["job_id"] = parents
+        tables.extend(("parent_path AS (" + parent_query + ")",
+                       f"all_objects AS (SELECT * FROM objects UNION ALL SELECT 4,NULL,NULL{dual})"))
+        objects = "all_objects"
+        ancestry_fields = "a.*,"
+        ancestry_join = " LEFT JOIN parent_path a ON k.part=4"
+    event_fields = "e.id,e.sequence,e.event_type,e.actor_id,e.source,e.payload_json,e.created_at"
+    select = (f"SELECT {top}k.part,{ancestry_fields}{event_fields}," + columns + ","
            "CASE WHEN EXISTS (SELECT 1 FROM event_windows GROUP BY window_index HAVING COUNT(*)>="
-           + str(_WINDOW) + f") THEN 1 ELSE 0 END AS full_window FROM objects k LEFT JOIN {events} e "
+           + str(_WINDOW) + f") THEN 1 ELSE 0 END AS full_window FROM {objects} k{ancestry_join} LEFT JOIN {events} e "
            f"ON e.sequence=k.sequence LEFT JOIN {table('relations')} r ON r.id=k.relation_id "
            f"LEFT JOIN {table('relation_participants')} p ON p.relation_id=r.id "
            "ORDER BY k.part,k.sequence,k.relation_id,p.position" + limit)
-    rows = _rows(connection, sql, parameters, dialect)
+    cut = _relation_cut(relations)
+    if admission is None:
+        rows = _rows(connection, "WITH " + ",".join(tables) + " " + select, parameters, dialect)
+    else:
+        names = ("part", *parent_columns, "id", "sequence", "event_type", "actor_id", "source", "payload_json",
+                 "created_at", *("edge_" + name for name in _HEADER), *("member_" + name for name in _MEMBER),
+                 "full_window")
+        rows = admission.read(tables, select, names, parameters)
     if len(rows) > _LIMIT or rows and rows[0]["full_window"]:
         return NotImplemented
     groups = ([], [], [])
+    parent_rows = []
     headers, members = {}, defaultdict(list)
     try:
         for row in rows:
+            if row["part"] == 4:
+                if row["job_id"] is not None:
+                    parent_rows.append(row)
+                continue
             if row["part"] == 3:
                 identity = row["edge_id"]
                 headers[identity] = {name: row["edge_" + name] for name in _HEADER}
@@ -128,4 +179,8 @@ def model_run_candidates(connection, runtime, roots, child_types, *, relations, 
         # Let the original reader classify malformed roots, children and edges
         # in the same order as the diagnostic path.
         return NotImplemented
-    return tuple(groups[0]), tuple(groups[1]), (edges, tuple(groups[2]))
+    if cut is not None and not edges and _relation_cut(relations) == cut:
+        targets = frozenset([("move", move_id), *(("event", event.id) for event in groups[1])])
+        cut[0]._empty_model_edges = cut, targets
+    result = tuple(groups[0]), tuple(groups[1]), (edges, tuple(groups[2]))
+    return (parent_rows, result) if parents is not None else result

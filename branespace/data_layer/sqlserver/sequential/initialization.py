@@ -9,6 +9,7 @@ from branespace.data_layer.sqlserver.extensions.runtime import (
     _type_key,
 )
 from branespace.data_layer.sqlserver.sequential.delegations import _require_uuid
+from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.kernel.domain.extensions.runtime import (
     JobState,
     RunState,
@@ -64,3 +65,8 @@ class SQLServerSequentialInitializationRuntimeStore(SQLServerRuntimeStore):
         )
         self._run_created = True
         return _run(row)
+
+
+_PINNED_RUNTIME_IMPLEMENTATIONS = (
+    SQLServerSequentialInitializationRuntimeStore, capture_command_implementations({"runtime": SQLServerSequentialInitializationRuntimeStore})
+)

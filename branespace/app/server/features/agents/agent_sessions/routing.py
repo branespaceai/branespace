@@ -69,7 +69,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts i
     RoutingSubmissionUnavailable,
 )
 
-from .composition import AppAgentSessionEndpoint
+from .composition import AppAgentSessionEndpoint, acknowledged_route
 from .function_tools import AppFunctionToolWebEndpoint
 
 _LOGGER = logging.getLogger(__name__)
@@ -570,10 +570,11 @@ class AppRoutingSessionEndpoint:
                     # submission has not begun. Generic dispatch errors remain unknown.
                     self._finish(record.attempt_id, error.state, error.reason_code)
                     return
+            submitted = None
             try:
                 dispatch = self._dispatch
                 if getattr(dispatch, "__func__", None) is _HOST_DISPATCH and dispatch.__self__ is self:
-                    dispatch(record, selected, command, surface, parent_key=parent_key)
+                    submitted = dispatch(record, selected, command, surface, parent_key=parent_key)
                 else:
                     dispatch(record, selected, command, surface)
             except FunctionToolWebEndpointOutcomeUnknown:
@@ -584,7 +585,7 @@ class AppRoutingSessionEndpoint:
                 self._finish(record.attempt_id, "failed", "routing_target_rejected")
                 return
             # Ordinary acceptance commits its route linkage in the same transaction.
-            if self._read(record.attempt_id).state != "submitted":
+            if not acknowledged_route(submitted, record) and self._read(record.attempt_id).state != "submitted":
                 raise RuntimeError("Routing target acceptance was not proven.")
         except Exception as error:
             with suppress(BaseException):
@@ -723,13 +724,14 @@ class AppRoutingSessionEndpoint:
         else:
             endpoint, submit, original = self._sessions, self._sessions.submit_turn, _SESSION_SUBMIT
             endpoint_type = AppAgentSessionEndpoint
-        if (type(endpoint) is endpoint_type and getattr(submit, "__func__", None) is original
-                and submit.__self__ is endpoint):
+        host = (type(endpoint) is endpoint_type and getattr(submit, "__func__", None) is original
+                and submit.__self__ is endpoint)
+        if host:
             common["_routing_parent_key"] = parent_key
         if target.family == "agent.run.composition_preset.model_only.v1":
             if command["read_requests"] or command["response_construction"] is not None:
                 raise ValueError("Selected controls require an Agent Profile.")
-            submit(
+            submitted = submit(
                 **common,
                 preset_revision=target.preset_revision,
                 model_id=selected.record.document.model_id,
@@ -748,7 +750,7 @@ class AppRoutingSessionEndpoint:
                     construction
                 ).operator_provider_ids
             )
-            submit(
+            submitted = submit(
                 **(common | {"preset_id": companion.preset_id}),
                 preset_revision=companion.revision,
                 sequential_preset_id=target.preset_id,
@@ -767,7 +769,7 @@ class AppRoutingSessionEndpoint:
                 authority_scope=surface["authority_scope"],
             )
         else:
-            submit(
+            submitted = submit(
                 **common,
                 expected_revision=target.preset_revision,
                 attachments=command["attachments"],
@@ -777,6 +779,7 @@ class AppRoutingSessionEndpoint:
                 response_construction=command["response_construction"],
                 **surface,
             )
+        return submitted if host else None
 
     def _projection(self, record, surface):
         if record is None:

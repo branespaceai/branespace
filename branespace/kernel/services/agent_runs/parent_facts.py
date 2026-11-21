@@ -51,6 +51,7 @@ from branespace.kernel.services.agent_runs.event_candidates import (
 )
 from branespace.kernel.services.agent_runs.fact_contracts import (
     AgentRunEventReader,
+    AgentRunLifecycleIdentity,
     _AgentRunFactReadUnavailable,
     _deduplicate,
     _event_exact,
@@ -98,10 +99,25 @@ def _read_parent_facts(
     job_id: str,
     model_event_types=(),
     relations=None,
+    locator=None,
+    acquired=None,
 ) -> tuple[_ParentFacts | None, tuple[str, ...]]:
+    candidates = NotImplemented
     try:
-        grouped = (runtime.single_move_rows(job_id) if getattr(type(runtime), "single_move_rows", None)
-                   is not None else NotImplemented)
+        grouped = NotImplemented
+        read = getattr(type(runtime), "read_single_move_evidence", None)
+        if acquired is not None:
+            grouped, candidates = acquired
+        elif read is not None and type(locator) is AgentRunLifecycleIdentity and locator.job_id == job_id:
+            roots, _ = agent_root_windows(model_event_types, invocation=locator.agent_run_invocation_id,
+                job_id=job_id, run_id=locator.run_id, move_id=locator.move_id, relation_locators=True)
+            result = read(runtime, job_id, events=events, roots=roots,
+                windows=_runtime_windows(job_id, locator.run_id, locator.move_id),
+                child_types=child_event_types(model_event_types), relations=relations, move_id=locator.move_id)
+            if result is not NotImplemented:
+                grouped, candidates = result
+        if grouped is NotImplemented and getattr(type(runtime), "single_move_rows", None) is not None:
+            grouped = runtime.single_move_rows(job_id)
         job = grouped.job if type(grouped) is SingleMoveRows else runtime.get_job(job_id)
     except RuntimeValidationError, ValueError, TypeError, RecursionError:
         return None, ("agent run job row is malformed.",)
@@ -111,7 +127,7 @@ def _read_parent_facts(
         return None, (_exact_count_error("job row", 0),)
 
     try:
-        jobs = _read_job_candidates(runtime, job, grouped=grouped)
+        jobs = (job,) if acquired is not None else _read_job_candidates(runtime, job, grouped=grouped)
     except Exception as exc:
         # This is a global uniqueness read. A malformed unrelated row cannot be
         # attributed to this operation, so fail as unavailable rather than corrupt.
@@ -206,14 +222,18 @@ def _read_parent_facts(
     try:
         combined = NotImplemented
         read = getattr(type(events), "read_model_run_candidates", None)
-        if (not errors and callable(read) and model_event_types
+        if (not errors and (acquired is not None or callable(read)) and model_event_types
                 and job_metadata["execution_profile"] != AGENT_RUN_MEMORY_AWARE_EXECUTION_PROFILE):
-            roots, _ = agent_root_windows(
-                model_event_types, invocation=invocation_id, job_id=job.id,
-                run_id=run.id, move_id=move.id, relation_locators=True,
-            )
-            combined = read(events, _runtime_windows(job, run, move), roots,
-                            child_event_types(model_event_types), relations=relations, move_id=move.id)
+            if (candidates is not NotImplemented and (invocation_id, job.id, run.id, move.id) ==
+                    (locator.agent_run_invocation_id, locator.job_id, locator.run_id, locator.move_id)):
+                combined = candidates
+            else:
+                roots, _ = agent_root_windows(
+                    model_event_types, invocation=invocation_id, job_id=job.id,
+                    run_id=run.id, move_id=move.id, relation_locators=True,
+                )
+                combined = read(events, _runtime_windows(job.id, run.id, move.id), roots,
+                                child_event_types(model_event_types), relations=relations, move_id=move.id)
         if combined is NotImplemented:
             runtime_events = _read_runtime_candidates(events, job=job, run=run, move=move)
             agent_events = relation_evidence = None
@@ -297,16 +317,16 @@ def _read_runtime_candidates(events, *, job, run, move):
     read = getattr(events, "read_event_windows", None)
     if read is None:
         return events.list_events_by_type(event_types=_RUNTIME_EVENT_TYPES)
-    return read_windows(read, _runtime_windows(job, run, move))
+    return read_windows(read, _runtime_windows(job.id, run.id, move.id))
 
 
-def _runtime_windows(job, run, move):
+def _runtime_windows(job_id, run_id, move_id):
     return (
-        EventReadWindow(_RUNTIME_EVENT_TYPES[:2], 256, job_id=job.id),
-        EventReadWindow(_RUNTIME_EVENT_TYPES[2:4], 256, job_id=job.id),
-        EventReadWindow(_RUNTIME_EVENT_TYPES[2:4], 256, run_id=run.id),
-        EventReadWindow(_RUNTIME_EVENT_TYPES[4:], 256, run_id=run.id),
-        EventReadWindow(_RUNTIME_EVENT_TYPES[4:], 256, move_id=move.id),
+        EventReadWindow(_RUNTIME_EVENT_TYPES[:2], 256, job_id=job_id),
+        EventReadWindow(_RUNTIME_EVENT_TYPES[2:4], 256, job_id=job_id),
+        EventReadWindow(_RUNTIME_EVENT_TYPES[2:4], 256, run_id=run_id),
+        EventReadWindow(_RUNTIME_EVENT_TYPES[4:], 256, run_id=run_id),
+        EventReadWindow(_RUNTIME_EVENT_TYPES[4:], 256, move_id=move_id),
     )
 
 

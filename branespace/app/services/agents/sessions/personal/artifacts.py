@@ -170,7 +170,7 @@ def read_submitted_request_blocks(service, *, claimed, generation_id, authority_
         personal_operation("Submitted contextual content could not be read."),
         personal_turn_session(service._execution, readonly=not contextual) as context,
     ):
-        require_session(context, claimed.conversation_id)
+        require_session(context, claimed.conversation_id, turn_id=claimed.turn_id)
         current = context.turns.require(claimed.turn_id)
         if (include_cancellation and current.conversation_id == claimed.conversation_id
                 and current.state is AgentSessionTurnState.CANCELLATION_REQUESTED):
@@ -185,7 +185,7 @@ def read_submitted_request_blocks(service, *, claimed, generation_id, authority_
             raise AgentSessionConflict("Submitted content belongs to another conversation.")
         if contextual:
             authority_revalidator(context.session, context.scope)
-            require_session(context, claimed.conversation_id)
+            require_session(context, claimed.conversation_id, turn_id=claimed.turn_id)
             if context.turns.require(claimed.turn_id) != current:
                 raise AgentSessionUnavailable("The durable personal turn changed before disclosure.")
         submitted, error = submitted_text_in_snapshot(service, context, current)

@@ -17,9 +17,8 @@ from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
-def _quarantine_present(connection, dialect):
-    from branespace.data_layer.agent_custody.currentness.parents import _read
-    from branespace.data_layer.agent_custody.turns.graph import _Native
+def quarantine_predicate(native):
+    """Closed predicates over every canonical and projected source of lock evidence."""
     from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
         SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE,
         SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE,
@@ -29,23 +28,28 @@ def _quarantine_present(connection, dialect):
         COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
     )
 
-    native = _Native(dialect)
     kinds = (COMPUTER_EXECUTION_INTENT_RECORDED_EVENT_TYPE, COMPUTER_EXECUTION_TERMINAL_RECORDED_EVENT_TYPE,
              SEQUENTIAL_RUN_COMPUTER_INTENT_RECORDED_EVENT_TYPE, SEQUENTIAL_RUN_COMPUTER_TERMINAL_RECORDED_EVENT_TYPE)
-    values = {f"kind{i}": kind for i, kind in enumerate(kinds)}
     # Include rows in every evidence source, even malformed/orphaned projections.
     # The absence of a reservation alone never proves that a resource is free.
     evidence = [
         "EXISTS (SELECT 1 FROM " + native.table("events") + " WHERE event_type IN ("
-        + ",".join(native.bind(key) for key in values) + "))"
+        + ",".join("'" + kind + "'" for kind in kinds) + "))"
     ]
     evidence.extend("EXISTS (SELECT 1 FROM " + native.table(table) + ")" for table in (
         "computer_execution_operations", "agent_run_sequential_computer_operations",
         "computer_execution_physical_resource_reservations",
     ))
-    query = ("SELECT CASE WHEN " + " OR ".join(evidence) + " THEN 1 ELSE 0 END AS inventory_present"
+    return " OR ".join(evidence)
+
+
+def _quarantine_present(connection, dialect):
+    from branespace.data_layer.agent_custody.currentness.parents import _read
+    from branespace.data_layer.agent_custody.turns.graph import _Native
+
+    query = ("SELECT CASE WHEN " + quarantine_predicate(_Native(dialect)) + " THEN 1 ELSE 0 END AS inventory_present"
              + (" FROM dual" if dialect == "oracle" else ""))
-    rows = _read(connection, query, values, dialect=dialect, bound=1)
+    rows = _read(connection, query, {}, dialect=dialect, bound=1)
     if len(rows) != 1 or rows[0]["inventory_present"] not in (0, 1):
         raise TransactionScopeError("Computer quarantine inventory witness is unavailable.")
     return rows[0]["inventory_present"] == 1
@@ -62,23 +66,29 @@ def read_canonical_inventory(store, key, read, *, dialect, participant, implemen
     """
     transactions = store._transactions
     phase = transactions._storage_phase
-    if type(phase) is not StorageObservationPhase:
-        return read()
-    session = phase.session
-    if getattr(session, participant) is not store:
-        return read()
     owners = (store, *additional_readers)
     if (not command_implementations_current(dependencies, participants=owners)
             or not native_readers_match(owners, implementations, store._connection)):
         return read()
+    def acquire():
+        return read() if _quarantine_present(store._connection, dialect) else ()
+
+    # Challenge preparation constructs a separate reader on its active writer.
+    # It can ask the same complete existence question directly. Only the owner
+    # registered with the phase may retain a result for any subsequent call.
+    if transactions._connection is not store._connection:
+        return read()
+    if type(phase) is not StorageObservationPhase:
+        return acquire()
+    session = phase.session
+    if getattr(session, participant) is not store:
+        phase.require_scope(phase.scope)
+        return acquire()
     if (session.transactions is not transactions or session._connection is not store._connection
             or any(getattr(owner, "_transactions", None) not in (None, transactions)
                    for owner in owners)):
         raise TransactionScopeError("Canonical inventory belongs to another native owner.")
     phase.require_scope(phase.scope)
-    def acquire():
-        return read() if _quarantine_present(store._connection, dialect) else ()
-
     records = phase._read_records if phase.scope is None else transactions.observations
     fact_key = (type(store), key)
     observation = getattr(session, "_prompt_observations", None)

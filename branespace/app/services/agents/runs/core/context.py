@@ -15,6 +15,7 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_SUPPORTED_SINGLE_MOVE_EXECUTION_PROFILES,
     agent_run_execution_profile_uses_conversation_history,
 )
+from branespace.kernel.domain.agents.sessions.history import ConversationHistoryTurnCandidate
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageSession
 from branespace.kernel.ports.substrate.transactions import TransactionScope
 
@@ -93,6 +94,9 @@ class AgentRunConversationHistorySource:
     messages: tuple[AgentRunConversationHistorySourceMessage, ...]
     truncated: bool
     context_owner: object | None = field(default=None, kw_only=True, repr=False, compare=False)
+
+    # Inert selectors for the answer writer. No message bytes or database lifetime cross the worker.
+    selected_turns: tuple[ConversationHistoryTurnCandidate, ...] = field(default=(), kw_only=True, repr=False, compare=False)
 
     def __post_init__(self) -> None:
         if not isinstance(self.messages, tuple) or not all(

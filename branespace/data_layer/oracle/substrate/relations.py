@@ -65,7 +65,7 @@ class OracleRelationStore:
 
         self._transactions.require_readable(self._connection)
         return read_relation_matches(
-            self._connection, selectors, dialect='oracle', decode=_relation
+            self._connection, selectors, store=self, dialect='oracle', decode=_relation
         )
 
     def get_relations(self, relation_ids) -> dict[str, Relation]:

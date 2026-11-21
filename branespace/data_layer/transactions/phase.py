@@ -160,7 +160,14 @@ class _ClosedWriterExit:
 class _ClosedCommandPhase:
     """One fixed command's exact writer, never a marker for host callbacks."""
 
-    def __init__(self, session, scope, observation, dialect):
+    def __init__(self, session, scope, observation, dialect, *, parent=None):
+        if parent is not None and (
+            type(parent) is not StorageObservationPhase or parent.session is not session
+            or parent.scope is not scope or parent.observation is not observation
+            or session.transactions._storage_phase is not parent
+        ):
+            raise TransactionScopeError("The fixed command requires its enclosing writer.")
+        self.parent = parent
         self.session, self.scope, self.observation = session, scope, observation
         self._dialect, self._thread, self._closed = dialect, get_ident(), False
         self._exit_owner = None if dialect == "sqlite" else _ClosedWriterExit(
@@ -380,6 +387,8 @@ class DeferredStorageSession:
         "_confirmation_factory",
         "_current_confirmation",
         "_admission",
+        "_private_read",
+        "_worker_read",
     )
 
     def __init__(self, session, *, acquire_current=None, confirmation_factory=None):
@@ -394,6 +403,22 @@ class DeferredStorageSession:
         self._confirmation_factory = confirmation_factory
         self._current_confirmation = None
         self._admission = _storage_admission_pin(session)
+        self._private_read = None
+        self._worker_read = False
+
+    def select_worker_candidates(self):
+        if (self._closed or self._entered or self._used or self._refresh_only or self._source_only
+                or self._resource_only or self._thread != get_ident()):
+            raise TransactionScopeError("Worker candidates require an unopened storage phase.")
+        self._worker_read = True
+
+    def select_private_conversation(self, request):
+        from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
+
+        if (type(request) is not PersonalConversationRead or self._closed or self._entered or self._used
+                or self._refresh_only or self._source_only or self._resource_only or self._thread != get_ident()):
+            raise TransactionScopeError("Private conversation requires an unopened storage phase.")
+        self._private_read = request
 
     @contextmanager
     def transaction(self):
@@ -481,6 +506,13 @@ class DeferredStorageSession:
             yield result
 
     @contextmanager
+    def command_reservation(self, now, *, defer_unstarted=False, runtime_hint=None, profile_hint=None):
+        """Read due receipt expiry in the reservation writer's ordinary entry statement."""
+        with self._admitted_phase(writer=True, defer_unstarted=defer_unstarted, runtime_hint=runtime_hint,
+                                  profile_hint=profile_hint, reservation_time=now) as result:
+            yield result
+
+    @contextmanager
     def admitted_readback_transaction(self):
         """Keep writer exclusion while admitting no writes, including owned ones.
 
@@ -501,13 +533,14 @@ class DeferredStorageSession:
 
     @contextmanager
     def _admitted_phase(self, *, writer, defer_unstarted=False, completion=None,
-                        runtime_cursor=None, runtime_hint=None, profile_hint=None):
+                        runtime_cursor=None, runtime_hint=None, profile_hint=None, reservation_time=None):
         from branespace.kernel.domain.extensions.preparation_changes import (
             ProfilePreparationChangeCursor,
         )
 
         if (
             type(defer_unstarted) is not bool
+            or reservation_time is not None and (not writer or type(reservation_time) is not str)
             or runtime_hint is not None and type(runtime_hint) is not ProfilePreparationChangeCursor
             or profile_hint is not None and type(profile_hint) is not ProfilePreparationChangeCursor
             or self._closed
@@ -532,7 +565,7 @@ class DeferredStorageSession:
             self._current_confirmation = reader
 
         current = _CurrentPhaseReads(self, writer, cursor=runtime_cursor, runtime_hint=runtime_hint,
-                                     profile_hint=profile_hint)
+                                     profile_hint=profile_hint, reservation_time=reservation_time)
         with self.observation_phase(
             current,
             current.confirm if writer or completion is not None else None,
@@ -953,6 +986,8 @@ def native_observation_phase(
                 _acquired_witness=initial,
             )
             phase._entry_visit = native_visit_observation(acquire, session, observation)
+            if writer and phase._entry_visit is observation:
+                phase._receipt_reader = acquire.__self__
             if writer and fixed_boundary and phase._entry_visit is observation:
                 phase._entry_writer_check = witness, native_witness
             transactions._storage_phase = phase
