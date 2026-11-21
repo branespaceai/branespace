@@ -51,11 +51,11 @@ class ContextPublication:
 
 
 @contextmanager
-def _journal_transaction(provider, *, admitted=False):
+def _journal_transaction(provider, *, admitted=False, expected_history=None):
     """Keep a completed commit distinct from a subsequent cleanup failure."""
     committed = False
     try:
-        with provider.phase_session() as owner:
+        with provider.phase_session(**({} if expected_history is None else {"expected_history": expected_history})) as owner:
             boundary = owner.admitted_transaction() if admitted else owner.transaction()
             with boundary as entry:
                 session, scope = entry[:2]
@@ -180,6 +180,7 @@ class ContextJournal:
         )
         self.operation_id, self.actor_id = operation_id, actor_id
         self._generation_namespace = None
+        self._history = None
 
     @classmethod
     def begin(
@@ -197,6 +198,7 @@ class ContextJournal:
         process_generation,
         compaction_revision=None,
         routing_attempt_id=None,
+        expected_history=None,
     ):
         command = ContextBeginCommand(
             principal=principal, conversation_id=conversation_id, actor_id=actor_id,
@@ -205,14 +207,15 @@ class ContextJournal:
             turn_id=turn_id, routing_attempt_id=routing_attempt_id,
             compaction_revision=compaction_revision,
         )
-        with _journal_transaction(storage_provider, admitted=True) as (session, scope):
+        with _journal_transaction(storage_provider, admitted=True, expected_history=expected_history) as (session, scope):
             session.require_participants(scope)
             require_authority(session, scope=scope)
             operation_id = session.apply_context_begin(command, scope=scope)
-        return cls.from_committed_begin(storage_provider, command, operation_id)
+            history = session.admitted_history
+        return cls.from_committed_begin(storage_provider, command, operation_id, expected_history=history)
 
     @classmethod
-    def from_committed_begin(cls, storage_provider, command, operation_id):
+    def from_committed_begin(cls, storage_provider, command, operation_id, *, expected_history=None):
         from branespace.kernel.domain.model_context.record_deltas import generation_namespace
 
         journal = cls(
@@ -223,13 +226,15 @@ class ContextJournal:
             actor_id=command.actor_id,
         )
         journal._generation_namespace = generation_namespace(asdict(command))
+        journal._history = expected_history
         return journal
 
     def record_progress(self, progress):
         if type(progress) is not CompactionProgress or progress.operation_id != self.operation_id:
             raise ContextBudgetError("context progress identity mismatch")
         return self.provider.record_context_progress(
-            ContextProgressCommand(self.principal, self.conversation_id, self.actor_id, progress)
+            ContextProgressCommand(self.principal, self.conversation_id, self.actor_id, progress),
+            **({} if self._history is None else {"expected_history": self._history}),
         )
 
     def read_status(self):
@@ -322,15 +327,15 @@ class ContextJournal:
                                             self._generation_namespace)
         captured = ContextPublicationCommand(request, captured_units, (), tuple(summaries.items()),
             omitted, replace(measurement), budget.commitment)
-        original_provider = self.provider
+        original_provider, history = self.provider, self._history
 
         def require_binding():
-            if (self.provider is not original_provider
+            if (self.provider is not original_provider or self._history != history
                     or ContextPublicationRequest(self.principal, self.conversation_id,
                         self.operation_id, self.actor_id, self._generation_namespace) != request):
                 raise ContextBudgetError("context publication owner changed")
 
-        with _journal_transaction(original_provider, admitted=True) as (session, scope):
+        with _journal_transaction(original_provider, admitted=True, expected_history=history) as (session, scope):
             session.require_participants(scope)
             require_authority(session, scope=scope)
             require_binding()
@@ -395,7 +400,7 @@ class ContextJournal:
 
     def record_model_use(self, prepared, terminal):
         """Standalone settlement for callers that do not own a model writer."""
-        with _journal_transaction(self.provider) as (session, scope):
+        with _journal_transaction(self.provider, expected_history=self._history) as (session, scope):
             self.record_model_use_in_session(prepared, terminal, session=session, scope=scope)
 
     def record_model_use_in_session(self, prepared, terminal, *, session, scope):

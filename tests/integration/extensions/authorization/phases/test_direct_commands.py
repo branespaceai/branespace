@@ -70,6 +70,42 @@ class ClosedDirectCommandTests(unittest.TestCase):
             current = session.direct_resource_invocations.get(self.read_request.invocation_id)
         self.assertEqual(current, result)
 
+    def test_resource_event_updates_three_projections_in_one_guarded_statement(self):
+        from pathlib import Path
+
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import PortableDriverCalls
+
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with meter.enabled(), meter.measure("reserve"):
+            reserved = self.logical_owner.execute_command(self.command(), environment=self.environment)
+        writes = [call for call in meter.calls if call["method"] == "execute" and not call["driver_internal"]
+                  and any(site.endswith(":persist_resource_event") for site in call["sites"])]
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(self.logical_owner.read_current(self.read_request).invocation, reserved)
+
+    def test_changed_resource_frontier_rolls_back_all_three_projections_and_event(self):
+        from branespace.data_layer.authorization_journal.resource import projection_batch
+        from branespace.data_layer.authorization_journal.resource.resource_custody import OAuthResourceUseUnavailable
+
+        write = projection_batch.persist_resource_event
+
+        def change_frontier(access, changes):
+            current, binding, (table, before, after) = changes
+            stale = {**before, "last_sequence": before["last_sequence"] + 1}
+            return write(access, (current, binding, (table, stale, after)))
+
+        with (patch.object(projection_batch, "persist_resource_event", change_frontier),
+              self.assertRaises(OAuthResourceUseUnavailable)):
+            self.logical_owner.execute_command(self.command(), environment=self.environment)
+        with self.fixture.reopen().session(readonly=True) as session, session.read_snapshot():
+            self.assertIsNone(session.direct_resource_invocations.get(self.read_request.invocation_id))
+            db = session._connection
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM oauth_resource_use_global WHERE singleton=1").fetchone()[0], 1)
+            self.assertIsNone(db.execute("SELECT 1 FROM oauth_resource_use_current WHERE resource_id=?",
+                                         (self.read_request.invocation_id,)).fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM oauth_resource_use_bindings WHERE last_resource_id=?",
+                                         (self.read_request.invocation_id,)).fetchone())
+
     def test_postcommit_cleanup_failure_withholds_result_and_retires_owner(self):
         from branespace.data_layer.sqlite.transactions import fixed_refresh
 

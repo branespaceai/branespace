@@ -775,7 +775,7 @@ class TransactionObservations:
                         and (len(selector) == 6 or family in ("worker_frontier", "history_before"))
                         or owner == "turns" and family == "active_candidates"
                         or owner == "personal_inputs" and type(selector) is tuple and len(selector) == 2
-                        and type(selector[1]) is tuple and selector[1][:1] == ("canonical_input_set",)
+                        and type(selector[1]) is tuple and (family == "entry_rows" or selector[1][:1] == ("canonical_input_set",))
                     )
                     or owner == "routing_attempts" and family == "active_for_conversation"):
                 kept[key] = value

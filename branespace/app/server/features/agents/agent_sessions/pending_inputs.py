@@ -371,7 +371,7 @@ class AppPendingInputEndpoint:
             from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
 
             hinted = offered and not scan_all and len(hints) == 1
-            private = PersonalConversationRead(next(iter(hints)), queue="inventory") if hinted else None
+            private = PersonalConversationRead(next(iter(hints)), queue="claim") if hinted else None
             with self.service.content_transaction(wait_for_locks=False, atomic=True,
                     **({"private_read": private} if private is not None else {})) as current:
                 # This writer owns both exact receipt settlement and the normal
@@ -667,7 +667,7 @@ class AppPendingInputEndpoint:
         # Existing custody/readback keeps an uncertain handoff from replaying.
         from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
 
-        private = PersonalConversationRead(session_id, queue="inventory") if _current is None and claim else None
+        private = PersonalConversationRead(session_id, queue="claim") if _current is None and claim else None
         with (self.service.content_transaction(wait_for_locks=False, atomic=True, private_read=private) if _current is None
               else nullcontext(_current)) as (context, store):
             if claim:

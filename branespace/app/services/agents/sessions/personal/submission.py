@@ -21,6 +21,7 @@ from branespace.app.services.agents.sessions.contracts.errors import (
 from branespace.app.services.agents.sessions.inputs.admission import (
     accepted_submission,
 )
+from branespace.app.services.agents.sessions.inputs.admission import PersonalPendingInputAdmission
 from branespace.app.services.agents.sessions.lifecycle.command_support import (
     AGENT_SESSION_ACTOR_ID,
     AGENT_SESSION_TURN_PROFILE_NAMESPACE,
@@ -124,6 +125,8 @@ def submit_turn(
         service._execution, profiles=SELECTED_SINGLE_MOVE_PROFILES, atomic=True, reservation_time=receipt_now,
         private_read=PersonalConversationRead(
             session_id, queue="submission" if pending_input_admission else None, model_preset_id=preset_id,
+            input_id=(pending_input_admission.record.input_id if type(pending_input_admission) is PersonalPendingInputAdmission
+                      and pending_input_admission.record.session_id == session_id else None),
         ),
     ) as context:
         session, transaction_scope = context.session, context.scope
@@ -162,10 +165,6 @@ def submit_turn(
                 session_id, idempotency_key, scope=transaction_scope
             )
         elif pending_input_admission is not None:
-            from branespace.app.services.agents.sessions.inputs.admission import (
-                PersonalPendingInputAdmission,
-            )
-
             if type(pending_input_admission) is not PersonalPendingInputAdmission:
                 raise AgentSessionConflict("Pending input admission is invalid.")
             presenter = pending_input_admission.require_submission_presenter(

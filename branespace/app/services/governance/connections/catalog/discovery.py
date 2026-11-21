@@ -492,6 +492,12 @@ class RemoteCatalogDiscovery:
             pin = self._network.prepare(
                 requirement.selection.endpoint_projection, deadline_ns=cutoff
             )
+            # Only a channel command carries a parent authorization. A supplied
+            # validator still owns its callbacks even for a local command.
+            local_command = (command is None or type(command) is _DiscoveryCommand
+                             and command.channel_refresh is None)
+            has_parent = (not local_command or
+                          getattr(self._require_command_current, "__func__", None) is not _REQUIRE_COMMAND_CURRENT)
             context = _CatalogContext(
                 self,
                 requirement,
@@ -501,7 +507,7 @@ class RemoteCatalogDiscovery:
                 pin,
                 cutoff,
                 prefix=reserved, observations=prompt,
-                require_parent_current=lambda: self._require_command_current(command),
+                require_parent_current=(lambda: self._require_command_current(command)) if has_parent else None,
             )
             with self._lock:
                 if self._closed.is_set():
@@ -991,5 +997,6 @@ def _admit(origin):
 
 
 _READ_OPERATION = RemoteCatalogDiscovery._read
+_REQUIRE_COMMAND_CURRENT = RemoteCatalogDiscovery._require_command_current
 _TRANSFER_DISPATCH = tuple((name, descriptor) for name, descriptor in RemoteCatalogDiscovery.__dict__.items()
     if isinstance(descriptor, (_FunctionType, staticmethod, classmethod, property)))

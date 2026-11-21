@@ -412,6 +412,10 @@ class DeferredStorageSession:
             raise TransactionScopeError("Worker candidates require an unopened storage phase.")
         self._worker_read = True
 
+    def select_preparation_conversation(self, request):
+        if self._private_read is None:
+            self.select_private_conversation(request)
+
     def select_private_conversation(self, request):
         from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
 

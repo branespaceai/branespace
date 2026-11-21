@@ -27,7 +27,9 @@ def start_context_journal(owner, units, *, target, compactor, profile, actor_id,
     fields = dict(principal=owner.principal, conversation_id=owner.conversation_id, actor_id=actor_id,
                   model_target=target, compaction_provider_id=profile.document.compaction_provider_id,
                   profile_revision=profile.revision, process_generation=owner.generation_id, **owner.journal_parent)
-    with _journal_transaction(owner.storage_provider, admitted=True) as (session, scope):
+    with _journal_transaction(owner.storage_provider, admitted=True,
+                              expected_history=getattr(owner, "history_pin", None)) as (session, scope):
+        history = session.admitted_history
         session.require_participants(scope)
         compactor.require_in_session(session, scope=scope)
         if not units or not inspect_cache or not _candidates(session, owner, target, compactor, profile.revision, None):
@@ -36,14 +38,15 @@ def start_context_journal(owner, units, *, target, compactor, profile, actor_id,
         else:
             operation_id = None
     if operation_id is not None:
-        journal = ContextJournal.from_committed_begin(owner.storage_provider, command, operation_id)
+        journal = ContextJournal.from_committed_begin(owner.storage_provider, command, operation_id, expected_history=history)
         return units, {}, journal
     # A candidate may require reading and validating every covered source. Release
     # the writer during that work and acquire fresh authority at the actual start.
     selected, summaries = reusable_context(owner, units, target=target, compactor=compactor,
                                            profile_revision=profile.revision)
     journal = ContextJournal.begin(storage_provider=owner.storage_provider, **fields,
-        require_authority=compactor.require_in_session, compaction_revision=compactor.configuration_revision)
+        require_authority=compactor.require_in_session, compaction_revision=compactor.configuration_revision,
+        expected_history=history)
     return selected, summaries, journal
 
 

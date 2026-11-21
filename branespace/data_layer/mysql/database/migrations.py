@@ -79,6 +79,7 @@ _SOURCES = (
     "commands/0063_notification_graph_publication",
     "commands/0064_sequential_move",
     "commands/0065_start_single_move",
+    "commands/0066_oauth_resource_projection",
 )
 
 # The same migration inventory governs recovery inspection and runtime grants.
@@ -103,6 +104,7 @@ COMMAND_PROCEDURES = {
     "commands/0063_notification_graph_publication": "core_publish_notification_graph",
     "commands/0064_sequential_move": "core_sequential_move",
     "commands/0065_start_single_move": "core_start_single_move",
+    "commands/0066_oauth_resource_projection": "core_project_oauth_resource_event",
 }
 
 

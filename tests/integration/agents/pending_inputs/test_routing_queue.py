@@ -242,6 +242,7 @@ class RoutingQueueTests(unittest.TestCase):
 
     def test_acknowledged_enqueue_claims_in_one_current_writer(self):
         from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
         from tests.support.agents.performance.budgets import statement_executions
         from tests.support.agents.performance.timer import StageTimer
 
@@ -265,11 +266,12 @@ class RoutingQueueTests(unittest.TestCase):
         self.assertEqual(captured["family"], "routing")
         self.assertEqual(states, ["pending"])
         self.assertEqual([call.kwargs for call in visits.call_args_list],
-                         [{"wait_for_locks": False, "atomic": True}])
+                         [{"wait_for_locks": False, "atomic": True,
+                           "private_read": PersonalConversationRead(fixture.session, queue="claim")}])
         self.assertLessEqual(statement_executions(timer.snapshot()), 35)
         self.assertEqual(statement_executions(timer.snapshot(), source_sites=(
             "branespace.data_layer.agent_custody.inputs.command_rowsets:acquire_command_rows",
-        )), 1)
+        )), 0)
 
     def test_claim_rechecks_local_mutation_after_command_capture(self):
         fixture, endpoint, identity = self.offered_fixture()

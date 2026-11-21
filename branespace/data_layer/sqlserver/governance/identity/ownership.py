@@ -143,12 +143,13 @@ class SQLServerResourceOwnershipStore:
             raise ResourceAuthorityError("Private ownership selectors are invalid.")
         principal_scope.__post_init__()
         from branespace.data_layer.agent_custody.turns.private_owner import owned_resource_key
+        from branespace.data_layer.agent_custody.turns.private_visit import admitted_or_current_ownership
 
         facts = read_observed_record(
             self,
             participant="ownership",
             key=owned_resource_key(self, resource_id, principal_scope),
-            read=lambda: self._get_owned(resource_id, principal_scope),
+            read=lambda: admitted_or_current_ownership(self, resource_id, principal_scope),
         )
         if facts is None:
             return None

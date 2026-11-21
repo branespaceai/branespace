@@ -181,6 +181,8 @@ class CurrentStorageObservation:
     receipt_expiry: tuple[str, bool] | None = field(default=None, compare=False)
     private_session: tuple | None = field(default=None, compare=False, repr=False)
     model_preset: tuple | None = field(default=None, compare=False, repr=False)
+    route_rows: tuple | None = field(default=None, compare=False, repr=False)
+    input_rows: tuple | None = field(default=None, compare=False, repr=False)
     worker_candidates: tuple | None = field(default=None, compare=False, repr=False)
 
 
@@ -551,7 +553,7 @@ class _CurrentPhaseReads:
 
                 private = private_visit(session, self.owner._private_read)
             worker = None
-            if self.owner._worker_read or (private is not None and private.request.queue in ("submission", "inventory")):
+            if self.owner._worker_read or (private is not None and private.request.queue in ("submission", "inventory", "claim")):
                 from branespace.data_layer.agent_custody.turns.worker_visit import worker_visit
 
                 worker = worker_visit(session)

@@ -4,7 +4,7 @@ Canonical edits remain streamed without a revision limit. Each operation retains
 only its endpoints and the earliest provenance for its current content/turn.
 """
 
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from functools import wraps
 from importlib import import_module
 from itertools import chain, groupby
@@ -406,6 +406,114 @@ class PersonalInputReceiptReads:
             raise PendingInputConflict("Personal route receipt differs.") from error
 
 
+def input_query(native, principal, identities, inventory, *, joined_links, owner_plan=None, include_claim_command=False):
+    """Complete selector, canonical revisions and graph for streaming and admission readers."""
+    dialect = native.dialect
+    if inventory is None:
+        cte, parameters = selector_table(
+            "inputs", [(i, value) for i, value in enumerate(identities)],
+            ("selector_index", "input_id"), dialect=dialect,
+        )
+    else:
+        session_key = native.bind("queue_session")
+        # Canonical and projected memberships both participate. Reacquire
+        # the complete lifecycle by identity even if a later event moved it.
+        cte = (f"input_members AS (SELECT {native.identity('input_id')} AS input_id "
+               f"FROM {native.table('events')} e WHERE e.event_type={native.bind('input_kind')} AND ("
+               + native.match("session_id", value=session_key) + ") UNION SELECT input_id FROM "
+               + native.table("conversation_pending_inputs") + " WHERE session_id=" + session_key
+               + "), rel_set_inputs AS (SELECT ROW_NUMBER() OVER (ORDER BY CASE WHEN input_id IS NULL "
+                 "THEN 0 ELSE 1 END,input_id)-1 AS selector_index,input_id FROM input_members)")
+        parameters = {"queue_session": inventory}
+    parameters.update(input_kind=INPUT_EVENT, capture_kind=CAPTURE_EVENT)
+    match = native.match(
+        "input_id", value="+s.input_id" if dialect == "sqlite" else "s.input_id"
+    )
+
+    def projection(field):
+        return 'p."' + field.upper() + '"' if dialect == "oracle" else "p." + field
+
+    parameters.update(deletion_principal=principal.principal_id, deletion_space=principal.private_space_id)
+    deletion = deletion_presence(native, projection("session_id"))
+    fields = (
+        [
+            "s.selector_index", "s.input_id AS selector_identity",
+            *(projection(field) + " AS input_" + field for field in _FIELDS),
+            "p.latest_event_id AS input_latest_event_id",
+            deletion + " AS has_deletion",
+        ]
+        + ["b." + field + " AS brane_" + field for field in _BRANE]
+        + ["e." + field + " AS fact_" + field for field in _EVENT]
+    )
+    if joined_links:
+        link_cte, link_column = input_link_rows(native, active_only=inventory is not None)
+        cte += "," + link_cte
+        fields.append(link_column)
+    if owner_plan is not None:
+        definitions, column, owner_values = owner_plan
+        cte += definitions
+        fields.append(column)
+        parameters.update(owner_values)
+    command_join = ""
+    command_names = ()
+    if include_claim_command:
+        from .command_rowsets import (
+            claim_command_parts,
+            command_parameters,
+        )
+
+        definitions, command_names = claim_command_parts(dialect)
+        cte += "," + ",".join(definitions)
+        fields.extend(("cc.claim_id", *("cc." + name for name in command_names)))
+        parameters.update({key: value for key, value in command_parameters(None, None).items()
+                           if key not in ("command_identity", "command_brane")})
+        command_join = " LEFT JOIN claim_command cc ON cc.claim_id=s.input_id AND e.id=b.source_event_id"
+    captured = (
+        f"EXISTS (SELECT 1 FROM {native.table('managed_pending_input_origins')} m "
+        "WHERE m.input_id=s.input_id) OR EXISTS (SELECT 1 FROM "
+        + native.table("events")
+        + " e WHERE e.event_type="
+        + native.bind("capture_kind")
+        + " AND ("
+        + match
+        + "))"
+    )
+    # Keep SQLite's bounded selectors outermost; an event-first plan scans
+    # unrelated conversations before evaluating the ambiguity-preserving match.
+    query = (
+        cte
+        + ", matched_input_events AS (SELECT s.selector_index,e.* FROM rel_set_inputs s "
+        + ("CROSS JOIN " if dialect == "sqlite" else "JOIN ")
+        + native.table("events")
+        + " e ON e.event_type="
+        + native.bind("input_kind")
+        + " AND ("
+        + match
+        + "))"
+    )
+    selection = (
+        "SELECT "
+        + ",".join(fields)
+        + ",CASE WHEN "
+        + captured
+        + " THEN 1 ELSE 0 END AS captured FROM rel_set_inputs s LEFT JOIN "
+        + native.table("conversation_pending_inputs")
+        + " p ON p.input_id=s.input_id LEFT JOIN "
+        + native.table("branes")
+        + " b ON b.id=s.input_id LEFT JOIN "
+        + "matched_input_events e ON e.selector_index=s.selector_index"
+        + command_join
+    )
+    aliases = (
+        "selector_index", "selector_identity", *("input_" + f for f in _FIELDS),
+        "input_latest_event_id", "has_deletion", *("brane_" + f for f in _BRANE),
+        *("fact_" + f for f in _EVENT), *(("graph_rows",) if joined_links else ()),
+        *(("input_owner_graph",) if owner_plan is not None else ()),
+        *(("claim_id", *command_names) if include_claim_command else ()), "captured",
+    )
+    return query, selection, tuple(aliases), parameters, command_names
+
+
 class PersonalInputReadAdapter:
     def __init__(self, cls, dialect, *, event_type, metadata_type, relations):
         self.cls, self.dialect, self.decode = cls, dialect, event_decoder(dialect)
@@ -555,123 +663,45 @@ class PersonalInputReadAdapter:
         )
 
         native, dialect = _Native(self.dialect), self.dialect
-        if inventory is None:
-            cte, parameters = selector_table(
-                "inputs", [(i, value) for i, value in enumerate(identities)],
-                ("selector_index", "input_id"), dialect=dialect,
-            )
-        else:
-            session_key = native.bind("queue_session")
-            # Canonical and projected memberships both participate. Reacquire
-            # the complete lifecycle by identity even if a later event moved it.
-            cte = (f"input_members AS (SELECT {native.identity('input_id')} AS input_id "
-                   f"FROM {native.table('events')} e WHERE e.event_type={native.bind('input_kind')} AND ("
-                   + native.match("session_id", value=session_key) + ") UNION SELECT input_id FROM "
-                   + native.table("conversation_pending_inputs") + " WHERE session_id=" + session_key
-                   + "), rel_set_inputs AS (SELECT ROW_NUMBER() OVER (ORDER BY CASE WHEN input_id IS NULL "
-                     "THEN 0 ELSE 1 END,input_id)-1 AS selector_index,input_id FROM input_members)")
-            parameters = {"queue_session": inventory}
-        parameters.update(input_kind=INPUT_EVENT, capture_kind=CAPTURE_EVENT)
-        match = native.match(
-            "input_id", value="+s.input_id" if dialect == "sqlite" else "s.input_id"
-        )
+        from .input_visit import admitted_input_rows
 
-        def projection(field):
-            return 'p."' + field.upper() + '"' if dialect == "oracle" else "p." + field
-
-        principal = store._principal_scope
-        parameters.update(deletion_principal=principal.principal_id, deletion_space=principal.private_space_id)
-        deletion = deletion_presence(native, projection("session_id"))
-        fields = (
-            [
-                "s.selector_index", "s.input_id AS selector_identity",
-                *(projection(field) + " AS input_" + field for field in _FIELDS),
-                "p.latest_event_id AS input_latest_event_id",
-                deletion + " AS has_deletion",
-            ]
-            + ["b." + field + " AS brane_" + field for field in _BRANE]
-            + ["e." + field + " AS fact_" + field for field in _EVENT]
-        )
-        joined_links = (type(store._relations) is self.relations
-                        and getattr(store._relations.get_relations, "__func__", None) is self.relation_reader)
-        if joined_links:
-            link_cte, link_column = input_link_rows(native, active_only=inventory is not None)
-            cte += "," + link_cte
-            fields.append(link_column)
         current = store._require()
+        principal = store._principal_scope
         phase = getattr(store._transactions, "_storage_phase", None)
         admission = store._operation_admission
+        joined_links = (type(store._relations) is self.relations
+                        and getattr(store._relations.get_relations, "__func__", None) is self.relation_reader)
+        borrowed = None if recovery or not joined_links else admitted_input_rows(
+            self, store, principal, identities, inventory, include_claim_command,
+        )
         owner_plan = None
-        if (not recovery and inventory is None and len(identities) == 1
+        if (borrowed is None and not recovery and inventory is None and len(identities) == 1
                 and (admission is None or not admission[1]) and type(phase) is StorageObservationPhase
                 and phase.session.ownership is store._ownership and phase.scope is store._scope):
             owner_plan = input_owner_columns(store, native, current, identities[0])
-        if owner_plan is not None:
-            definitions, column, owner_values = owner_plan
-            cte += definitions
-            fields.append(column)
-            parameters.update(owner_values)
         share_owner = owner_plan is not None and (phase.scope is None or fixed_writer_reads_excluded(phase.session))
         owner_cut = phase.read_checkpoint(phase.scope) if share_owner else None
-        command_join = ""
-        command_names = ()
         if include_claim_command:
-            from .command_rowsets import (
-                claim_command_parts,
-                command_parameters,
-                observed_command_rows,
-            )
+            from .command_rowsets import observed_command_rows
 
-            definitions, command_names = claim_command_parts(dialect)
-            cte += "," + ",".join(definitions)
-            fields.extend(("cc.claim_id", *("cc." + name for name in command_names)))
-            parameters.update({key: value for key, value in command_parameters(None, None).items()
-                               if key not in ("command_identity", "command_brane")})
-            command_join = " LEFT JOIN claim_command cc ON cc.claim_id=s.input_id AND e.id=b.source_event_id"
             command_cut = phase.read_checkpoint(phase.scope)
-        captured = (
-            f"EXISTS (SELECT 1 FROM {native.table('managed_pending_input_origins')} m "
-            "WHERE m.input_id=s.input_id) OR EXISTS (SELECT 1 FROM "
-            + native.table("events")
-            + " e WHERE e.event_type="
-            + native.bind("capture_kind")
-            + " AND ("
-            + match
-            + "))"
-        )
-        # Keep SQLite's bounded selectors outermost; an event-first plan scans
-        # unrelated conversations before evaluating the ambiguity-preserving match.
-        query = (
-            "WITH "
-            + cte
-            + ", matched_input_events AS (SELECT s.selector_index,e.* FROM rel_set_inputs s "
-            + ("CROSS JOIN " if dialect == "sqlite" else "JOIN ")
-            + native.table("events")
-            + " e ON e.event_type="
-            + native.bind("input_kind")
-            + " AND ("
-            + match
-            + "))"
-            + " SELECT "
-            + ",".join(fields)
-            + ",CASE WHEN "
-            + captured
-            + " THEN 1 ELSE 0 END AS captured FROM rel_set_inputs s LEFT JOIN "
-            + native.table("conversation_pending_inputs")
-            + " p ON p.input_id=s.input_id LEFT JOIN "
-            + native.table("branes")
-            + " b ON b.id=s.input_id LEFT JOIN "
-            + "matched_input_events e ON e.selector_index=s.selector_index"
-            + command_join
-            + " ORDER BY s.selector_index,e.sequence"
-        )
+        if borrowed is None:
+            ctes, selection, _, parameters, command_names = input_query(
+                native, principal, identities, inventory, joined_links=joined_links, owner_plan=owner_plan,
+                include_claim_command=include_claim_command,
+            )
+            query = "WITH " + ctes + " " + selection + " ORDER BY s.selector_index,e.sequence"
+            stream = _rows(store._connection, query, parameters, dialect, inventory=inventory is not None)
+        else:
+            rows, command_names = borrowed
+            stream = nullcontext(iter(rows))
         found, expected_relations, expected_turns = [], [], []
         claim_rows = None
         recovery_owners, acquired_owners = {}, {}
         relations, separate_links = {}, []
         checked_foreign = set()
         required_owners = set()
-        with _rows(store._connection, query, parameters, dialect, inventory=inventory is not None) as rows:
+        with stream as rows:
             for ordinal, (index, group) in enumerate(groupby(rows, key=lambda row: row["selector_index"])):
                 if type(index) is not int or index != ordinal:
                     raise PendingInputConflict("Personal input set differs from its selectors.")

@@ -153,6 +153,19 @@ class QueuedAnswerInput:
     locator: tuple[str, int] | None
     settled: PendingInput | None = None
 
+    def selected_input_id(self):
+        from branespace.kernel.domain.agents.sessions.session_turns import (
+            AgentSessionTurnValidationError,
+            validate_uuid,
+        )
+
+        if type(self.locator) is tuple and len(self.locator) == 2 and type(self.locator[1]) is int:
+            try:
+                return validate_uuid("input_id", self.locator[0])
+            except AgentSessionTurnValidationError:
+                pass
+        return None
+
 
 class PersonalTurnAccess:
     """Bind existing turn-phase method shapes to an exact personal authority.

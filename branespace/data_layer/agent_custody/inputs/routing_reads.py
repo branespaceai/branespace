@@ -168,6 +168,19 @@ class RoutingReadAdapter:
         )
 
     def _get_many(self, store, identities, *, queue):
+        from branespace.data_layer.transactions.admission_rows import initial_writer_admission
+        from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+        phase = getattr(store._transactions, "_storage_phase", None)
+        if (not queue and len(identities) == 1 and type(phase) is StorageObservationPhase
+                and phase.session.routing_attempts is store and phase._entry_visit is phase.observation
+                and phase.observation.route_rows is not None and phase.observation.route_rows[0] == identities[0]
+                and (phase.scope is None or initial_writer_admission(phase) is phase.observation)):
+            phase.require_scope(phase.scope)
+            identity, row = phase.observation.route_rows
+            turn_relation = str(uuid5(UUID(identity), "turn"))
+            return (self._decode(store, row, identity, turn_relation, queue=False,
+                                 admitted_history=phase.observation.history),)
         ctes, select, _, params, selectors = self._attempt_query(identities)
         query = "WITH " + ",".join(ctes) + " " + select + " ORDER BY q.selector_index"
         rows = _read(store._connection, query, params, dialect=self.dialect, bound=len(identities))

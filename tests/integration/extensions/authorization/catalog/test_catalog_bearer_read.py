@@ -151,11 +151,14 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
 
     def test_real_catalog_callbacks_borrow_provenance_but_keep_fresh_authority(self):
         from branespace.app.services.governance.authorizations.lifecycle import readiness
+        from branespace.app.services.governance.connections.catalog.context import _CatalogContext
         from branespace.data_layer.authorization_journal.ceremony.acquisition import reuse
 
         dispatch = readiness._resolve_catalog_dispatch_snapshot.__code__
         canonical = reuse.read_prompt_current.__code__
         callbacks, acquisitions, owners = [], [], []
+        boundaries = {getattr(_CatalogContext, name).__code__: name for name in (
+            "require_oauth_access_token", "admit_bearer_response", "_admit_normalized")}
 
         def observe(frame, event, _result):
             context = self.f.catalog._live
@@ -163,7 +166,11 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
                 return
             if frame.f_code is dispatch and event == "call":
                 owner = context._observations
-                callbacks.append(getattr(frame.f_locals["storage"], "_prompt_observations", None) is owner)
+                caller = frame.f_back
+                while caller is not None and caller.f_code not in boundaries:
+                    caller = caller.f_back
+                callbacks.append((None if caller is None else boundaries[caller.f_code],
+                                  getattr(frame.f_locals["storage"], "_prompt_observations", None) is owner))
                 if not owners or owners[-1] is not owner:
                     owners.append(owner)
             elif frame.f_code is canonical and event == "return" and _result is not None:
@@ -179,8 +186,8 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
 
         self.assertEqual(result.status, "observed", result)
         self.assertEqual(len(requests), 1)
-        self.assertEqual(len(callbacks), 9)
-        self.assertTrue(all(callbacks))
+        self.assertEqual(callbacks, [(name, True) for name in (
+            "require_oauth_access_token", "admit_bearer_response", "_admit_normalized") for _ in range(2)])
         self.assertEqual(len(owners), 1)
         self.assertTrue(owners[0]._closed)
         self.assertTrue(any(owner is owners[0] and not loaded for owner, loaded in acquisitions),

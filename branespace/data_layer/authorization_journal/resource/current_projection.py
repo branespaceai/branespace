@@ -172,9 +172,10 @@ def _marker(access):
     return row["complete"]
 
 
-def _persist(access, table, before, after):
+def _change_statement(access, table, before, after, prefix=""):
     columns = tuple(after)
-    parameters = {"new_" + key: value for key, value in after.items()}
+    new, old = prefix + "new_", prefix + "old_"
+    parameters = {new + key: value for key, value in after.items()}
     if before is None:
         sql = (
             "INSERT INTO "
@@ -182,7 +183,7 @@ def _persist(access, table, before, after):
             + " ("
             + ",".join(columns)
             + ") VALUES ("
-            + ",".join(access.bind("new_" + key) for key in columns)
+            + ",".join(access.bind(new + key) for key in columns)
             + ")"
         )
     else:
@@ -191,17 +192,21 @@ def _persist(access, table, before, after):
             if value is None:
                 predicates.append(key + " IS NULL")
             else:
-                parameters["old_" + key] = value
-                predicates.append(key + "=" + access.bind("old_" + key))
+                parameters[old + key] = value
+                predicates.append(key + "=" + access.bind(old + key))
         sql = (
             "UPDATE "
             + table
             + " SET "
-            + ",".join(key + "=" + access.bind("new_" + key) for key in columns)
+            + ",".join(key + "=" + access.bind(new + key) for key in columns)
             + " WHERE "
             + " AND ".join(predicates)
         )
-    if access.write(sql, parameters) != 1:
+    return sql, parameters
+
+
+def _persist(access, table, before, after):
+    if access.write(*_change_statement(access, table, before, after)) != 1:
         raise OAuthResourceUseUnavailable
 
 
@@ -224,7 +229,7 @@ def _lineage(access, coordinate, *, through=None):
     return tuple(access.event(row) for row in rows)
 
 
-def _advance(access, event, events, *, observed=None):
+def _resource_changes(access, event, events, *, observed=None):
     coordinate = resource_coordinate(event)
     before = resource_current_fact(events[:-1]) if len(events) > 1 else None
     after = resource_current_fact(events)
@@ -239,7 +244,7 @@ def _advance(access, event, events, *, observed=None):
     if after is None:
         if before is not None:
             raise OAuthResourceUseUnavailable
-        return
+        return ()
     row = observed[1] if observed is not None else _single(
         access,
         BINDINGS,
@@ -280,27 +285,11 @@ def _advance(access, event, events, *, observed=None):
     )
     if min(updated) < 0 or updated[1] > updated[0]:
         raise OAuthResourceUseUnavailable
-    _persist(access, CURRENT, actual, after.row())
-    _persist(
-        access,
-        BINDINGS,
-        row,
-        dict(
-            zip(
-                BINDING_COLUMNS,
-                (
-                    after.binding_digest,
-                    first_event,
-                    after.resource_kind,
-                    after.resource_id,
-                    event.id,
-                    event.sequence,
-                    *updated,
-                ),
-                strict=True,
-            )
-        ),
-    )
+    binding = dict(zip(BINDING_COLUMNS, (
+        after.binding_digest, first_event, after.resource_kind, after.resource_id,
+        event.id, event.sequence, *updated,
+    ), strict=True))
+    return ((CURRENT, actual, after.row()), (BINDINGS, row, binding))
 
 
 def project_event(connection, event, *, dialect, _witness=None):
@@ -331,13 +320,14 @@ def project_event(connection, event, *, dialect, _witness=None):
         raise OAuthResourceUseUnavailable
     if not events or events[-1].id != event.id:
         raise OAuthResourceUseUnavailable
-    _advance(access, event, events, observed=observed)
-    _persist(
-        access,
-        GLOBAL,
-        head,
-        dict(singleton=1, last_event_id=event.id, last_sequence=event.sequence),
-    )
+    changes = _resource_changes(access, event, events, observed=observed)
+    frontier = GLOBAL, head, dict(singleton=1, last_event_id=event.id, last_sequence=event.sequence)
+    if changes:
+        from .projection_batch import persist_resource_event
+
+        persist_resource_event(access, (*changes, frontier))
+    else:
+        _persist(access, *frontier)
 
 
 def complete_projection(connection, *, dialect, require_custody=None):
@@ -412,7 +402,8 @@ def _complete_projection(connection, *, dialect, require_custody, rebuild):
                     1,
                 ):
                     raise OAuthResourceUseUnavailable
-                _advance(access, event, _lineage(access, coordinate, through=event.sequence))
+                for change in _resource_changes(access, event, _lineage(access, coordinate, through=event.sequence)):
+                    _persist(access, *change)
                 last = event
             if len(selected) < 128:
                 break

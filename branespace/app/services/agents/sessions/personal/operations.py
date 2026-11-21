@@ -23,6 +23,7 @@ from branespace.app.services.agents.sessions.personal.projections import (
 )
 from branespace.app.services.agents.sessions.personal.storage import (
     SELECTED_FUNCTION_TOOL_PROFILES,
+    QueuedAnswerInput,
     personal_operation,
     personal_turn_session,
 )
@@ -155,7 +156,9 @@ def run_turn_phase(
         )
         if sequential
         else personal_turn_session(service._execution, atomic=True, private_read=PersonalConversationRead(
-            kwargs["claimed"].conversation_id, kwargs["claimed"].turn_id))
+            kwargs["claimed"].conversation_id, kwargs["claimed"].turn_id,
+            input_id=queued_answer.selected_input_id() if type(queued_answer) is QueuedAnswerInput else None,
+        ))
     )
     with (
         personal_operation("durable personal turn could not be settled."),

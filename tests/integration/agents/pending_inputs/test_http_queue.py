@@ -1085,6 +1085,105 @@ class QueuePromptDomainTests(unittest.TestCase):
         reads = [row for row in calls.calls if row["method"] == "execute"]
         self.assertEqual({row["window"] for row in reads}, {"other", "later"})
 
+    def test_queue_admission_uses_complete_rows_once_then_rechecks_after_mutation(self):
+        from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import PortableDriverCalls
+
+        record = self.record()
+        with self.transaction() as (_, store, _scope):
+            store.put(record, content=self.input_content)
+        execution = PersonalExecutionStorage(self.storage, expected_history=self.storage.expected_history)
+        with personal_turn_session(execution, readonly=True) as current:
+            current.session.conversations.get_private_session(record.session_id, current.principal_scope)
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with personal_turn_session(execution, private_read=PersonalConversationRead(record.session_id, queue="inventory")) as current:
+            store = current.session.personal_inputs.bound(current.principal_scope, current.scope)
+            with meter.enabled(), meter.measure("entry"):
+                self.assertEqual(tuple(store.list(record.session_id)), (record,))
+            store.advance(record, state="removed")
+            with meter.enabled(), meter.measure("later"):
+                self.assertEqual(tuple(store.list(record.session_id)), ())
+        pages = [call["window"] for call in meter.calls if call["method"] == "execute"
+                 and any("/inputs/personal_reads.py:" in site and site.endswith(":_rows") for site in call["sites"])]
+        self.assertEqual(pages, ["later"])
+
+    def test_preparation_reads_exact_input_and_fresh_cancellation_in_each_stage(self):
+        from threading import Event
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PendingInputCancellation,
+            PreparationObservations,
+        )
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import PortableDriverCalls
+
+        record = self.record()
+        with self.transaction() as (_, store, _scope):
+            store.put(record, content=self.input_content)
+        execution = PersonalExecutionStorage(self.storage, expected_history=self.storage.expected_history)
+        with personal_turn_session(execution, readonly=True) as current:
+            current.session.conversations.get_private_session(record.session_id, current.principal_scope)
+        check = PendingInputCancellation(record.session_id, None, "pending-input-" + record.input_id, Event())
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
+        with PreparationObservations(
+            provider=self.storage, history=self.storage.expected_history, require_local=lambda: None, read_cancellation=check,
+        ) as observations:
+            with meter.enabled(), meter.measure("stage"), observations.stage():
+                pass
+            with self.transaction() as (_, store, _scope):
+                store.advance(record, state="removed")
+            with self.assertRaisesRegex(ValueError, "preparation_input_unavailable"), observations.stage():
+                self.fail("a removed queued input cannot continue preparation")
+        for call in meter.calls:
+            if call["method"] == "execute":
+                self.assertFalse(any(site.endswith((":_get_owned", ":_rows"))
+                    and ("/identity/ownership.py:" in site or "/inputs/personal_reads.py:" in site)
+                    for site in call["sites"]))
+
+    def test_routed_preparation_reads_the_selected_route_and_observes_cancellation(self):
+        from threading import Event
+
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PendingInputCancellation,
+            PreparationObservations,
+        )
+        from branespace.data_layer.agent_custody.inputs import routing_reads
+        from branespace.kernel.domain.agents.routing.attempts import RoutingAttempt
+
+        record = self.record()
+        route = RoutingAttempt(str(uuid4()), record.session_id, "preset_" + "a" * 32,
+            "rev_" + "b" * 32, "sha256:" + "c" * 64, "sha256:" + "d" * 64, "e" * 64)
+        with self.transaction() as (session, store, scope):
+            store.put(record, content=self.input_content)
+            session.routing_attempts.reserve(route, scope=scope)
+        execution = PersonalExecutionStorage(self.storage, expected_history=self.storage.expected_history)
+        with personal_turn_session(execution, readonly=True) as current:
+            current.session.conversations.get_private_session(record.session_id, current.principal_scope)
+        check = PendingInputCancellation(record.session_id, route.attempt_id, "pending-input-" + record.input_id, Event())
+        with PreparationObservations(provider=self.storage, history=self.storage.expected_history,
+                                    require_local=lambda: None, read_cancellation=check) as observations:
+            with patch.object(routing_reads, "_read", wraps=routing_reads._read) as ordinary, observations.stage():
+                ordinary.assert_not_called()
+            with self.transaction() as (session, _, scope):
+                session.routing_attempts.advance(route, state="cancelled", scope=scope)
+            with self.assertRaisesRegex(ValueError, "preparation_route_unavailable"), observations.stage():
+                self.fail("a cancelled route cannot continue preparation")
+
+    def test_large_queue_admission_keeps_the_entire_stream(self):
+        from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
+
+        conversation = self.conversation()
+        records = [self.record(conversation) for _ in range(10)]
+        with self.transaction() as (_, store, _scope):
+            for record in records[:-1]:
+                store.put(record, content=self.input_content)
+                store.advance(record, state="removed")
+            store.put(records[-1], content=self.input_content)
+        execution = PersonalExecutionStorage(self.storage, expected_history=self.storage.expected_history)
+        with personal_turn_session(execution, readonly=True) as current:
+            current.session.conversations.get_private_session(conversation, current.principal_scope)
+        with (personal_turn_session(execution, readonly=True, private_read=PersonalConversationRead(conversation, queue="inventory"))
+              as current, current.session.personal_inputs.reader(current.principal_scope) as store):
+            self.assertEqual(tuple(store.list(conversation)), (records[-1],))
+
     def test_admitted_model_preset_reads_only_its_selector_until_the_first_write(self):
         from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
         from tests.integration.extensions.authorization.costs.portable_driver_calls import (

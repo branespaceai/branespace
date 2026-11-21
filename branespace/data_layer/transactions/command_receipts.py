@@ -27,6 +27,10 @@ def command_receipt_write(store, scope, *, original, counts_all_changes=False):
             and fixed_writer_reads_excluded(phase.session) and not phase._repository_write_depth
             and phase_record_observations(phase) is phase._read_records):
         records = phase._read_records
+        page = phase.observation.input_rows if counts_all_changes else None
+        if page is not None and page[0][2] is None and initial_writer_admission(phase) is phase.observation:
+            selector, rows, columns = page
+            records.read(("personal_inputs", ("entry_rows", selector)), lambda: (rows, columns))
         kept = records.before_command_receipt(private_records=counts_all_changes)
     domains = ("catalog", "authorization") if original else ()
 

@@ -101,6 +101,10 @@ def visit_parts(dialect, program):
         parts += (clock.parts(),)
     if type(program) is VisitInputs and program.private is not None:
         parts += (program.private.part,)
+        if program.private.inputs is not None:
+            parts += (program.private.inputs.part,)
+        if program.private.route is not None:
+            parts += (program.private.route[0],)
         if program.private.model_preset is not None:
             parts += (program.private.model_preset[1],)
     if type(program) is VisitInputs and program.worker is not None:
@@ -168,12 +172,22 @@ def with_visit_heads(observation, records, program):
             return cursor
         return None
 
-    runtime = profile = work_signal = private_session = model_preset = worker_candidates = None
+    runtime = profile = work_signal = private_session = model_preset = worker_candidates = input_page = route_page = None
     if type(program) is VisitInputs:
         if program.private is not None:
             from branespace.data_layer.agent_custody.turns.private_visit import private_rows
 
             private_session = private_rows(program.private, records)
+            if program.private.inputs is not None:
+                from branespace.data_layer.agent_custody.inputs.input_visit import input_rows
+
+                input_page = input_rows(program.private.inputs, records)
+            if program.private.route is not None:
+                route = [row for row in records if row["record_role"] == "ctx_route_attempt"]
+                identity = program.private.request.routing_attempt_id
+                if len(route) != 1 or route[0]["record_key"] != identity or route[0]["record_position"] != 0:
+                    raise TransactionScopeError("The selected routing attempt was not acquired.")
+                route_page = identity, {key: route[0]["ra_" + key] for key in program.private.route[1]}
             if program.private.model_preset is not None:
                 selected = [row for row in records if row["record_role"] == "visit_model_preset"]
                 if len(selected) != 1 or selected[0]["record_position"] != 0 or selected[0]["record_key"] != "1":
@@ -193,7 +207,7 @@ def with_visit_heads(observation, records, program):
     return replace(
         observation, visit_heads=visit_heads, visit_clock=clock, visit_runtime=runtime, visit_profile=profile,
         work_signal=work_signal, receipt_expiry=receipt_expiry, private_session=private_session, model_preset=model_preset,
-        worker_candidates=worker_candidates,
+        worker_candidates=worker_candidates, input_rows=input_page, route_rows=route_page,
     )
 
 

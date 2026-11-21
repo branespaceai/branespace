@@ -4,11 +4,13 @@ from dataclasses import dataclass
 from sys import modules
 
 from branespace.data_layer.agent_custody.inputs.snapshot import QueueSessionHeads
+from branespace.data_layer.agent_custody.turns.graph import _Native
 from branespace.data_layer.agent_custody.turns.private_owner import (
     _private_query,
     private_session_readers_current,
 )
 from branespace.data_layer.agent_custody.turns.records import SELECTION_FIELDS, TURN_FIELDS
+from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionRecord
 from branespace.kernel.domain.governance.identity import (
     LocalIdentity,
@@ -28,6 +30,8 @@ class PrivateVisit:
     bound: int
     part: tuple
     model_preset: tuple | None
+    inputs: object | None
+    route: tuple | None
 
 
 def private_visit(session, request):
@@ -49,9 +53,9 @@ def private_visit(session, request):
     selector = getattr(metadata, {"sqlite": "_PRIVATE_SESSION_SELECT", "postgresql": "_PRIVATE_SELECT"}
                        .get(dialect, "SELECT_PRIVATE_SESSION"))
     principal = PrincipalScope(known.value.principal_id, known.value.private_space_id)
-    heads = (None if request.queue is None else QueueSessionHeads(
-        request.queue == "inventory", include_latest=True, include_route=request.queue == "submission",
-        requested_input_id=request.input_id,
+    heads = (None if request.queue in (None, "preparation") else QueueSessionHeads(
+        request.queue in ("inventory", "claim"), include_latest=True, include_route=request.queue == "submission",
+        requested_input_id=request.input_id if request.queue == "inventory" else None,
     ))
     ctes, selection, source, order, parameters, bound, head_fields = _private_query(
         store, request.conversation_id, principal, dialect, selector, heads, request.turn_id,
@@ -81,7 +85,28 @@ def private_visit(session, request):
     from branespace.data_layer.agent_custody.currentness.profiles import model_preset_visit
 
     preset = model_preset_visit(session.presets, request.model_preset_id, dialect)
-    return PrivateVisit(request, principal, fields, head_fields, bound, part, preset)
+    from branespace.data_layer.agent_custody.inputs.input_visit import input_visit
+
+    route = None
+    if (request.routing_attempt_id is not None
+            and (session.transactions._scope is None or fixed_writer_reads_excluded(session))):
+        from branespace.data_layer.agent_custody.inputs.routing_reads import RoutingReadAdapter
+
+        attempts = session.routing_attempts
+        reader = getattr(modules[type(attempts).__module__], "_ROUTING_READS", None)
+        if type(reader) is RoutingReadAdapter and reader.eligible(attempts):
+            route_part, route_fields, _ = reader.context_part(request.routing_attempt_id)
+            # Private ownership and routing use different event kinds.
+            native = _Native(dialect)
+            before, after = native.bind("kind"), native.bind("visit_route_kind")
+            values = dict(route_part[4])
+            values["visit_route_kind"] = values.pop("kind")
+            route_part = (*[tuple(sql.replace(before, after) for sql in group) for group in route_part[:4]], values)
+            route = route_part, route_fields
+    return PrivateVisit(
+        request, principal, fields, head_fields, bound, part, preset,
+        input_visit(session, request, principal), route,
+    )
 
 
 def private_rows(visit, records):
@@ -105,12 +130,40 @@ def admitted_private_rows(phase, conversation_id, principal, heads, turn_id):
     if request.conversation_id != conversation_id or request.turn_id != turn_id or owner != principal:
         return None
     if heads is None:
-        if request.queue is not None:
+        if request.queue not in (None, "preparation"):
             return None
     elif (type(heads) is not QueueSessionHeads or not heads.include_latest
-          or heads.requested_input_id != request.input_id
-          or (heads.inventory, heads.include_route) != (request.queue == "inventory", request.queue == "submission")):
+          or heads.requested_input_id != (request.input_id if request.queue == "inventory" else None)
+          or (heads.inventory, heads.include_route) != (request.queue in ("inventory", "claim"), request.queue == "submission")):
         return None
     if phase.scope is not None and initial_writer_admission(phase) is not entry:
         return None
     return tuple(row.copy() for row in rows), fields
+
+
+def admitted_or_current_ownership(owner, resource_id, principal):
+    """Reuse a complete positive ownership graph from this visit's private conversation read."""
+    from branespace.data_layer.transactions.admission_rows import initial_writer_admission
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    phase = getattr(owner._transactions, "_storage_phase", None)
+    if (type(phase) is not StorageObservationPhase or phase.session.ownership is not owner
+            or phase._entry_visit is not phase.observation or phase.observation.private_session is None):
+        return owner._get_owned(resource_id, principal)
+    request, admitted, _, rows = phase.observation.private_session
+    metadata = phase.session.conversations
+    configuration = getattr(modules[type(metadata).__module__], "_PRIVATE_SESSION_READERS", None)
+    if (request.conversation_id != resource_id or admitted != principal or request.queue != "preparation"
+            or configuration is None or not private_session_readers_current(metadata, configuration)
+            or metadata._ownership is not owner or not rows or rows[0]["conversation_id"] != resource_id
+            or rows[0]["has_transition"] != 0 or rows[0]["orphan_exclusion"] != 0
+            or phase.scope is not None and initial_writer_admission(phase) is not phase.observation):
+        return owner._get_owned(resource_id, principal)
+    phase.require_scope(phase.scope)
+    checked = ResourceOwnership(**{
+        name: rows[0]["owned_" + name] for name in ResourceOwnership.__dataclass_fields__
+    })
+    if checked != metadata._ownership_record(rows[0], principal):
+        return owner._get_owned(resource_id, principal)
+    resource = owner._require_ownership_records(checked, rows if rows[0]["n_id"] is not None else ())
+    return checked, resource

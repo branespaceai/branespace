@@ -118,7 +118,8 @@ class PendingInputs:
         return raw
 
     def snapshot(self, session_id, *, require_surface=None):
-        with self.content_transaction(readonly=True) as (context, store):
+        private = PersonalConversationRead(session_id, queue="inventory")
+        with self.content_transaction(readonly=True, private_read=private) as (context, store):
             if require_surface is not None:
                 require_surface(context.session)
             facts = store.snapshot_facts(session_id)
@@ -127,7 +128,7 @@ class PendingInputs:
                 return self._snapshot(context, store, facts)
         # The observed need to reconcile is not permission to apply stale facts.
         # Reopen the writer and derive every transition from its current snapshot.
-        with self.content_transaction() as (context, store):
+        with self.content_transaction(private_read=private) as (context, store):
             if require_surface is not None:
                 require_surface(context.session)
             facts = self._reconcile_facts(store, store.snapshot_facts(session_id))
@@ -446,7 +447,7 @@ class PendingInputs:
     def claim(self, session_id, *, wait_for_locks=True, store=None,
               _return_command=False, content=None, _settle_routing=False, _terminal_offer=None):
         if store is None:
-            private = PersonalConversationRead(session_id, queue="inventory")
+            private = PersonalConversationRead(session_id, queue="claim" if _return_command else "inventory")
             with self.content_transaction(wait_for_locks=wait_for_locks, atomic=True,
                                           private_read=private) as (context, current):
                 return self.claim(session_id, store=current, _return_command=_return_command,
