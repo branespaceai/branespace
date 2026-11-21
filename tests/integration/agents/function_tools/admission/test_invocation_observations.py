@@ -310,12 +310,22 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
 
         self.arrange_runtime()
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
-        proofs = []
+        proofs, clocks = [], []
         with meter.enabled():
             for ordinal in range(2):
-                with self.run_storage.write("fixture_binding_proof_counts") as phase:
+                if ordinal:
+                    with self.provider.session() as other, other.transaction():
+                        other.events.append(event_type="fixture.binding_clock_changed",
+                                            source="fixture", actor_id=None, payload={})
+                with (meter.measure(f"entry-{ordinal}"),
+                      self.run_storage.write("fixture_binding_proof_counts") as phase):
+                    observed = phase.session.transactions._storage_phase
+                    self.assertIsNotNone(observed.observation.visit_clock)
+                    clock = observed.observation.visit_clock[1]
+                    clocks.append(clock)
                     with meter.measure(f"acquire-{ordinal}"):
                         transfer = self.make_transfer(phase)
+                    self.assertEqual(observed._serialized_clock[1], clock)
                     proofs.append(transfer.before)
                     with meter.measure(f"reuse-{ordinal}"):
                         for _ in range(12):
@@ -324,8 +334,11 @@ class BindingObservationTests(journal_fixture.SelectedJournalFixture, unittest.T
         report = meter.report()
         self.assertTrue(report["valid"])
         for ordinal in range(2):
-            self.assertEqual(report["windows"][f"acquire-{ordinal}"]["product"]["execute"], 1)
-            self.assertEqual(report["windows"].get(f"reuse-{ordinal}", {}).get("product", {}).get("execute", 0), 0)
+            self.assertGreater(report["windows"][f"entry-{ordinal}"]["product"]["execute"], 0)
+            for window in ("acquire", "reuse"):
+                product = report["windows"].get(f"{window}-{ordinal}", {}).get("product", {})
+                self.assertEqual(product.get("execute", 0), 0)
+        self.assertNotEqual(clocks[0], clocks[1])
         self.assertNotEqual(proofs[0], proofs[1])
 
     def test_valid_changed_clock_retires_only_transfer_not_fresh_check(self):
