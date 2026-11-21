@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
@@ -16,6 +16,7 @@ from branespace.app.services.governance.permissions.storage import (
 from branespace.app.services.memory.operation_authority.authority_commands import (
     AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON,
     MemoryOperationAuthorityOutcomeUnknown,
+    _ActiveMemoryGrantPair,
     _grant_prepared_memory_operation_authority,
 )
 from branespace.app.services.memory.operation_authority.caller_execution_identity import (
@@ -37,7 +38,26 @@ __all__: tuple[str, ...] = ()
 
 
 @contextmanager
-def _pair_writer(*, home, runtime, provider, session, scope):
+def current_pair_snapshot(home, runtime, recall_plan, observe_plan):
+    """Leave the snapshot before a missing grant is created or reactivated."""
+    from branespace.app.runtime.storage.selection import initial_preparation_provider_original
+
+    provider = runtime._publication_metadata.storage_provider
+    if (initial_preparation_provider_original(provider)
+            and type(recall_plan) is PreparedMemoryRecallPlan and type(observe_plan) is PreparedMemoryObservePlan
+            and len(recall_plan.participants) == len(observe_plan.participants) == 1):
+        with (
+            runtime_authority_snapshot(home=home, runtime_loading_result=runtime, storage_provider=provider) as session,
+            closing(_ActiveMemoryGrantPair(session, recall_plan.participants[0], observe_plan.participants[0])) as pair,
+        ):
+            if pair.active():
+                yield pair
+                return
+    yield None
+
+
+@contextmanager
+def _pair_writer(*, home, runtime, provider, session, scope, confirm_active):
     if session is None:
         if scope is not None:
             raise ValueError("Memory pair writer is incomplete.")
@@ -45,7 +65,7 @@ def _pair_writer(*, home, runtime, provider, session, scope):
                                            storage_provider=provider) as current:
             yield current
     else:
-        if scope is None:
+        if scope is None and not confirm_active:
             raise ValueError("Memory pair writer is incomplete.")
         with runtime_authority_snapshot(home=home, runtime_loading_result=runtime,
                 storage_provider=provider, storage_session=session, transaction_scope=scope) as current:
@@ -64,6 +84,7 @@ def _grant_sequential_memory_profile_pair_authority(
     runtime_snapshot: PluginRuntimeLoadingResult,
     _storage_session=None,
     _transaction_scope=None,
+    _existing_pair=None,
 ) -> tuple[
     MemoryOperationAuthorityCommandResult,
     MemoryOperationAuthorityCommandResult,
@@ -98,7 +119,8 @@ def _grant_sequential_memory_profile_pair_authority(
         # its acknowledged commit, and a failed second grant rolls back both.
         try:
             with _pair_writer(home=home, runtime=runtime_snapshot, provider=storage_provider,
-                              session=_storage_session, scope=_transaction_scope) as (session, transaction):
+                              session=_storage_session, scope=_transaction_scope,
+                              confirm_active=_existing_pair is not None) as (session, transaction):
                 with observe_runtime_publications(execution_identity._runtime_publications(),
                         storage_session=session, transaction_scope=transaction) as observed:
                     execution_identity._revalidate_currentness(runtime_observation=observed)
@@ -110,6 +132,7 @@ def _grant_sequential_memory_profile_pair_authority(
                     actor_id=actor_id,
                     runtime_snapshot=runtime_snapshot,
                     _storage_session=session, _transaction_scope=transaction,
+                    **({"_existing_pair": _existing_pair} if _existing_pair is not None else {}),
                 )
                 execution_identity._revalidate_pair_structure(
                     recall_plan=recall_plan,
@@ -123,6 +146,7 @@ def _grant_sequential_memory_profile_pair_authority(
                     actor_id=actor_id,
                     runtime_snapshot=runtime_snapshot,
                     _storage_session=session, _transaction_scope=transaction,
+                    **({"_existing_pair": _existing_pair} if _existing_pair is not None else {}),
                 )
                 execution_identity._revalidate_pair_structure(
                     recall_plan=recall_plan,

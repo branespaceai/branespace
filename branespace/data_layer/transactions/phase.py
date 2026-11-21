@@ -199,6 +199,22 @@ class _ClosedCommandPhase:
             raise ValueError("oauth_direct_native_witness_unavailable")
         return value
 
+    def read_checkpoint(self, scope):
+        """Witness the original adapter's read-only interval inside this command."""
+        from .canonical_commands import FixedPromptObservation
+
+        self.require_scope(scope)
+        loan = getattr(self, "_prompt_observation_loan", None)
+        if type(loan) is FixedPromptObservation:
+            witness = loan._read_witness()
+            if witness is not None:
+                return self, loan, witness
+        return self, None, self.witness()
+
+    def require_read_unchanged(self, scope, checkpoint):
+        if self.read_checkpoint(scope) != checkpoint:
+            raise TransactionScopeError("The native command changed during its read.")
+
     def close(self):
         self._closed = True
         if self._exit_owner is not None:
@@ -527,6 +543,26 @@ class DeferredStorageSession:
                                   profile_hint=profile_hint, reservation_time=now) as result:
             yield result
 
+    def select_tool_readback(self, *, grants, catalog, invocation_id=None, approval_id=None):
+        """Select the receipt and its direct authorities for this writer's entry."""
+        from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+        from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+
+        if (self._entered or self._closed or self._used or self._thread != get_ident()
+                or self._tool_readback_id is not None or self._resource_only
+                or self._source_only or self._refresh_only):
+            raise TransactionScopeError("Tool receipt requires an unopened storage phase.")
+        if (approval_id is None) == (invocation_id is None):
+            raise ValueError("Select exactly one tool receipt.")
+        require_correlation_id(approval_id if invocation_id is None else invocation_id)
+        if (type(grants) is not tuple or len(grants) > 6
+                or any(type(g) is not ScopedPermissionGrant for g in grants) or len(set(grants)) != len(grants)):
+            raise ValueError("Invalid tool readback grant selectors.")
+        if catalog is not None and (type(catalog) is not tuple or len(catalog) != 2
+                or any(type(key) is not str or not 0 < len(key.encode()) <= 4096 for key in catalog)):
+            raise ValueError("Invalid tool catalog selectors.")
+        self._tool_readback_id = invocation_id, grants, catalog, approval_id
+
     @contextmanager
     def admitted_readback_transaction(self, *, invocation_id=None, grants=(), catalog=None,
                                       runtime_hint=None, profile_hint=None):
@@ -536,24 +572,8 @@ class DeferredStorageSession:
         The immutable admission witness spans the entire readback; advancing an
         ordinary command's accepted witness cannot authorize a readback mutation.
         """
-        if self._entered or self._closed or self._thread != get_ident():
-            raise TransactionScopeError("Readback belongs to another storage phase.")
         if invocation_id is not None:
-            from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
-            from branespace.kernel.domain.tools.agent.values.primitives import (
-                require_correlation_id,
-            )
-
-            require_correlation_id(invocation_id)
-            # Model, context, use, leaf and the two optional native roles.
-            if (type(grants) is not tuple or len(grants) > 6
-                    or any(type(g) is not ScopedPermissionGrant for g in grants)
-                    or len(set(grants)) != len(grants)):
-                raise ValueError("Invalid tool readback grant selectors.")
-            if catalog is not None and (type(catalog) is not tuple or len(catalog) != 2
-                    or any(type(key) is not str or not 0 < len(key.encode()) <= 4096 for key in catalog)):
-                raise ValueError("Invalid tool catalog selectors.")
-            self._tool_readback_id = invocation_id, grants, catalog
+            self.select_tool_readback(invocation_id=invocation_id, grants=grants, catalog=catalog)
         transaction = (self.admitted_transaction(runtime_hint=runtime_hint, profile_hint=profile_hint)
                        if runtime_hint is not None or profile_hint is not None else self.admitted_transaction())
         try:

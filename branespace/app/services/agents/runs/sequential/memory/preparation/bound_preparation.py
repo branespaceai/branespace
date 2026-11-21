@@ -87,6 +87,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnk
 
 from .authority import (
     _grant_sequential_memory_profile_pair_authority,
+    current_pair_snapshot,
 )
 from .initial_owner import (
     SequentialBoundMemoryInitialOwner,
@@ -272,59 +273,71 @@ class _SequentialBoundMemoryPreparation:
                 observe_runtime_publications,
             )
 
-            with ExitStack() as grants:
-                session = transaction = None
-                if remote is None:
-                    session, transaction = grants.enter_context(runtime_authority_transaction(
-                        home=app_home, runtime_loading_result=authority_runtime,
-                        storage_provider=authority_runtime._publication_metadata.storage_provider,
+            with ExitStack() as preparation:
+                current = None
+                if remote is None and expected_turn is not None:
+                    current = preparation.enter_context(current_pair_snapshot(
+                        app_home, authority_runtime, recall_plan, observe_plan,
                     ))
-                    from branespace.app.services.agents.runs.function_tools.preparation.initial_observation import (
-                        require_preparing_turn,
-                    )
-                    require_preparing_turn(session, expected_turn)
-                with observe_runtime_publications(self._outer._runtime_publications(),
-                        storage_session=session, transaction_scope=transaction) as observed:
-                    execution_identity = self._own(
-                        _mint_sequential_memory_profile_caller_execution_identity(
-                            outer_prebinding=self._outer,
-                            binding=binding,
-                            authority_scope=authority_scope,
-                            recall_plan=recall_plan,
-                            observe_plan=observe_plan, runtime_observation=observed,
+                with ExitStack() as grants:
+                    session, transaction = None if current is None else current.session, None
+                    if remote is None and current is None:
+                        session, transaction = grants.enter_context(runtime_authority_transaction(
+                            home=app_home, runtime_loading_result=authority_runtime,
+                            storage_provider=authority_runtime._publication_metadata.storage_provider,
+                        ))
+                    if session is not None:
+                        from branespace.app.services.agents.runs.function_tools.preparation.initial_observation import (
+                            require_preparing_turn,
                         )
-                    )
-                    recall_seal, observe_seal = _finalize_sequential_memory_profile_scoped_callers(
-                        recall_claim=self._recall_claim,
-                        observe_claim=self._observe_claim,
-                        recall_plan=recall_plan,
-                        observe_plan=observe_plan,
-                        execution_identity=execution_identity, runtime_observation=observed,
-                    )
-                self._own(recall_seal)
-                self._own(observe_seal)
-                if remote is None:
-                    _grant_sequential_memory_profile_pair_authority(
-                        storage_provider=authority_runtime._publication_metadata.storage_provider,
-                        home=app_home, execution_identity=execution_identity,
-                        recall_plan=recall_plan, observe_plan=observe_plan,
-                        command_origin=command_origin, actor_id=None,
-                        runtime_snapshot=authority_runtime,
-                        _storage_session=session, _transaction_scope=transaction,
-                    )
-            # Remote consumption uses already granted exact Memory scopes.
-            # The original initial transaction rechecks them before Run creation.
-            publication = authority_runtime._publication_metadata
-            with publication.storage_provider.phase_session(
-                readonly=True, expected_history=publication.history,
-            ) as phase, phase.admitted_read() as (session, history):
-                if history != publication.history:
-                    raise RuntimeError
-                if expected_turn is not None:
-                    from branespace.app.services.agents.runs.function_tools.preparation.initial_observation import (
-                        require_preparing_turn,
-                    )
-                    require_preparing_turn(session, expected_turn)
+                        require_preparing_turn(session, expected_turn)
+                    with observe_runtime_publications(self._outer._runtime_publications(),
+                            storage_session=session, transaction_scope=transaction) as observed:
+                        execution_identity = self._own(
+                            _mint_sequential_memory_profile_caller_execution_identity(
+                                outer_prebinding=self._outer,
+                                binding=binding,
+                                authority_scope=authority_scope,
+                                recall_plan=recall_plan,
+                                observe_plan=observe_plan, runtime_observation=observed,
+                            )
+                        )
+                        recall_seal, observe_seal = _finalize_sequential_memory_profile_scoped_callers(
+                            recall_claim=self._recall_claim,
+                            observe_claim=self._observe_claim,
+                            recall_plan=recall_plan,
+                            observe_plan=observe_plan,
+                            execution_identity=execution_identity, runtime_observation=observed,
+                        )
+                    self._own(recall_seal)
+                    self._own(observe_seal)
+                    if remote is None:
+                        _grant_sequential_memory_profile_pair_authority(
+                            storage_provider=authority_runtime._publication_metadata.storage_provider,
+                            home=app_home, execution_identity=execution_identity,
+                            recall_plan=recall_plan, observe_plan=observe_plan,
+                            command_origin=command_origin, actor_id=None,
+                            runtime_snapshot=authority_runtime,
+                            _storage_session=session, _transaction_scope=transaction,
+                            **({"_existing_pair": current} if current is not None else {}),
+                        )
+                # A genuine grant write still needs acknowledged cleanup and a fresh read.
+                # An already-active pair and its host-only finalization share one snapshot.
+                publication = authority_runtime._publication_metadata
+                if current is None:
+                    phase = preparation.enter_context(publication.storage_provider.phase_session(
+                        readonly=True, expected_history=publication.history,
+                    ))
+                    session, history = preparation.enter_context(phase.admitted_read())
+                    if history != publication.history:
+                        raise RuntimeError
+                    if expected_turn is not None:
+                        from branespace.app.services.agents.runs.function_tools.preparation.initial_observation import (
+                            require_preparing_turn,
+                        )
+                        require_preparing_turn(session, expected_turn)
+                else:
+                    session = current.session
                 recall_prepared, observe_prepared = (
                     _prepare_sequential_memory_profile_plan_coordinations(
                         home=app_home,

@@ -39,6 +39,7 @@ from branespace.kernel.domain.governance.permissions import (
     RiskClass,
 )
 from branespace.kernel.domain.governance.scoped_permissions import (
+    ScopedPermissionGrant,
     ScopedPermissionGrantStatus,
     ScopedPermissionValidationError,
 )
@@ -53,6 +54,7 @@ from branespace.kernel.ports.extensions.runtime_storage import PluginRuntimeStor
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.permissions.scoped_grants import (
+    ScopedPermissionGrantRequest,
     ScopedPermissionGrantService,
 )
 
@@ -234,6 +236,7 @@ def _grant_prepared_memory_operation_authority(
     runtime_snapshot: PluginRuntimeLoadingResult,
     _storage_session=None,
     _transaction_scope=None,
+    _existing_pair=None,
 ) -> MemoryOperationAuthorityCommandResult:
     """Grant one already profile-derived exact Memory participant."""
 
@@ -242,16 +245,62 @@ def _grant_prepared_memory_operation_authority(
         command_origin,
         actor_id,
     )
-    return _grant_authority(
-        _derived_prepared_authority(
-            storage_provider=storage_provider,
-            home=home,
-            prepared=prepared,
-            failure_reason=AUTHORITY_GRANT_FAILED_REASON,
-            runtime_snapshot=runtime_snapshot,
-        ),
-        actor_id=actor_id, storage_session=_storage_session, transaction_scope=_transaction_scope,
+    derived = _derived_prepared_authority(
+        storage_provider=storage_provider, home=home, prepared=prepared,
+        failure_reason=AUTHORITY_GRANT_FAILED_REASON, runtime_snapshot=runtime_snapshot,
     )
+    if _existing_pair is not None:
+        if type(_existing_pair) is not _ActiveMemoryGrantPair or _transaction_scope is not None:
+            raise MemoryOperationAuthorityCommandError(AUTHORITY_GRANT_FAILED_REASON)
+        with runtime_authority_snapshot(
+            home=derived.app_home, runtime_loading_result=derived.runtime,
+            storage_provider=derived.storage_provider, storage_session=_storage_session,
+        ) as session:
+            _existing_pair.require(session, prepared)
+        return _authority_result(
+            derived=derived, operation="grant", status=ScopedPermissionGrantStatus.ACTIVE.value,
+            already_granted=True, reactivated=False,
+        )
+    return _grant_authority(derived, actor_id=actor_id, storage_session=_storage_session,
+                            transaction_scope=_transaction_scope)
+
+
+def _prepared_grant_request(prepared):
+    binding, scope = _binding_and_scope(prepared, failure_reason=AUTHORITY_GRANT_FAILED_REASON)
+    selector = ScopedPermissionGrant(
+        binding.caller_plugin_id, binding.capability_name, RiskClass.HIGH, scope.schema_id, scope.digest,
+    )
+    return ScopedPermissionGrantRequest(selector, scope.payload)
+
+
+class _ActiveMemoryGrantPair:
+    """Two raw canonical receipts, usable only in the snapshot that selected them."""
+
+    def __init__(self, session, recall, observe):
+        from branespace.kernel.ports.governance.permissions import validate_current_grant_records
+
+        session.require_coherent_read()
+        self.session = session
+        requests = _prepared_grant_request(recall), _prepared_grant_request(observe)
+        selectors = tuple(request.grant for request in requests)
+        records = session.scoped_permissions.get_current_set_with_event_revisions(grants=selectors)
+        validate_current_grant_records(selectors, records)
+        self._receipts = tuple(zip((recall, observe), requests, (row for row, _ in records), strict=True))
+
+    def active(self):
+        return self.session is not None and all(request.already_active(record) for _, request, record in self._receipts)
+
+    def require(self, session, prepared):
+        if self.session is None or session is not self.session:
+            raise MemoryOperationAuthorityCommandError(AUTHORITY_GRANT_FAILED_REASON)
+        session.require_coherent_read()
+        selected = _prepared_grant_request(prepared)
+        if not any(candidate is prepared and request == selected and request.already_active(record)
+                   for candidate, request, record in self._receipts):
+            raise MemoryOperationAuthorityCommandError(AUTHORITY_GRANT_FAILED_REASON)
+
+    def close(self):
+        self.session, self._receipts = None, ()
 
 
 def _revoke_prepared_memory_operation_authority(

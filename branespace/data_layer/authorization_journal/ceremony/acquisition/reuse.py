@@ -15,6 +15,7 @@ from branespace.data_layer.authorization_journal.ceremony.projection.graph impor
     CurrentCeremonyGraph,
 )
 from branespace.data_layer.transactions.canonical_commands import (
+    eligible_fixed_observation,
     read_phase_authority,
     read_prompt_authorization,
 )
@@ -154,7 +155,9 @@ def _stable_guard_cut(session):
     # snapshot or all-writer exclusion makes the direct guard's visibility cut
     # identical to the one that supplied its canonical provenance.
     phase = getattr(session.transactions, "_storage_phase", None)
-    if type(phase) is not StorageObservationPhase or phase.session is not session:
+    if (phase is None or getattr(phase, "session", None) is not session
+            or (type(phase) is not StorageObservationPhase
+                and eligible_fixed_observation(session.transactions) is not phase)):
         return False
     phase.require_scope(phase.scope)
     return phase.scope is None or fixed_writer_reads_excluded(session)
@@ -171,7 +174,8 @@ def _guard_with_resource_source(projection, session, closure):
     from branespace.data_layer.transactions.query_parts import statement
 
     phase = session.transactions._storage_phase
-    if not _stable_guard_cut(session) or phase_record_observations(phase) is None:
+    if (not _stable_guard_cut(session)
+            or type(phase) is StorageObservationPhase and phase_record_observations(phase) is None):
         return NotImplemented
     binding = closure.state.publications[2]
     if binding is None:

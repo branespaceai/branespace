@@ -16,7 +16,7 @@ from branespace.data_layer.transactions.observations import (
     fixed_writer_reads_excluded,
     graph_reader_implementations,
 )
-from branespace.data_layer.transactions.phase import StorageObservationPhase
+from branespace.data_layer.transactions.phase import StorageObservationPhase, _ClosedCommandPhase
 from branespace.data_layer.transactions.query_parts import cursor_records, statement
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_EVENT_SOURCE,
@@ -140,7 +140,9 @@ def pending_history_inputs(store, *, dialect, implementations, reservations_quer
         return
     transactions = store._transactions
     phase = transactions._storage_phase
-    if (type(phase) is not StorageObservationPhase
+    fixed = (type(phase) is _ClosedCommandPhase and getattr(phase, "_native_invocation_command", False)
+             and getattr(phase, "_invocation_store", None) is store)
+    if (not fixed and type(phase) is not StorageObservationPhase
             or phase.session.tool_invocations is not store
             or phase.session.transactions is not transactions
             or phase.session._connection is not store._connection):
@@ -148,7 +150,7 @@ def pending_history_inputs(store, *, dialect, implementations, reservations_quer
         return
     from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import for_reader
 
-    program = for_reader(store)
+    program = None if fixed else for_reader(store)
     if program is not None:
         yield program.history
         return

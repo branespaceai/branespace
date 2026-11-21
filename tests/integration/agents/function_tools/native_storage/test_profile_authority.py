@@ -107,6 +107,58 @@ class SQLiteMemoryPairAuthorityTests(TestCase):
         self.assertEqual(fixture.source.requests(), [])
         self.assertFalse(fixture.memory_log.exists())
 
+    def test_active_pair_uses_one_read_and_a_revoked_grant_requires_the_writer(self):
+        from pathlib import Path
+
+        from branespace.app.services.memory.operation_authority.authority_commands import (
+            MemoryOperationAuthorityCommandError,
+        )
+        from branespace.kernel.domain.governance.permissions import RiskClass
+        from branespace.kernel.services.permissions.scoped_grants import (
+            ScopedPermissionGrantService,
+        )
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        fixture, selected = self.fixture(), {}
+        grant = bound_preparation._grant_sequential_memory_profile_pair_authority
+
+        def capture(**values):
+            selected.update(values)
+            return grant(**values)
+
+        with patch.object(bound_preparation, "_grant_sequential_memory_profile_pair_authority", capture):
+            fixture.prepare_owner()
+        plans = selected["recall_plan"], selected["observe_plan"]
+        participants = tuple(plan.participants[0] for plan in plans)
+        snapshot = selected["home"], selected["runtime_snapshot"], *plans
+        calls = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with authority.current_pair_snapshot(*snapshot) as pair:
+            self.assertIsNotNone(pair)
+            with calls.enabled(), calls.measure("confirmed"):
+                for participant in participants:
+                    pair.require(pair.session, participant)
+            with self.assertRaises(MemoryOperationAuthorityCommandError):
+                pair.require(object(), participants[0])
+        self.assertFalse(pair.active())
+        report = calls.report()
+        self.assertTrue(report["valid"])
+        self.assertEqual(report["windows"].get("confirmed", {}).get("product", {}).get("execute", 0), 0)
+        participant = participants[1]
+        with selected["storage_provider"].session() as session, session.transaction() as scope:
+            result = ScopedPermissionGrantService(
+                grants=session.scoped_permissions, events=session.events, transactions=session,
+            ).revoke_in_current_transaction(
+                scope=scope, caller_plugin_id=participant.binding.caller_plugin_id,
+                capability_name=participant.binding.capability_name, risk_class=RiskClass.HIGH,
+                authority_scope_schema_id=participant.authority_scope.schema_id,
+                authority_scope_digest=participant.authority_scope.digest, actor_id=None,
+            )
+        self.assertTrue(result.grant_found)
+        with authority.current_pair_snapshot(*snapshot) as unavailable:
+            self.assertIsNone(unavailable)
+
     def test_unknown_pair_commit_withholds_identity_without_effect_or_retry(self):
         fixture, identities, attempts = self.fixture(), [], []
         writer = bound_preparation.runtime_authority_transaction

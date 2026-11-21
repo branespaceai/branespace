@@ -655,6 +655,7 @@ class CurrentCeremonyProjection:
             recipient_rows = None
             if catalog_coordinate is not None:
                 from branespace.data_layer.transactions.canonical_commands import (
+                    eligible_fixed_observation,
                     read_phase_authority,
                 )
                 from branespace.data_layer.transactions.observations import (
@@ -668,7 +669,9 @@ class CurrentCeremonyProjection:
                         and ordinary_projection(self._journal, dialect=self._dialect, event=self._event)):
                     transactions = self._journal._transactions
                     phase = getattr(transactions, "_storage_phase", None)
-                    if (type(phase) is StorageObservationPhase and phase.session._connection is self._journal._db
+                    if (phase is not None and (type(phase) is StorageObservationPhase
+                            or eligible_fixed_observation(transactions) is phase)
+                            and phase.session._connection is self._journal._db
                             and (phase.scope is None or fixed_writer_reads_excluded(phase.session))):
                         cut = phase.read_checkpoint(phase.scope)
                         recipient_rows = []

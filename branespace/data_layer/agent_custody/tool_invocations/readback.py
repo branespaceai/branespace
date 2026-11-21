@@ -128,11 +128,12 @@ def _records(connection, invocation_id, dialect, *, lineage_sql):
 
 @dataclass(frozen=True, slots=True)
 class ReadbackSelection:
-    invocation_id: str
+    invocation_id: str | None
     lineage_sql: str
     grants: tuple
     catalog: tuple | None
     connections: object
+    approval_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -143,7 +144,7 @@ class ReadbackEvidence:
     binding_rows: tuple
 
 
-def selected_readback(session, invocation_id, grants, catalog):
+def selected_readback(session, invocation_id, grants, catalog, approval_id=None):
     """The readback writer can acquire this exact invocation as it opens."""
     from branespace.data_layer.transactions.fact_readers import (
         fixed_fact_program,
@@ -166,7 +167,9 @@ def selected_readback(session, invocation_id, grants, catalog):
     connections = modules.get(type(session.connections).__module__)
     if catalog is not None and getattr(connections, "_LATEST_EVENT", None) is None:
         catalog = None
-    return ReadbackSelection(invocation_id, store._lineage_sql(), grants, catalog, connections)
+    lineage = (store._lineage_sql() if approval_id is None
+               else modules[type(store._approvals).__module__]._APPROVAL_LINEAGE_SQL)
+    return ReadbackSelection(invocation_id, lineage, grants, catalog, connections, approval_id)
 
 
 def readback_parts(dialect, selected):
@@ -176,7 +179,11 @@ def readback_parts(dialect, selected):
     from branespace.data_layer.transactions.fact_readers import installed_fact_components
     from branespace.data_layer.transactions.grant_reads import grant_parts
 
-    parts = (*_parts(selected.invocation_id, dialect, lineage_sql=selected.lineage_sql),
+    if selected.approval_id is None:
+        receipt = _parts(selected.invocation_id, dialect, lineage_sql=selected.lineage_sql)
+    else:
+        receipt = _approval_parts(selected.approval_id, dialect, selected.lineage_sql)
+    parts = (*receipt,
              *grant_parts(installed_fact_components(dialect), selected.grants, protected=True))
     if selected.catalog is not None:
         parts += (readback_binding_part(dialect, selected.catalog, selected.connections),)
@@ -305,7 +312,7 @@ def read_approval_snapshot(store, approval_id, *, dialect, implementations, line
                         if row["record_role"] == "inv_read_participant"
                         and row["inv_read_participant_role"] == "operation_approval"
                         and row["inv_read_participant_target_type"] == "brane")
-        if targets == (approval_id,):
+        if targets == (approval_id,) or selected.selection.approval_id == approval_id:
             relevant = tuple(row for row in records if row["record_role"] in (
                 "inv_read_approval", "inv_read_approval_event", "inv_read_approval_brane"))
             try:

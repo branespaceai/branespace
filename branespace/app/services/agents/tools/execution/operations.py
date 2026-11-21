@@ -174,11 +174,13 @@ class FunctionToolInvocationJournal:
         return phase.session
 
     @contextmanager
-    def _transaction(self, operation="tool_invocation"):
+    def _transaction(self, operation="tool_invocation", *, tool_inputs=None):
         # These commands already carry the exact Run's host-owned guard. Admit
         # the native writer once and share it with its repositories; the phase
         # still confirms current storage authority independently before commit.
-        with self._storage.write(operation) as phase:
+        boundary = (self._storage.write(operation) if tool_inputs is None
+                    else self._storage.write(operation, tool_inputs=tool_inputs))
+        with boundary as phase:
             self._require_storage(phase)
             yield phase
             self._require_storage(phase)
@@ -318,7 +320,7 @@ class FunctionToolInvocationJournal:
         invocation_id = str(uuid4())
         self._busy = True
         try:
-            with self._transaction("tool_reservation") as phase:
+            with self._selected_writer("tool_reservation", approval) as phase:
                 scope = phase.scope
                 if (_credential_read is not None
                         and phase.session.tool_approvals.get_by_id(approval.payload["approval_id"]) != approval):
@@ -413,7 +415,7 @@ class FunctionToolInvocationJournal:
         self._consumed = True
         self._busy = True
         try:
-            with self._transaction("tool_dispatch_marker") as phase:
+            with self._selected_writer("tool_dispatch_marker", record.reservation.approval) as phase:
                 scope = phase.scope
                 if (
                     self._require_current(scope, record.reservation.approval, phase=phase)
@@ -496,44 +498,64 @@ class FunctionToolInvocationJournal:
             context._seal, bearer=True, bearer_context=context,
         ))
 
+    def _current_selectors(self, approval, require, settlement):
+        from branespace.app.services.agents.tools.authority.admission import (
+            FunctionToolAdmissionError,
+        )
+        from branespace.app.services.agents.tools.authority.grants import (
+            model_release_grant_selectors,
+            optional_role_grants,
+        )
+
+        selected = approval.payload["saved_profile_tool_binding_digest"]
+        try:
+            admission = require.__self__
+            live = (admission._read_settlement_boundary if settlement
+                    else admission._read_current_boundary).__self__
+            grants = model_release_grant_selectors(admission, (selected,))
+            from branespace.app.services.agents.tools.authority.binding_observation import (
+                original_profile_configuration,
+            )
+
+            if original_profile_configuration(live._profile, consumer_local=True):
+                native = optional_role_grants(live._profile, live._binding.payload["agent_provider_plugin_id"])
+                if native is not None:
+                    grants = tuple(dict.fromkeys((*grants, *(selector for selector, _ in native))))
+        except FunctionToolAdmissionError:
+            grants = ()  # Preserve the original validation order for an unavailable binding.
+        from branespace.app.services.governance.connections.catalog.bindings import (
+            PreparedRemoteFunctionTool,
+        )
+
+        tool = require.__self__._remote_tools.get(selected)
+        catalog = None
+        if type(tool) is PreparedRemoteFunctionTool and tool._catalog_connection_id is not None:
+            catalog = tool.binding.payload["source_id"], tool._catalog_connection_id
+        return grants, catalog
+
+    def _selected_writer(self, operation, approval, *, settlement=False):
+        from branespace.app.services.agents.tools.authority.admission import (
+            FunctionToolRunAdmission,
+        )
+
+        require = self._require_settlement_current if settlement else self._require_current
+        if (type(getattr(require, "__self__", None)) is not FunctionToolRunAdmission
+                or getattr(self._transaction, "__func__", None) is not _TRANSACTION
+                or getattr(self._storage.write, "__func__", None) is not _STORAGE_WRITE
+                or not self._uses_selected_revalidation(settlement=settlement)):
+            return self._transaction(operation)
+        grants, catalog = self._current_selectors(approval, require, settlement)
+        return self._transaction(operation, tool_inputs=dict(
+            approval_id=approval.payload["approval_id"], grants=grants, catalog=catalog,
+        ))
+
     def _revalidate(self, seal, *, settlement=False, bearer=False, bearer_context=None, provider_entry=None):
         expected = self.inspect(seal)
         self._busy = True
         try:
             require = self._require_settlement_current if settlement else self._require_current
             if self._uses_selected_revalidation(settlement=settlement):
-                from branespace.app.services.agents.tools.authority.admission import (
-                    FunctionToolAdmissionError,
-                )
-                from branespace.app.services.agents.tools.authority.grants import (
-                    model_release_grant_selectors,
-                    optional_role_grants,
-                )
-
-                selected = expected.reservation.approval.payload["saved_profile_tool_binding_digest"]
-                try:
-                    admission = require.__self__
-                    live = (admission._read_settlement_boundary if settlement
-                            else admission._read_current_boundary).__self__
-                    grants = model_release_grant_selectors(admission, (selected,))
-                    from branespace.app.services.agents.tools.authority.binding_observation import (
-                        original_profile_configuration,
-                    )
-
-                    if original_profile_configuration(live._profile, consumer_local=True):
-                        native = optional_role_grants(live._profile, live._binding.payload["agent_provider_plugin_id"])
-                        if native is not None:
-                            grants = tuple(dict.fromkeys((*grants, *(selector for selector, _ in native))))
-                except FunctionToolAdmissionError:
-                    grants = ()  # Preserve the original validation order for an unavailable binding.
-                from branespace.app.services.governance.connections.catalog.bindings import (
-                    PreparedRemoteFunctionTool,
-                )
-
-                tool = require.__self__._remote_tools.get(selected)
-                catalog = None
-                if type(tool) is PreparedRemoteFunctionTool and tool._catalog_connection_id is not None:
-                    catalog = tool.binding.payload["source_id"], tool._catalog_connection_id
+                grants, catalog = self._current_selectors(expected.reservation.approval, require, settlement)
                 boundary = self._storage._tool_revalidation_readback(
                     expected.reservation.payload["invocation_id"], grants, catalog=catalog)
             else:
@@ -610,7 +632,7 @@ class FunctionToolInvocationJournal:
         record = self.inspect(seal)
         self._busy = True
         try:
-            with self._transaction("tool_settlement") as phase:
+            with self._selected_writer("tool_settlement", record.reservation.approval, settlement=True) as phase:
                 scope = phase.scope
                 if (
                     observation.payload["settlement"] == "succeeded"
@@ -726,3 +748,5 @@ _BEARER_READ_IMPLEMENTATIONS = tuple((name, getattr(FunctionToolInvocationJourna
 ))
 _BEARER_CALLBACK_GATE = plugin_runtime_callback_gate
 _REQUIRE_STORAGE = FunctionToolInvocationJournal._require_storage
+_TRANSACTION = FunctionToolInvocationJournal._transaction
+_STORAGE_WRITE = RunStorage.write

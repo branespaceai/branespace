@@ -291,7 +291,7 @@ class RunStorage:
         return self.write("run_terminal_commit")
 
     @contextmanager
-    def write(self, operation):
+    def write(self, operation, *, tool_inputs=None):
         """One admitted writer owns every Run command and its raw facts."""
         self._require_available(operation)
         committed, completed, phase, session = False, False, None, None
@@ -302,6 +302,11 @@ class RunStorage:
                 self._provider.phase_session(expected_history=self._history) as owner,
             ):
                 try:
+                    if tool_inputs is not None:
+                        from branespace.data_layer.transactions.phase import DeferredStorageSession
+
+                        if type(owner) is DeferredStorageSession:
+                            owner.select_tool_readback(**tool_inputs)
                     with self._admission(owner, writer=True) as (session, scope, history):
                         if history != self._history:
                             raise TransactionScopeError("Run writer changed its history.")

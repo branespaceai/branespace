@@ -52,6 +52,15 @@ class ScopedPermissionGrantRequest:
         )
         object.__setattr__(self, "authority_scope", validated.authority_scope)
 
+    def already_active(self, record: ScopedPermissionGrantRecord | None) -> bool:
+        if record is None or record.status is not ScopedPermissionGrantStatus.ACTIVE:
+            return False
+        if record.authority_scope != self.authority_scope:
+            raise ScopedPermissionValidationError(
+                "active scoped permission authority scope does not match the request."
+            )
+        return True
+
 
 class ScopedPermissionGrantService:
     def __init__(
@@ -175,11 +184,7 @@ class ScopedPermissionGrantService:
             authority_scope_schema_id=grant.authority_scope_schema_id,
             authority_scope_digest=grant.authority_scope_digest,
         )
-        if existing is not None and existing.status is ScopedPermissionGrantStatus.ACTIVE:
-            if existing.authority_scope != request.authority_scope:
-                raise ScopedPermissionValidationError(
-                    "active scoped permission authority scope does not match the request."
-                )
+        if request.already_active(existing):
             return existing
 
         record = self._grants.grant(
