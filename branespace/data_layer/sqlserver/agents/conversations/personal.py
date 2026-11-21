@@ -8,6 +8,7 @@ from branespace.data_layer.agent_custody.availability.idle_proof import NoWorkWi
 from branespace.data_layer.agent_custody.turns.personal_reads import (
     PersonalTurnReadAdapter,
     acknowledge_personal_write,
+    read_complete_history,
 )
 from branespace.data_layer.agent_custody.turns.private_owner import require_turn_ownership
 from branespace.data_layer.sqlserver.agents.conversations import personal_queries
@@ -40,6 +41,8 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
 class SQLServerPersonalTurnStore:
+    complete_history_before = read_complete_history
+
     def __init__(
         self,
         connection,

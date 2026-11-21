@@ -70,6 +70,8 @@ def _with_registry[T](
             else:
                 if deferred and reservation_time is not None and hasattr(type(owner), "command_reservation"):
                     boundary = owner.command_reservation(reservation_time)
+                elif deferred and hasattr(type(owner), "admitted_transaction"):
+                    boundary = owner.admitted_transaction()
                 else:
                     boundary = owner.transaction()
                 with boundary as opened:

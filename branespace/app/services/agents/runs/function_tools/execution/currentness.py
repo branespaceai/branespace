@@ -300,7 +300,7 @@ class FunctionToolRunCurrentness:
         if remote is not None and not allow_cancellation:
             remote.require_in_session(phase.session)
         self._require_live_worker()
-        with invocation_parent_rows(self, phase) as row_read:
+        with invocation_parent_rows(self, phase, include_memory=not initial) as row_read:
             delegation = self._rows(
                 phase=phase, allow_cancellation=allow_cancellation, row_read=row_read,
             )

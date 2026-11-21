@@ -709,6 +709,30 @@ class CurrentnessFactsContract(InvocationRowsContract, SelectedWorkerFixture):
             turn.execution_profile,
         )
 
+    def test_memory_grants_share_the_invocation_read_only_at_the_same_cut(self):
+        from branespace.kernel.ports.governance.authority_storage import RuntimeAuthorityRequest
+
+        request = self.request_facts()
+        invocation = self.invocation_request()
+        pair = RuntimeAuthorityRequest(self.history, (request.runtime_cursor,), (), (request.grants[0],))
+        with self.storage.read("read_memory_alone") as visit:
+            expected = visit.session.memory_pair_authority_facts(pair)
+        self.assertIsNot(expected, NotImplemented)
+        with self.storage.read("read_turn_and_memory") as visit:
+            session, phase = visit.session, visit.session.transactions._storage_phase
+            facts = session.read_function_tool_invocation_currentness(replace(invocation, memory_authority=pair),
+                                                                     scope=None)
+            self.assertEqual(facts.private_turn.turn_id, invocation.turn_id)
+            self.assertEqual(phase._invocation_memory_pair[0], pair)
+            self.assertEqual(session.memory_pair_authority_facts(pair), expected)
+            self.assertIsNone(phase._invocation_memory_pair)
+        self.revoke_model()
+        with self.storage.read("next_memory_boundary") as visit:
+            self.assertIsNone(getattr(visit.session.transactions._storage_phase, "_invocation_memory_pair", None))
+        after = self.provider.memory_pair_authority_facts(pair)
+        self.assertEqual(after.scoped_grants[0].record.status.value, "revoked")
+        self.assertGreater(after.scoped_grants[0].event_revision, expected.scoped_grants[0].event_revision)
+
     def test_invocation_acquisition_rejects_callback_write_and_foreign_turn(self):
         from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
         from branespace.kernel.ports.substrate.transactions import TransactionError

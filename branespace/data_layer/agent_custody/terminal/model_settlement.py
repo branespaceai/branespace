@@ -12,6 +12,7 @@ from branespace.data_layer.agent_custody.graph_sets.command import (
     write_graph,
 )
 from branespace.data_layer.agent_custody.graph_sets.write import RelationProjectionWriter
+from branespace.data_layer.agent_custody.terminal.model_move_completion import ModelMoveCompletion
 from branespace.data_layer.transactions.canonical_commands import (
     ObservedBraneCommands,
     ObservedRuntimeCommands,
@@ -149,22 +150,20 @@ def _settlement_graph(phase, command, move, terminal_fields, trace_fields):
         drafts=(draft,), existing_brane_ids=existing_relation_brane_ids(session.branes, participants),
         actor_id=command.actor_id,
     )
-    facts = terminal_fields, trace_fields, relation_fields
+    completion = ModelMoveCompletion(move, command.job.id)
+    facts = terminal_fields, trace_fields, relation_fields, completion.event(command.actor_id)
     writer = RelationProjectionWriter(session._connection, session.transactions, phase._dialect)
     receipt = write_graph(
         writer, session.events, facts, nodes=(), links=((relation_id, draft, 2),),
         allowed={(fact["event_type"], fact["source"]) for fact in facts},
-        event_id_prefix=(terminal_id, trace_id),
+        event_id_prefix=(terminal_id, trace_id), model_move=completion,
     )
     if receipt is NotImplemented:
         return NotImplemented
-    (terminal, trace, _), _, links = receipt
-    relation = links[relation_id]
-    # Each endpoint must have been unused before this insertion. Check all five
-    # against the actual projection, including competing or trigger-created edges.
-    if _relation_windows(session, participants) != ((relation,),) * len(participants):
-        raise TransactionScopeError("Model relation participant is already used.")
-    return terminal, trace, relation
+    (terminal, trace, _, _), _, links = receipt
+    if completion.completed is None:
+        raise TransactionScopeError("Model settlement lacks its completed Move.")
+    return FunctionToolModelSettlementResult(command, completion.completed, terminal, trace, links[relation_id])
 
 
 def _scalar_graph(phase, command, move, terminal_fields, trace_fields):
@@ -189,10 +188,10 @@ def _write(phase, command, move):
                            source=MODEL_INVOCATION_EVENT_SOURCE, payload=command.terminal_payload)
     trace_fields = dict(event_type=CAPABILITY_INVOCATION_TRACED_EVENT_TYPE, actor_id=command.actor_id,
                         source=CAPABILITY_INVOCATION_TRACE_EVENT_SOURCE, payload=command.trace_payload)
-    graph = _settlement_graph(phase, command, move, terminal_fields, trace_fields)
-    if graph is NotImplemented:
-        graph = _scalar_graph(phase, command, move, terminal_fields, trace_fields)
-    terminal, trace, relation = graph
+    settled = _settlement_graph(phase, command, move, terminal_fields, trace_fields)
+    if settled is not NotImplemented:
+        return settled
+    terminal, trace, relation = _scalar_graph(phase, command, move, terminal_fields, trace_fields)
     runtime = RuntimeService(runtime=_ModelSettlementRuntime(phase, move),
                              events=session.events, transactions=session.transactions)
     move = runtime.transition_move_in_current_transaction(scope=scope, move_id=move.id,
@@ -214,7 +213,7 @@ class ModelSettlementAdapter:
         object.__setattr__(self, "participants", _implementations(*classes))
         modules = {loaded_modules[cls.__module__] for cls in (*classes, RuntimeService, BraneRegistryService,
                                                             FunctionToolModelSettlementCommand)}
-        modules.update((parents, loaded_modules[statement.__module__],
+        modules.update((parents, loaded_modules[statement.__module__], loaded_modules[ModelMoveCompletion.__module__],
                         import_module("branespace.data_layer.agent_custody.graph_sets.read")))
         if dialect in ("mysql", "oracle", "sqlserver"):
             modules.add(import_module(f"branespace.data_layer.{dialect}.database.statements"))
@@ -278,7 +277,8 @@ class ModelSettlementAdapter:
 
 
 _FIXED_IMPLEMENTATIONS = graph_reader_implementations(
-    _ModelSettlementRuntime, RuntimeService, BraneRegistryService, FunctionToolModelSettlementCommand,
+    _ModelSettlementRuntime, ModelMoveCompletion, RuntimeService, BraneRegistryService,
+    FunctionToolModelSettlementCommand,
 )
 _COMMAND_IMPLEMENTATIONS = _implementations(
     ObservedRuntimeCommands, ObservedBraneCommands, RuntimeService, BraneRegistryService,

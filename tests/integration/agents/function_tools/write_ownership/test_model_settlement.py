@@ -4,6 +4,7 @@ import unittest
 from contextlib import contextmanager
 from dataclasses import replace
 from importlib import import_module
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -20,12 +21,16 @@ from branespace.kernel.ports.substrate.transactions import (
 )
 from tests.integration.agents.function_tool_preparation.storage import test_profile
 from tests.integration.agents.function_tools.storage.test_model import SelectedModelFixture
+from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+    PortableDriverCalls,
+)
 
 
 class ModelSettlementContract(SelectedModelFixture):
     def test_fixed_model_settlement_retains_canonical_receipt(self):
         self.arrange()
         original, applied = RunStorage.write, []
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
 
         @contextmanager
         def writer(owner, operation):
@@ -36,7 +41,8 @@ class ModelSettlementContract(SelectedModelFixture):
                 apply = phase.session.apply_function_tool_model_settlement
 
                 def observed(command, *, scope):
-                    value = apply(command, scope=scope)
+                    with meter.enabled(), meter.measure("model_return"):
+                        value = apply(command, scope=scope)
                     self.assertIsNotNone(value)
                     self.assertIs(type(phase.session.transactions._storage_phase), StorageObservationPhase)
                     self.assertIsNone(getattr(phase.session.transactions, "_closed_writer_lifetime", None))
@@ -49,6 +55,12 @@ class ModelSettlementContract(SelectedModelFixture):
         with patch.object(RunStorage, "write", writer):
             result = self.invoke()
         self.assertEqual(len(applied), 1)
+        entries = [row["sites"] for row in meter.calls if row["method"] == "execute" and not row["driver_internal"]]
+        mutations = [sites for sites in entries if any(site.endswith((":write_document", ":_postgres_graph",
+                                                                      ":_server_graph")) for site in sites)]
+        self.assertEqual(len(mutations), 1)
+        self.assertFalse(any(site.endswith((":_relation_windows", ":update_move_state")) for sites in entries
+                             for site in sites))
         self.assertEqual(result.move, applied[0].move)
         self.assertEqual(self.durable_moves(), (result.move,))
         self.assertEqual(len(self.requests()), 1)
@@ -405,6 +417,47 @@ class SQLiteModelSettlementTests(ModelSettlementContract, unittest.TestCase):
         self.setup_model(test_profile.SQLiteProfileTests.setUp)
 
     reopen = test_profile.SQLiteProfileTests.reopen
+
+    def test_post_write_move_drift_rolls_back_the_full_model_return(self):
+        import sqlite3
+        from contextlib import closing
+
+        from branespace.data_layer.sqlite.database.manager import database_path
+
+        self.arrange()
+        with closing(sqlite3.connect(database_path(self.home))) as fixture:
+            fixture.execute(
+                """CREATE TRIGGER fixture_model_drift AFTER UPDATE OF state ON moves
+                   WHEN NEW.state='completed' BEGIN
+                     UPDATE moves SET created_at='2000-01-01T00:00:00.000Z' WHERE id=NEW.id;
+                   END"""
+            ).close()
+        original, rejections = RunStorage.write, []
+
+        @contextmanager
+        def writer(owner, operation):
+            with original(owner, operation) as phase:
+                if operation != "model_move_settle":
+                    yield phase
+                    return
+                apply = phase.session.apply_function_tool_model_settlement
+
+                def observed(command, *, scope):
+                    try:
+                        return apply(command, scope=scope)
+                    except TransactionScopeError as error:
+                        rejections.append(str(error))
+                        raise
+
+                with patch.object(phase.session, "apply_function_tool_model_settlement", observed):
+                    yield phase
+
+        with patch.object(RunStorage, "write", writer), self.assertRaises(SequentialMoveOutcomeUnknown):
+            self.invoke()
+        self.assertEqual(rejections, ["Model Move differs from its completed transition."])
+        self.assertEqual([move.state for move in self.durable_moves()], [MoveState.RUNNING])
+        self.assertEqual(len(self.requests()), 1)
+        self.assert_closed(1)
 
     def _prompt_domains(self):
         with (self.provider.phase_session(readonly=True, expected_history=self.history) as owner,

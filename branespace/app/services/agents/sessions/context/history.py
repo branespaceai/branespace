@@ -122,6 +122,16 @@ _ORIGINAL_HISTORY_READ = _read_history_content
 _ORIGINAL_READER = MessageContentReader.get_bounded
 
 
+def complete_history_before(store, **selectors):
+    """Acquire the complete prefix from its owner under the caller's snapshot."""
+    acquire = getattr(type(store), "complete_history_before", None)
+    if acquire is not None:
+        records = acquire(store, **selectors)
+        if records is not NotImplemented:
+            return records
+    return iter_history_before(store.history_before, **selectors)
+
+
 def iter_history_before(read_page, *, conversation_id, before_sequence, **scope):
     """Read every eligible earlier turn in bounded, strictly advancing pages."""
     cursor = before_sequence
@@ -562,8 +572,8 @@ def _participant(role: str, target_id: str, position: int) -> RelationParticipan
 
 
 def materialize_turn_history(storage, turn, principal, *, defer_bodies=False, observations=None):
-    records = iter_history_before(
-        storage.personal_turns.history_before,
+    records = complete_history_before(
+        storage.personal_turns,
         conversation_id=turn.conversation_id,
         before_sequence=turn.accepted_event_sequence,
         principal_scope=principal,

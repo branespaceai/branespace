@@ -20,7 +20,7 @@ from branespace.data_layer.transactions.fact_readers import (
     installed_fact_components,
     runtime_authority_payload_parts,
 )
-from branespace.data_layer.transactions.observations import detached
+from branespace.data_layer.transactions.observations import detached, fixed_writer_reads_excluded
 from branespace.data_layer.transactions.phase import (
     DeferredStorageSession,
     StorageObservationPhase,
@@ -78,6 +78,33 @@ def _pair_parts(session, request, components):
     return (frontier, *parts)
 
 
+def invocation_pair_parts(session, request):
+    """Read the pair's direct grants with the invocation parents in this same native snapshot."""
+    phase = session.transactions._storage_phase
+    if (request is None or type(phase) is not StorageObservationPhase or phase.session is not session
+            or phase.scope is not None and not fixed_writer_reads_excluded(session)
+            or observed_preparation_cursor(session.preparation_changes) is None):
+        return ()
+    components = session._fact_components
+    parts = _pair_parts(session, _require_pair_request(request), components)
+    return () if parts is NotImplemented else parts
+
+
+def separate_invocation_pair(session, request, records, checkpoint):
+    graph, memory = [], []
+    for row in records:
+        (memory if row["record_role"].startswith(("authority_", "memory_pair_frontier_")) else graph).append(row)
+    if len(memory) > MAX_FACT_ROWS:
+        raise TransactionScopeError("Memory pair exceeds its bounded observation.")
+    phase = session.transactions._storage_phase
+    observation = observed_preparation_cursor(session.preparation_changes)
+    result = _decode_pair(request, memory, observation, session._fact_components)
+    phase.require_read_unchanged(phase.scope, checkpoint)
+    if result is not NotImplemented:
+        phase._invocation_memory_pair = request, checkpoint, result
+    return graph
+
+
 def read_memory_pair_authority(session, request, *, dialect, scope=None):
     """Acquire the pair's exact fresh grants, settings and oldest cursor together."""
     request = _require_pair_request(request)
@@ -96,7 +123,12 @@ def read_memory_pair_authority(session, request, *, dialect, scope=None):
     observation = observed_preparation_cursor(session.preparation_changes)
     if observation is None:
         return NotImplemented
-    if (phase.scope is None and phase._entry_visit is observation and request.runtime_cursors[0] in
+    previous = getattr(phase, "_invocation_memory_pair", None)
+    phase._invocation_memory_pair = None
+    if (previous is not None and (scope is None or fixed_writer_reads_excluded(session))
+            and previous[:2] == (request, phase.read_checkpoint(scope))):
+        result = previous[2]
+    elif (phase.scope is None and phase._entry_visit is observation and request.runtime_cursors[0] in
             (observation.visit_runtime, observation.visit_profile)):
         result = _runtime_authority_records(session, request, dialect=dialect)
     else:

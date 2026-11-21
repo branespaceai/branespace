@@ -4,8 +4,8 @@ from dataclasses import replace
 
 from branespace.app.services.agents.sessions.context.history import (
     _materialize_bounded_conversation_history,
+    complete_history_before,
     history_body_reader,
-    iter_history_before,
 )
 from branespace.app.services.agents.sessions.context.selection import record_context_selection
 from branespace.app.services.agents.sessions.contracts.errors import (
@@ -81,8 +81,8 @@ def read_bounded_conversation_history(
         # Runtime publication and both exact grants are checked by the
         # trusted invocation owner in this very writer before object access.
         authority_revalidator(context.session, context.scope)
-        records = iter_history_before(
-            context.turns.history_before,
+        records = complete_history_before(
+            context.turns,
             conversation_id=claimed.conversation_id,
             before_sequence=claimed.accepted_event_sequence,
         )

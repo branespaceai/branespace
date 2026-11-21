@@ -13,6 +13,7 @@ from branespace.data_layer.agent_custody.turns.candidates import (
 from branespace.data_layer.agent_custody.turns.personal_reads import (
     PersonalTurnReadAdapter,
     acknowledge_personal_write,
+    read_complete_history,
 )
 from branespace.data_layer.agent_custody.turns.private_owner import require_turn_ownership
 from branespace.data_layer.postgresql.agents.conversations.attachments import (
@@ -45,6 +46,8 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 
 
 class PostgreSQLPersonalTurnStore:
+    complete_history_before = read_complete_history
+
     def __init__(
         self,
         connection,

@@ -4,6 +4,7 @@ from branespace.data_layer.agent_custody.context_journal import generation_use, 
 from branespace.data_layer.agent_custody.context_journal.operation_link import _EVENT
 from branespace.data_layer.agent_custody.context_journal.progress_reads import _eligible
 from branespace.data_layer.agent_custody.currentness.parents import _read
+from branespace.data_layer.agent_custody.graph_sets.read import remember_target_types
 from branespace.data_layer.agent_custody.graph_sets.rowsets import event_decoder
 from branespace.data_layer.agent_custody.turns.graph import _Native
 from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
@@ -15,6 +16,7 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 )
 from branespace.kernel.domain.model_context.persistence import CONTEXT_GENERATION_PUBLISHED
 from branespace.kernel.domain.model_context.record_deltas import CHECKPOINT_INTERVAL
+from branespace.kernel.domain.substrate.branes import Brane
 from branespace.kernel.ports.models.context_journal import TurnAnswerInputs
 
 
@@ -38,19 +40,28 @@ def _answer_part(native, turn_id, conversation_id):
         "(SELECT MAX(sequence) FROM answer_publication)",
     )
     ancestry, packed = records.generation_window_parts(native, window, bind("start_kind"), bind("publication_kind"))
+    # The output graph will link these existing branes. Select their actual
+    # rows here so its writer does not look up the same sources a second time.
+    targets = (f"SELECT b.* FROM {native.table('branes')} b WHERE b.id IN "
+               f"({bind('answer_turn')},{bind('answer_conversation')}) OR b.id IN "
+               f"(SELECT submitted_message_id FROM {native.table('conversation_agent_turns')} "
+               f"WHERE turn_id={bind('answer_turn')} AND conversation_id={bind('answer_conversation')})")
     ctes = [f"answer_turn AS ({turn})", f"answer_selection_rows AS ({selection})",
-            f"answer_publication AS ({publication})", *ancestry]
+            f"answer_publication AS ({publication})", f"answer_targets AS ({targets})", *ancestry]
     # Keep the packed canonical start/publication pairs local to their record.
     # Other owners carry only the event key and sequence through the UNION.
     keys = [f"SELECT '{role}' AS record_role,id AS record_key,sequence AS record_position FROM {source}"
             for role, source in (("answer_turn", "answer_turn"), ("answer_selection", "answer_selection_rows"),
                                  ("answer_generation", "record_window"))]
+    keys.append("SELECT 'answer_target' AS record_role,id AS record_key,0 AS record_position FROM answer_targets")
     joins = [
         f"LEFT JOIN {table} ev ON k.record_role IN ('answer_turn','answer_selection','answer_generation') "
         "AND ev.id=k.record_key",
         "LEFT JOIN record_window p ON k.record_role='answer_generation' AND p.id=k.record_key",
+        "LEFT JOIN answer_targets atg ON k.record_role='answer_target' AND atg.id=k.record_key",
     ]
     fields = [f"ev.{name} AS answer_{name}" for name in _EVENT]
+    fields.extend(f"atg.{name} AS answer_target_{name}" for name in Brane.__dataclass_fields__)
     fields.append("CASE WHEN k.record_role='answer_generation' THEN " + packed + " END AS answer_operation_facts")
     return ctes, keys, fields, joins, dict(
         answer_conversation=conversation_id, answer_turn=turn_id,
@@ -92,7 +103,7 @@ def read_turn_answer_inputs(session, conversation_id, turn_id, terminal_id, invo
         return NotImplemented
     cut, native = phase.read_checkpoint(phase.scope), _Native(dialect)
     parts = (*generation_use._parts(native, terminal_id, invocation_id), _answer_part(native, turn_id, conversation_id))
-    bound = generation_use._BOUND + 257 + 2 * (CHECKPOINT_INTERVAL + 1)
+    bound = generation_use._BOUND + 257 + 3 + 2 * (CHECKPOINT_INTERVAL + 1)
     if history is not None:
         from .answer_history import history_parts
 
@@ -137,8 +148,14 @@ def read_turn_answer_inputs(session, conversation_id, turn_id, terminal_id, invo
         dispatch_record = receipt.decode([row for row in rows if row["record_role"] == "idempotency_receipt"])
         rows = tuple(row for row in rows if row["record_role"] != "idempotency_receipt")
     groups = {"answer_turn": [], "answer_selection": [], "answer_generation": []}
-    usage = []
+    usage, target_types = [], []
     for row in rows:
+        if row["record_role"] == "answer_target":
+            brane = Brane(**{name: row["answer_target_" + name] for name in Brane.__dataclass_fields__})
+            if brane.id != row["record_key"] or row["record_position"] != 0:
+                return NotImplemented
+            target_types.append((brane.id, brane.brane_type))
+            continue
         target = groups.get(row["record_role"])
         if target is None:
             usage.append(row)
@@ -166,6 +183,7 @@ def read_turn_answer_inputs(session, conversation_id, turn_id, terminal_id, invo
         tuple(decode(row) for row in ordered("answer_turn", reverse=False)),
         tuple(decode(row) for row in ordered("answer_selection")), facts, window,
     )
+    remember_target_types(session, target_types)
     if locator is not None:
         return run, inputs, dispatch_record
     return inputs if receipt is None else (inputs, dispatch_record)

@@ -474,6 +474,17 @@ class SequentialADR121MemoryPairCurrentness:
         return "<sequential ADR-121 Memory pair currentness>"
 
 
+_PAIR_AUTHORITY_SELECTORS = SequentialADR121MemoryPairCurrentness._capture_pair_authority_request
+
+
+def invocation_memory_selectors(memory):
+    """Only a known selector reader can contribute to another owner's query."""
+    if (type(memory) is SequentialADR121MemoryPairCurrentness
+            and type(memory)._capture_pair_authority_request is _PAIR_AUTHORITY_SELECTORS):
+        return memory._capture_pair_authority_request()
+    return None
+
+
 def mint_sequential_adr121_memory_pair_currentness(
     *,
     app_home: Path,

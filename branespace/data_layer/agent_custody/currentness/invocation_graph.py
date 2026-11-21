@@ -174,6 +174,11 @@ class InvocationGraphAdapter:
         )
 
     def acquire(self, session, request, *, scope, parents_request=None):
+        from branespace.data_layer.agent_custody.memory_currentness.read import (
+            MAX_FACT_ROWS,
+            invocation_pair_parts,
+            separate_invocation_pair,
+        )
         from branespace.data_layer.transactions.phase import owned_storage_phase
 
         phase = owned_storage_phase(session.transactions, scope)
@@ -193,18 +198,26 @@ class InvocationGraphAdapter:
         if selection is NotImplemented:
             return NotImplemented
         history, parts, maximum = selection
+        pair = invocation_pair_parts(session, request.memory_authority)
 
         def acquire():
-            sql, parameters = statement(parts, dialect=self.dialect, maximum_rows=maximum)
+            checkpoint = phase.read_checkpoint(scope) if pair else None
+            bound = maximum + (MAX_FACT_ROWS if pair else 0)
+            sql, parameters = statement((*parts, *pair), dialect=self.dialect, maximum_rows=bound,
+                                        independent_owners=bool(pair))
             records = _read(
-                session._connection, sql, parameters, dialect=self.dialect, bound=maximum
+                session._connection, sql, parameters, dialect=self.dialect, bound=bound
             )
+            if pair:
+                records = separate_invocation_pair(session, request.memory_authority, records, checkpoint)
+                if len(records) > maximum:
+                    raise TransactionScopeError("Invocation graph exceeds its bounded evidence.")
             facts = self._decode(records, request, history, session.ownership, parents_request)
             if facts is not NotImplemented:
                 observe_runtime_parents(session, request, records)
             return facts
 
-        if phase is None or scope is not None:
+        if phase is None or scope is not None or pair:
             return acquire()
         from branespace.data_layer.transactions.phase import read_observed_record
 

@@ -376,6 +376,23 @@ class TurnObservationContract:
                 ), tuple(reversed(expected[:-1])))
                 self.assertEqual(acquired.call_count, 2)
 
+            from branespace.app.services.agents.sessions.context.history import (
+                complete_history_before,
+            )
+
+            selectors = dict(conversation_id=first.conversation_id, before_sequence=None, **self.args())
+            for size, count in ((256, 1), (3, 3)):
+                meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+                with (self.subTest(batch_size=size), patch.object(personal_reads, "_HISTORY_BATCH_SIZE", size),
+                      meter.enabled(), meter.measure("whole_history")):
+                    self.assertEqual(complete_history_before(personal, **selectors), tuple(reversed(expected[:-1])))
+                calls = [call for call in meter.calls if call["method"] == "execute" and not call["driver_internal"]
+                         and any(site.endswith(":_inventory_rows") for site in call["sites"])]
+                self.assertEqual(len(calls), count)
+            with (patch.object(personal, "history_before", side_effect=ValueError("changed page reader")),
+                  self.assertRaisesRegex(ValueError, "changed page reader")):
+                tuple(complete_history_before(personal, **selectors))
+
     def test_personal_inventory_batch_preserves_custom_reader_and_lifecycle_overflow(self):
         queued = self.create()
         selectors = dict(conversation_id=queued.conversation_id, limit=10, **self.args())

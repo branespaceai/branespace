@@ -832,7 +832,7 @@ def uses_original_invocation_currentness(live):
 
 
 @contextmanager
-def invocation_parent_rows(live, phase):
+def invocation_parent_rows(live, phase, *, include_memory=False):
     """Share one set of raw rows within a native-guarded callback interval."""
     from branespace.app.services.agents.tools.execution.model_claim_inputs import (
         current_claim_inputs,
@@ -850,7 +850,7 @@ def invocation_parent_rows(live, phase):
             or not uses_original_invocation_currentness(live)):
         yield None
         return
-    owner = _InvocationParentRows(live, phase)
+    owner = _InvocationParentRows(live, phase, include_memory=include_memory)
     try:
         yield owner
         owner.require_native()
@@ -859,17 +859,22 @@ def invocation_parent_rows(live, phase):
 
 
 class _InvocationParentRows:
-    def __init__(self, live, phase):
+    def __init__(self, live, phase, *, include_memory=False):
+        from branespace.app.services.agents.runs.sequential.memory.preparation.currentness import (
+            invocation_memory_selectors,
+        )
+
         self.live, self.phase, self.storage, self.selected = live, phase, live._storage, live._selected
         self.session, self.scope, self.transactions = phase.session, phase.scope, phase.session.transactions
         self.history, self.thread, self.closed, self.reading = self.storage.history, get_ident(), False, False
         self.revision, self.facts, self.reader = None, None, None
         self.turn, self.binding, self.profile = live._turn, live._binding, live._profile
         self.execution_profile = self.selected._execution_profile
+        memory = live._memory.currentness if include_memory and live._memory is not None else None
         self.request = FunctionToolInvocationCurrentnessRequest(
             self.history, live._job.id, live._run.id, live._delegation.delegation_id,
             self.turn.turn_id, self.turn.conversation_id, self.turn.accepted_event_sequence,
-            self.turn.execution_profile,
+            self.turn.execution_profile, memory_authority=invocation_memory_selectors(memory),
         )
         self.require_current()
         self.checkpoint = self.transactions.phase_checkpoint(self.scope)

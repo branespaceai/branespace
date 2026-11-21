@@ -58,6 +58,13 @@ def utc_now() -> datetime:
     return datetime.now(UTC)
 
 
+def _receipt_history(preparation):
+    publication = preparation.runtime_loading_result._publication_metadata
+    if publication is not None and publication.storage_provider is preparation._storage_provider:
+        return publication.history
+    return None
+
+
 def invoke_agent_run_from_local_http(
     *,
     home: Path | None,
@@ -135,6 +142,7 @@ def _invoke_prepared_local_http_agent_run(
             now=now,
             expires_at=expires_at,
             storage_provider=preparation._storage_provider,
+            expected_history=_receipt_history(preparation),
         )
     except CommandIdempotencyOutcomeUnknown:
         return replace(
@@ -253,6 +261,7 @@ def finalize_idempotency(
 ) -> CommandIdempotencyRecord:
     arguments = {
         "storage_provider": preparation._storage_provider,
+        "expected_history": _receipt_history(preparation),
         "expected_reservation": expected_reservation,
         "scope": scope,
         "idempotency_key": idempotency_key,

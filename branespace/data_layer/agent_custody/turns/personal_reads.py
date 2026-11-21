@@ -52,6 +52,7 @@ from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 _ATTACHMENT_FIELDS = tuple(AgentSessionTurnAttachment.__dataclass_fields__)
 # Projection1 + lifecycle9 + attachment9 + ownership1/graph4 + witness1.
 _MAXIMUM_ROWS = 25
+_HISTORY_BATCH_SIZE = 256
 
 
 def inspect_local_turn(personal, turn_id, *, principal_scope, allowed_profiles, scope):
@@ -291,6 +292,46 @@ def read_history_page(personal, conversation_id, before_sequence, limit, princip
                                          before_sequence=before_sequence, limit=limit, terminal=True),
         related=complete_suffix,
     )
+
+
+def read_complete_history(personal, *, conversation_id, before_sequence, principal_scope,
+                          allowed_profiles, scope=None):
+    """Read every eligible turn for a model context under one ownership check.
+
+    The context consumer always needs the whole prefix. A native batch closes its
+    cursor before validating attachments, which can require another native read.
+    The public keyset page API keeps its own limit and independent validation.
+    """
+    adapter = personal._read_adapter
+    if type(adapter) is not PersonalTurnReadAdapter or _inventory_rows is not _INVENTORY_ROWS:
+        return NotImplemented
+    validate_uuid("conversation_id", conversation_id)
+    if before_sequence is not None and (type(before_sequence) is not int or not 1 <= before_sequence < 2**63):
+        raise AgentSessionTurnValidationError("Personal turn inventory cursor is invalid.")
+    with personal._snapshot(principal_scope, allowed_profiles, scope) as current:
+        if (not adapter._inventory_program(personal, current)
+                or getattr(adapter.acquire_page, "__func__", None) is not _PAGE_ACQUIRE):
+            return NotImplemented
+        ownership = personal._ownership.get_owned(conversation_id, principal_scope)
+        if ownership is None:
+            raise AgentSessionTurnValidationError("Conversation is outside the private scope.")
+        cursor, records = before_sequence, []
+        while True:
+            page = adapter.acquire_page(
+                personal, principal_scope, current, ownership, conversation_id=conversation_id,
+                after_sequence=None, before_sequence=cursor, limit=_HISTORY_BATCH_SIZE, terminal=True,
+            )
+            if page is NotImplemented:
+                return NotImplemented
+            for record in page:
+                if (record is None or record.conversation_id != conversation_id
+                        or record.state not in {"completed", "failed", "cancelled"}
+                        or cursor is not None and record.accepted_event_sequence >= cursor):
+                    raise AgentSessionTurnValidationError("Personal turn inventory contradicts canonical facts.")
+                cursor = record.accepted_event_sequence
+            records.extend(page)
+            if len(page) < _HISTORY_BATCH_SIZE:
+                return tuple(records)
 
 
 def _parts(turn_id, before_sequence, *, dialect, ownership_columns, include_ownership, new_conversation=None):

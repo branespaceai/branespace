@@ -40,6 +40,7 @@ from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission, Cor
 from branespace.kernel.domain.tools.agent.values.primitives import MAX_SELECTED_TOOLS
 from branespace.kernel.ports.agents.personal_turns import FunctionToolTurnRows
 from branespace.kernel.ports.agents.sequential_run_delegations import SequentialRunMovePrefixSummary
+from branespace.kernel.ports.governance.authority_storage import RuntimeAuthorityRequest
 from branespace.kernel.ports.models.currentness import (
     ContextCurrentnessFacts,
     ContextCurrentnessRequest,
@@ -379,10 +380,16 @@ class FunctionToolInvocationCurrentnessRequest:
     conversation_id: str
     accepted_event_sequence: int
     execution_profile: str
+    memory_authority: RuntimeAuthorityRequest | None = None
 
     def __post_init__(self):
         if type(self.history) is not CoreHistoryAdmission:
             raise ValueError("function_tool_invocation_history_invalid")
+        if self.memory_authority is not None:
+            if (type(self.memory_authority) is not RuntimeAuthorityRequest
+                    or self.memory_authority.history != self.history):
+                raise ValueError("function_tool_invocation_memory_history_invalid")
+            self.memory_authority.__post_init__()
         for value in (self.job_id, self.run_id, self.delegation_id, self.turn_id,
                       self.conversation_id):
             if type(value) is not str or str(UUID(value)) != value:

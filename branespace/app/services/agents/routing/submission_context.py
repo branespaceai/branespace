@@ -7,8 +7,8 @@ from branespace.app.services.agents.routing.context import RoutingContextOwner
 from branespace.app.services.agents.routing.storage import routing_session
 from branespace.app.services.agents.sessions.context.history import (
     _materialize_bounded_conversation_history,
+    complete_history_before,
     history_body_reader,
-    iter_history_before,
 )
 from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_personal_scope,
@@ -48,8 +48,8 @@ def routing_context(*, home, execution, record, profile, binding, generation_id,
             owner.require_in_session(session, scope=context.scope)
             candidates = tuple(
                 candidate(turn)
-                for turn in iter_history_before(
-                    context.turns.history_before,
+                for turn in complete_history_before(
+                    context.turns,
                     conversation_id=record.session_id,
                     before_sequence=None,
                 )

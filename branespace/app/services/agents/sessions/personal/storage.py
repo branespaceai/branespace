@@ -296,6 +296,10 @@ class PersonalTurnAccess:
     def history_before(self, **kwargs):
         return self._store.history_before(**kwargs, **self._arguments)
 
+    def complete_history_before(self, **kwargs):
+        read = getattr(type(self._store), "complete_history_before", None)
+        return NotImplemented if read is None else read(self._store, **kwargs, **self._arguments)
+
     def list_for_conversation(self, **kwargs):
         return self._store.list_for_conversation(**kwargs, **self._arguments)
 

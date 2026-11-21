@@ -70,7 +70,8 @@ class GraphBody:
 
 
 def write_graph(writer, store, events, *, allowed, nodes, links, owners=(), body=None, event_id_prefix=(),
-                turn=None, pending_input=None, confirm_writer=False, command_capture=None, notice=None):
+                turn=None, pending_input=None, confirm_writer=False, command_capture=None, notice=None,
+                model_move=None):
     """Indices bind projections to the actual generated event at that position.
 
     Decline before mutation when the native profile cannot represent the input.
@@ -124,10 +125,15 @@ def write_graph(writer, store, events, *, allowed, nodes, links, owners=(), body
         def encode(rows):
             return json.dumps(rows, ensure_ascii=True, separators=(",", ":"))
 
-        args = (encode(values if turn is None else values[:turn_index]), encode(branes), entries, encode(ownerships))
+        graph_values = values if turn is None else values[:turn_index]
+        if model_move is not None:
+            graph_values = values[:-1]
+        args = (encode(graph_values), encode(branes), entries, encode(ownerships))
         if body is not None:
             args += tuple(body.parameters().values())
-        if notice is not None:
+        if model_move is not None:
+            model_move.write_document(writer, args, values[-1])
+        elif notice is not None:
             notice.write_document(writer, args, values[0][0])
         elif pending_input is not None:
             from branespace.data_layer.agent_custody.inputs.transitions import (
@@ -160,25 +166,30 @@ def write_graph(writer, store, events, *, allowed, nodes, links, owners=(), body
             ("resource_ownerships", _OWNERS, ownerships),
         )
         if writer.dialect == "postgresql":
-            _postgres_graph(writer, values, tables, body, turn, pending_input, notice=notice)
+            _postgres_graph(writer, values, tables, body, turn, pending_input, notice=notice, model_move=model_move)
         else:
-            _server_graph(writer, values, tables, body, turn, pending_input, notice=notice)
+            _server_graph(writer, values, tables, body, turn, pending_input, notice=notice, model_move=model_move)
     projected = pending_input if handoff is None else handoff.linked
     projection_index = 0 if handoff is None else len(events) - 1
     return _receipt(writer, events, values, nodes, links, owners, body, projected, projection_index,
                     confirm_writer=confirm_writer or pending_input is not None or notice is not None, turn=turn,
-                    command_capture=command_capture, notice=notice)
+                    command_capture=command_capture, notice=notice, model_move=model_move)
 
 
-def _postgres_graph(writer, values, tables, body=None, turn=None, pending_input=None, *, route=None, notice=None):
+def _postgres_graph(writer, values, tables, body=None, turn=None, pending_input=None, *, route=None, notice=None,
+                    model_move=None):
     columns = ("ordinal", "id", "event_type", "actor_id", "source", "payload_json")
     source, params = _value_rows(
         writer, "e", columns, tuple((i, *row) for i, row in enumerate(values))
     )
+    facts = "SELECT id,event_type,actor_id,source,payload_json FROM graph_facts"
+    if model_move is not None:
+        facts += " WHERE ordinal<%(move_event_ordinal)s"
+        params["move_event_ordinal"] = len(values) - 1
     ctes = [
         "graph_facts(" + ",".join(columns) + ") AS (" + source + ")",
         "written_events AS (INSERT INTO events(id,event_type,actor_id,source,payload_json) "
-        "SELECT id,event_type,actor_id,source,payload_json FROM graph_facts ORDER BY ordinal RETURNING id,sequence)",
+        + facts + " ORDER BY ordinal RETURNING id,sequence)",
     ]
     expected = {"events": len(values)}
     dependencies = {
@@ -240,15 +251,27 @@ def _postgres_graph(writer, values, tables, body=None, turn=None, pending_input=
         expected["route"] = 1
     if notice is not None:
         notice.add_postgres(ctes, params, expected, values[0][0])
+    if model_move is not None:
+        sql, bindings = model_move.transition_sql(writer.dialect)
+        params.update(bindings)
+        ctes.append("written_model_move AS (" + sql + " AND EXISTS (SELECT 1 FROM written_relation_participants) "
+                    "RETURNING id)")
+        ctes.append("written_move_event AS (INSERT INTO events(id,event_type,actor_id,source,payload_json) "
+                    "SELECT id,event_type,actor_id,source,payload_json FROM graph_facts "
+                    "WHERE ordinal=%(move_event_ordinal)s "
+                    "AND EXISTS (SELECT 1 FROM written_model_move) RETURNING id)")
+        expected.update(events=len(values) - 1, model_move=1, move_event=1)
     counts = ",".join(f"(SELECT COUNT(*) FROM written_{kind}) AS {kind}" for kind in expected)
     actual = _graph_rows(writer, "WITH " + ",".join(ctes) + " SELECT " + counts, params)
     if len(actual) != 1 or any(actual[0][key] != size for key, size in expected.items()):
         raise TransactionScopeError("Ordered graph projection is incomplete.")
 
 
-def _server_graph(writer, values, tables, body=None, turn=None, pending_input=None, *, route=None, notice=None):
+def _server_graph(writer, values, tables, body=None, turn=None, pending_input=None, *, route=None, notice=None,
+                  model_move=None):
     statements, params, clobs = ordered_server_statements(writer, values)
     statements = list(statements)
+    move_event = statements.pop() if model_move is not None else None
     for index, (table, fields, rows) in enumerate(tables):
         if not rows:
             continue
@@ -322,6 +345,13 @@ def _server_graph(writer, values, tables, body=None, turn=None, pending_input=No
         statements.append(sql + ";")
         statements.append("IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20001,'Routing attempt changed'); END IF;"
                           if writer.dialect == "oracle" else "IF @@ROWCOUNT<>1 THROW 50001,'Routing attempt changed',1;")
+    if model_move is not None:
+        sql, bindings = model_move.transition_sql(writer.dialect)
+        params.update(bindings)
+        statements.extend((sql + ";",
+                           "IF SQL%ROWCOUNT<>1 THEN RAISE_APPLICATION_ERROR(-20001,'Model Move changed'); END IF;"
+                           if writer.dialect == "oracle" else "IF @@ROWCOUNT<>1 THROW 50001,'Model Move changed',1;",
+                           move_event))
     if writer.dialect == "oracle":
         from branespace.data_layer.oracle.database.statements import execute
 
@@ -367,7 +397,7 @@ def _turn_and_graph_receipts(writer, graph_part, names, turn, graph_bound):
 
 
 def _receipt(writer, expected, values, nodes, links, owners, body=None, pending_input=None, input_index=0,
-             *, confirm_writer=False, turn=None, command_capture=None, notice=None):
+             *, confirm_writer=False, turn=None, command_capture=None, notice=None, model_move=None):
     projections = []
     for family in (nodes, links, owners):
         grouped = defaultdict(list)
@@ -434,6 +464,11 @@ def _receipt(writer, expected, values, nodes, links, owners, body=None, pending_
         fields.extend(notice_fields)
         body_joins += joins
         params.update(binds)
+    if model_move is not None:
+        move_fields, joins, binds = model_move.receipt_fields(writer.dialect)
+        fields.extend(move_fields)
+        body_joins += joins
+        params.update(binds)
     sources = [source]
     if command_capture is not None:
         from branespace.data_layer.agent_custody.inputs.command_rowsets import (
@@ -477,6 +512,8 @@ def _receipt(writer, expected, values, nodes, links, owners, body=None, pending_
         raise TransactionScopeError("Ordered graph receipts are incomplete.")
     if notice is not None:
         notice.require_receipt(rows[0])
+    if model_move is not None:
+        model_move.check_receipt(rows, writer.dialect)
     if body is not None:
         row = rows[0]
         if (row["body_schema"] != body.schema_id or row["body_size"] != body.stored.size_bytes
