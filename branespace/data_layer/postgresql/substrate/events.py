@@ -66,7 +66,7 @@ class PostgreSQLEventStore(ObservedEventCommands):
         from branespace.data_layer.agent_custody.context_journal.records import read_record_window
 
         return read_record_window(self._connection, namespace=namespace, event_type=event_type,
-                                  before_sequence=before_sequence, dialect="postgresql", decode=_event)
+                                  before_sequence=before_sequence, store=self, dialect="postgresql", decode=_event)
 
     def head_sequence(self) -> int:
         row = self._connection.execute(
@@ -362,6 +362,7 @@ _SCALAR_EVENT_READ = PostgreSQLEventStore.get_event
 _MODEL_EVENT_STORE = PostgreSQLEventStore
 _MODEL_EVENT_READERS = tuple(
     (name, getattr(PostgreSQLEventStore, name)) for name in (
-        "read_event_windows", "list_events_by_type", "get_event", "read_agent_relation_events", "read_model_run_candidates",
+        "read_event_windows", "list_events_by_type", "get_event", "read_agent_relation_events",
+        "read_model_run_candidates",
     )
 )

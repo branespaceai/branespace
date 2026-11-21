@@ -67,6 +67,7 @@ def saved_binding_observation(
     source_id=None,
     prompt_observations=None,
     selected_definitions=None,
+    with_authorization=False,
 ):
     """Validate a saved Profile's lineage without recovering discovery contents."""
     from .discovery import (
@@ -76,6 +77,9 @@ def saved_binding_observation(
     )
 
     try:
+        resolved_resource = None
+        if with_authorization and storage_session is None:
+            raise ValueError("The resource authorization needs its caller's live read.")
         if prompt_observations is None and storage_session is not None:
             prompt_observations = getattr(storage_session, "_prompt_observations", None)
         if not require_readiness and readiness_revision is not None and (
@@ -100,6 +104,7 @@ def saved_binding_observation(
         ):
 
             def read(storage_session):
+                nonlocal resolved_resource
                 namespace, reusable = namespace_observation, prompt_observations
                 # Anchor before materialization: a backward wall-clock jump
                 # must not extend the final witness's monotonic lifetime.
@@ -311,6 +316,8 @@ def saved_binding_observation(
                     ):
                         raise ValueError
                 cutoff = anchor_ns + (fact["expires_at_epoch_ms"] - anchor_ms) * 1_000_000
+                if with_authorization and oauth:
+                    resolved_resource = resource
                 return _SavedBindingObservation(
                     selected,
                     generation,
@@ -334,7 +341,7 @@ def saved_binding_observation(
         # Cleanup latency must never turn an expired witness into currentness.
         if require_readiness:
             require_saved_readiness(observation)
-        return observation
+        return (observation, resolved_resource) if with_authorization else observation
     except CatalogObservationChanged, RemoteCatalogObservationChanged:
         raise RemoteCatalogObservationChanged("profile_tools_changed") from None
     except RemoteCatalogReadinessExpired:

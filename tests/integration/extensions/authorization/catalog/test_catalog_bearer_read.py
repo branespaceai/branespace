@@ -153,10 +153,11 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
         from branespace.app.services.governance.authorizations.lifecycle import readiness
         from branespace.app.services.governance.connections.catalog.context import _CatalogContext
         from branespace.data_layer.authorization_journal.ceremony.acquisition import reuse
+        from branespace.data_layer.authorization_journal.phase import activation
 
         dispatch = readiness._resolve_catalog_dispatch_snapshot.__code__
         canonical = reuse.read_prompt_current.__code__
-        callbacks, acquisitions, owners = [], [], []
+        callbacks, acquisitions, owners, lifecycle_reads = [], [], [], []
         boundaries = {getattr(_CatalogContext, name).__code__: name for name in (
             "require_oauth_access_token", "admit_bearer_response", "_admit_normalized")}
 
@@ -175,6 +176,9 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
                     owners.append(owner)
             elif frame.f_code is canonical and event == "return" and _result is not None:
                 acquisitions.append((context._observations, frame.f_locals["loaded"]))
+            elif (frame.f_code is activation.decode_records.__code__ and event == "return"
+                  and _result is not None and not frame.f_locals["require_all"]):
+                lifecycle_reads.append((len(_result), len(frame.f_locals["plugin_ids"])))
 
         prior = sys.getprofile()
         try:
@@ -190,6 +194,8 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
             "require_oauth_access_token", "admit_bearer_response", "_admit_normalized") for _ in range(2)])
         self.assertEqual(len(owners), 1)
         self.assertTrue(owners[0]._closed)
+        self.assertTrue(any(0 < installed < declared for installed, declared in lifecycle_reads),
+                        "The normal catalog did not consume installed lifecycle rows from its source read.")
         self.assertTrue(any(owner is owners[0] and not loaded for owner, loaded in acquisitions),
                         "The composed callback never reused a proven canonical closure.")
         self.f.check_use()

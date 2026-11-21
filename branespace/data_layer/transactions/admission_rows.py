@@ -88,6 +88,9 @@ class VisitInputs:
     reservation_time: str | None = None
     private: object | None = None
     worker: object | None = None
+    selection_namespace: str | None = None
+    tool_readback: object | None = None
+    grant_heads: tuple = ()
 
 
 def visit_parts(dialect, program):
@@ -107,8 +110,23 @@ def visit_parts(dialect, program):
             parts += (program.private.route[0],)
         if program.private.model_preset is not None:
             parts += (program.private.model_preset[1],)
+    if type(program) is VisitInputs and program.selection_namespace is not None:
+        from branespace.data_layer.agent_custody.context_journal.records import (
+            selection_window_part,
+        )
+
+        parts += (selection_window_part(dialect, program.selection_namespace),)
     if type(program) is VisitInputs and program.worker is not None:
         parts += program.worker.parts
+    if type(program) is VisitInputs and program.grant_heads:
+        from .fact_readers import installed_fact_components
+        from .grant_reads import grant_head_parts
+
+        parts += grant_head_parts(installed_fact_components(dialect), program.grant_heads)
+    if type(program) is VisitInputs and program.tool_readback is not None:
+        from branespace.data_layer.agent_custody.tool_invocations.readback import readback_parts
+
+        parts += readback_parts(dialect, program.tool_readback)
     if type(program) is VisitInputs and program.work_signal:
         from branespace.data_layer.agent_custody.availability.read import work_signal_part
 
@@ -172,7 +190,9 @@ def with_visit_heads(observation, records, program):
             return cursor
         return None
 
-    runtime = profile = work_signal = private_session = model_preset = worker_candidates = input_page = route_page = None
+    runtime = profile = work_signal = private_session = model_preset = None
+    worker_candidates = input_page = route_page = None
+    selection_history = None
     if type(program) is VisitInputs:
         if program.private is not None:
             from branespace.data_layer.agent_custody.turns.private_visit import private_rows
@@ -193,20 +213,42 @@ def with_visit_heads(observation, records, program):
                 if len(selected) != 1 or selected[0]["record_position"] != 0 or selected[0]["record_key"] != "1":
                     raise TransactionScopeError("The requested model preset could not be acquired.")
                 fields, _ = program.private.model_preset
-                model_preset = program.private.request.model_preset_id, {key: selected[0]["mp_" + key] for key in fields}
+                model_preset = program.private.request.model_preset_id, {
+                    key: selected[0]["mp_" + key] for key in fields
+                }
         if program.worker is not None:
             from branespace.data_layer.agent_custody.turns.worker_visit import worker_rows
 
             worker_candidates = worker_rows(program.worker, records)
         runtime = checked(program.runtime_cursor, "visit_runtime", True, program.optional_runtime)
         profile = checked(program.profile_cursor, "visit_profile", False, program.optional_profile)
+        if program.selection_namespace is not None:
+            from branespace.data_layer.agent_custody.context_journal.records import (
+                selected_window_rows,
+            )
+
+            selection_history = program.selection_namespace, selected_window_rows(records)
         if program.work_signal:
             from branespace.data_layer.agent_custody.availability.read import work_signal_value
 
             work_signal = work_signal_value(records)
+    grant_heads = ()
+    if type(program) is VisitInputs and program.grant_heads:
+        from .grant_reads import selected_grant_rows
+
+        grant_heads = tuple(
+            (grant, selected_grant_rows(records, index)) for index, grant in enumerate(program.grant_heads)
+        )
+    tool_readback = None
+    if type(program) is VisitInputs and program.tool_readback is not None:
+        from branespace.data_layer.agent_custody.tool_invocations.readback import readback_groups
+
+        tool_readback = readback_groups(records, program.tool_readback)
     return replace(
         observation, visit_heads=visit_heads, visit_clock=clock, visit_runtime=runtime, visit_profile=profile,
-        work_signal=work_signal, receipt_expiry=receipt_expiry, private_session=private_session, model_preset=model_preset,
+        work_signal=work_signal, receipt_expiry=receipt_expiry,
+        private_session=private_session, model_preset=model_preset,
+        selection_history=selection_history, tool_readback=tool_readback, grant_heads=grant_heads,
         worker_candidates=worker_candidates, input_rows=input_page, route_rows=route_page,
     )
 
@@ -486,101 +528,44 @@ def writer_clock_observation(session, scope, components, checkpoint):
 
 def _acquire_current_grant_set(store, grants, *, dialect):
     from branespace.data_layer.transactions.fact_readers import (
-        _authority_rename,
         _snapshot_bound,
-        decode_heads,
-        grant_value,
         installed_fact_components,
     )
+    from branespace.data_layer.transactions.grant_reads import (
+        admitted_grants,
+        decode_grant,
+        grant_parts,
+        selected_grant_rows,
+    )
     from branespace.data_layer.transactions.query_parts import statement
+
     binding = _snapshot_bound(store)
     scope, components = (None, installed_fact_components(dialect)) if binding is None else binding
     if components.dialect != dialect:
         raise ValueError("Scoped grant acquisition changed its native owner.")
-    result = []
-    for offset in range(0, len(grants), 8):
-        selectors = grants[offset : offset + 8]
+    from branespace.data_layer.agent_custody.tool_invocations.readback import entry_grants
+
+    admitted = entry_grants(store, grants, components, scope)
+    if admitted is not NotImplemented:
+        return admitted
+    result = admitted_grants(store, grants, scope, components)
+    missing = tuple(grant for grant in grants if grant not in result)
+    for offset in range(0, len(missing), 8):
+        selectors = missing[offset : offset + 8]
         known = tuple(None if scope is None else scope.known(grant) for grant in selectors)
-        parts = []
-        for index, (grant, retained) in enumerate(zip(selectors, known, strict=True)):
-            prefix = f"authority_grant_{index}_"
-            raw = [] if scope is None else [components.head_parts(grant=grant)]
-            raw.append(
-                components.grants.current_grant_query_parts(
-                    grant,
-                    known_head=None
-                    if scope is None
-                    else (-1, -1)
-                    if retained is None
-                    else retained.head,
-                )
-            )
-            for part in raw:
-                part = (
-                    part[0],
-                    [
-                        key.replace(
-                            "SELECT 'operation_grant','1',NULL",
-                            "SELECT 'operation_grant' AS record_role,'1' AS record_key,NULL AS record_position",
-                        )
-                        for key in part[1]
-                    ],
-                    *part[2:],
-                )
-                part = _authority_rename(part, "retention_", prefix + "retention_")
-                parts.append(_authority_rename(part, "operation_", prefix))
+        parts = grant_parts(components, selectors, protected=scope is not None, known=known)
         sql, values = statement(parts, dialect=dialect, maximum_rows=24)
         rows = components.read(store._connection, sql, values)
         if len(rows) > 24:
             raise ValueError("Scoped grant acquisition exceeds its row bound.")
-        remaining = set(range(len(rows)))
+        count = 0
         for index, (grant, retained) in enumerate(zip(selectors, known, strict=True)):
-            prefix = f"authority_grant_{index}_"
-            selected = []
-            for ordinal, row in enumerate(rows):
-                if row["record_role"].startswith(prefix):
-                    remaining.remove(ordinal)
-                    value = {
-                        key.removeprefix(prefix): item
-                        for key, item in row.items()
-                        if key.startswith(prefix)
-                    }
-                    value.update((key, row[key]) for key in ("record_key", "record_position"))
-                    role = row["record_role"].removeprefix(prefix)
-                    value["record_role"] = (
-                        role if role.startswith("retention_") else "operation_" + role
-                    )
-                    # Original grant payload columns use operation_grant_*.
-                    value = {
-                        (
-                            key
-                            if key.startswith("retention_") or key.startswith("record_")
-                            else "operation_" + key
-                        ): item
-                        for key, item in value.items()
-                    }
-                    selected.append(value)
-            heads = tuple(row for row in selected if row["record_role"].startswith("retention_"))
-            payload = tuple(
-                row for row in selected if not row["record_role"].startswith("retention_")
-            )
-            if scope is None:
-                result.append(components.grants.decode_current_grant_records(payload, grant))
-            else:
-                _, head = decode_heads(heads, grant=grant)
-                result.append(
-                    grant_value(
-                        scope,
-                        grant,
-                        head,
-                        retained,
-                        payload,
-                        components.grants.decode_current_grant_records,
-                    )
-                )
-        if remaining:
+            selected = selected_grant_rows(rows, index)
+            count += len(selected)
+            result[grant] = decode_grant(selected, grant, components, scope=scope, known=retained)
+        if count != len(rows):
             raise ValueError("Scoped grant acquisition returned unrequested evidence.")
-    return tuple(result)
+    return tuple(result[grant] for grant in grants)
 
 
 def read_current_preparation_frontier(

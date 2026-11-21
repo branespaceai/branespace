@@ -67,7 +67,7 @@ class SQLServerEventStore(ObservedEventCommands):
             self._connection,
             namespace=namespace,
             event_type=event_type,
-            before_sequence=before_sequence,
+            before_sequence=before_sequence, store=self,
             dialect="sqlserver",
             decode=_event,
         )
@@ -419,6 +419,7 @@ _SCALAR_EVENT_READ = SQLServerEventStore.get_event
 _MODEL_EVENT_STORE = SQLServerEventStore
 _MODEL_EVENT_READERS = tuple(
     (name, getattr(SQLServerEventStore, name)) for name in (
-        "read_event_windows", "list_events_by_type", "get_event", "read_agent_relation_events", "read_model_run_candidates",
+        "read_event_windows", "list_events_by_type", "get_event", "read_agent_relation_events",
+        "read_model_run_candidates",
     )
 )

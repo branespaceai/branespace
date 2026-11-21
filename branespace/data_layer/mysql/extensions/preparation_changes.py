@@ -298,6 +298,13 @@ class MySQLProfilePreparationChangeReader:
                     or cursor is not None and type(cursor) is not ProfilePreparationChangeCursor
                 ):
                     raise ValueError
+                if (cursor is None and self._resources is not None
+                        and type(self) is MySQLProfilePreparationChangeReader
+                        and getattr(self.observe_current, "__func__", None) is _ORIGINAL_OBSERVE_CURRENT):
+                    # The initial observation has no suffix. This independent native
+                    # reader already acquires and validates the complete current head.
+                    head = self.observe_current().cursor
+                    return ProfilePreparationChanges(head, frozenset(), True, "initial_snapshot")
                 if cursor is not None:
                     if (type(self) is MySQLProfilePreparationChangeReader
                             and getattr(self.observe_current, "__func__", None) is _ORIGINAL_OBSERVE_CURRENT

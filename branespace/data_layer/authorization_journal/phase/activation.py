@@ -106,7 +106,7 @@ def query_parts(plugin_ids, *, bind, dialect):
         raise AuthorizationCeremonyUnavailable from None
 
 
-def decode_records(records, *, plugin_ids, dialect):
+def decode_records(records, *, plugin_ids, dialect, require_all=True):
     """Delegate canonical validation after removing the composition-only prefix."""
     try:
         selected = _scope(plugin_ids, dialect)
@@ -127,14 +127,22 @@ def decode_records(records, *, plugin_ids, dialect):
                 raise AuthorizationCeremonyUnavailable
             positions.add(position)
             raw.append({name: row["activation_fact_" + name] for name in _columns(dialect)})
-        if positions != set(range(1, len(selected) + 1)):
+        expected_rows = len(selected) if require_all else len(raw)
+        if positions != set(range(1, expected_rows + 1)):
             raise AuthorizationCeremonyUnavailable
         adapter = _adapter(dialect)
         facts = adapter.decode_activation_facts(raw, plugin_ids=selected)
-        if tuple(fact.lifecycle.plugin_id for fact in facts) != selected:
+        if require_all and tuple(fact.lifecycle.plugin_id for fact in facts) != selected:
             raise AuthorizationCeremonyUnavailable
         return facts
     except AuthorizationCeremonyUnavailable:
         raise
     except KeyError, TypeError, ValueError, AttributeError:
         raise AuthorizationCeremonyUnavailable from None
+
+
+_CATALOG_PROGRAM = query_parts, decode_records
+
+
+def catalog_program_current():
+    return (query_parts, decode_records) == _CATALOG_PROGRAM

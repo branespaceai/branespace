@@ -184,6 +184,9 @@ class CurrentStorageObservation:
     route_rows: tuple | None = field(default=None, compare=False, repr=False)
     input_rows: tuple | None = field(default=None, compare=False, repr=False)
     worker_candidates: tuple | None = field(default=None, compare=False, repr=False)
+    selection_history: tuple | None = field(default=None, compare=False, repr=False)
+    tool_readback: object | None = field(default=None, compare=False, repr=False)
+    grant_heads: tuple = field(default=(), compare=False, repr=False)
 
 
 def require_physical_schema(connection, observation):
@@ -548,12 +551,28 @@ class _CurrentPhaseReads:
                     and getattr(getattr(session, "_fact_components", None), "dialect", None) in ("sqlite", "oracle"))
             runtime, profile = self.runtime_hint, self.profile_hint
             private = None
+            selection = self.owner._selection_namespace
             if self.owner._private_read is not None:
                 from branespace.data_layer.agent_custody.turns.private_visit import private_visit
 
                 private = private_visit(session, self.owner._private_read)
+                if self.owner._private_read.selection_history:
+                    selection = self.owner._private_read.conversation_id
+            if selection is not None and self.writer:
+                from .observations import fixed_writer_reads_excluded
+
+                if not fixed_writer_reads_excluded(session):
+                    selection = None
             worker = None
-            if self.owner._worker_read or (private is not None and private.request.queue in ("submission", "inventory", "claim")):
+            tool_readback = None
+            if self.owner._tool_readback_id is not None:
+                from branespace.data_layer.agent_custody.tool_invocations.readback import (
+                    selected_readback,
+                )
+
+                tool_readback = selected_readback(session, *self.owner._tool_readback_id)
+            if self.owner._worker_read or (private is not None
+                                           and private.request.queue in ("submission", "inventory", "claim")):
                 from branespace.data_layer.agent_custody.turns.worker_visit import worker_visit
 
                 worker = worker_visit(session)
@@ -562,11 +581,24 @@ class _CurrentPhaseReads:
                 previous_runtime, previous_profile = retention.owner.frontier_selectors(retention.namespace)
                 runtime = runtime or previous_runtime
                 profile = profile or previous_profile
+            # Repeated tool stages request the same model, context and leaf grants.
+            # Borrow only their small protected revision rows, in the entry statement.
+            grant_heads = ()
+            if (retention is not None and tool_readback is None
+                    and (self.runtime_hint is not None or self.profile_hint is not None)):
+                from .fact_readers import fixed_fact_program
+                from .observations import fixed_writer_reads_excluded
+
+                if ((not self.writer or fixed_writer_reads_excluded(session))
+                        and fixed_fact_program(getattr(session, "_fact_components", None))):
+                    grant_heads = retention.owner.recent_grant_selectors(retention.namespace)
             options["include_visit_heads"] = (
                 VisitInputs(clock, runtime, profile_cursor=profile, optional_runtime=self.runtime_hint is None,
                             optional_profile=self.profile_hint is None, work_signal=work,
-                            reservation_time=self.reservation_time, private=private, worker=worker)
-                if work or runtime is not None or profile is not None or self.reservation_time is not None or private or worker
+                            reservation_time=self.reservation_time, private=private, worker=worker,
+                            selection_namespace=selection, tool_readback=tool_readback, grant_heads=grant_heads)
+                if (work or runtime is not None or profile is not None or self.reservation_time is not None
+                    or private or worker or selection is not None or tool_readback is not None)
                 else clock or True
             )
         self.acquired = self.owner._acquire_current(**options)
@@ -579,7 +611,8 @@ class _CurrentPhaseReads:
         interval = getattr(session.transactions, "_prompt_write_interval", None)
         work = self.acquired is not None and self.acquired.work_signal is not None
         clock = None
-        if (interval is not None and interval is self.interval and interval.safe and (not interval.depth or finishing_command)
+        if (interval is not None and interval is self.interval and interval.safe
+                and (not interval.depth or finishing_command)
                 and (interval._counter_value is None or finishing_command) and runtime_cursor_reader(self.owner)):
             available = visit_clock_program(session)
             if available is not None and available == interval.components.clock:
@@ -602,17 +635,17 @@ class _CurrentPhaseReads:
             self.confirmed = self.owner._acquire_current(**({"include_visit_heads": program} if program else {}))
         if interval is not None and self.confirmed.visit_clock is not None:
             interval.accept_admission_clock(self.confirmed.visit_clock)
-        if self.confirmed.work_signal is not None:
-            if phase is not None and phase.session is session and phase.scope is session.transactions._scope:
-                # The native exit compares this exact checkpoint. A further write,
-                # rollback or lost commit acknowledgement must wake the worker.
-                _, witness = phase.read_checkpoint(phase.scope)
-                session.transactions._observed_work_exit = (
-                    phase.scope, session._fact_components.dialect, witness,
-                    self.confirmed.work_signal == self.acquired.work_signal,
-                    (getattr(session, "_agent_work_selection", None), self.confirmed.work_signal,
-                     getattr(session, "_fact_cleanup_receipt", None)),
-                )
+        if (self.confirmed.work_signal is not None and phase is not None
+                and phase.session is session and phase.scope is session.transactions._scope):
+            # The native exit compares this exact checkpoint. A further write,
+            # rollback or lost commit acknowledgement must wake the worker.
+            _, witness = phase.read_checkpoint(phase.scope)
+            session.transactions._observed_work_exit = (
+                phase.scope, session._fact_components.dialect, witness,
+                self.confirmed.work_signal == self.acquired.work_signal,
+                (getattr(session, "_agent_work_selection", None), self.confirmed.work_signal,
+                 getattr(session, "_fact_cleanup_receipt", None)),
+            )
         return self.confirmed
 
     def __call__(self, session, scope):

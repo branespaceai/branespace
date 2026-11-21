@@ -241,6 +241,7 @@ class PreparedRemoteFunctionTool:
     _expires_at_epoch_ms: int = field(compare=False)
     _review_destination: str = field(compare=False)
     _selected_definitions: tuple[tuple[str, str], ...] | None = field(default=None, compare=False)
+    _catalog_connection_id: str | None = field(default=None, compare=False)
 
     def _require_lifetime_current(self) -> None:
         """Check retained custody/deadlines only; never substitute for authority joins."""
@@ -336,8 +337,10 @@ class PreparedRemoteFunctionTool:
     def _binding_observation(
         self, *, maintenance=False, result_release=False, admitted_run=False,
         _storage_session=None, _transaction_scope=None, _source_inputs=None,
-        _prompt_observations=None,
+        _prompt_observations=None, _with_authorization=False,
     ):
+        if _with_authorization and (not admitted_run or result_release or _storage_session is None):
+            raise ValueError("A tool resource must be acquired in its admitted Run read.")
         value = self.binding.payload
         arguments = (value["observed_catalog_revision"], value["remote_client_options_snapshot_id"])
         locator = saved_source_locator(self._catalog, value)
@@ -361,6 +364,7 @@ class PreparedRemoteFunctionTool:
                 **locator,
                 _prompt_observations=_prompt_observations,
                 _selected_definitions=self._selected_definitions,
+                **({"_with_authorization": True} if _with_authorization else {}),
             )
         else:
             item = self._catalog._saved_binding_observation_at(
@@ -373,10 +377,12 @@ class PreparedRemoteFunctionTool:
                 _prompt_observations=_prompt_observations,
                 _selected_definitions=self._selected_definitions,
             )
+        if _with_authorization:
+            item, authorization = item
         self._require_binding_observation_current(
             item, result_release=result_release, admitted_run=admitted_run
         )
-        return item
+        return (item, authorization) if _with_authorization else item
 
     def _require_binding_observation_current(
         self, item, *, result_release=False, admitted_run=False
@@ -571,6 +577,7 @@ def _prepare_remote_tools(catalog, bindings, home, roots, mounted, retained, sto
                 else min(observation.expires_at_epoch_ms, previous._expires_at_epoch_ms),
                 observation.selection.endpoint_projection.payload["endpoint"],
                 selections[(revision, key[1])],
+                observation.selection.connection_id,
             )
         )
     return tuple(prepared)

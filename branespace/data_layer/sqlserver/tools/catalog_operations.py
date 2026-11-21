@@ -350,6 +350,13 @@ class SQLServerCatalogOperationStore:
         return acquire_client_selection(self, source_id, connection_id, dialect="sqlserver",
                                         implementations=_SAVED_READERS, grant=grant)
 
+    def select_oauth_source_plugins(self, plugin_ids):
+        from branespace.data_layer.authorization_journal.source.provenance import (
+            catalog_activation_selectors,
+        )
+
+        return catalog_activation_selectors(self, plugin_ids)
+
     def saved_binding_guard(self, original):
         return saved_binding_guard(self, original, dialect="sqlserver", implementations=_SAVED_READERS)
 
@@ -506,7 +513,8 @@ class SQLServerCatalogOperationStore:
             if self.get(identity) is not None:
                 raise CatalogCompareAndSetLost("catalog_operation_identity_reused")
             self._require_current(record)
-            published = publish_reservation(self, scope, record, fact, dialect="sqlserver", implementations=_SAVED_READERS)
+            published = publish_reservation(self, scope, record, fact,
+                                            dialect="sqlserver", implementations=_SAVED_READERS)
             if published is not NotImplemented:
                 return published
             event = self._append(CATALOG_EVENTS[0], fact)

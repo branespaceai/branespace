@@ -554,11 +554,12 @@ class RemoteCatalogAuthority:
 
     def _derive(
         self, *, maintenance=False, _runtime_observation=None, _storage_session=None,
-        _transaction_scope=None, **query
+        _transaction_scope=None, _with_authorization=False, **query
     ):
         if _storage_session is None and _runtime_observation is None:
             with _catalog_read_session(self) as storage:
-                return self._derive(maintenance=maintenance, _storage_session=storage, **query)
+                return self._derive(maintenance=maintenance, _storage_session=storage,
+                                    **({"_with_authorization": True} if _with_authorization else {}), **query)
         generation = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
         )
@@ -569,20 +570,24 @@ class RemoteCatalogAuthority:
         saved_selection = self._options._require_saved_selection(
             selection, _storage_session=_storage_session
         )
-        authority, grant, recipient, refresh_at_ms = self._derive_authority(
+        derived = self._derive_authority(
             selection,
             generation,
             maintenance=maintenance,
             _runtime_observation=_runtime_observation,
             _storage_session=_storage_session,
             _transaction_scope=_transaction_scope,
+            **({"_with_authorization": True} if _with_authorization else {}),
         )
+        if _with_authorization:
+            derived, authorization = derived
+        authority, grant, recipient, refresh_at_ms = derived
         deadline = min(
             self._clock() + SNAPSHOT_LIFETIME_SECONDS,
             self._options._deadline_for_selection(selection),
         )
         now = datetime.now(UTC).replace(microsecond=0)
-        return _Requirement(
+        requirement = _Requirement(
             str(uuid.uuid4()),
             selection,
             authority,
@@ -598,6 +603,8 @@ class RemoteCatalogAuthority:
             refresh_at_ms,
         )
 
+        return (requirement, authorization) if _with_authorization else requirement
+
     def _derive_authority(
         self,
         selection,
@@ -611,6 +618,7 @@ class RemoteCatalogAuthority:
         _namespace_observation=None,
         _transaction_scope=None,
         _prompt_observations=None,
+        _with_authorization=False,
     ):
         authentication = selection.endpoint_projection.payload["authentication_class"]
         if (
@@ -662,7 +670,8 @@ class RemoteCatalogAuthority:
                 refresh_at_ms = 0
             elif oauth.metadata.payload["refresh_available"]:
                 refresh_at_ms = oauth.metadata.payload["expires_at_epoch_ms"] - 60_000
-        return scope, grant, recipient, refresh_at_ms
+        result = scope, grant, recipient, refresh_at_ms
+        return (result, oauth) if _with_authorization else result
 
     def _prepare_catalog_participants(
         self, selection, generation, *, _runtime_observation=None, _source_inputs=None,
@@ -760,7 +769,7 @@ class RemoteCatalogAuthority:
 
     def _require_current(
         self, requirement, *, maintenance=False, _runtime_observation=None, _storage_session=None,
-        _transaction_scope=None,
+        _transaction_scope=None, _with_authorization=False,
     ):
         selected = requirement.selection
         current = self._derive(
@@ -772,7 +781,10 @@ class RemoteCatalogAuthority:
             _runtime_observation=_runtime_observation,
             _storage_session=_storage_session,
             _transaction_scope=_transaction_scope,
+            **({"_with_authorization": True} if _with_authorization else {}),
         )
+        if _with_authorization:
+            current, authorization = current
         if _runtime_observation is not None:
             _runtime_observation.require_current()
         if (
@@ -784,7 +796,7 @@ class RemoteCatalogAuthority:
             or self._clock() >= requirement.deadline
         ):
             raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_stale")
-        return current
+        return (current, authorization) if _with_authorization else current
 
     def _require_operation_current(self, requirement, *, maintenance=False, _storage_session=None,
                                    _transaction_scope=None, _prompt_observations=None):

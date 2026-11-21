@@ -5,6 +5,7 @@ authorization change proof. Direct binding and permission rows stay fresh.
 Writer reuse is confined to its pristine native phase excluding every writer.
 """
 
+from contextlib import contextmanager
 from functools import lru_cache
 from sys import modules
 from types import FunctionType
@@ -221,6 +222,27 @@ def _activation_event_readers(dialect):
                  and binding[1] in ("_event", "event_from_row", "read_stored_event"))
 
 
+@contextmanager
+def catalog_activation_selectors(catalog, plugin_ids):
+    """Offer exact manifest selectors while the catalog reads its OAuth registration."""
+    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+
+    phase = getattr(catalog._transactions, "_storage_phase", None)
+    if (type(phase) is not StorageObservationPhase or phase.session.catalog_operations is not catalog
+            or phase.session._connection is not catalog._connection
+            or phase.scope is not None and not fixed_writer_reads_excluded(phase.session)
+            or type(plugin_ids) is not tuple or not 0 < len(plugin_ids) <= 512
+            or any(type(key) is not str for key in plugin_ids)):
+        yield
+        return
+    previous = getattr(phase, "_catalog_activation_selectors", None)
+    phase._catalog_activation_selectors = plugin_ids
+    try:
+        yield True
+    finally:
+        phase._catalog_activation_selectors = previous
+
+
 def read_activation_configuration(store, session, *, plugin_ids, dependencies, dialect):
     """Retain only inert canonical facts; caller repeats its source/runtime join."""
     from branespace.data_layer.transactions.event_commands import _original_stored_event_decoder
@@ -243,6 +265,19 @@ def read_activation_configuration(store, session, *, plugin_ids, dependencies, d
             or getattr(store, '_transactions', transactions) is not transactions):
         raise TransactionScopeError('Activation facts belong to another native owner.')
     phase.require_scope(phase.scope)
+    borrowed = getattr(phase, "_catalog_activation_rows", None)
+    if borrowed is not None:
+        from branespace.data_layer.authorization_journal.phase import activation
+        from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+
+        phase._catalog_activation_rows = None
+        selected_store, selected_ids, checkpoint, rows = borrowed
+        if (selected_store is store and plugin_ids == selected_ids and type(phase) is StorageObservationPhase
+                and (phase.scope is None or fixed_writer_reads_excluded(session))
+                and activation.catalog_program_current() and checkpoint == phase.read_checkpoint(phase.scope)):
+            # The source catalog can declare plugins this node has never installed.
+            # Its native lifecycle reader returns just the present canonical rows.
+            return activation.decode_records(rows, plugin_ids=plugin_ids, dialect=dialect, require_all=False)
     if phase.scope is not None:
         records = _writer_configuration_records(phase)
         return (read() if records is None else records.read(

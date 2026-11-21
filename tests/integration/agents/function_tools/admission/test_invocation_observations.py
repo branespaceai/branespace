@@ -145,11 +145,29 @@ class InvocationReadbackContract(journal_fixture.SelectedJournalFixture):
                 payloads = {"authority_grant_0_grant", "authority_grant_1_grant"}
                 self.assertEqual(set(acquired) & payloads, payloads if label == "cold" else set())
         self.assertEqual(results[0], results[1])
+        with self.provider.phase_session(expected_history=self.run_storage.history) as owner, owner.admitted_read() as (
+            session, _history
+        ):
+            cursor = session.transactions._storage_phase.observation.cursor
+        with (self.provider.phase_session(expected_history=self.run_storage.history) as owner,
+              owner.admitted_read(runtime_hint=cursor) as (session, _history)):
+            heads = session.transactions._storage_phase.observation.grant_heads
+            self.assertEqual({grant for grant, _ in heads}, set(grants[:2]))
+            meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+            with meter.enabled(), meter.measure("selected_heads"):
+                self.assertEqual(session.scoped_permissions.get_current_set_with_event_revisions(
+                    grants=tuple(grants[:2])), results[0][:2])
+            self.assertFalse(any(row["method"] == "execute" and not row["driver_internal"]
+                                 for row in meter.calls))
         with self.provider.session() as writer, writer.transaction():
             writer._connection.execute(
                 "UPDATE scoped_permission_grants SET authority_scope_json=" + self.parameter,
                 ('{"provider_id":"fixture.changed"}',),
             )
+        with (self.provider.phase_session(expected_history=self.run_storage.history) as owner,
+              owner.admitted_read(runtime_hint=cursor) as (session, _history),
+              self.assertRaises(ScopedPermissionGrantReadError)):
+            session.scoped_permissions.get_current_set_with_event_revisions(grants=tuple(grants[:2]))
         with (self.assertRaises(ScopedPermissionGrantReadError),
               self.run_storage.read("fixture_changed_grants") as phase):
             phase.session.scoped_permissions.get_current_set_with_event_revisions(grants=tuple(grants))

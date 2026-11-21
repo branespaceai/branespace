@@ -359,7 +359,7 @@ class RunStorage:
         return "<private logical Run storage>"
 
     @contextmanager
-    def _tool_revalidation_readback(self):
+    def _tool_revalidation_readback(self, invocation_id=None, grants=(), *, catalog=None):
         """Keep writer exclusion and all callbacks, while forbidding every write."""
         operation = "tool_revalidation"
         self._require_available(operation)
@@ -372,7 +372,15 @@ class RunStorage:
                 self._provider.phase_session(expected_history=self._history) as owner,
             ):
                 try:
-                    with owner.admitted_readback_transaction() as (session, scope, history):
+                    from branespace.data_layer.transactions.phase import DeferredStorageSession
+
+                    selectors = {}
+                    if invocation_id is not None and type(owner) is DeferredStorageSession:
+                        selectors = dict(invocation_id=invocation_id, grants=grants, catalog=catalog)
+                        if self._prompt_observations is not None:
+                            runtime, profile = self._prompt_observations.preparation_cursors
+                            selectors.update(runtime_hint=runtime, profile_hint=profile)
+                    with owner.admitted_readback_transaction(**selectors) as (session, scope, history):
                         if history != self._history:
                             raise TransactionScopeError("Tool readback changed its history.")
                         phase = self._phase = RunStoragePhase(self, session, scope, operation)

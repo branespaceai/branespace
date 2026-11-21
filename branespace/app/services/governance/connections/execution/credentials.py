@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from inspect import getattr_static
 from threading import Lock, RLock
+from time import time_ns
 
 from branespace.app.services.governance.authorizations.custody.credentials import (
     OAuthCredentialVault,
@@ -138,14 +139,34 @@ def _read_bearer_inputs(context, phase):
         raise ValueError("tool_bearer_unavailable")
     journal._require_storage(phase)
     checkpoint = phase.session.transactions.phase_checkpoint(phase.scope)
-    observation = prepared._binding_observation(admitted_run=True,
-        _storage_session=phase.session, _transaction_scope=phase.scope,
-        _prompt_observations=context._observations)
     authorization, connection = None, None
-    if prepared.binding.payload["authentication_class"] == "oauth_bearer":
-        authorization = prepared._catalog._authority._oauth(
-            observation.selection, admission=False, storage_session=phase.session,
-            transaction_scope=phase.scope)
+    oauth = prepared.binding.payload["authentication_class"] == "oauth_bearer"
+    from branespace.app.services.governance.connections.catalog.saved_observations import (
+        _READ_OAUTH,
+    )
+    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+
+    carry = (oauth and (phase.scope is None or fixed_writer_reads_excluded(phase.session))
+             and getattr(prepared._catalog._authority._oauth, "__func__", None) is _READ_OAUTH)
+    checked = prepared._binding_observation(admitted_run=True,
+        _storage_session=phase.session, _transaction_scope=phase.scope,
+        _prompt_observations=context._observations, **({"_with_authorization": True} if carry else {}))
+    observation, authorization = checked if carry else (checked, None)
+    if oauth:
+        if authorization is None:
+            authorization = prepared._catalog._authority._oauth(
+                observation.selection, admission=False, storage_session=phase.session,
+                transaction_scope=phase.scope)
+        else:
+            from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization import (
+                direct_environment,
+            )
+
+            # The binding owner just checked these exact source, pointer and recipient
+            # rows in this snapshot. Wall time still advances during local validation.
+            direct_environment.require_resource_credential(
+                metadata=authorization.metadata, now_epoch_ms=time_ns() // 1_000_000, admission=False,
+            )
     else:
         connection, revision = phase.session.connections.get_active_with_event_revision(
             observation.selection.connection_id)

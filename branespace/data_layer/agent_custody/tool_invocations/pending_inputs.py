@@ -16,11 +16,13 @@ from branespace.data_layer.agent_custody.tool_invocations.pending_history import
 )
 from branespace.data_layer.transactions.fact_readers import (
     MAX_FACT_ROWS,
-    _authority_rename,
     _snapshot_bound,
-    decode_heads,
-    grant_value,
     installed_fact_components,
+)
+from branespace.data_layer.transactions.grant_reads import (
+    decode_grant,
+    grant_parts,
+    selected_grant_rows,
 )
 from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.data_layer.transactions.query_parts import (
@@ -173,18 +175,7 @@ class _PendingReviewInputs:
             self.known = tuple(None if scope is None else scope.known(grant) for grant in self.grants)
             # Preserve the ordinary set reader's protected invalidation heads
             # and warm/cold payload selection, without decoding a later grant.
-            for index, (grant, known) in enumerate(zip(self.grants, self.known, strict=True)):
-                prefix = f"authority_grant_{index}_"
-                raw = [] if scope is None else [components.head_parts(grant=grant)]
-                raw.append(components.grants.current_grant_query_parts(
-                    grant, known_head=None if scope is None else (-1, -1) if known is None else known.head,
-                ))
-                for part in raw:
-                    part = (part[0], [key.replace("SELECT 'operation_grant','1',NULL",
-                        "SELECT 'operation_grant' AS record_role,'1' AS record_key,NULL AS record_position")
-                        for key in part[1]], *part[2:])
-                    part = _authority_rename(part, "retention_", prefix + "retention_")
-                    parts += (_authority_rename(part, "operation_", prefix),)
+            parts += grant_parts(components, self.grants, protected=scope is not None, known=self.known)
             bound = len(self.frontiers) + 2 * len(self.grants)
             records = admitted_records(components, history=self.session._expected_history, parts=parts,
                 read=lambda sql, values: components.read(self.session._connection, sql, values),
@@ -230,27 +221,8 @@ class _PendingReviewInputs:
         result = []
         for grant in grants:
             index = self.grants.index(grant)
-            prefix = f"authority_grant_{index}_"
-            selected = []
-            for row in rows:
-                if not row["record_role"].startswith(prefix):
-                    continue
-                value = {key.removeprefix(prefix): item for key, item in row.items() if key.startswith(prefix)}
-                value.update((key, row[key]) for key in ("record_key", "record_position"))
-                role = row["record_role"].removeprefix(prefix)
-                value["record_role"] = role if role.startswith("retention_") else "operation_" + role
-                selected.append({(key if key.startswith(("retention_", "record_")) else "operation_" + key): item
-                                 for key, item in value.items()})
-            heads = tuple(row for row in selected if row["record_role"].startswith("retention_"))
-            payload = tuple(row for row in selected if not row["record_role"].startswith("retention_"))
-            # This is the original decoder at the original set-reader point,
-            # not early decoding of later grants while validating a frontier.
-            if scope is None:
-                result.append(components.grants.decode_current_grant_records(payload, grant))
-            else:
-                _, head = decode_heads(heads, grant=grant)
-                result.append(grant_value(scope, grant, head, self.known[index], payload,
-                                          components.grants.decode_current_grant_records))
+            selected = selected_grant_rows(rows, index)
+            result.append(decode_grant(selected, grant, components, scope=scope, known=self.known[index]))
         return tuple(result)
 
 

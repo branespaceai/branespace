@@ -476,14 +476,34 @@ class FunctionToolInvocationJournal:
         expected = self.inspect(seal)
         self._busy = True
         try:
-            boundary = (
-                self._storage._tool_revalidation_readback()
-                if self._uses_selected_revalidation(settlement=settlement)
-                else self._transaction("tool_revalidation")
-            )
+            require = self._require_settlement_current if settlement else self._require_current
+            if self._uses_selected_revalidation(settlement=settlement):
+                from branespace.app.services.agents.tools.authority.admission import (
+                    FunctionToolAdmissionError,
+                )
+                from branespace.app.services.agents.tools.authority.grants import (
+                    model_release_grant_selectors,
+                )
+
+                selected = expected.reservation.approval.payload["saved_profile_tool_binding_digest"]
+                try:
+                    grants = model_release_grant_selectors(require.__self__, (selected,))
+                except FunctionToolAdmissionError:
+                    grants = ()  # Preserve the original validation order for an unavailable binding.
+                from branespace.app.services.governance.connections.catalog.bindings import (
+                    PreparedRemoteFunctionTool,
+                )
+
+                tool = require.__self__._remote_tools.get(selected)
+                catalog = None
+                if type(tool) is PreparedRemoteFunctionTool and tool._catalog_connection_id is not None:
+                    catalog = tool.binding.payload["source_id"], tool._catalog_connection_id
+                boundary = self._storage._tool_revalidation_readback(
+                    expected.reservation.payload["invocation_id"], grants, catalog=catalog)
+            else:
+                boundary = self._transaction("tool_revalidation")
             with boundary as phase:
                 scope = phase.scope
-                require = self._require_settlement_current if settlement else self._require_current
                 if require(scope, expected.reservation.approval, phase=phase, **(
                     {} if provider_entry is None else {"_provider_binding": provider_entry}
                 )) is not None:

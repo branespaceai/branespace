@@ -43,6 +43,7 @@ class PersonalConversationRead:
     input_id: str | None = None
     model_preset_id: str | None = None
     routing_attempt_id: str | None = None
+    selection_history: bool = False
 
     def __post_init__(self):
         validate_uuid("conversation_id", self.conversation_id)
@@ -52,7 +53,8 @@ class PersonalConversationRead:
             validate_uuid("input_id", self.input_id)
         if self.routing_attempt_id is not None:
             validate_uuid("routing_attempt_id", self.routing_attempt_id)
-        if (self.queue not in (None, "inventory", "claim", "submission", "preparation")
+        if (type(self.selection_history) is not bool or self.selection_history and self.turn_id is None
+                or self.queue not in (None, "inventory", "claim", "submission", "preparation")
                 or self.turn_id is not None and self.queue is not None
                 or self.queue == "claim" and self.input_id is not None
                 or self.input_id is not None and self.queue is None and self.turn_id is None

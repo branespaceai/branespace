@@ -60,6 +60,40 @@ class TurnObservationContract:
         return session.events.append(event_type="fixture.event.reuse", actor_id="fixture.actor",
             source="fixture.test", payload={"schema_version": 1})
 
+    def test_selection_window_uses_its_own_namespace_and_observes_later_writes(self):
+        from branespace.kernel.domain.agents.sessions.session_turns import (
+            AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
+        )
+
+        created = self.create()
+        namespace, kind = created.conversation_id, AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE
+        provider = self.event_provider()
+        with provider.session() as store, store.transaction():
+            history = store.admitted_history
+            event = store.events.append(event_type=kind, source="fixture.history", actor_id=None,
+                                        payload={"parent_operation_id": namespace})
+        with provider.phase_session(expected_history=history) as owner:
+            owner.select_context_selection_window(namespace)
+            with owner.admitted_transaction() as (session, scope, _):
+                meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+                with meter.enabled(), meter.measure("history_window"):
+                    window = session.events.read_context_record_window(namespace=namespace, event_type=kind)
+                self.assertEqual(window, (event,))
+                if self.dialect == "sqlite":
+                    self.assertIsNotNone(session.transactions._storage_phase.observation.selection_history)
+                if session.transactions._storage_phase.observation.selection_history is not None:
+                    self.assertFalse(any(row["method"] == "execute" and not row["driver_internal"]
+                                         for row in meter.calls))
+                self.assertEqual(
+                    session.events.read_context_record_window(namespace=created.turn_id, event_type=kind), (),
+                )
+                later = session.events.append_in_current_transaction(
+                    scope=scope, event_type=kind, source="fixture.history", actor_id=None,
+                    payload={"parent_operation_id": namespace},
+                )
+                self.assertEqual(session.events.read_context_record_window(namespace=namespace, event_type=kind),
+                                 (later, event))
+
     def test_event_windows_keep_exact_correlations_bounds_and_repeated_groups(self):
         provider = self.event_provider()
         with provider.session() as session, session.transaction():

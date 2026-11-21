@@ -373,6 +373,9 @@ def _select_personal_context(
                     and runtime_currentness_transaction is _SELECTION_TRANSACTION):
                 owner = resources.enter_context(provider.phase_session(
                     expected_history=computer._storage_history))
+                select = getattr(type(owner), "select_context_selection_window", None)
+                if select is not None:
+                    select(owner, claimed.conversation_id)
                 admission = (web_roles._observations.admission(owner, writer=True) if owned_input
                              else owner.admitted_transaction())
                 storage, scope, _ = resources.enter_context(admission)
@@ -500,7 +503,8 @@ def require_function_tool_turn_context(connection, *, consent, rows, storage):
         or event.actor_id != consent.prepare_result.plan.payload["actor_id"]
         or event.event_type != AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE
         or (read_context_selection(storage.events, event) if window is None
-            else read_context_selection(storage.events, event, _window=window)) != _selection_payload(turn, source, pairs)
+            else read_context_selection(storage.events, event, _window=window))
+        != _selection_payload(turn, source, pairs)
         or event.sequence <= rows.lifecycle[1].sequence
         or len(rows.lifecycle) > 2
         and event.sequence >= rows.lifecycle[2].sequence
@@ -648,6 +652,7 @@ def _selection_payload(turn, source, pairs):
 
 _LOCAL_SELECTION = tuple((name, globals()[name]) for name in (
     "_prepare", "prepare_context_selection_owner", "_select_personal_context", "_require_selection",
-    "require_function_tool_context_authority", "require_private_turn_in_session", "_history", "materialize_turn_history",
+    "require_function_tool_context_authority", "require_private_turn_in_session", "_history",
+    "materialize_turn_history",
     "read_private_attachment_blocks", "record_context_selection",
 ))

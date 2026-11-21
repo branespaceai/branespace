@@ -146,8 +146,10 @@ def acquire_client_selection(store, source_id, connection_id, *, dialect, implem
         event_fields = tuple(f"e.{name} AS parent_{name}" for name in _EVENT)
         fields = (*connection_fields, *event_fields, *source_fields)
         values = dict(connection_id=connection_id, source=conn_module.CONNECTION_EVENT_SOURCE,
-                      created=conn_module.CONNECTION_CREATED_EVENT_TYPE, updated=conn_module.CONNECTION_UPDATED_EVENT_TYPE,
-                      disabled=conn_module.CONNECTION_DISABLED_EVENT_TYPE, deleted=conn_module.CONNECTION_DELETED_EVENT_TYPE)
+                      created=conn_module.CONNECTION_CREATED_EVENT_TYPE,
+                      updated=conn_module.CONNECTION_UPDATED_EVENT_TYPE,
+                      disabled=conn_module.CONNECTION_DISABLED_EVENT_TYPE,
+                      deleted=conn_module.CONNECTION_DELETED_EVENT_TYPE)
         if custom is not None:
             values.update(remote_graph.source_graph_parameters(custom))
         grant_join = ""
@@ -163,13 +165,18 @@ def acquire_client_selection(store, source_id, connection_id, *, dialect, implem
                 + " p LEFT JOIN current_client_connection e ON 1=1" + grant_join
                 + " WHERE p.connection_id=" + _bind(dialect, "connection_id"))
         if include_saved:
-            query, args, event = selections._selection_query(identity, dialect, catalog_parts=(prefix, data, names, values))
+            query, args, event = selections._selection_query(
+                identity, dialect, catalog_parts=(prefix, data, names, values),
+            )
         else:
             from .rowsets import event_decoder
 
             query, args, event = "WITH " + prefix + " " + data, values, event_decoder(dialect)
-        rows = (connection.execute(query, args) if dialect in ("sqlite", "postgresql") else
-                import_module(f"branespace.data_layer.{dialect}.database.statements").iter_rows(connection, query, args))
+        if dialect in ("sqlite", "postgresql"):
+            rows = connection.execute(query, args)
+        else:
+            native = import_module(f"branespace.data_layer.{dialect}.database.statements")
+            rows = native.iter_rows(connection, query, args)
         with closing(rows):
             raw = tuple(islice(rows, 257))
         if len(raw) > 256:
@@ -298,26 +305,23 @@ def _read_binding_rows(store, original, *, context, dialect):
     value = original.record.payload
     source_id = value["authority_scope"]["remote_source_id"]
     connection_module = modules[type(connections).__module__]
-    parameters = dict(
-        connection_id=value["connection_id"], source_id=source_id,
-        selection_id=remote_client_selection_id(source_id=source_id, connection_id=value["connection_id"]),
-        source=connection_module.CONNECTION_EVENT_SOURCE,
-        created=connection_module.CONNECTION_CREATED_EVENT_TYPE,
-        updated=connection_module.CONNECTION_UPDATED_EVENT_TYPE,
-        disabled=connection_module.CONNECTION_DISABLED_EVENT_TYPE,
-        deleted=connection_module.CONNECTION_DELETED_EVENT_TYPE,
-    )
-    query, columns = _binding_statement(dialect, connection_module._LATEST_EVENT)
+    coordinate = source_id, value["connection_id"]
+    parameters = _binding_parameters(connection_module, *coordinate)
+    ctes, selection, columns = _binding_statement(dialect, connection_module._LATEST_EVENT)
     with store._read_snapshot():
-        if dialect in ("sqlite", "postgresql"):
-            cursor = connection.execute(query, parameters)
-            try:
-                rows = cursor.fetchmany(2)
-            finally:
-                cursor.close()
-        else:
-            native = import_module(f"branespace.data_layer.{dialect}.database.statements")
-            rows = native.rows(connection, query, parameters)
+        from branespace.data_layer.agent_custody.tool_invocations.readback import (
+            entry_catalog_binding,
+        )
+
+        rows = entry_catalog_binding(store, coordinate, columns)
+        if rows is NotImplemented:
+            query = "WITH " + ",".join(ctes) + " " + selection
+            if dialect in ("sqlite", "postgresql"):
+                with closing(connection.execute(query, parameters)) as cursor:
+                    rows = cursor.fetchmany(2)
+            else:
+                native = import_module(f"branespace.data_layer.{dialect}.database.statements")
+                rows = native.rows(connection, query, parameters)
         if len(rows) != 1:
             raise ValueError("Current catalog binding is unavailable.")
         row = rows[0]
@@ -327,6 +331,31 @@ def _read_binding_rows(store, original, *, context, dialect):
             None if row["c_sequence"] is None else {name: row["c_" + name] for name in _EVENT},
         )
         return CatalogBindingRows(current, revision, tuple(row[name] for name in columns))
+
+
+def _binding_parameters(module, source_id, connection_id):
+    return dict(connection_id=connection_id, source_id=source_id,
+                selection_id=remote_client_selection_id(source_id=source_id, connection_id=connection_id),
+                source=module.CONNECTION_EVENT_SOURCE, created=module.CONNECTION_CREATED_EVENT_TYPE,
+                updated=module.CONNECTION_UPDATED_EVENT_TYPE, disabled=module.CONNECTION_DISABLED_EVENT_TYPE,
+                deleted=module.CONNECTION_DELETED_EVENT_TYPE)
+
+
+def readback_binding_part(dialect, coordinate, connections):
+    ctes, selection, fields = _binding_statement(dialect, connections._LATEST_EVENT)
+    parameters = _binding_parameters(connections, *coordinate)
+    definitions = (*ctes, "visit_saved_binding AS (" + selection + ")")
+    for key in sorted(parameters, key=len, reverse=True):
+        definitions = tuple(query.replace(_bind(dialect, key), _bind(dialect, "visit_binding_" + key))
+                            for query in definitions)
+    return (
+        definitions,
+        ("SELECT 'visit_saved_binding' AS record_role,'1' AS record_key,"
+         "0 AS record_position FROM visit_saved_binding",),
+        tuple("binding." + field + " AS visit_binding_" + field for field in fields),
+        ("LEFT JOIN visit_saved_binding binding ON k.record_role='visit_saved_binding'",),
+        {"visit_binding_" + key: value for key, value in parameters.items()},
+    )
 
 
 @lru_cache(maxsize=8)
@@ -348,12 +377,13 @@ def _binding_statement(dialect, connection_head):
     columns = tuple("connection_" + name for name in _CONNECTION_FIELDS) + tuple(
         alias + "_" + name for alias in ("c", "s", "r") for name in _EVENT
     )
-    query = ("WITH binding_connection AS (" + connection_head + "),binding_selection AS ("
-             + selection_head + "),binding_source AS (" + source_head + ") SELECT "
+    ctes = ("binding_connection AS (" + connection_head + ")", "binding_selection AS (" + selection_head + ")",
+            "binding_source AS (" + source_head + ")")
+    query = ("SELECT "
              + ",".join("p." + name + " AS connection_" + name for name in _CONNECTION_FIELDS)
              + "," + ",".join(alias + "." + name + " AS " + alias + "_" + name
                                  for alias in ("c", "s", "r") for name in _EVENT)
              + " FROM " + _table(dialect, "connections") + " p "
              "LEFT JOIN binding_connection c ON 1=1 LEFT JOIN binding_selection s ON 1=1 "
              "LEFT JOIN binding_source r ON 1=1 WHERE p.connection_id=" + _bind(dialect, "connection_id"))
-    return query, columns
+    return ctes, query, columns

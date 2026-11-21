@@ -507,6 +507,13 @@ class SQLiteCatalogOperationStore:
         return acquire_client_selection(self, source_id, connection_id, dialect="sqlite",
                                         implementations=_SAVED_READERS, grant=grant)
 
+    def select_oauth_source_plugins(self, plugin_ids):
+        from branespace.data_layer.authorization_journal.source.provenance import (
+            catalog_activation_selectors,
+        )
+
+        return catalog_activation_selectors(self, plugin_ids)
+
     def saved_binding_guard(self, original):
         return saved_binding_guard(self, original, dialect="sqlite", implementations=_SAVED_READERS)
 

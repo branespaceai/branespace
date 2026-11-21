@@ -217,8 +217,11 @@ class AuthorizationCeremonyJournal:
 
     def get_current_for_connection(self, connection_id, authorization_profile_id):
         validate_connection_id(connection_id)
+        phase = getattr(getattr(self, "_transactions", None), "_storage_phase", None)
+        resource_source = getattr(phase, "_catalog_activation_selectors", None) is not None
         return current_projection(self).current(
-            connection_id=connection_id, profile_id=authorization_profile_id
+            connection_id=connection_id, profile_id=authorization_profile_id,
+            **({"resource_source": True} if resource_source else {}),
         )
 
     _require_expected_current = staticmethod(require_expected_current)

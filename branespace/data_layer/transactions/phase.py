@@ -373,6 +373,7 @@ class DeferredStorageSession:
     """
 
     __slots__ = (
+        "_selection_namespace", "_tool_readback_id",
         "_session",
         "_closed",
         "_entered",
@@ -405,6 +406,16 @@ class DeferredStorageSession:
         self._admission = _storage_admission_pin(session)
         self._private_read = None
         self._worker_read = False
+        self._selection_namespace = None
+        self._tool_readback_id = None
+
+    def select_context_selection_window(self, conversation_id):
+        from branespace.kernel.domain.agents.sessions.session_turns import validate_uuid
+
+        if (self._closed or self._entered or self._used or self._refresh_only or self._source_only
+                or self._resource_only or self._thread != get_ident()):
+            raise TransactionScopeError("Context selection requires an unopened storage phase.")
+        self._selection_namespace = validate_uuid("conversation_id", conversation_id)
 
     def select_worker_candidates(self):
         if (self._closed or self._entered or self._used or self._refresh_only or self._source_only
@@ -517,23 +528,44 @@ class DeferredStorageSession:
             yield result
 
     @contextmanager
-    def admitted_readback_transaction(self):
+    def admitted_readback_transaction(self, *, invocation_id=None, grants=(), catalog=None,
+                                      runtime_hint=None, profile_hint=None):
         """Keep writer exclusion while admitting no writes, including owned ones.
 
         Independent currentness readers may need the writer gate to remain held.
         The immutable admission witness spans the entire readback; advancing an
         ordinary command's accepted witness cannot authorize a readback mutation.
         """
-        with self.admitted_transaction() as (session, scope, history):
-            phase = session.transactions._storage_phase
-            if (
-                type(phase) is not StorageObservationPhase
-                or phase.session is not session or phase.scope is not scope
-            ):
-                raise TransactionScopeError("Readback belongs to another storage phase.")
-            original = phase._initial
-            yield session, scope, history
-            phase.require_unchanged(scope, original)
+        if self._entered or self._closed or self._thread != get_ident():
+            raise TransactionScopeError("Readback belongs to another storage phase.")
+        if invocation_id is not None:
+            from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+            from branespace.kernel.domain.tools.agent.values.primitives import (
+                require_correlation_id,
+            )
+
+            require_correlation_id(invocation_id)
+            if (type(grants) is not tuple or len(grants) > 4
+                    or any(type(g) is not ScopedPermissionGrant for g in grants)
+                    or len(set(grants)) != len(grants)):
+                raise ValueError("Invalid tool readback grant selectors.")
+            if catalog is not None and (type(catalog) is not tuple or len(catalog) != 2
+                    or any(type(key) is not str or not 0 < len(key.encode()) <= 4096 for key in catalog)):
+                raise ValueError("Invalid tool catalog selectors.")
+            self._tool_readback_id = invocation_id, grants, catalog
+        transaction = (self.admitted_transaction(runtime_hint=runtime_hint, profile_hint=profile_hint)
+                       if runtime_hint is not None or profile_hint is not None else self.admitted_transaction())
+        try:
+            with transaction as (session, scope, history):
+                phase = session.transactions._storage_phase
+                if (type(phase) is not StorageObservationPhase
+                        or phase.session is not session or phase.scope is not scope):
+                    raise TransactionScopeError("Readback belongs to another storage phase.")
+                original = phase._initial
+                yield session, scope, history
+                phase.require_unchanged(scope, original)
+        finally:
+            self._tool_readback_id = None
 
     @contextmanager
     def _admitted_phase(self, *, writer, defer_unstarted=False, completion=None,

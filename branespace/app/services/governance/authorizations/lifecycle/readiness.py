@@ -377,7 +377,9 @@ def _resolve(
     ):
         raise ValueError("oauth_resource_authorization_unavailable")
     connection_id = (selection if typed_origin is None else typed_origin).connection_id
-    snapshot = store.get_current_for_connection(connection_id, OAUTH_AUTHORIZATION_PROFILE_ID)
+    source = _catalog_source_plugins(storage, source_inputs) if typed_origin is None else nullcontext()
+    with source as selected_source:
+        snapshot = store.get_current_for_connection(connection_id, OAUTH_AUTHORIZATION_PROFILE_ID)
     return _resolve_snapshot(
         storage=storage,
         home=home,
@@ -389,7 +391,22 @@ def _resolve(
         maintenance=maintenance,
         typed_origin=typed_origin,
         source_inputs=source_inputs,
+        catalog_connection=connection_id if selected_source else None,
     )
+
+
+def _catalog_source_plugins(storage, source_inputs):
+    from branespace.kernel.services.extensions.plugins.activation_preflight import (
+        ActivationManifestCandidate,
+    )
+
+    select = getattr(type(storage.catalog_operations), "select_oauth_source_plugins", None)
+    if (select is None or type(source_inputs) is not tuple or len(source_inputs) != 2
+            or type(source_inputs[1]) is not tuple
+            or not all(type(candidate) is ActivationManifestCandidate for candidate in source_inputs[1])):
+        return nullcontext()
+    plugin_ids = tuple(sorted({candidate.plugin_id for candidate in source_inputs[1]}))
+    return select(storage.catalog_operations, plugin_ids)
 
 
 def _resolve_catalog_dispatch_snapshot(
@@ -397,9 +414,8 @@ def _resolve_catalog_dispatch_snapshot(
 ):
     """Own dispatch and recipient validation in the caller's selected coherent read."""
     _require_catalog_read(storage, selection)
-    current, snapshot, metadata = storage.catalog_operations.require_oauth_dispatch_current(
-        expected
-    )
+    with _catalog_source_plugins(storage, source_inputs):
+        current, snapshot, metadata = storage.catalog_operations.require_oauth_dispatch_current(expected)
     resource = _resolve_catalog_authorization(
         storage=storage,
         home=home,
@@ -430,15 +446,16 @@ def _resolve_saved_catalog_snapshot(
 ):
     """Own saved lineage and recipient validation in one selected coherent read."""
     _require_catalog_read(storage, selection)
-    if lineage is None:
-        journal, current_revision, readiness, authorization = (
-            storage.catalog_operations.saved_observation_with_readiness_and_authorization(
-                revision, readiness_revision=readiness_revision, selected_definitions=selected_definitions,
+    with _catalog_source_plugins(storage, source_inputs):
+        if lineage is None:
+            journal, current_revision, readiness, authorization = (
+                storage.catalog_operations.saved_observation_with_readiness_and_authorization(
+                    revision, readiness_revision=readiness_revision, selected_definitions=selected_definitions,
+                )
             )
-        )
-    else:
-        journal, current_revision, readiness = lineage
-        authorization = storage.catalog_operations.require_saved_observation_authorization(journal)
+        else:
+            journal, current_revision, readiness = lineage
+            authorization = storage.catalog_operations.require_saved_observation_authorization(journal)
     snapshot, metadata = authorization
     resource = _resolve_catalog_authorization(
         storage=storage,
@@ -512,6 +529,7 @@ def _resolve_snapshot(
     source_inputs,
     maintenance=False,
     typed_origin=None,
+    catalog_connection=None,
 ):
     """Apply the complete resource joins to a canonical read owned by this call."""
     resource = _resolve_resource_inputs(
@@ -525,6 +543,7 @@ def _resolve_snapshot(
         maintenance=maintenance,
         typed_origin=typed_origin,
         source_inputs=source_inputs,
+        catalog_connection=catalog_connection,
     )
     _journal(storage).require_recipient_current(snapshot.pointer["binding_digest"])
     return resource

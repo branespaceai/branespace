@@ -123,6 +123,10 @@ class PreparationObservations:
         owner.select_profile(profile)
         return owner
 
+    @property
+    def preparation_cursors(self):
+        return self._runtime_cursor, self._profile_cursor
+
     def select_profile(self, profile):
         """Supply query coordinates to the next storage visit. It acquires both proofs afresh."""
         from branespace.app.services.agents.tools.authority.binding_observation import (

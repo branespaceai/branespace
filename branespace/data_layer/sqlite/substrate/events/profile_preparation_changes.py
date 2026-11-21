@@ -191,6 +191,13 @@ class SQLiteProfilePreparationChangeReader:
                     raise ValueError
                 path, identity = _read_parameters(self._path, cursor, max_events, runtime_only)
                 replaced = self._identity is not None and self._identity != (path, identity)
+                if (cursor is None and not replaced and self._connection_owner is not None
+                        and type(self) is SQLiteProfilePreparationChangeReader
+                        and getattr(self.observe_current, "__func__", None) is _ORIGINAL_OBSERVE_CURRENT):
+                    # The initial observation has no suffix. This independent native
+                    # reader already acquires and validates the complete current head.
+                    head = self.observe_current().cursor
+                    return ProfilePreparationChanges(head, frozenset(), True, "initial_snapshot")
                 if cursor is not None and not replaced and self._connection_owner is not None:
                     if (type(self) is SQLiteProfilePreparationChangeReader
                             and getattr(self.observe_current, "__func__", None) is _ORIGINAL_OBSERVE_CURRENT

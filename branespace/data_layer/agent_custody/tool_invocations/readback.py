@@ -6,7 +6,9 @@ canonical reservation. No authority decision or database observation is kept.
 """
 
 from contextlib import closing
+from dataclasses import dataclass
 from importlib import import_module
+from sys import modules
 
 from branespace.data_layer.transactions.observations import native_readers_match
 from branespace.data_layer.transactions.query_parts import statement
@@ -124,6 +126,133 @@ def _records(connection, invocation_id, dialect, *, lineage_sql):
                            dialect=dialect, maximum_rows=_MAX_ROWS)
 
 
+@dataclass(frozen=True, slots=True)
+class ReadbackSelection:
+    invocation_id: str
+    lineage_sql: str
+    grants: tuple
+    catalog: tuple | None
+    connections: object
+
+
+@dataclass(frozen=True, slots=True)
+class ReadbackEvidence:
+    selection: ReadbackSelection
+    records: tuple
+    grants: tuple
+    binding_rows: tuple
+
+
+def selected_readback(session, invocation_id, grants, catalog):
+    """The readback writer can acquire this exact invocation as it opens."""
+    from branespace.data_layer.transactions.fact_readers import (
+        fixed_fact_program,
+        installed_fact_components,
+    )
+    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+
+    store = session.tool_invocations
+    native = modules.get(type(store).__module__)
+    readers = getattr(native, "_READBACK_READERS", None)
+    if (not readers or store._connection is not session._connection
+            or store._transactions is not session.transactions or not fixed_writer_reads_excluded(session)
+            or not _native_readers(store, readers)):
+        return None
+    components = installed_fact_components(type(store).__module__.split(".")[2])
+    if (type(session.scoped_permissions) is not components.pair_readers[1]
+            or session.scoped_permissions._transactions is not session.transactions
+            or session.scoped_permissions._connection is not session._connection or not fixed_fact_program(components)):
+        grants = ()
+    connections = modules.get(type(session.connections).__module__)
+    if catalog is not None and getattr(connections, "_LATEST_EVENT", None) is None:
+        catalog = None
+    return ReadbackSelection(invocation_id, store._lineage_sql(), grants, catalog, connections)
+
+
+def readback_parts(dialect, selected):
+    from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+        readback_binding_part,
+    )
+    from branespace.data_layer.transactions.fact_readers import installed_fact_components
+    from branespace.data_layer.transactions.grant_reads import grant_parts
+
+    parts = (*_parts(selected.invocation_id, dialect, lineage_sql=selected.lineage_sql),
+             *grant_parts(installed_fact_components(dialect), selected.grants, protected=True))
+    if selected.catalog is not None:
+        parts += (readback_binding_part(dialect, selected.catalog, selected.connections),)
+    return parts
+
+
+def readback_groups(records, selection):
+    # Discard all other participants' columns before retaining these rows. Parsing
+    # and rejection belong to the actual reader, after its authority checks.
+    from branespace.data_layer.transactions.grant_reads import selected_grant_rows
+
+    selected = []
+    for row in records:
+        role = row["record_role"]
+        if role.startswith("inv_read_"):
+            selected.append({field: row[field] for field in ("record_role", "record_key", "record_position",
+                             *(role + "_" + name for name in _FIELDS[role.removeprefix("inv_read_")]))})
+    grant_rows = tuple(selected_grant_rows(records, index) for index in range(len(selection.grants)))
+    bindings = tuple(
+        {key.removeprefix("visit_binding_"): row[key] for key in tuple(row.keys()) if key.startswith("visit_binding_")}
+        for row in records if row["record_role"] == "visit_saved_binding"
+    )
+    return ReadbackEvidence(selection, tuple(selected), grant_rows, bindings)
+
+
+def _entry_readback(store):
+    from branespace.data_layer.transactions.admission_rows import initial_writer_admission
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    phase = getattr(store._transactions, "_storage_phase", None)
+    if (type(phase) is not StorageObservationPhase or phase.scope is None
+            or phase.observation.tool_readback is None or phase._entry_visit is not phase.observation
+            or store._connection is not phase.session._connection or initial_writer_admission(phase) is None):
+        return None
+    return phase.observation.tool_readback
+
+
+def _phase_records(store):
+    from branespace.data_layer.transactions.admission_rows import phase_record_observations
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    phase = getattr(store._transactions, "_storage_phase", None)
+    if (type(phase) is StorageObservationPhase and store._connection is phase.session._connection
+            and store._transactions is phase.session.transactions):
+        return phase_record_observations(phase)
+    return None
+
+
+def entry_grants(store, grants, components, scope):
+    """Supply only a requested grant's own protected head and projection at this cut."""
+    from branespace.data_layer.transactions.grant_reads import decode_grant
+
+    evidence = _entry_readback(store)
+    if evidence is None or not evidence.selection.grants:
+        return NotImplemented
+    phase = store._transactions._storage_phase
+    if (phase.session.scoped_permissions is not store
+            or getattr(phase.session, "_fact_components", components) is not components
+            or not all(grant in evidence.selection.grants for grant in grants)):
+        return NotImplemented
+    return tuple(decode_grant(evidence.grants[evidence.selection.grants.index(grant)], grant, components, scope=scope)
+                 for grant in grants)
+
+
+def entry_catalog_binding(store, coordinate, fields):
+    evidence = _entry_readback(store)
+    if evidence is None or evidence.selection.catalog != coordinate:
+        return NotImplemented
+    session = store._transactions._storage_phase.session
+    if (session.catalog_operations is not store
+            or modules.get(type(session.connections).__module__) is not evidence.selection.connections
+            or any(set(row) != set(fields) for row in evidence.binding_rows)):
+        return NotImplemented
+    return evidence.binding_rows
+
+
 def _acquire_groups(connection, parts, *, dialect, maximum_rows):
     sql, parameters = statement(parts, dialect=dialect, maximum_rows=maximum_rows)
     if dialect in ("sqlite", "postgresql"):
@@ -133,6 +262,10 @@ def _acquire_groups(connection, parts, *, dialect, maximum_rows):
         records = import_module(f"branespace.data_layer.{dialect}.database.statements").rows(
             connection, sql, parameters,
         )
+    return _groups(records, maximum_rows)
+
+
+def _groups(records, maximum_rows):
     if len(records) > maximum_rows:
         raise ToolInvocationPersistenceError("tool_invocation_dependency_overflow")
     groups, seen = {kind: [] for kind in _FIELDS}, set()
@@ -155,6 +288,25 @@ def read_approval_snapshot(store, approval_id, *, dialect, implementations, line
     """
     if not native_readers_match((store, store._branes), implementations, store._connection):
         return NotImplemented
+    selected = _entry_readback(store)
+    observed = _phase_records(store)
+    if observed is not None:
+        shared = observed.retained(("tool_approvals", ("readback_groups", approval_id, dialect)))
+        if shared is not NotImplemented:
+            return _approval(store, approval_id, shared)
+    if selected is not None:
+        records = selected.records
+        targets = tuple(row["inv_read_participant_target_id"] for row in records
+                        if row["record_role"] == "inv_read_participant"
+                        and row["inv_read_participant_role"] == "operation_approval"
+                        and row["inv_read_participant_target_type"] == "brane")
+        if targets == (approval_id,):
+            relevant = tuple(row for row in records if row["record_role"] in (
+                "inv_read_approval", "inv_read_approval_event", "inv_read_approval_brane"))
+            try:
+                return _approval(store, approval_id, _groups(relevant, 6))
+            except ToolInvocationPersistenceError:
+                raise ToolApprovalPersistenceError("approval_readback_invalid") from None
     bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
         lambda name: f"%({name})s"
     )
@@ -266,7 +418,27 @@ def _native_readers(store, implementations):
 def read_invocation_rows(store, invocation_id, *, dialect, implementations, lineage_sql):
     if not _native_readers(store, implementations):
         return None
-    return _records(store._connection, invocation_id, dialect, lineage_sql=lineage_sql)
+    def acquire():
+        selected = _entry_readback(store)
+        if selected is not None and (selected.selection.invocation_id, selected.selection.lineage_sql) == (
+            invocation_id, lineage_sql
+        ):
+            return _groups(selected.records, _MAX_ROWS)
+        return _records(store._connection, invocation_id, dialect, lineage_sql=lineage_sql)
+
+    def approval_inputs(groups):
+        targets = tuple(row["target_id"] for row in groups["participant"]
+                        if row["role"] == "operation_approval" and row["target_type"] == "brane")
+        if len(targets) != 1:
+            return {}
+        fields = {key: groups[key] for key in ("approval", "approval_event", "approval_brane")}
+        return {("tool_approvals", ("readback_groups", targets[0], dialect)): fields}
+
+    observed = _phase_records(store)
+    if observed is None:
+        return acquire()
+    return observed.read(("tool_invocations", ("readback_groups", invocation_id, lineage_sql)),
+                         acquire, related=approval_inputs)
 
 
 def read_invocation_dependencies(store, reservation, *, dialect, implementations, groups):

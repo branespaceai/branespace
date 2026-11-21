@@ -297,6 +297,14 @@ class SelectedFactRetention:
                 return None, None
             return self._frontiers.get(True), self._frontiers.get(False)
 
+    def recent_grant_selectors(self, namespace):
+        """Select only bounded, previously validated coordinates for a preparation visit."""
+        from itertools import islice
+
+        with self._lock:
+            return tuple(islice((key for owner, key in reversed(self._entries)
+                                 if owner == namespace and type(key) is ScopedPermissionGrant), 4))
+
     def components(self, dialect, factory):
         """Compile immutable installed adapter coordinates once per selected owner."""
         with self._lock:
@@ -775,7 +783,8 @@ class TransactionObservations:
                         and (len(selector) == 6 or family in ("worker_frontier", "history_before"))
                         or owner == "turns" and family == "active_candidates"
                         or owner == "personal_inputs" and type(selector) is tuple and len(selector) == 2
-                        and type(selector[1]) is tuple and (family == "entry_rows" or selector[1][:1] == ("canonical_input_set",))
+                        and type(selector[1]) is tuple
+                        and (family == "entry_rows" or selector[1][:1] == ("canonical_input_set",))
                     )
                     or owner == "routing_attempts" and family == "active_for_conversation"):
                 kept[key] = value

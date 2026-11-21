@@ -637,6 +637,40 @@ class ToolInvocationJournalTests(unittest.TestCase):
             self.journal.operation_deadline_ns(seal)
         self.assertIsNone(self.journal.inspect(seal).dispatch)
 
+    def test_selected_readback_acquires_invocation_approval_and_grant_at_the_same_cut(self):
+        from pathlib import Path
+
+        from branespace.kernel.domain.governance.permissions import RiskClass
+        from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        seal = self.reserve()
+        expected = self.journal.inspect(seal)
+        invocation_id = expected.reservation.payload["invocation_id"]
+        approval_id = self.prepared.payload["approval_id"]
+        approval = self.store.get_by_id(approval_id)
+        grant = ScopedPermissionGrant("fixture.plugin", "fixture.use", RiskClass.HIGH,
+                                      "fixture.scope.v1", "sha256:" + "1" * 64)
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with self.run_storage._tool_revalidation_readback(invocation_id, (grant,)) as phase:
+            storage = phase.session
+            evidence = storage.transactions._storage_phase.observation.tool_readback
+            self.assertEqual(evidence.selection.invocation_id, invocation_id)
+            self.assertEqual(evidence.selection.grants, (grant,))
+            with meter.enabled(), meter.measure("existing_tool_inputs"):
+                self.assertEqual(storage.tool_approvals.get_by_id(approval_id), approval)
+                self.assertEqual(storage.tool_invocations.get(invocation_id), expected)
+                self.assertEqual(storage.scoped_permissions.get_current_set_with_event_revisions(grants=(grant,)),
+                                 ((None, None),))
+            self.assertIsNone(storage.tool_approvals.get_by_id(str(uuid4())))
+        calls = [row for row in meter.calls if row["method"] == "execute" and not row["driver_internal"]]
+        self.assertEqual([row["sites"][0] for row in calls], [])
+        dispatched = self.journal.mark_dispatch_started(seal)
+        with self.run_storage._tool_revalidation_readback(invocation_id, (grant,)) as phase:
+            self.assertEqual(phase.session.tool_invocations.get(invocation_id), dispatched)
+
     def test_read_only_operation_revalidation_requires_authority_and_exact_canonical_prefix(self):
         seal = self.reserve()
         before = self.events.list_events()

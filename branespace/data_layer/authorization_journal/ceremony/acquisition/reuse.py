@@ -194,8 +194,18 @@ def _guard_with_resource_source(projection, session, closure):
         roots, bind=projection._bind, dialect=dialect, catalog_coordinate=coordinate, include_recipient=True,
     )
     guard = closure.guard
+    parts = (guard.part, source)
     bound = len(guard.expected) + maximum
-    query, params = statement((guard.part, source), dialect=dialect, maximum_rows=bound, independent_owners=True)
+    plugin_ids = getattr(phase, "_catalog_activation_selectors", None)
+    if plugin_ids is not None:
+        from branespace.data_layer.authorization_journal.phase import activation
+
+        if activation.catalog_program_current():
+            parts += (activation.query_parts(plugin_ids, bind=projection._bind, dialect=dialect),)
+            bound += len(plugin_ids)
+        else:
+            plugin_ids = None
+    query, params = statement(parts, dialect=dialect, maximum_rows=bound, independent_owners=True)
     cut = phase.read_checkpoint(phase.scope)
     rows = projection._read(query, params, bound + 1)
     phase.require_read_unchanged(phase.scope, cut)
@@ -205,8 +215,15 @@ def _guard_with_resource_source(projection, session, closure):
         # overfull source cannot obscure missing or ambiguous authority rows.
         return NotImplemented
     names = ("record_role", "record_key", "record_position", *(column.rsplit(" AS ", 1)[-1] for column in source[2]))
+    if plugin_ids is not None:
+        activation_names = ("record_role", "record_key", "record_position",
+                            *(column.rsplit(" AS ", 1)[-1] for column in parts[-1][2]))
+        activation_rows = tuple({name: row[name] for name in activation_names} for row in rows
+                                if row["record_role"] == "activation_current")
+        # Only the selected lifecycle reader may consume these raw rows at this exact cut.
+        phase._catalog_activation_rows = session.lifecycle, plugin_ids, cut, activation_rows
     source_rows = tuple({name: row[name] for name in names} for row in rows
-                        if not row["record_role"].startswith("guard_"))
+                        if not row["record_role"].startswith(("guard_", "activation_")))
     key = catalog_rows_key(dialect, standalone, source[4], maximum)
     read_phase_authority(session.transactions, session._connection, key, lambda: source_rows)
     guard_fields = dict(guard.fields)

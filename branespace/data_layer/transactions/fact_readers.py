@@ -1035,6 +1035,16 @@ def read_retained_grant(store, grant, *, read):
 
 def _acquire_retained_grant(store, grant, binding):
     scope, components = binding
+    from branespace.data_layer.agent_custody.tool_invocations.readback import entry_grants
+
+    admitted = entry_grants(store, (grant,), components, scope)
+    if admitted is not NotImplemented:
+        return admitted[0]
+    from .grant_reads import admitted_grants
+
+    current = admitted_grants(store, (grant,), scope, components)
+    if grant in current:
+        return current[grant]
     known = scope.known(grant)
     sql, parameters = statement((
         components.head_parts(grant=grant),

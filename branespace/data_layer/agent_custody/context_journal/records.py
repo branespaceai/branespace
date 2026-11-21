@@ -3,6 +3,9 @@
 from branespace.data_layer.agent_custody.currentness.parents import _read
 from branespace.data_layer.agent_custody.graph_sets.rowsets import packed_rows, unpack
 from branespace.data_layer.agent_custody.turns.graph import _Native
+from branespace.kernel.domain.agents.sessions.session_turns import (
+    AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
+)
 from branespace.kernel.domain.model_context.persistence import (
     CONTEXT_GENERATION_PUBLISHED,
     CONTEXT_OPERATION_STARTED,
@@ -12,12 +15,51 @@ from branespace.kernel.domain.model_context.record_deltas import (
     require_generation_record,
 )
 from branespace.kernel.domain.substrate.events import require_non_empty
+from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+_EVENT_COLUMNS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
 
 
-def read_record_window(connection, *, namespace, event_type, before_sequence, dialect, decode):
+def selection_window_part(dialect, namespace):
+    native = _Native(dialect)
+    query = window_select(native, native.bind("selection_kind"), native.bind("selection_namespace"), None)
+    return (
+        ("visit_selection_history AS (" + query + ")",),
+        ("SELECT 'visit_selection_history' AS record_role,id AS record_key,sequence AS record_position "
+         "FROM visit_selection_history",),
+        tuple(f"sh.{field} AS selected_history_{field}" for field in _EVENT_COLUMNS),
+        ("LEFT JOIN visit_selection_history sh ON k.record_role='visit_selection_history' AND sh.id=k.record_key",),
+        dict(selection_kind=AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE, selection_namespace=namespace),
+    )
+
+
+def selected_window_rows(records):
+    rows = [row for row in records if row["record_role"] == "visit_selection_history"]
+    if (len(rows) > CHECKPOINT_INTERVAL + 1 or any(row["record_position"] != row["selected_history_sequence"]
+            or row["record_key"] != row["selected_history_id"] for row in rows)):
+        raise TransactionScopeError("Conversation selection history has conflicting event identities.")
+    return tuple({field: row["selected_history_" + field] for field in _EVENT_COLUMNS}
+                 for row in sorted(rows, key=lambda row: row["record_position"], reverse=True))
+
+
+def _selection_at_entry(store, namespace):
+    from branespace.data_layer.transactions.admission_rows import initial_writer_admission
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    phase = getattr(getattr(store, "_transactions", None), "_storage_phase", None)
+    if (type(phase) is not StorageObservationPhase or phase.session.events is not store
+            or phase._entry_visit is not phase.observation
+            or phase.scope is not None and initial_writer_admission(phase) is None):
+        return None
+    phase.require_scope(phase.scope)
+    history = phase.observation.selection_history
+    return history[1] if history is not None and history[0] == namespace else None
+
+
+def read_record_window(connection, *, namespace, event_type, before_sequence, dialect, decode, store=None):
     if event_type not in (
         CONTEXT_GENERATION_PUBLISHED,
-        "kernel.conversation.turn.context_selected",
+        AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,
     ):
         raise ValueError("Context record kind is invalid.")
     require_non_empty("namespace", namespace)
@@ -25,6 +67,10 @@ def read_record_window(connection, *, namespace, event_type, before_sequence, di
         type(before_sequence) is not int or not 0 < before_sequence < 2**63
     ):
         raise ValueError("Context record sequence is invalid.")
+    if event_type == AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE and before_sequence is None:
+        rows = _selection_at_entry(store, namespace)
+        if rows is not None:
+            return tuple(decode(row) for row in rows)
     native = _Native(dialect)
     bind = native.bind
     parameters = {"record_namespace": namespace, "record_type": event_type}
@@ -38,7 +84,8 @@ def read_record_window(connection, *, namespace, event_type, before_sequence, di
         return tuple(decode(row) for row in _read(connection, query, parameters, dialect=dialect, bound=limit))
     parameters["record_start"] = CONTEXT_OPERATION_STARTED
     ctes, packed = generation_window_parts(native, query, bind("record_start"), bind("record_type"))
-    sql = "WITH " + ",".join(ctes) + " SELECT p.*," + packed + " AS operation_facts FROM record_window p ORDER BY p.sequence DESC"
+    sql = ("WITH " + ",".join(ctes) + " SELECT p.*," + packed
+           + " AS operation_facts FROM record_window p ORDER BY p.sequence DESC")
     return generation_window(_read(connection, sql, parameters, dialect=dialect, bound=limit), decode)
 
 
@@ -112,7 +159,8 @@ def publication_window_part(dialect, namespace):
     ctes, packed = generation_window_parts(native, query, native.bind("record_start"), kind)
     fields = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
     return (ctes,
-            ["SELECT 'publication_window' AS record_role,id AS record_key,sequence AS record_position FROM record_window"],
+            ["SELECT 'publication_window' AS record_role,id AS record_key,"
+             "sequence AS record_position FROM record_window"],
             [*(f"p.{name} AS window_{name}" for name in fields), packed + " AS window_operation_facts"],
             ["LEFT JOIN record_window p ON k.record_role='publication_window' AND p.id=k.record_key"],
             dict(record_namespace=namespace, record_start=CONTEXT_OPERATION_STARTED,

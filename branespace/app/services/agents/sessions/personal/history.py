@@ -40,8 +40,10 @@ def read_submitted_text_blocks(service, *, claimed, generation_id):
     _require_claimed_record(claimed, generation_id=generation_id)
     with (
         personal_operation("submitted personal content could not be read."),
-        personal_turn_session(service._execution, readonly=True,
-                              private_read=PersonalConversationRead(claimed.conversation_id, claimed.turn_id)) as context,
+        personal_turn_session(
+            service._execution, readonly=True,
+            private_read=PersonalConversationRead(claimed.conversation_id, claimed.turn_id),
+        ) as context,
     ):
         require_session(context, claimed.conversation_id, turn_id=claimed.turn_id)
         current = context.turns.get(claimed.turn_id)
@@ -72,7 +74,8 @@ def read_bounded_conversation_history(
     with (
         personal_operation("conversation history could not be selected."),
         personal_turn_session(service._execution, private_read=PersonalConversationRead(
-            claimed.conversation_id, claimed.turn_id, model_preset_id=claimed.selection.preset_id,
+            claimed.conversation_id, claimed.turn_id,
+            model_preset_id=claimed.selection.preset_id, selection_history=True,
         )) as context,
     ):
         require_session(context, claimed.conversation_id, turn_id=claimed.turn_id)
