@@ -3,6 +3,8 @@
 import sqlite3
 import unittest
 from contextlib import closing, contextmanager
+from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -31,6 +33,102 @@ from tests.integration.agents.function_tools.admission import test_invocation_jo
 from tests.integration.agents.function_tools.admission import (
     test_typed_remembered_approval_store as remembered_fixture,
 )
+
+
+class ScopedGrantReadbackContract:
+    """Exercise the same protected grant reads on the selected native store."""
+
+    def test_grant_pair_rechecks_retained_heads_after_projection_only_mutation(self):
+        from branespace.data_layer.transactions.fact_readers import FactComponents
+        from branespace.kernel.domain.governance.permissions import RiskClass
+        from branespace.kernel.domain.governance.scoped_permissions import (
+            scoped_authority_scope_digest,
+        )
+        from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+        from branespace.kernel.services.permissions.scoped_grants import (
+            ScopedPermissionGrantService,
+        )
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        self.arrange_retained_runtime()
+        grants = []
+        with self.provider.session() as session:
+            service = ScopedPermissionGrantService(
+                grants=session.scoped_permissions, events=session.events, transactions=session,
+            )
+            for name in ("fixture.model", "fixture.context"):
+                payload = {"provider_id": name}
+                grants.append(service.grant(
+                    caller_plugin_id="fixture.agent", capability_name="model.infer",
+                    risk_class=RiskClass.HIGH, authority_scope_schema_id="fixture.grant.v1",
+                    authority_scope=payload, authority_scope_digest=scoped_authority_scope_digest(payload),
+                    actor_id="fixture.operator",
+                ).to_grant())
+        grants.append(replace(grants[0], authority_scope_digest=scoped_authority_scope_digest(
+            {"provider_id": "fixture.absent"})))
+        acquired = []
+        original = FactComponents.read
+
+        def observe(owner, *args, **kwargs):
+            rows = original(owner, *args, **kwargs)
+            acquired.extend(row["record_role"] for row in rows)
+            return rows
+
+        results = []
+        for label in ("cold", "warm"):
+            with self.run_storage.read("fixture_grant_pair") as phase:
+                self.assertIsNotNone(phase.session.scoped_permissions._retained_fact_binding)
+                with self.assertRaises(ScopedPermissionGrantReadError):
+                    phase.session.scoped_permissions.get_current_set_with_event_revisions(
+                        grants=(grants[0], grants[0]))
+                acquired.clear()
+                meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+                with patch.object(FactComponents, "read", observe), meter.enabled(), meter.measure(label):
+                    results.append(phase.session.scoped_permissions.get_current_set_with_event_revisions(
+                        grants=tuple(grants),
+                    ))
+                from dataclasses import asdict
+
+                with meter.enabled(), meter.measure("individual"):
+                    for grant, expected in zip(grants, results[-1], strict=True):
+                        self.assertEqual(phase.session.scoped_permissions.get_current_with_event_revision(
+                            **asdict(grant)), expected)
+                report = meter.report()
+                self.assertTrue(report["valid"])
+                self.assertEqual(report["windows"][label]["product"]["execute"], 1)
+                self.assertEqual(report["windows"].get("individual", {}).get("product", {}).get("execute", 0), 0)
+                self.assertEqual(results[-1][-1], (None, None))
+                payloads = {"authority_grant_0_grant", "authority_grant_1_grant"}
+                self.assertEqual(set(acquired) & payloads, payloads if label == "cold" else set())
+        self.assertEqual(results[0], results[1])
+        with self.provider.phase_session(expected_history=self.run_storage.history) as owner, owner.admitted_read() as (
+            session, _history
+        ):
+            cursor = session.transactions._storage_phase.observation.cursor
+        with (self.provider.phase_session(expected_history=self.run_storage.history) as owner,
+              owner.admitted_read(runtime_hint=cursor) as (session, _history)):
+            heads = session.transactions._storage_phase.observation.grant_heads
+            self.assertEqual({grant for grant, _ in heads}, set(grants[:2]))
+            meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+            with meter.enabled(), meter.measure("selected_heads"):
+                self.assertEqual(session.scoped_permissions.get_current_set_with_event_revisions(
+                    grants=tuple(grants[:2])), results[0][:2])
+            self.assertFalse(any(row["method"] == "execute" and not row["driver_internal"]
+                                 for row in meter.calls))
+        with self.provider.session() as writer, writer.transaction():
+            writer._connection.execute(
+                "UPDATE scoped_permission_grants SET authority_scope_json=" + self.parameter,
+                ('{"provider_id":"fixture.changed"}',),
+            )
+        with (self.provider.phase_session(expected_history=self.run_storage.history) as owner,
+              owner.admitted_read(runtime_hint=cursor) as (session, _history),
+              self.assertRaises(ScopedPermissionGrantReadError)):
+            session.scoped_permissions.get_current_set_with_event_revisions(grants=tuple(grants[:2]))
+        with (self.assertRaises(ScopedPermissionGrantReadError),
+              self.run_storage.read("fixture_changed_grants") as phase):
+            phase.session.scoped_permissions.get_current_set_with_event_revisions(grants=tuple(grants))
 
 
 class ToolInvocationHistoryReuseTests(unittest.TestCase):
