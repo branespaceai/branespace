@@ -778,7 +778,19 @@ class _PromptWriteInterval:
                 raise TransactionScopeError("Prompt entry clock belongs to another adapter.")
             clock = None
         else:
-            self.components, clock = read_serialized_clock(session, dialect=dialect, scope=self.scope)
+            from .phase import StorageObservationPhase
+
+            phase = self.transactions._storage_phase
+            # A late first observer can use the clock the native writer already
+            # read at admission. Dirty and substituted phases retain their normal read.
+            checkpoint = (phase.read_checkpoint(self.scope) if dialect == "sqlite"
+                          and type(phase) is StorageObservationPhase and phase._entry_visit is phase.observation
+                          and self.transactions._phase_guard is not None else None)
+            self.components, clock = read_serialized_clock(
+                session, dialect=dialect, scope=self.scope, checkpoint=checkpoint,
+            )
+            if checkpoint is not None:
+                phase.require_read_unchanged(self.scope, checkpoint)
         self._counter_value, self._counter_segment = clock, None
         self.before = None if clock is None else _prompt_clock(clock, dialect)
         self.entry_pending = clock is None

@@ -536,6 +536,10 @@ class OAuthToolContract(OAuthToolFixture):
         from branespace.data_layer.authorization_journal.source.current_slot import (
             read_current_slot_pair,
         )
+        from branespace.data_layer.authorization_journal.source.inputs import (
+            CurrentSourceInputs,
+            decode_current_input_records,
+        )
         from branespace.data_layer.authorization_journal.source.remote_current import _read_head
         from branespace.data_layer.transactions.fact_readers import FactComponents
         from branespace.data_layer.transactions.leased_handles import LeaseConnection
@@ -544,6 +548,8 @@ class OAuthToolContract(OAuthToolFixture):
         with self.ready_tool():
             visits, owners, operations = [], set(), set()
             phases, joined_fences, clock_cuts = [], [], []
+            observed_clock_cuts = set()
+            verified_slot_pairs = []
             binding_statements = []
             binding_codes = {_read_binding_rows.__code__, _read_head.__code__, read_current_slot_pair.__code__}
             with self.reopen().session(readonly=True) as session:
@@ -553,7 +559,18 @@ class OAuthToolContract(OAuthToolFixture):
             phase_code = RunStoragePhase.__init__.__code__
             revalidation_code = FunctionToolInvocationJournal._revalidate.__code__
 
-            def observe(frame, event, _):
+            def observe(frame, event, result):
+                if (event == "return" and frame.f_code is decode_current_input_records.__code__
+                        and isinstance(result, CurrentSourceInputs)):
+                    roots = frame.f_locals["roots"]
+                    verified_slot_pairs.append(
+                        result.registration.payload["registration_id"] == roots.registration_id
+                        and result.selection.payload["selection_id"] == roots.selection_id
+                    )
+                if event == "return" and frame.f_code is clock_code and result is not None:
+                    current = frame.f_locals.get("current")
+                    if current is not None:
+                        observed_clock_cuts.add(current[1])
                 if event != "call":
                     return
                 if (frame.f_code is LeaseConnection._invoke_native.__code__
@@ -609,9 +626,11 @@ class OAuthToolContract(OAuthToolFixture):
             # Each unchanged native segment reads its clock once. A callback
             # ends the segment even when its before/after witness is equal;
             # the serialized-clock key also includes that segment identity.
-            # Writer entry retains its independent fresh clock acquisition.
+            # Entry and fixed fact queries can carry the clock in their native
+            # SELECT. A physical clock-only statement is optional at such a cut.
             if isinstance(self, SQLiteOAuthToolTests):
-                self.assertGreater(len(clock_cuts), 2)
+                self.assertGreater(len(observed_clock_cuts), 2)
+                self.assertTrue(set(clock_cuts).issubset(observed_clock_cuts))
                 self.assertNotIn(None, clock_cuts)
                 self.assertEqual(len(clock_cuts), len(set(clock_cuts)))
             self.assertTrue({"tool_preparation", "tool_reservation", "tool_settlement"} <= operations, operations)
@@ -626,7 +645,8 @@ class OAuthToolContract(OAuthToolFixture):
                 # phase must not reacquire their direct binding rows.
                 self.assertGreater(binding_statements.count("_read_binding_rows"), 0)
                 self.assertLessEqual(binding_statements.count("_read_binding_rows"), 17)
-                self.assertGreater(binding_statements.count("read_current_slot_pair"), 0)
+                self.assertTrue(verified_slot_pairs)
+                self.assertTrue(all(verified_slot_pairs))
                 self.assertLessEqual(binding_statements.count("read_current_slot_pair"), 18)
 
 

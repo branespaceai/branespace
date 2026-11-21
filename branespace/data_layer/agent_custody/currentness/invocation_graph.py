@@ -15,6 +15,8 @@ from branespace.data_layer.agent_custody.currentness.invocation_private import (
 from branespace.data_layer.agent_custody.currentness.parents import (
     _read,
     decode_parents,
+    invocation_move_part,
+    invocation_move_rows,
     observe_runtime_parents,
 )
 from branespace.data_layer.agent_custody.turns.graph import decode_turn_graph
@@ -206,13 +208,34 @@ class InvocationGraphAdapter:
         steering = () if claim is None else claim.select_steering(request)
 
         def acquire():
-            checkpoint = phase.read_checkpoint(scope) if pair else None
-            bound = maximum + (MAX_FACT_ROWS if pair else 0) + (2 if steering else 0)
-            sql, parameters = statement((*parts, *pair, *steering), dialect=self.dialect, maximum_rows=bound,
-                                        independent_owners=bool(pair or steering))
-            records = _read(
-                session._connection, sql, parameters, dialect=self.dialect, bound=bound
+            from branespace.data_layer.authorization_journal.ceremony.acquisition.reuse import (
+                invocation_resource_parts,
+                separate_invocation_resource,
             )
+
+            resource = invocation_resource_parts(session, dialect=self.dialect) if phase is not None else None
+            extra, resource_bound = ((), 0) if resource is None else resource[1:]
+            readback = getattr(getattr(phase, "observation", None), "tool_readback", None)
+            select_moves = (parents_request is None and scope is not None and readback is not None
+                            and readback.selection.approval_id is not None)
+            moves = (invocation_move_part(request, self.dialect),) if select_moves else ()
+            checkpoint = phase.read_checkpoint(scope) if pair or extra or moves else None
+            graph_parts = (*parts, *pair, *steering, *moves)
+            graph_bound = maximum + (MAX_FACT_ROWS if pair else 0) + (2 if steering else 0) + (65 if moves else 0)
+            bound = graph_bound + resource_bound
+            sql, parameters = statement((*graph_parts, *extra), dialect=self.dialect, maximum_rows=bound,
+                                        independent_owners=bool(pair or steering or moves or extra))
+            records = _read(
+                session._connection, sql, parameters, dialect=self.dialect, bound=bound + int(bool(extra))
+            )
+            if extra and len(records) > bound:
+                # A stale resource locator cannot truncate or reject the invocation's own graph.
+                phase.require_read_unchanged(scope, checkpoint)
+                sql, parameters = statement(graph_parts, dialect=self.dialect, maximum_rows=graph_bound,
+                                            independent_owners=bool(pair or steering or moves))
+                records = _read(session._connection, sql, parameters, dialect=self.dialect, bound=graph_bound)
+            elif resource is not None:
+                records = separate_invocation_resource(phase, resource, records, checkpoint)
             if steering:
                 claim.require()
                 claim.steering_rows = tuple((row["model_input_turn_id"], row["model_input_deleted"])
@@ -220,11 +243,17 @@ class InvocationGraphAdapter:
                 records = [row for row in records if row["record_role"] != "model_steering"]
             if pair:
                 records = separate_invocation_pair(session, request.memory_authority, records, checkpoint)
-            if (pair or steering) and len(records) > maximum:
+            if moves:
+                move_rows = invocation_move_rows(records)
+                records = [row for row in records if row["record_role"] != "currentness_move"]
+            if (pair or steering or extra or moves) and len(records) > maximum:
                 raise TransactionScopeError("Invocation graph exceeds its bounded evidence.")
             facts = self._decode(records, request, history, session.ownership, parents_request)
             if facts is not NotImplemented:
                 observe_runtime_parents(session, request, records)
+                if moves:
+                    phase.require_read_unchanged(scope, checkpoint)
+                    phase._invocation_move_inputs = checkpoint, request, facts.parents[:2], move_rows
             return facts
 
         if phase is None or scope is not None or pair:

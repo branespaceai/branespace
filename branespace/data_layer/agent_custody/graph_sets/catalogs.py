@@ -265,26 +265,26 @@ def _identity(dialect):
     return native.identity_key("operation_id")
 
 
-def _catalog_query(identities, dialect, *, revision=None):
-    sql, maximum, kinds, fixed = _catalog_statement(dialect, len(identities), revision is not None)
+def _catalog_query(identities, dialect, *, revisions=()):
+    sql, maximum, kinds, fixed = _catalog_statement(dialect, len(identities), len(revisions))
     parameters = dict(fixed)
     parameters.update((f"cg_id{i}", value) for i, value in enumerate(identities))
-    if revision is not None:
-        parameters["cg_revision"] = revision
+    parameters.update((f"cg_rev{i}", value) for i, value in enumerate(revisions))
     return sql, parameters, maximum, kinds
 
 
 @lru_cache(maxsize=80)
-def _catalog_statement(dialect, identity_count, by_revision):
+def _catalog_statement(dialect, identity_count, revision_count):
     parameters = {}
     events, participants = _table(dialect, "events"), _table(dialect, "relation_participants")
-    if not by_revision:
+    if not revision_count:
         requested = " UNION ALL ".join(
             "SELECT " + _bind(dialect, f"cg_id{i}") + (" FROM dual" if dialect == "oracle" else "")
             for i in range(identity_count))
         ctes = ["cg_requested(operation_id) AS (" + requested + ")"]
     else:
-        ctes = [f"cg_history AS (SELECT * FROM {events} WHERE sequence={_bind(dialect, 'cg_revision')})",
+        revisions = ",".join(_bind(dialect, f"cg_rev{i}") for i in range(revision_count))
+        ctes = [f"cg_history AS (SELECT * FROM {events} WHERE sequence IN ({revisions}))",
                 "cg_requested(operation_id) AS (SELECT " + _identity(dialect) + " FROM cg_history)"]
     ids = "SELECT operation_id FROM cg_requested"
     if dialect == "sqlite":
@@ -302,7 +302,7 @@ def _catalog_statement(dialect, identity_count, by_revision):
                  else native.identity_match("operation_id", "cg_identity"))
         predicate = match.replace(
             _bind(dialect, "cg_identity"), "requested.operation_id")
-    bound = 3 * (identity_count if not by_revision else 1) + 1
+    bound = 3 * (identity_count or revision_count) + 1
     lineage = ("SELECT " + (f"TOP ({bound}) " if dialect == "sqlserver" else "") +
         f"events.* FROM cg_requested requested CROSS JOIN {events} "
         f"WHERE event_type IN ({kinds}) AND ({predicate}) ORDER BY sequence")
@@ -358,7 +358,7 @@ def _catalog_statement(dialect, identity_count, by_revision):
     metadata = (["(SELECT schema_version FROM pragma_schema_version) AS cg_schema_version"]
                 if dialect == "sqlite" else [])
     parts = [(ctes, [], metadata, [], parameters)]
-    if by_revision:
+    if revision_count:
         queries["history"] = None  # Already defined before the identity locator.
     for kind, query in queries.items():
         name, alias = "cg_" + kind, "v_" + kind
@@ -372,13 +372,13 @@ def _catalog_statement(dialect, identity_count, by_revision):
              (f" AND {alias}.{position}=k.record_position" if position != "0" else "")],
             {},
         ))
-    maximum = _GRAPH_BOUND + bound + int(by_revision)
+    maximum = _GRAPH_BOUND + bound + revision_count
     sql, parameters = statement(parts, dialect=dialect, maximum_rows=maximum)
     return sql, maximum, tuple(queries), tuple(parameters.items())
 
 
-def _acquire(connection, identities, dialect, *, revision=None):
-    sql, parameters, maximum, queries = _catalog_query(identities, dialect, revision=revision)
+def _acquire(connection, identities, dialect, *, revisions=()):
+    sql, parameters, maximum, queries = _catalog_query(identities, dialect, revisions=revisions)
     rows = _rows(connection, sql, parameters, dialect)
     if len(rows) > maximum:
         return None
@@ -453,28 +453,44 @@ def read_catalog_batch(store, identities, *, dialect, memo=None):
     return _decode_catalog_batch(store, identities, graph, dialect=dialect, memo=memo)
 
 
-def read_historical_catalog(store, revision, *, dialect, implementations, event_decoder, memo=None):
+def read_historical_catalog(store, revision, *, dialect, implementations, event_decoder, memo=None,
+                            readiness_revision=None):
     owners = (store, store._events, store._branes, store._relations)
     if not native_readers_match(owners, implementations, store._connection):
         return NotImplemented
 
+    revisions = (revision,) if readiness_revision is None else (revision, readiness_revision)
+    if readiness_revision is not None:
+        from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+        from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+        phase = store._transactions._storage_phase
+        if (type(revision) is not int or type(readiness_revision) is not int
+                or not 0 < revision < readiness_revision < 2**63 or type(phase) is not StorageObservationPhase
+                or phase.scope is not None and not fixed_writer_reads_excluded(phase.session)):
+            return NotImplemented
+
     def read():
-        graph = _acquire(store._connection, (), dialect, revision=revision)
+        graph = _acquire(store._connection, (), dialect, revisions=revisions)
         if graph is None:
             return NotImplemented
-        if len(graph["history"]) != 1:
+        events = tuple(event_decoder(row) for row in sorted(graph["history"], key=lambda row: row["sequence"]))
+        if (tuple(event.sequence for event in events) != revisions
+                or any((event.source, event.event_type) != (CATALOG_EVENT_SOURCE, CATALOG_EVENTS[2])
+                       for event in events)):
+            if readiness_revision is not None:
+                return NotImplemented  # The scalar path preserves failure order.
             raise ValueError
-        event = event_decoder(graph["history"][0])
-        if (event.source, event.event_type) != (CATALOG_EVENT_SOURCE, CATALOG_EVENTS[2]):
-            raise ValueError
-        identity = event.payload["operation_id"]
-        require_correlation_id(identity)
-        current, = _decode_catalog_batch(store, (identity,), graph, dialect=dialect, memo=memo)
-        if current is None or current.state != "observed" or current.terminal_fact != event.payload:
-            raise ValueError
-        return current
+        ids = tuple(require_correlation_id(event.payload["operation_id"]) for event in events)
+        records = _decode_catalog_batch(store, ids, graph, dialect=dialect, memo=memo)
+        for current, event in zip(records, events, strict=True):
+            if current is None or current.state != "observed" or current.terminal_fact != event.payload:
+                if readiness_revision is not None:
+                    return NotImplemented
+                raise ValueError
+        return records[0] if readiness_revision is None else records
 
-    return read_graph_observation(store, ("historical_catalog", revision), read,
+    return read_graph_observation(store, ("historical_catalog", *revisions), read,
         participant="catalog_operations", implementations=implementations,
         retain_writer=dialect != "mysql")
 

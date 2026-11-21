@@ -485,11 +485,8 @@ def _grant_authority(
     storage_session=None,
     transaction_scope=None,
 ) -> MemoryOperationAuthorityCommandResult:
-    binding, scope = _binding_and_scope(
-        derived.prepared,
-        failure_reason=AUTHORITY_GRANT_FAILED_REASON,
-    )
     try:
+        request = _prepared_grant_request(derived.prepared)
         if (storage_session is None) != (transaction_scope is None):
             raise TypeError("Memory authority requires the caller's active writer.")
         owned = runtime_authority_transaction(
@@ -504,33 +501,11 @@ def _grant_authority(
         with owned as acquired:
             session, transaction = (acquired if storage_session is None else
                                     (acquired, transaction_scope))
-            grant_store = session.scoped_permissions
-            existing = grant_store.get(
-                caller_plugin_id=binding.caller_plugin_id,
-                capability_name=binding.capability_name,
-                risk_class=RiskClass.HIGH,
-                authority_scope_schema_id=scope.schema_id,
-                authority_scope_digest=scope.digest,
-            )
-            already_granted = (
-                existing is not None and existing.status is ScopedPermissionGrantStatus.ACTIVE
-            )
-            reactivated = (
-                existing is not None and existing.status is ScopedPermissionGrantStatus.REVOKED
-            )
-            record = ScopedPermissionGrantService(
-                grants=grant_store,
-                events=session.events,
-                transactions=session,
-            ).grant_in_current_transaction(
-                scope=transaction,
-                caller_plugin_id=binding.caller_plugin_id,
-                capability_name=binding.capability_name,
-                risk_class=RiskClass.HIGH,
-                authority_scope_schema_id=scope.schema_id,
-                authority_scope=scope.payload,
-                authority_scope_digest=scope.digest,
-                actor_id=actor_id,
+            record, prior = ScopedPermissionGrantService(
+                grants=session.scoped_permissions, events=session.events, transactions=session,
+            ).grant_with_prior_status_in_current_transaction(
+                scope=transaction, request=request,
+                actor_id=actor_id, verify_event_revision=False,
             )
     except TransactionOutcomeUnknownError as exc:
         raise MemoryOperationAuthorityOutcomeUnknown(
@@ -544,8 +519,8 @@ def _grant_authority(
         derived=derived,
         operation="grant",
         status=record.status.value,
-        already_granted=already_granted,
-        reactivated=reactivated,
+        already_granted=prior is ScopedPermissionGrantStatus.ACTIVE,
+        reactivated=prior is ScopedPermissionGrantStatus.REVOKED,
     )
 
 

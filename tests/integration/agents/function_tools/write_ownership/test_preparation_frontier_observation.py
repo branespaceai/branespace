@@ -51,6 +51,7 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
                 return result
 
             first = read("first")
+            self.assertEqual(first, transactions._storage_phase.observation.visit_clock[1])
             self.assertEqual(read("same_cut"), first)
             phase.session.events.append(event_type="fixture.owned_clock", source="fixture",
                                          actor_id=None, payload={})
@@ -66,9 +67,9 @@ class SQLiteWriterFrontierTests(fixture.SelectedJournalFixture, unittest.TestCas
             connection.execute("RELEASE clock_callback")
             self.assertEqual(read("rolled_back_write", callback_boundary=True), changed)
         windows = meter.report()["windows"]
-        for label in ("first", "owned_write", "callback_boundary", "rolled_back_write"):
+        for label in ("owned_write", "callback_boundary", "rolled_back_write"):
             self.assertEqual(windows[label]["product"]["execute"], 1)
-        for label in ("same_cut", "same_owned_cut"):
+        for label in ("first", "same_cut", "same_owned_cut"):
             self.assertEqual(windows.get(label, {}).get("product", {}).get("execute", 0), 0)
 
     def test_initial_current_head_uses_entry_admission_without_another_statement(self):

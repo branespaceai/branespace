@@ -380,7 +380,7 @@ class MemoryOperationAuthorityCommandTests(unittest.TestCase):
             for command, method_name, expected_reason in (
                 (
                     grant_memory_observe_authority,
-                    "grant_in_current_transaction",
+                    "grant_with_prior_status_in_current_transaction",
                     AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON,
                 ),
                 (

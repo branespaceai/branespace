@@ -110,6 +110,7 @@ class PreparationObservations:
         self.provider, self.history = provider, history
         self._runtime_cursor = runtime_cursor
         self._profile_cursor = None
+        self._catalog_resource_keys = None
         self._local = require_local
         self._changes = provider.local_changes if hasattr(type(provider), "local_changes") else None
         self._thread, self._closed, self._stage = get_ident(), False, None
@@ -196,6 +197,7 @@ class PreparationObservations:
             # Wait/rollback/unknown discards everything. An accounted narrow
             # commit can keep pure decodes keyed by all freshly fetched bytes.
             self._event_decoding.clear()
+            self._catalog_resource_keys = None
         self._answers.clear()
         if self._stage is not None:
             self._stage._pending.clear()

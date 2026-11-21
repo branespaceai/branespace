@@ -14,6 +14,9 @@ from branespace.data_layer.authorization_journal.ceremony.projection import grap
 from branespace.data_layer.authorization_journal.ceremony.projection.graph import (
     CurrentCeremonyGraph,
 )
+from branespace.data_layer.authorization_journal.source.inputs import (
+    current_input_program as _RESOURCE_PROGRAM,
+)
 from branespace.data_layer.transactions.canonical_commands import (
     eligible_fixed_observation,
     read_phase_authority,
@@ -61,6 +64,15 @@ class _CurrentSeed:
     rows: dict
 
 
+@dataclass(frozen=True, slots=True)
+class ResourceGuardKeys:
+    """Bound locators only. The native reader supplies all values at the next boundary."""
+
+    keys: tuple
+    roots: object
+    coordinate: tuple
+
+
 def ordinary_decoders():
     return all(namespace.get(name) is original for namespace, name, original in _READERS)
 
@@ -83,14 +95,19 @@ def prepare_guard(rows, *, bind, dialect):
     keys = tuple((table, key) for table in _TABLES for key in sorted(rows[table]))
     if not keys or len(keys) > _MAX_GUARD_ROWS:
         return None
-    parameters, selected, columns, joins, fields, expected = [], [], [], [], [], []
+    statement, parameters, fields, part = _guard_query(keys, bind, dialect)
+    expected = tuple(sorted(((table, key), _scalars(tuple(rows[table][key][field]
+                            for field in schema.COLUMNS[table]))) for table, key in keys))
+    return DirectGuard(statement, parameters, fields, expected, part)
+
+
+def _guard_query(keys, bind, dialect):
+    parameters, selected, columns, joins, fields = [], [], [], [], []
     suffix = " FROM dual" if dialect == "oracle" else ""
     for index, (table, key) in enumerate(keys):
         name = f"ceremony_guard_{index}"
         parameters.append((name, key))
         selected.append(f"SELECT '{table}' AS record_role,{bind(name)} AS record_key" + suffix)
-        expected.append(((table, key), _scalars(tuple(rows[table][key][field]
-                                                     for field in schema.COLUMNS[table]))))
     for index, table in enumerate(_TABLES):
         alias, names = f"g{index}", schema.COLUMNS[table]
         fields.append((table, tuple(f"{alias}_{name}" for name in names)))
@@ -109,7 +126,7 @@ def prepare_guard(rows, *, bind, dialect):
              "FROM ceremony_guard_keys",),
             tuple(columns), tuple(join.replace("k.record_role='", "k.record_role='guard_")
                                   for join in joins), dict(parameters))
-    return DirectGuard(statement, tuple(parameters), tuple(fields), tuple(sorted(expected)), part)
+    return statement, tuple(parameters), tuple(fields), part
 
 
 def guard_current(guard, *, read):
@@ -163,6 +180,52 @@ def _stable_guard_cut(session):
     return phase.scope is None or fixed_writer_reads_excluded(session)
 
 
+def invocation_resource_parts(session, *, dialect):
+    """Join a known remote recipient's direct rows to the fresh invocation-parent read."""
+    from branespace.data_layer.authorization_journal.source.inputs import (
+        InputRoots,
+        current_input_program,
+    )
+
+    phase = session.transactions._storage_phase
+    if type(phase) is not StorageObservationPhase or not _stable_guard_cut(session):
+        return None
+    readback = phase.observation.tool_readback
+    target = getattr(getattr(readback, "selection", None), "catalog", None)
+    owner = getattr(session, "_prompt_observations", None)
+    locator = getattr(owner, "_catalog_resource_keys", None)
+    if (target is None or current_input_program is not _RESOURCE_PROGRAM or type(locator) is not ResourceGuardKeys
+            or type(locator.roots) is not InputRoots or target[1] != locator.roots.connection_id
+            or locator.roots.source_id not in (None, target[0])
+            or type(locator.coordinate) is not tuple or len(locator.coordinate) != 2
+            or any(type(value) is not str for value in locator.coordinate)
+            or type(locator.keys) is not tuple or not 0 < len(locator.keys) <= _MAX_GUARD_ROWS
+            or any(type(pair) is not tuple or len(pair) != 2 or type(pair[0]) is not str
+                   or pair[0] not in _TABLES or type(pair[1]) is not str for pair in locator.keys)):
+        return None
+    bind = (lambda key: ":" + key) if dialect in ("sqlite", "oracle") else (lambda key: "%(" + key + ")s")
+    guard = _guard_query(locator.keys, bind, dialect)[3]
+    source, _, maximum = current_input_program(locator.roots, bind=bind, dialect=dialect,
+                                              catalog_coordinate=locator.coordinate, include_recipient=True)
+    return locator, (guard, source), len(locator.keys) + maximum
+
+
+def separate_invocation_resource(phase, prepared, rows, cut):
+    locator, parts, bound = prepared
+    fields = ("record_role", "record_key", "record_position",
+              *(field.rsplit(" AS ", 1)[1] for part in parts for field in part[2]))
+    graph, resource = [], []
+    for row in rows:
+        if row["record_role"].startswith(("guard_", "input_", "catalog_")):
+            resource.append({name: row[name] for name in fields})
+        else:
+            graph.append(row)
+    phase.require_read_unchanged(phase.scope, cut)
+    if len(resource) <= bound:
+        phase._invocation_resource_rows = locator, cut, tuple(resource)
+    return graph
+
+
 def _guard_with_resource_source(projection, session, closure):
     """Read the direct guard and its approved registration in the same native snapshot."""
     from branespace.data_layer.authorization_journal.source.inputs import (
@@ -198,6 +261,10 @@ def _guard_with_resource_source(projection, session, closure):
         roots, bind=projection._bind, dialect=dialect, catalog_coordinate=coordinate, include_recipient=True,
     )
     guard = closure.guard
+    keys = ResourceGuardKeys(tuple(key for key, _ in guard.expected), roots, coordinate)
+    owner = getattr(session, "_prompt_observations", None)
+    if owner is not None and hasattr(owner, "_catalog_resource_keys"):
+        owner._catalog_resource_keys = keys
     parts = (guard.part, source)
     bound = len(guard.expected) + maximum
     plugin_ids = getattr(phase, "_catalog_activation_selectors", None)
@@ -209,9 +276,16 @@ def _guard_with_resource_source(projection, session, closure):
             bound += len(plugin_ids)
         else:
             plugin_ids = None
-    query, params = statement(parts, dialect=dialect, maximum_rows=bound, independent_owners=True)
     cut = phase.read_checkpoint(phase.scope)
-    rows = projection._read(query, params, bound + 1)
+    prior = getattr(phase, "_invocation_resource_rows", None)
+    if prior is not None and prior[:2] == (keys, cut) and current_input_program is _RESOURCE_PROGRAM:
+        rows = prior[2]
+        # The lifecycle owner still reads its own selected plugins at this cut.
+        # Only the directly selected guard and resource rows were preloaded.
+        plugin_ids = None
+    else:
+        query, params = statement(parts, dialect=dialect, maximum_rows=bound, independent_owners=True)
+        rows = projection._read(query, params, bound + 1)
     phase.require_read_unchanged(phase.scope, cut)
     direct = [row for row in rows if row["record_role"].startswith("guard_")]
     if len(rows) > bound or not guard_records(guard, direct, prefix="guard_"):

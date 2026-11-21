@@ -535,7 +535,16 @@ class SQLiteCatalogOperationStore:
         when a later catalog changes back. Neither path recovers catalog contents.
         """
         with self._read_snapshot():
-            original = self.historical_observation_at(revision)
+            pair = NotImplemented
+            if (_lineage_only and type(readiness_revision) is int and type(revision) is int
+                    and revision < readiness_revision and self._memo_eligible()
+                    and type(native_sqlite_connection(self._connection)) is sqlite3.Connection
+                    and self._connection.row_factory is sqlite3.Row and self._connection.text_factory is str):
+                pair = read_historical_catalog(
+                    self, revision, dialect="sqlite", implementations=_GRAPH_READERS,
+                    event_decoder=event_from_row, memo=_catalog_get_memo, readiness_revision=readiness_revision,
+                )
+            original = self.historical_observation_at(revision) if pair is NotImplemented else pair[0]
             original_revision, authorization = self._require_loaded_observation_current(
                 original, selected_definitions=selected_definitions, _lineage_only=_lineage_only
             )
@@ -572,9 +581,8 @@ class SQLiteCatalogOperationStore:
             if type(readiness_revision) is not int or readiness_revision < revision:
                 raise ValueError
             readiness = (
-                original
-                if readiness_revision == revision
-                else self.historical_observation_at(readiness_revision)
+                pair[1] if pair is not NotImplemented else
+                original if readiness_revision == revision else self.historical_observation_at(readiness_revision)
             )
             # Original currentness already validates this recipient and every
             # later mismatch in this read snapshot. An exact equivalent witness

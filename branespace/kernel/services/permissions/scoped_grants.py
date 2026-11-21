@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import asdict, dataclass
+from typing import Any, cast
 
 from branespace.kernel.domain.governance.permissions import (
     RiskClass,
@@ -17,7 +17,10 @@ from branespace.kernel.domain.governance.scoped_permissions import (
     ScopedPermissionGrantStatus,
     ScopedPermissionValidationError,
 )
-from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantStore
+from branespace.kernel.ports.governance.permissions import (
+    ScopedPermissionGrantCurrentReader,
+    ScopedPermissionGrantStore,
+)
 from branespace.kernel.ports.substrate.events import EventAppender
 from branespace.kernel.ports.substrate.transactions import (
     ScopedTransactionManager,
@@ -176,14 +179,32 @@ class ScopedPermissionGrantService:
         request: ScopedPermissionGrantRequest,
         actor_id: str | None,
     ) -> ScopedPermissionGrantRecord:
+        existing = self._grants.get(**asdict(request.grant))
+        return self._apply_grant(request, actor_id, existing)
+
+    def grant_with_prior_status_in_current_transaction(
+        self, *, scope: TransactionScope, request: ScopedPermissionGrantRequest,
+        actor_id: str | None, verify_event_revision: bool,
+    ) -> tuple[ScopedPermissionGrantRecord, ScopedPermissionGrantStatus | None]:
+        """Return the prior status from the same lookup that decides the grant."""
+        _validated_grant_requests(requests=(request,), actor_id=actor_id)
+        self._transactions.require_active(scope)
+        selectors = asdict(request.grant)
+        if verify_event_revision:
+            reader = cast(ScopedPermissionGrantCurrentReader, self._grants)
+            existing, _ = reader.get_current_with_event_revision(**selectors)
+        else:
+            existing = self._grants.get(**selectors)
+        # A substituted reader may have invalidated the caller's transaction.
+        self._transactions.require_active(scope)
+        prior = None if existing is None else existing.status
+        return self._apply_grant(request, actor_id, existing), prior
+
+    def _apply_grant(
+        self, request: ScopedPermissionGrantRequest, actor_id: str | None,
+        existing: ScopedPermissionGrantRecord | None,
+    ) -> ScopedPermissionGrantRecord:
         grant = request.grant
-        existing = self._grants.get(
-            caller_plugin_id=grant.caller_plugin_id,
-            capability_name=grant.capability_name,
-            risk_class=grant.risk_class,
-            authority_scope_schema_id=grant.authority_scope_schema_id,
-            authority_scope_digest=grant.authority_scope_digest,
-        )
         if request.already_active(existing):
             return existing
 

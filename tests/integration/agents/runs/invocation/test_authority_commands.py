@@ -299,7 +299,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             for command, method_name, expected_reason in (
                 (
                     grant_agent_run_authority,
-                    "grant_in_current_transaction",
+                    "grant_with_prior_status_in_current_transaction",
                     AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON,
                 ),
                 (
@@ -338,7 +338,7 @@ class AgentRunAuthorityCommandTests(unittest.TestCase):
             for command, method, expected_reason in (
                 (
                     grant_agent_run_authority,
-                    "grant_in_current_transaction",
+                    "grant_with_prior_status_in_current_transaction",
                     AUTHORITY_GRANT_FAILED_REASON,
                 ),
                 (

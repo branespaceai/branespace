@@ -25,7 +25,7 @@ _FIELDS = {
 }
 
 
-def _parts(request, dialect, *, include_moves=True):
+def _parts(request, dialect, *, include_moves=True, prefix_limit=None):
     def table(name):
         return "[__core__].[" + name + "]" if dialect == "sqlserver" else name
 
@@ -49,14 +49,15 @@ def _parts(request, dialect, *, include_moves=True):
         parameters = {parameter: value}
         query = "SELECT * FROM " + table(source) + " WHERE " + key + "=" + bind(parameter)
         if kind == "move":
+            limit = prefix_limit or request.prefix_read_limit
             query += " ORDER BY sequence"
             if dialect == "sqlserver":
-                query += f" OFFSET 0 ROWS FETCH NEXT {request.prefix_read_limit} ROWS ONLY"
+                query += f" OFFSET 0 ROWS FETCH NEXT {limit} ROWS ONLY"
             elif dialect == "oracle":
                 query += " FETCH FIRST :currentness_move_limit ROWS ONLY"
-                parameters["currentness_move_limit"] = request.prefix_read_limit
+                parameters["currentness_move_limit"] = limit
             else:
-                query += f" LIMIT {request.prefix_read_limit}"
+                query += f" LIMIT {limit}"
         identity = "id" if kind in ("job", "run", "move") else key
         position = "sequence" if kind == "move" else "0"
         result.append((
@@ -120,6 +121,16 @@ def observe_runtime_parents(session, request, records):
     current = _runtime_parent_pair(session.runtime, request.job_id, request.run_id, lambda: pair)
     if current != pair:
         raise TransactionScopeError("Invocation and runtime parent rows disagree.")
+
+
+def invocation_move_part(request, dialect):
+    return _parts(request, dialect, prefix_limit=65)[-1]
+
+
+def invocation_move_rows(records):
+    return tuple({name: row[name] for name in ("record_role", "record_key", "record_position",
+                  *("currentness_move_" + field for field in _FIELDS["move"]))}
+                 for row in records if row["record_role"] == "currentness_move")
 
 
 def read_runtime_parents(store, job_id, run_id, *, dialect, readers, decode_job, decode_run,

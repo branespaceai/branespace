@@ -407,6 +407,23 @@ class MemoryCorpusContract:
 class SQLiteMemoryCorpusTests(MemoryCorpusContract, SQLiteVectorFixture, unittest.TestCase):
     engine = "sqlite"
 
+    def test_decline_reuses_only_a_still_locked_reservation(self):
+        owner, observation, _, _ = self.facts()
+        with self.provider.phase_session() as visit, visit.transaction() as (session, scope):
+            store = session.memory_corpus
+            args = dict(owner=owner, observation=observation, expected_generation_pin=None, scope=scope)
+            with self.assertRaisesRegex(ValueError, "undo"), store._atomic():
+                store.reserve(**args)
+                raise ValueError("undo")
+            with patch.object(store, "_lock_scope", wraps=store._lock_scope) as lock:
+                with self.assertRaises(MemoryCorpusStorageError):
+                    store.decline(**args)
+                lock.assert_called_once()
+            store.reserve(**args)
+            with patch.object(store, "_lock_scope", wraps=store._lock_scope) as lock:
+                self.assertEqual(store.decline(**args).disposition, "declined")
+                lock.assert_not_called()
+
 
 class PostgreSQLMemoryCorpusTests(MemoryCorpusContract, PostgreSQLVectorFixture, unittest.TestCase):
     engine = "postgresql"

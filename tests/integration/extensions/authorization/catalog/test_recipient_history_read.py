@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 from contextlib import closing
+from pathlib import Path
 from unittest.mock import patch
 
 from branespace.app.services.governance.authorizations.lifecycle import (
@@ -31,6 +32,37 @@ class RecipientHistoryReadTests(unittest.TestCase):
     setUpClass = classmethod(saved_fixture.SavedCatalogConjunctiveReadTests.setUpClass.__func__)
     setUp = saved_fixture.SavedCatalogConjunctiveReadTests.setUp
     read = saved_fixture.SavedCatalogConjunctiveReadTests.read
+
+    def test_saved_and_refreshed_catalog_revisions_share_one_journal_read(self):
+        from branespace.data_layer.agent_custody.graph_sets.catalogs import read_historical_catalog
+        from branespace.data_layer.sqlite.governance.connections import remote_catalog
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        with fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool("saved")]})):
+            refreshed = self.f.discover()
+        self.assertEqual(refreshed.status, "observed")
+        latest = self.f.catalog._read(refreshed.operation_id)
+        with sqlite_storage_provider(self.f.home).session() as session:
+            history = session.history.current()
+            terminal, = session.events.list_events_by_type(
+                event_types=("kernel.agent_tool.catalog.observed",), operation_id=refreshed.operation_id,
+            )
+            next_revision = terminal.sequence
+        provider = sqlite_storage_provider(self.f.home, expected_history=history)
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with (provider.phase_session(readonly=True) as visit, visit.admitted_read() as (session, _),
+              meter.enabled(), meter.measure("catalog_pair")):
+            pair = read_historical_catalog(
+                session.catalog_operations, self.revision, readiness_revision=next_revision,
+                dialect="sqlite", implementations=remote_catalog._GRAPH_READERS,
+                event_decoder=remote_catalog.event_from_row,
+            )
+        self.assertEqual(pair, (self.journal, latest))
+        report = meter.report()
+        self.assertTrue(report["valid"])
+        self.assertEqual(report["windows"]["catalog_pair"]["product"]["execute"], 1)
 
     def standalone(self):
         return resource_authorization.resolve_oauth_mcp_authorization(

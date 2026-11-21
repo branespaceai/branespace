@@ -22,6 +22,7 @@ from branespace.kernel.domain.governance.commands import (
 )
 from branespace.kernel.domain.governance.permissions import PermissionValidationError
 from branespace.kernel.domain.governance.scoped_permissions import (
+    ScopedPermissionGrant,
     ScopedPermissionGrantStatus,
     ScopedPermissionValidationError,
 )
@@ -50,6 +51,7 @@ from branespace.kernel.services.capabilities.registry import (
 )
 from branespace.kernel.services.commands import CommandPolicy, CommandPolicyDenied
 from branespace.kernel.services.permissions.scoped_grants import (
+    ScopedPermissionGrantRequest,
     ScopedPermissionGrantService,
 )
 
@@ -134,33 +136,20 @@ def grant_model_embedding_authority(
             runtime_loading_result=derived.runtime,
             storage_provider=derived.storage_provider,
         ) as (session, transaction_scope):
-            grant_store = session.scoped_permissions
-            existing, _ = grant_store.get_current_with_event_revision(
-                caller_plugin_id=derived.caller_plugin_id,
-                capability_name=MODEL_EMBED_CAPABILITY_NAME,
-                risk_class=derived.provider_descriptor.risk_class,
-                authority_scope_schema_id=derived.scope.schema_id,
-                authority_scope_digest=derived.scope.digest,
-            )
-            already_granted = (
-                existing is not None and existing.status is ScopedPermissionGrantStatus.ACTIVE
-            )
-            reactivated = (
-                existing is not None and existing.status is ScopedPermissionGrantStatus.REVOKED
-            )
-            record = ScopedPermissionGrantService(
-                grants=grant_store,
-                events=session.events,
-                transactions=session.transactions,
-            ).grant_in_current_transaction(
-                scope=transaction_scope,
-                caller_plugin_id=derived.caller_plugin_id,
-                capability_name=MODEL_EMBED_CAPABILITY_NAME,
-                risk_class=derived.provider_descriptor.risk_class,
-                authority_scope_schema_id=derived.scope.schema_id,
+            request = ScopedPermissionGrantRequest(
+                grant=ScopedPermissionGrant(
+                    caller_plugin_id=derived.caller_plugin_id,
+                    capability_name=MODEL_EMBED_CAPABILITY_NAME,
+                    risk_class=derived.provider_descriptor.risk_class,
+                    authority_scope_schema_id=derived.scope.schema_id,
+                    authority_scope_digest=derived.scope.digest,
+                ),
                 authority_scope=derived.scope.payload,
-                authority_scope_digest=derived.scope.digest,
-                actor_id=actor_id,
+            )
+            record, prior = ScopedPermissionGrantService(
+                grants=session.scoped_permissions, events=session.events, transactions=session.transactions,
+            ).grant_with_prior_status_in_current_transaction(
+                scope=transaction_scope, request=request, actor_id=actor_id, verify_event_revision=True,
             )
     except TransactionOutcomeUnknownError as exc:
         raise ModelEmbeddingAuthorityOutcomeUnknown(AUTHORITY_GRANT_OUTCOME_UNKNOWN_REASON) from exc
@@ -179,8 +168,8 @@ def grant_model_embedding_authority(
         derived=derived,
         operation="grant",
         status=record.status.value,
-        already_granted=already_granted,
-        reactivated=reactivated,
+        already_granted=prior is ScopedPermissionGrantStatus.ACTIVE,
+        reactivated=prior is ScopedPermissionGrantStatus.REVOKED,
     )
 
 

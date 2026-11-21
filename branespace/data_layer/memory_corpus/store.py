@@ -44,6 +44,7 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
     def __init__(self, connection, transactions, *, require_readable):
         self._connection, self._transactions = connection, transactions
         self._require_readable = require_readable
+        self._last_reservation = None
 
     @staticmethod
     def _key(owner):
@@ -249,21 +250,49 @@ class SelectedMemoryCorpusStore(MemoryCorpusManagement, MemoryCorpusRebuild):
 
     def reserve(self, *, owner, observation, expected_generation_pin, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
+        self._last_reservation = None
+        guarded = self._reservation_witness(scope) is not None
         with self._atomic():
             key, _, receipt, _ = self._acquire_observation(
                 owner, observation, expected_generation_pin, scope, create=True,
             )
             if receipt is None:
                 self._insert_observation(key, observation)
-                receipt = self._receipt(key, observation.observation_id)
+                if guarded:
+                    # Re-read the pin and owner with the inserted receipt.
+                    # An after-insert trigger may have changed either one.
+                    rows = self._receipt_rows(key, observation.observation_id, writer=True)
+                    generation = self._decode_generation(rows[0]) if rows else None
+                    guarded = bool(rows) and (
+                        rows[0]["plugin_id"], rows[0]["memory_scope_id"],
+                        None if generation is None else generation.generation_pin,
+                    ) == (owner.plugin_id, owner.memory_scope_id, expected_generation_pin)
+                    receipt = self._decode_receipt(rows, observation.observation_id) if rows else None
+                else:
+                    receipt = self._receipt(key, observation.observation_id)
             self._same_observation(receipt, observation)
-            return receipt
+            witness = self._reservation_witness(scope) if guarded and receipt.disposition == "reserved" else None
+        if witness is not None:
+            # The native witness includes the transaction incarnation and its
+            # rollback epoch. Keep only detached identifiers and a reserved receipt.
+            self._last_reservation = (key, observation, expected_generation_pin, witness, receipt)
+        return receipt
+
+    def _reservation_witness(self, scope):
+        return None
 
     def decline(self, *, owner, observation, expected_generation_pin, scope):
         self._transactions.require_active_for_connection(scope, connection=self._connection)
+        saved, self._last_reservation = self._last_reservation, None
         with self._atomic():
-            key, _, receipt, _ = self._acquire_observation(owner, observation, expected_generation_pin, scope)
-            self._same_observation(receipt, observation)
+            if (saved is not None and type(observation) is MemoryObservationIdentity
+                    and (expected_generation_pin is None or type(expected_generation_pin) is str)
+                    and saved[:4] == (self._key(owner), observation, expected_generation_pin,
+                                      self._reservation_witness(scope))):
+                key, receipt = saved[0], saved[4]
+            else:
+                key, _, receipt, _ = self._acquire_observation(owner, observation, expected_generation_pin, scope)
+                self._same_observation(receipt, observation)
             if receipt.disposition == "reserved":
                 self._finish_observation(key, observation.observation_id, "declined")
                 receipt = self._receipt(key, observation.observation_id)

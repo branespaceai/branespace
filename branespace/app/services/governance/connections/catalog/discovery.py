@@ -308,21 +308,35 @@ class RemoteCatalogDiscovery:
         # A busy owner still permits metadata-only duplicate inspection. Never
         # acquire storage while holding the process lock or clear a peer's slot.
         try:
-            if _command is not None:
+            shared_lookup = (refusal is None and _command is not None and _command.channel_refresh is None
+                             and _original_source_pipeline(self) and _seal_exact_provider_runtime_route is _SEAL_ROUTE
+                             and getattr(self._mounted.loading_result, "_publication_metadata", None) is not None)
+            if _command is not None and not shared_lookup:
                 duplicate = self._duplicate(_command)
                 if duplicate is not None:
                     return duplicate
             if refusal is not None:
                 raise refusal
-            with self._mounted.open_operation_scope() as scope:
-                return scope._run_while_active(
-                    lambda: self._discover(
-                        authority_requirement_id,
-                        command_origin,
-                        scope,
-                        _command,
-                    )
-                )
+
+            def read_duplicate(storage):
+                nonlocal shared_lookup
+                shared_lookup = False
+                return self._duplicate_record(storage, _command)
+
+            try:
+                with self._mounted.open_operation_scope() as scope:
+                    return scope._run_while_active(lambda: self._discover(
+                        authority_requirement_id, command_origin, scope, _command,
+                        **({"read_duplicate": read_duplicate} if shared_lookup else {}),
+                    ))
+            except Exception:
+                # A stopped mount can still report an earlier execution of this
+                # key. Never attempt discovery again to recover that metadata.
+                if shared_lookup:
+                    duplicate = self._duplicate(_command)
+                    if duplicate is not None:
+                        return duplicate
+                raise
         except RemoteCatalogOAuthRecoveryRequired:
             # A different owner may have reserved this key while credentials were prepared.
             duplicate = None if _command is None else self._duplicate(_command)
@@ -343,14 +357,23 @@ class RemoteCatalogDiscovery:
                     self._live, self._busy = None, False
                     settled.set()
 
-    def _discover(self, identity, origin, scope, command=None):
+    def _discover(self, identity, origin, scope, command=None, *, read_duplicate=None):
         generation = self._mounted.loading_result_for_host(
             app_home=self._authority._home, source_roots=self._authority._roots
         )
         # Published releases already have exact mounted namespace/currentness
         # checks. A normal refresh must not reload every activated plugin.
-        if command is None or generation is not None and generation._publication_metadata is not None:
-            return self._discover_with_observation(identity, origin, scope, command, None)
+        published = generation is not None and generation._publication_metadata is not None
+        if read_duplicate is not None and (not published or not _original_source_pipeline(self)
+                                           or _seal_exact_provider_runtime_route is not _SEAL_ROUTE):
+            with _catalog_read_session(self) as storage:
+                prior = read_duplicate(storage)
+            if prior is not None:
+                return replace(self._inspect_current(prior), duplicate=True)
+            read_duplicate = None
+        if command is None or published:
+            return self._discover_with_observation(identity, origin, scope, command, None,
+                           **({"read_duplicate": read_duplicate} if read_duplicate is not None else {}))
         with closing(
             _CatalogRuntimeObservation(
                 home=self._authority._home, roots=self._authority._roots, mounted=self._mounted
@@ -358,16 +381,20 @@ class RemoteCatalogDiscovery:
         ) as observation:
             return self._discover_with_observation(identity, origin, scope, command, observation)
 
-    def _discover_with_observation(self, identity, origin, scope, command, observation):
+    def _discover_with_observation(self, identity, origin, scope, command, observation, *, read_duplicate=None):
         # Selecting and admitting the exact canonical grant precedes all DNS.
         self._require_command_current(command)
         try:
             with self._authority._lock, ExitStack() as readers:
-                requirement = self._authority._require(identity)
                 storage = None
-                if (observation is None and _original_source_pipeline(self)
-                        and _seal_exact_provider_runtime_route is _SEAL_ROUTE):
+                if read_duplicate is not None or (observation is None and _original_source_pipeline(self)
+                                                   and _seal_exact_provider_runtime_route is _SEAL_ROUTE):
                     storage = readers.enter_context(_catalog_read_session(self))
+                if read_duplicate is not None:
+                    current = read_duplicate(storage)
+                    if current is not None:
+                        return replace(self._inspect_current(current), duplicate=True)
+                requirement = self._authority._require(identity)
                 # The local catalog command re-reads this authority inside its
                 # reservation writer. A credential that needs no maintenance
                 # already supplies the raw fence inputs for that proposal.
@@ -694,7 +721,7 @@ class RemoteCatalogDiscovery:
         completed = None
         with self._authority._lock:
             observed = context._observations if context is not None else observations
-            with _catalog_writer(self, observed) as (storage, scope):
+            with _catalog_writer(self, observed, check_receipt_expiry=command is not None) as (storage, scope):
                 store = storage.catalog_operations
                 if command is not None:
                     if method != "reserve" or requirement is None:
@@ -738,13 +765,18 @@ class RemoteCatalogDiscovery:
 
     def _duplicate(self, command):
         with _catalog_read_session(self) as storage:
-            entry = storage.idempotency.get(scope=command.scope, idempotency_key=command.key)
-            if entry is None:
-                return None
-            if entry.request_digest != command.digest:
-                raise RemoteCatalogDiscoveryConflict("remote_catalog_idempotency_conflict")
-            # Registry state suppresses replay; canonical operation facts describe outcome.
-            current = storage.catalog_operations.get(entry.invocation_id)
+            current = self._duplicate_record(storage, command)
+        return None if current is None else replace(self._inspect_current(current), duplicate=True)
+
+    @staticmethod
+    def _duplicate_record(storage, command):
+        entry = storage.idempotency.get(scope=command.scope, idempotency_key=command.key)
+        if entry is None:
+            return None
+        if entry.request_digest != command.digest:
+            raise RemoteCatalogDiscoveryConflict("remote_catalog_idempotency_conflict")
+        # Registry state suppresses replay; canonical operation facts describe outcome.
+        current = storage.catalog_operations.get(entry.invocation_id)
         if current is None or (
             current.record.payload["authority_scope"]["remote_source_id"],
             current.record.payload["connection_id"],
@@ -757,7 +789,7 @@ class RemoteCatalogDiscovery:
             entry.selected_provider_id,
         ):
             raise RemoteCatalogDiscoveryOutcomeUnknown("remote_catalog_command_outcome_unknown")
-        return replace(self._inspect_current(current), duplicate=True)
+        return current
 
     def _read(self, identity):
         with _catalog_read_session(self) as storage:

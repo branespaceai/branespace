@@ -68,6 +68,10 @@ def apply_invocation_command(store, command, *, scope, dialect, implementations)
         fixed = _ClosedCommandPhase(admitted.session, scope, admitted.observation, dialect, parent=admitted)
         fixed._invocation_store = store
         fixed._native_invocation_command = bool(preserved)
+        captured = getattr(admitted, "_invocation_move_inputs", None)
+        use_moves = (preserved and type(command) in (ToolInvocationReserveCommand, ToolInvocationSettleCommand)
+                     and captured is not None and fixed_writer_reads_excluded(admitted.session)
+                     and admitted.read_checkpoint(scope) == captured[0])
         fixed._event_appenders = (admitted.session.events, store._events, store._approvals._events)
         loan = FixedPromptObservation(admitted, fixed, domains=preserved, program=lambda: (
             _preserved_domains(store, admitted.session, dialect, implementations) == preserved
@@ -75,6 +79,8 @@ def apply_invocation_command(store, command, *, scope, dialect, implementations)
         ))
         fixed._invocation_observations = loan
         transactions._storage_phase = fixed
+        if use_moves:
+            fixed._move_inputs = fixed.witness(), captured[1:]
         # The captured command changes invocation custody, its Move and the
         # operation approval only. Current grants and OAuth/source lineage are
         # checked outside this callback-free write set and remain unchanged.
@@ -154,7 +160,18 @@ def _command_move(phase, approval, metadata, *, current=None):
     # A reservation is legal only immediately after its completed model Move.
     # The storage command also checks the tail when it inserts the new Move.
     previous = value["source_model_move_id"] if current is None else current.id
-    prefix = session.runtime.get_job_run_moves(value["job_id"], value["run_id"], prefix_limit=65)
+    saved = getattr(phase, "_move_inputs", None)
+    phase._move_inputs = None
+    inputs = saved[1] if saved is not None and saved[0] == phase.witness() else None
+    if inputs is not None and (inputs[0].job_id, inputs[0].run_id) == (value["job_id"], value["run_id"]):
+        from branespace.data_layer.agent_custody.currentness.parents import decode_parents
+
+        # Both closed commands consume this prefix before their very first write.
+        # The decoder is the same native Job/Run/Move reader used by the graph.
+        moves = decode_parents(inputs[2], inputs[0], dialect=phase._dialect, include_moves=False)[3]
+        prefix = *inputs[1], moves
+    else:
+        prefix = session.runtime.get_job_run_moves(value["job_id"], value["run_id"], prefix_limit=65)
     if prefix is NotImplemented:
         return NotImplemented
     job, run, moves = prefix

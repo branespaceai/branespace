@@ -12,6 +12,15 @@ class SQLiteMemoryCorpusStore(SelectedMemoryCorpusStore):
     _encode = staticmethod(bytes)
     _decode = staticmethod(bytes)
 
+    def _reservation_witness(self, scope):
+        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+
+        manager = self._transactions
+        if (type(manager) is SQLiteUnitOfWork and manager._connection is self._connection
+                and manager._scope is scope and manager._phase_guard is not None):
+            return manager.mutation_witness()
+        return None
+
     def _scope(self, key):
         return self._row(
             "SELECT plugin_id,memory_scope_id FROM memory_corpus_scopes WHERE scope_key=?", (key,)

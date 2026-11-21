@@ -124,8 +124,13 @@ def _catalog_read_session(owner, *, runtime_cursor=None):
 
 
 @contextmanager
-def _catalog_writer(owner, observations=None):
+def _catalog_writer(owner, observations=None, *, check_receipt_expiry=False):
     from contextlib import nullcontext
+
+    from branespace.app.runtime.storage.selection import preparation_admission
+    from branespace.app.services.agents.tools.preparation.observations import (
+        PreparationObservations,
+    )
 
     publication = owner._mounted.loading_result._publication_metadata
     history = None if publication is None else publication.history
@@ -135,9 +140,17 @@ def _catalog_writer(owner, observations=None):
         with owner._provider.session() as session, session.transaction() as scope:
             yield session, scope
         return
+    runtime_cursor, profile_cursor = getattr(publication, "cursor", None), None
+    if (type(observations) is PreparationObservations and observations.provider is owner._provider
+            and observations.history == history):
+        runtime_cursor, profile_cursor = observations.preparation_cursors
+    # The actual reservation still uses its current clock after lock acquisition.
+    # Across a clock tick the registry evaluates its ordinary expiry predicate.
+    now = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ") if check_receipt_expiry else None
     with (
         owner._provider.phase_session(expected_history=history) as visit,
-        visit.admitted_transaction() as (session, scope, _),
+        preparation_admission(owner._provider, visit, writer=True, runtime_hint=runtime_cursor,
+                              profile_hint=profile_cursor, reservation_time=now) as (session, scope, _),
         nullcontext() if observations is None else observations.bind_session(session),
     ):
         yield session, scope
