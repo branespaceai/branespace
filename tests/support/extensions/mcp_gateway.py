@@ -66,9 +66,9 @@ def lose_catalog_writer_acknowledgement(discovery, expected_state, *, error_type
     writer, lost = catalog_service._catalog_writer, []
 
     @contextmanager
-    def lose_after_commit(owner, observations=None):
+    def lose_after_commit(owner, observations=None, *, check_receipt_expiry=False):
         identity = None
-        with writer(owner, observations) as (storage, scope):
+        with writer(owner, observations, check_receipt_expiry=check_receipt_expiry) as (storage, scope):
             yield storage, scope
             if owner is discovery and owner._live is not None and not lost:
                 operation_id = owner._live._record.payload["operation_id"]
