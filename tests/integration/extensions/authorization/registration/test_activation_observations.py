@@ -144,6 +144,22 @@ class ActivationObservationContract(SelectionFixture):
     def test_local_activation_change_refuses_the_next_source_join(self):
         self.assert_mutation_refuses(foreign=False)
 
+    def test_invocation_activation_query_uses_only_selected_keys_and_original_reader(self):
+        from branespace.data_layer.authorization_journal.phase import activation
+
+        def bind(key):
+            return ":" + key if self.dialect in ("sqlite", "oracle") else "%(" + key + ")s"
+
+        with self.owner() as owner, owner.stage() as stage:
+            for selected in (("fixture.first",), ("fixture.second",)):
+                part = activation.invocation_query_part(stage.session, selected, bind=bind, dialect=self.dialect)
+                self.assertEqual(tuple(part[4].values()), selected)
+            with patch.object(self.lifecycle_module, "activation_facts_query") as substituted:
+                self.assertIsNone(activation.invocation_query_part(
+                    stage.session, selected, bind=bind, dialect=self.dialect,
+                ))
+                substituted.assert_not_called()
+
     def test_foreign_activation_change_refuses_the_next_source_join(self):
         self.assert_mutation_refuses(foreign=True)
 

@@ -71,6 +71,7 @@ class ResourceGuardKeys:
     keys: tuple
     roots: object
     coordinate: tuple
+    plugin_ids: tuple | None
 
 
 def ordinary_decoders():
@@ -207,7 +208,16 @@ def invocation_resource_parts(session, *, dialect):
     guard = _guard_query(locator.keys, bind, dialect)[3]
     source, _, maximum = current_input_program(locator.roots, bind=bind, dialect=dialect,
                                               catalog_coordinate=locator.coordinate, include_recipient=True)
-    return locator, (guard, source), len(locator.keys) + maximum
+    parts = (guard, source)
+    if locator.plugin_ids is not None:
+        from branespace.data_layer.authorization_journal.phase import activation
+
+        lifecycle = activation.invocation_query_part(session, locator.plugin_ids, bind=bind, dialect=dialect)
+        if lifecycle is None:
+            return None
+        parts += (lifecycle,)
+        maximum += len(locator.plugin_ids)
+    return locator, parts, len(locator.keys) + maximum
 
 
 def separate_invocation_resource(phase, prepared, rows, cut):
@@ -216,7 +226,7 @@ def separate_invocation_resource(phase, prepared, rows, cut):
               *(field.rsplit(" AS ", 1)[1] for part in parts for field in part[2]))
     graph, resource = [], []
     for row in rows:
-        if row["record_role"].startswith(("guard_", "input_", "catalog_")):
+        if row["record_role"].startswith(("guard_", "input_", "catalog_", "activation_")):
             resource.append({name: row[name] for name in fields})
         else:
             graph.append(row)
@@ -261,10 +271,6 @@ def _guard_with_resource_source(projection, session, closure):
         roots, bind=projection._bind, dialect=dialect, catalog_coordinate=coordinate, include_recipient=True,
     )
     guard = closure.guard
-    keys = ResourceGuardKeys(tuple(key for key, _ in guard.expected), roots, coordinate)
-    owner = getattr(session, "_prompt_observations", None)
-    if owner is not None and hasattr(owner, "_catalog_resource_keys"):
-        owner._catalog_resource_keys = keys
     parts = (guard.part, source)
     bound = len(guard.expected) + maximum
     plugin_ids = getattr(phase, "_catalog_activation_selectors", None)
@@ -276,13 +282,14 @@ def _guard_with_resource_source(projection, session, closure):
             bound += len(plugin_ids)
         else:
             plugin_ids = None
+    keys = ResourceGuardKeys(tuple(key for key, _ in guard.expected), roots, coordinate, plugin_ids)
+    owner = getattr(session, "_prompt_observations", None)
+    if owner is not None and hasattr(owner, "_catalog_resource_keys"):
+        owner._catalog_resource_keys = keys
     cut = phase.read_checkpoint(phase.scope)
     prior = getattr(phase, "_invocation_resource_rows", None)
     if prior is not None and prior[:2] == (keys, cut) and current_input_program is _RESOURCE_PROGRAM:
         rows = prior[2]
-        # The lifecycle owner still reads its own selected plugins at this cut.
-        # Only the directly selected guard and resource rows were preloaded.
-        plugin_ids = None
     else:
         query, params = statement(parts, dialect=dialect, maximum_rows=bound, independent_owners=True)
         rows = projection._read(query, params, bound + 1)
