@@ -185,14 +185,15 @@ class RemoteToolClientOptionsCatalog:
         self._client_binding_metadata = (None, {})
         self._closed = False
 
-    def issue(self, *, source_id: str, connection_id: str) -> RemoteToolClientOptionsResult:
+    def issue(self, *, source_id: str, connection_id: str, _storage_session=None) -> RemoteToolClientOptionsResult:
         with self._lock:
             self._expire()
             if len(self._snapshots) >= MAX_SNAPSHOTS:
                 raise RemoteToolClientOptionsUnavailable("remote_client_options_capacity_reached")
             identity = str(uuid.uuid4())
             result, selections, generation, digest = self._capture(
-                identity, source_id, connection_id
+                identity, source_id, connection_id,
+                **({} if _storage_session is None else {"_storage_session": _storage_session, "_include_saved": True}),
             )
             self._snapshots[identity] = _RemoteClientSnapshot(
                 result, selections, digest, generation, self._clock() + SNAPSHOT_LIFETIME_SECONDS
@@ -209,6 +210,7 @@ class RemoteToolClientOptionsCatalog:
         _runtime_observation=None,
         _storage_session=None,
         _transaction_scope=None,
+        _include_saved=False,
     ) -> RemoteToolClientSelection:
         with self._lock:
             self._expire()
@@ -234,6 +236,7 @@ class RemoteToolClientOptionsCatalog:
                     _runtime_observation=_runtime_observation,
                     _storage_session=_storage_session,
                     _transaction_scope=_transaction_scope,
+                    **({"_include_saved": True} if _include_saved else {}),
                 )
             except RemoteToolClientOptionsUnavailable:
                 self._snapshots.pop(remote_client_options_snapshot_id, None)
@@ -547,6 +550,7 @@ class RemoteToolClientOptionsCatalog:
         _source_inputs=None,
         _transaction_scope=None,
         _selection_check=None,
+        _include_saved=False,
     ):
         try:
             validate_connection_id(connection_id)
@@ -557,6 +561,7 @@ class RemoteToolClientOptionsCatalog:
                     lambda: self._capture_active(
                         identity, source_id, connection_id, _runtime_observation, _storage_session,
                         _source_inputs, _transaction_scope, _selection_check,
+                        **({"include_saved": True} if _include_saved else {}),
                     )
                 )
         except Exception:
@@ -564,14 +569,15 @@ class RemoteToolClientOptionsCatalog:
 
     def _capture_active(
         self, identity, source_id, connection_id, runtime_observation=None, storage_session=None,
-        source_inputs=None, transaction_scope=None, selection_check=None,
+        source_inputs=None, transaction_scope=None, selection_check=None, *, include_saved=False,
     ):
         if storage_session is None:
             observations = None if selection_check is None else selection_check[2]
             with (nullcontext() if observations is None else observations.decode_events(),
                   _catalog_read_session(self) as storage):
                 return self._capture_active(identity, source_id, connection_id,
-                    runtime_observation, storage, source_inputs, selection_check=selection_check)
+                    runtime_observation, storage, source_inputs, selection_check=selection_check,
+                    **({"include_saved": True} if include_saved else {}))
         generation = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
         )
@@ -611,6 +617,7 @@ class RemoteToolClientOptionsCatalog:
                 published_inputs,
                 storage,
                 selection_check,
+                **({"include_saved": True} if include_saved else {}),
             )
             storage.history.require_current(history)
             return result
@@ -625,6 +632,7 @@ class RemoteToolClientOptionsCatalog:
         published_inputs,
         storage,
         selection_check=None,
+        *, include_saved=False,
     ):
         fresh = None
         if runtime_observation is not None:
@@ -649,7 +657,7 @@ class RemoteToolClientOptionsCatalog:
         if with_grant is not None and selection_check is not None and selection_check[3] is not None:
             prepared = with_grant(store, source_id, connection_id, selection_check[3])
         if prepared is NotImplemented and acquire is not None:
-            acquire(store, source_id, connection_id, include_saved=selection_check is not None)
+            acquire(store, source_id, connection_id, include_saved=include_saved or selection_check is not None)
         connection, connection_revision = storage.connections.get_active_with_event_revision(
             connection_id
         )

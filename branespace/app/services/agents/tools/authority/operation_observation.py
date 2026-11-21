@@ -28,7 +28,7 @@ def refresh_approval(owner):
         return owner._terminate(refused.state, refused.diagnostic)
 
 
-def require_pending_observation(owner, *, phase=None):
+def require_pending_observation(owner, *, phase=None, resolve_presenter=None, check_pending=None):
     """Observe the exact review; a CLI decision may own the complete read and CAS."""
     from .operation_approval import (
         FunctionToolOperationApprovalOutcomeUnknown,
@@ -38,7 +38,7 @@ def require_pending_observation(owner, *, phase=None):
     try:
         with (owner._journal._storage.read("tool_approval_observation")
               if phase is None else nullcontext(phase)) as observed:
-            return _observe_pending(owner, observed)
+            return _observe_pending(owner, observed, resolve_presenter, check_pending)
     except (_ApprovalObservationInvalidated, FunctionToolOperationApprovalUnavailable,
             FunctionToolOperationApprovalOutcomeUnknown, FunctionToolApprovalObservationUnavailable):
         raise
@@ -48,7 +48,7 @@ def require_pending_observation(owner, *, phase=None):
         _observation_unavailable(owner, owner._pending)
 
 
-def _observe_pending(owner, phase):
+def _observe_pending(owner, phase, resolve_presenter=None, check_pending=None):
     from .operation_approval import FunctionToolOperationApprovalUnavailable
 
     pending = owner._pending
@@ -65,7 +65,8 @@ def _observe_pending(owner, phase):
         owner._uncertain()
     owner._last_acknowledged = current
     try:
-        presenter = owner._resolve_presenter(for_review=True)
+        presenter = (owner._resolve_presenter(for_review=True) if resolve_presenter is None
+                     else owner._checked_presenter(resolve_presenter(phase.session)))
     except WebShellPresenterVerificationUnavailableError:
         _observation_unavailable(owner, pending)
     if presenter != owner._presenter:
@@ -73,7 +74,10 @@ def _observe_pending(owner, phase):
     if expiry := owner._pending_expiry(pending):
         raise _ApprovalObservationInvalidated(expiry, "approval_expired")
     try:
-        owner._require_pending(pending, phase=phase, scope=phase.scope)
+        if check_pending is None:
+            owner._require_pending(pending, phase=phase, scope=phase.scope)
+        else:
+            check_pending()
     except FunctionToolAdmissionError:
         # Revalidation can cross the original deadline. Keep that distinct
         # from a changed binding; neither outcome permits dispatch.

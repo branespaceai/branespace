@@ -209,11 +209,13 @@ class FunctionToolRunCurrentness:
             scope, selected_binding_digests, phase=phase, allow_cancellation=False, initial=True,
         )
 
-    def read_current_boundary(self, scope, selected_binding_digests, *, phase, _remote_observations=None):
+    def read_current_boundary(self, scope, selected_binding_digests, *, phase, _remote_observations=None,
+                              _return_delegation=False):
         """The admission closure; receives no arguments or provider result material."""
         return self._boundary(
             scope, selected_binding_digests, phase=phase, allow_cancellation=False,
             _remote_observations=_remote_observations,
+            **({"_return_delegation": True} if _return_delegation else {}),
         )
 
     def require_closed_model_currentness(
@@ -265,7 +267,7 @@ class FunctionToolRunCurrentness:
 
     def _boundary(
         self, scope, selected_binding_digests, *, phase, allow_cancellation, result_release=False,
-        _remote_observations=None, initial=False,
+        _remote_observations=None, initial=False, _return_delegation=False,
     ):
         self._check()
         self._require_persistence(phase, scope)
@@ -286,6 +288,7 @@ class FunctionToolRunCurrentness:
                 allow_cancellation=allow_cancellation,
                 result_release=result_release, _remote_observations=_remote_observations,
                 initial=initial,
+                **({"_return_delegation": True} if _return_delegation else {}),
             )
         )
         self._require_persistence(phase, scope)
@@ -295,7 +298,7 @@ class FunctionToolRunCurrentness:
         self._selected.require(phase, scope)
 
     def _read_boundary(self, selected, *, phase, allow_cancellation=False, result_release=False,
-                       _remote_observations=None, initial=False):
+                       _remote_observations=None, initial=False, _return_delegation=False):
         remote = self._computer._run_resource._remote_presenter_context_for_operation_approval()
         if remote is not None and not allow_cancellation:
             remote.require_in_session(phase.session)
@@ -315,10 +318,10 @@ class FunctionToolRunCurrentness:
                     _parent_rows=row_read,
                 )
             self._require_live_worker()
-            self._rows(phase=phase, allow_cancellation=allow_cancellation, row_read=row_read)
+            confirmed = self._rows(phase=phase, allow_cancellation=allow_cancellation, row_read=row_read)
         if remote is not None and not allow_cancellation:
             remote.require_in_session(phase.session)
-        return evidence
+        return (evidence, confirmed if remote is None else None) if _return_delegation else evidence
 
     def _read_composition(
         self,
@@ -474,12 +477,12 @@ class FunctionToolRunCurrentness:
                 raise FunctionToolSessionUnavailable("function_tool_session_grant_changed")
 
     def _require_exact_grant(
-        self, capability, risk, authority, *, phase, connection=None, persistence=None
+        self, capability, risk, authority, *, phase, connection=None, persistence=None, _current=None
     ):
         selected = self._selected if persistence is None else persistence
         selected.storage.require_phase(phase)
         grants = phase.session.scoped_permissions
-        record, _ = grants.get_current_with_event_revision(
+        record, _ = _current if _current is not None else grants.get_current_with_event_revision(
             caller_plugin_id=self._binding.payload["agent_provider_plugin_id"],
             capability_name=capability,
             risk_class=risk,
@@ -493,6 +496,22 @@ class FunctionToolRunCurrentness:
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_grant_changed")
 
+    def _callback_parent(self, phase):
+        from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+        from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+        transactions = phase.session.transactions
+        native = getattr(transactions, "_storage_phase", None)
+        if (type(native) is StorageObservationPhase and native.session is phase.session
+                and native.scope is phase.scope and uses_original_invocation_currentness(self)
+                and (phase.scope is None or fixed_writer_reads_excluded(phase.session))):
+            checkpoint = transactions.phase_checkpoint(phase.scope)
+            _, parent = self.read_current_boundary(phase.scope, (), phase=phase, _return_delegation=True)
+            transactions.require_phase_unchanged(phase.scope, checkpoint)
+            return parent, checkpoint
+        self.read_current_boundary(phase.scope, (), phase=phase)
+        return None, None
+
     def require_callback_admission_in_current_transaction(
         self, *, scope, role, callback_ordinal, storage_phase
     ):
@@ -500,7 +519,7 @@ class FunctionToolRunCurrentness:
         self._storage.require_phase(phase, scope=scope)
         phase.session.transactions.require_active(scope)
         self._require_retained_role(role)
-        self.read_current_boundary(scope, (), phase=phase)
+        parent, checkpoint = self._callback_parent(phase)
         moves = tuple(phase.session.runtime.list_moves_for_run(self._run.id))
         if (
             type(callback_ordinal) is not int
@@ -508,7 +527,11 @@ class FunctionToolRunCurrentness:
             or any(move.state is not MoveState.COMPLETED for move in moves)
         ):
             raise FunctionToolSessionUnavailable("function_tool_session_native_prefix_invalid")
-        revision = self._rows(phase=phase).revision
+        if parent is None:
+            parent = self._rows(phase=phase)
+        else:
+            phase.session.transactions.require_phase_unchanged(scope, checkpoint)
+        revision = parent.revision
         # Computer T1 reserves its allowance in the same transaction as the Move.
         return revision + 1 if role is SequentialMoveRole.COMPUTER_EXECUTION else revision
 
@@ -518,9 +541,8 @@ class FunctionToolRunCurrentness:
             raise FunctionToolSessionUnavailable("function_tool_session_computer_changed")
         self._require_retained_role(SequentialMoveRole.COMPUTER_EXECUTION)
         with self._storage.read("run.currentness.read") as phase:
-            scope = phase.scope
-            self.read_current_boundary(scope, (), phase=phase)
-            if run_id != self._run.id or self._rows(phase=phase) != delegation:
+            parent, _ = self._callback_parent(phase)
+            if run_id != self._run.id or (parent if parent is not None else self._rows(phase=phase)) != delegation:
                 raise FunctionToolSessionUnavailable("function_tool_session_computer_changed")
         return self._scope._run_while_active(
             lambda: self._computer.prepare_computer_operation(
@@ -965,7 +987,7 @@ _REVALIDATION_IMPLEMENTATIONS = _capture_currentness_implementations(FunctionToo
 
 _INVOCATION_IMPLEMENTATIONS = tuple((name, getattr(FunctionToolRunCurrentness, name)) for name in (
     "_rows", "_require_parent_facts", "_require_turn_current", "_read_turn_claim",
-    "_require_turn_claim_rows", "_check",
+    "_require_turn_claim_rows", "_require_exact_grant", "_check",
 ))
 
 _TERMINAL_IMPLEMENTATIONS = tuple((name, getattr(FunctionToolRunCurrentness, name)) for name in (

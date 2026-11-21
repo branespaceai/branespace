@@ -5,17 +5,21 @@ from importlib import import_module
 from sys import modules
 
 from branespace.data_layer.agent_custody.tool_invocations.readback import _native_readers
+from branespace.data_layer.agent_custody.tool_invocations.reservation import (
+    original_reservation_command,
+)
 from branespace.data_layer.transactions.canonical_commands import (
     FixedPromptObservation,
     capture_command_implementations,
     command_implementations_current,
 )
 from branespace.data_layer.transactions.observations import (
+    fixed_writer_reads_excluded,
     native_readers_match,
     prompt_domain_command,
 )
 from branespace.data_layer.transactions.phase import StorageObservationPhase, _ClosedCommandPhase
-from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.domain.tools.agent.authority.approvals import ToolOperationApproval
 from branespace.kernel.domain.tools.agent.execution.operations import (
@@ -61,8 +65,9 @@ def apply_invocation_command(store, command, *, scope, dialect, implementations)
                for field in fields(command) if field.name != "history"):
             raise ValueError("tool_invocation_command_values_invalid")
         preserved = _preserved_domains(store, admitted.session, dialect, implementations)
-        fixed = _ClosedCommandPhase(admitted.session, scope, admitted.observation, dialect)
+        fixed = _ClosedCommandPhase(admitted.session, scope, admitted.observation, dialect, parent=admitted)
         fixed._invocation_store = store
+        fixed._native_invocation_command = bool(preserved)
         fixed._event_appenders = (admitted.session.events, store._events, store._approvals._events)
         loan = FixedPromptObservation(admitted, fixed, domains=preserved, program=lambda: (
             _preserved_domains(store, admitted.session, dialect, implementations) == preserved
@@ -96,7 +101,7 @@ def apply_invocation_command(store, command, *, scope, dialect, implementations)
 def _preserved_domains(store, session, dialect, implementations):
     # Reuse requires the same native program, not just the same object identity.
     # Ordinary command execution remains available to substituted test/adapters.
-    if not _native_readers(store, implementations):
+    if not _native_readers(store, implementations) or not original_reservation_command():
         return ()
     event_pin, runtime_pin = implementations[8], implementations[5]
     participants = (session.runtime, session.events, store._events, store._approvals._events)
@@ -133,6 +138,82 @@ def invocation_fragment_owner(store, scope):
     return phase
 
 
+def _command_move(phase, approval, metadata, *, current=None):
+    """The selected runtime writes the Move and its ordered events as one command."""
+    from branespace.data_layer.agent_custody.terminal import sequence_move
+    from branespace.data_layer.agent_custody.terminal.lifecycle import _runtime_writer
+    from branespace.data_layer.transactions.canonical_commands import _INITIAL_COMMAND_PROGRAM
+
+    if not phase._native_invocation_command:
+        return NotImplemented
+    session = phase.session
+    writer = _runtime_writer(session.runtime_commands, phase.scope, _INITIAL_COMMAND_PROGRAM)
+    if writer is None:
+        return NotImplemented
+    value = approval.payload
+    # A reservation is legal only immediately after its completed model Move.
+    # The storage command also checks the tail when it inserts the new Move.
+    previous = value["source_model_move_id"] if current is None else current.id
+    prefix = session.runtime.get_job_run_moves(value["job_id"], value["run_id"], prefix_limit=65)
+    if prefix is NotImplemented:
+        return NotImplemented
+    job, run, moves = prefix
+    if (job is None or job.state is not JobState.RUNNING or run is None or run.state is not RunState.RUNNING
+            or run.job_id != job.id or not 0 < len(moves) < 65 or moves[-1].id != previous):
+        return NotImplemented
+    move = moves[-1]
+    if current is None:
+        if move.state is not MoveState.COMPLETED or move.move_type != "agent.run.model_inference.v1":
+            return NotImplemented
+        ordinal, target = move.sequence + 1, MoveState.RUNNING
+    else:
+        if move != current:
+            return NotImplemented
+        ordinal, target = current.sequence, MoveState.COMPLETED
+    result = sequence_move.write_move(writer, run=run, ordinal=ordinal, move_type=TOOL_INVOCATION_MOVE_TYPE,
+                                      payload=metadata, actor_id=approval.actor_id, target=target, current=current)
+    if current is None and result is not NotImplemented and fixed_writer_reads_excluded(session):
+        # The native command verified the newly inserted Move and its events.
+        # It only appends one Move to the prefix read under this same writer.
+        phase._reserved_move_prefix = (phase.witness(), job, run, (*moves, result))
+    return result
+
+
+def reserved_move_prefix(store, run_id, job_id, move_id):
+    phase = store._transactions._storage_phase
+    if (type(phase) is not _ClosedCommandPhase or phase.session.tool_invocations is not store
+            or getattr(phase, "_invocation_store", None) is not store):
+        return None
+    entry = getattr(phase, "_reserved_move_prefix", None)
+    if entry is None:
+        return None
+    witness, job, run, moves = entry
+    if (job.id, run.id, moves[-1].id) != (job_id, run_id, move_id):
+        return None
+    if not fixed_writer_reads_excluded(phase.session) or phase.witness() != witness:
+        phase._reserved_move_prefix = None
+        return None
+    return moves, run, job
+
+
+def confirmed_reservation_prefix(store, reservation):
+    approval = reservation.approval
+    value = approval.payload
+    parents = reserved_move_prefix(store, value["run_id"], value["job_id"], reservation.payload["move_id"])
+    if parents is None:
+        return False
+    moves, _, _ = parents
+    # Missing or contradictory facts take the original validators, including
+    # their exact refusal order. Never repair a prefix based on a local ID.
+    return (len(moves) >= 2 and moves[-2].id == value["source_model_move_id"]
+            and moves[-2].move_type == "agent.run.model_inference.v1"
+            and moves[-1].state is MoveState.RUNNING and moves[-1].move_type == TOOL_INVOCATION_MOVE_TYPE
+            and moves[-1].payload == tool_invocation_move_metadata(
+                invocation_id=reservation.payload["invocation_id"], approval=approval)
+            and all(move.sequence == index for index, move in enumerate(moves, 1))
+            and all(move.state is MoveState.COMPLETED for move in moves[:-1]))
+
+
 def _apply(phase, command):
     session, scope = phase.session, phase.scope
     store = session.tool_invocations
@@ -144,15 +225,17 @@ def _apply(phase, command):
             raise ValueError("tool_invocation_command_fields_invalid")
         approval = ToolOperationApproval(value["approved_record"])
         approval.transition("consumed", expected_revision=2, now=value["issued_at"])
+        metadata = tool_invocation_move_metadata(invocation_id=value["invocation_id"], approval=approval)
         with phase._invocation_observations.owned_fragment():
-            move = runtime.create_move_in_current_transaction(
-                scope=scope, run_id=approval.payload["run_id"], move_type=TOOL_INVOCATION_MOVE_TYPE,
-                payload=tool_invocation_move_metadata(invocation_id=value["invocation_id"], approval=approval),
-                actor_id=approval.actor_id,
-            )
-            runtime.transition_move_in_current_transaction(
-                scope=scope, move_id=move.id, state=MoveState.RUNNING, actor_id=approval.actor_id,
-            )
+            move = _command_move(phase, approval, metadata)
+            if move is NotImplemented:
+                move = runtime.create_move_in_current_transaction(
+                    scope=scope, run_id=approval.payload["run_id"], move_type=TOOL_INVOCATION_MOVE_TYPE,
+                    payload=metadata, actor_id=approval.actor_id,
+                )
+                runtime.transition_move_in_current_transaction(
+                    scope=scope, move_id=move.id, state=MoveState.RUNNING, actor_id=approval.actor_id,
+                )
         value["move_id"] = move.id
         fences = None
         if approval.payload["authentication_class"] == "oauth_bearer":
@@ -174,10 +257,13 @@ def _apply(phase, command):
             scope=scope, expected=expected, dispatched_at=command.dispatched_at,
             protected_resource_dispatch=protected,
         )
-    runtime.transition_move_in_current_transaction(
-        scope=scope, move_id=expected.move.id, state=MoveState.COMPLETED,
-        actor_id=expected.reservation.approval.actor_id,
-    )
+    with phase._invocation_observations.owned_fragment():
+        settled_move = _command_move(phase, expected.reservation.approval, expected.move.payload, current=expected.move)
+        if settled_move is NotImplemented:
+            runtime.transition_move_in_current_transaction(
+                scope=scope, move_id=expected.move.id, state=MoveState.COMPLETED,
+                actor_id=expected.reservation.approval.actor_id,
+            )
     return store.record_settlement(
         scope=scope, expected=expected,
         observation=ToolObservation(parse_bounded_json(command.observation_json, maximum_bytes=32_768)),

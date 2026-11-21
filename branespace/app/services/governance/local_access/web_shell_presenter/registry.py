@@ -625,6 +625,28 @@ class InMemoryWebShellPresenterRegistry:
             job_id=job_id, presenter_session_id=presenter_session_id
         )
 
+    def _observed_tool_decision(self, *, proof, approval, host_generation_id, decision_writer):
+        """A job's local presenter holds its normal lock through the writer and confirmation."""
+        with plugin_runtime_callback_gate(), self._lock:
+            def resolve(storage):
+                child = self._tool_presenters._active_locked(
+                    proof.payload["presenter_session_id"], approval.payload["job_id"],
+                    self._utc_snapshot(), for_review=True, storage_session=storage,
+                )
+                return None if child is None else child.binding
+
+            with decision_writer(resolve) as (storage, cas):
+                try:
+                    exact = ToolOperationPresenterProof(proof.payload)
+                    target = ToolOperationApproval(approval.payload)
+                    generation = _uuid("host_generation_id", host_generation_id)
+                except ValueError, TypeError:
+                    raise _proof_rejected() from None
+                return self._tool_presenters._apply_locked(
+                    proof=exact, approval=target, host_generation_id=generation, approval_cas=cas,
+                    now=self._utc_snapshot(), storage_session=storage,
+                )
+
     def apply_verified_tool_operation_proof[T](
         self,
         *,
@@ -980,6 +1002,26 @@ _SNAPSHOT_DISPATCH = tuple((name, vars(InMemoryWebShellPresenterRegistry)[name])
     "resolve_active_successor", "_live_record", "_utc_snapshot", "_binding_is_active",
     "_presenter_authority_is_active",
 ))
+
+_DECISION_READERS = tuple((name, vars(InMemoryWebShellPresenterRegistry)[name]) for name in (
+    "apply_verified_tool_operation_proof", "resolve_tool_operation_session", "_observed_tool_decision",
+    "_monotonic_snapshot",
+))
+
+
+def original_decision_writer(registry):
+    from branespace.app.services.agents.tools.authority.binding_observation import (
+        _original_dispatch,
+    )
+
+    from .resolution import original_snapshot_resolution
+    from .tool_operation_sessions import _DECISION_METHODS, _ToolOperationPresenterSessions
+
+    return (original_snapshot_resolution(registry)
+            and registry._monotonic_now is time.monotonic
+            and _original_dispatch(registry, InMemoryWebShellPresenterRegistry, _DECISION_READERS)
+            and _original_dispatch(registry._tool_presenters, _ToolOperationPresenterSessions, _DECISION_METHODS))
+
 
 __all__ = (
     "WEB_SHELL_PRESENTER_HANDOFF_TTL_SECONDS",

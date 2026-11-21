@@ -10,6 +10,27 @@ from branespace.kernel.domain.agents.sessions.session_turns import (
 )
 
 
+def input_run_turn_query(dialect):
+    from .graph import _Native
+
+    native = _Native(dialect)
+    run, pattern = native.bind("input_run"), native.bind("input_turn_pattern")
+    if dialect == "sqlite":
+        identity = "json_extract(payload_json,'$.turn_id')"
+        match = f"json_extract(payload_json,'$.run_id')={run}"
+    elif dialect == "postgresql":
+        identity = """(payload_json::jsonb->>'turn_id') COLLATE "C" """
+        match = f"""(payload_json::jsonb->>'run_id') COLLATE "C"={run}"""
+    else:
+        events = import_module(f"branespace.data_layer.{dialect}.database.event_queries")
+        identity = events.identity_key("turn_id")
+        match = events.identity_match("run_id", "input_run")
+    return (
+        f"SELECT turn_id FROM {native.table('conversation_agent_turns')} WHERE run_id={run} UNION "
+        f"SELECT {identity} FROM {native.table('events')} WHERE event_type LIKE {pattern} AND {match}"
+    )
+
+
 def run_turn_sources(*, dialect, job_id, run_id):
     from branespace.data_layer.agent_custody.turns.graph import _Native
 

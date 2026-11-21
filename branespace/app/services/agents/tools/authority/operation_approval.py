@@ -313,17 +313,37 @@ class FunctionToolOperationApprovals:
                 raise FunctionToolOperationApprovalUnavailable(
                     "tool_operation_review_lane_unavailable"
                 )
-            ordinal = self._history(binding, model_move, model_call, arguments, result_limit_bytes)
-            self._approved = None
-            if self._presenter is None or self._resolve_presenter() != self._presenter:
-                return self._refuse(proposal, binding, model_call, "presenter_unavailable")
+            from .operation_review import _PresenterGone, preliminary_review_snapshot, proposal_read
+
             journal = self._journal
-            started = journal._monotonic_time()
-            now = tool_timestamp(journal._now())
             delegated = self._delegations.get(binding.digest)
-            remembered = (
-                None if self._remote is not None else find_remembered_consent(self, binding)
-            )
+            rendering = None
+            rendering_in_snapshot = False
+            try:
+                with proposal_read(self, binding, delegated) as (phase, resolve):
+                    ordinal = self._history(binding, model_move, model_call, arguments, result_limit_bytes,
+                                            **({} if phase is None else {"phase": phase}))
+                    self._approved = None
+                    if self._presenter is None or resolve() != self._presenter:
+                        raise _PresenterGone
+                    started = journal._monotonic_time()
+                    now = tool_timestamp(journal._now())
+                    with (preliminary_review_snapshot(self, binding, delegated) if phase is None
+                          else nullcontext(phase)) as evidence:
+                        if evidence is None:
+                            remembered = None if self._remote is not None else find_remembered_consent(self, binding)
+                        else:
+                            remembered = find_remembered_consent(self, binding, phase=evidence)
+                            rendering_in_snapshot = True
+                            rendering = self._render(binding, arguments, ordinal, phase=evidence)
+                            rendering_in_snapshot = False
+            except _PresenterGone:
+                return self._refuse(proposal, binding, model_call, "presenter_unavailable")
+            except RemoteCatalogDiscoveryUnavailable:
+                if not rendering_in_snapshot:
+                    raise
+                self._history(binding, model_move, model_call, arguments, result_limit_bytes)
+                return self._refuse(proposal, binding, model_call, "catalog_stale")
             derived = delegated is not None or remembered is not None
             if delegated is not None:
                 try:
@@ -342,7 +362,8 @@ class FunctionToolOperationApprovals:
                     )
                     return self._refuse(proposal, binding, model_call, reason)
             try:
-                rendering = self._render(binding, arguments, ordinal)
+                if rendering is None:
+                    rendering = self._render(binding, arguments, ordinal)
             except RemoteCatalogDiscoveryUnavailable:
                 self._history(binding, model_move, model_call, arguments, result_limit_bytes)
                 return self._refuse(proposal, binding, model_call, "catalog_stale")
@@ -555,23 +576,32 @@ class FunctionToolOperationApprovals:
             or self._presenter_origin != "local.http"
         ):
             raise FunctionToolOperationApprovalUnavailable("tool_operation_review_unavailable")
+        from .operation_decisions import has_web_decision_writer, web_decision_writer
+        from .operation_observation import _ApprovalObservationInvalidated
+
         self._busy = True
         try:
-            current = self._refresh()
-            if type(current) is ToolInvocationResult:
-                return current
             try:
-                decided = self._presenters.apply_verified_tool_operation_proof(
-                    proof=proof,
-                    approval=current.approval,
-                    host_generation_id=self._admission._binding.payload["host_generation_id"],
-                    approval_cas=lambda expected, replacement, timestamp: self._decide_cas(
-                        expected,
-                        replacement,
-                        timestamp,
-                        remember_scope=proof.payload.get("remember_scope", "once"),
-                    ),
-                )
+                if has_web_decision_writer(self, proof):
+                    decided = self._presenters._observed_tool_decision(
+                        proof=proof, approval=self._pending.review.approval,
+                        host_generation_id=self._admission._binding.payload["host_generation_id"],
+                        decision_writer=lambda resolve: web_decision_writer(self, proof, resolve),
+                    )
+                else:
+                    current = self._refresh()
+                    if type(current) is ToolInvocationResult:
+                        return current
+                    decided = self._presenters.apply_verified_tool_operation_proof(
+                        proof=proof, approval=current.approval,
+                        host_generation_id=self._admission._binding.payload["host_generation_id"],
+                        approval_cas=lambda expected, replacement, timestamp: self._decide_cas(
+                            expected, replacement, timestamp,
+                            remember_scope=proof.payload.get("remember_scope", "once"),
+                        ),
+                    )
+            except _ApprovalObservationInvalidated as refused:
+                return self._terminate(refused.state, refused.diagnostic)
             except WebShellPresenterProofRejectedError:
                 # A malformed proof is not denial. Keep the exact challenge pending.
                 raise
@@ -684,28 +714,31 @@ class FunctionToolOperationApprovals:
         from .pending_facts import pending_review_inputs
 
         with pending_review_inputs(self, pending, phase, scope) as sources:
-            binding, _, _, _ = self._require_history(pending, phase=phase, scope=scope)
-            self._admission.require_current(
-                scope, pending.review.approval, phase=phase,
-                **({} if sources is None else {"_pending_sources": sources}),
+            self._check_pending_sources(pending, phase=phase, scope=scope, sources=sources)
+
+    def _check_pending_sources(self, pending, *, phase, scope, sources):
+        binding, _, _, _ = self._require_history(pending, phase=phase, scope=scope)
+        self._admission.require_current(
+            scope, pending.review.approval, phase=phase,
+            **({} if sources is None else {"_pending_sources": sources}),
+        )
+        require_remembered_consent(self, binding, pending.review.approval, phase=phase)
+        try:
+            rendering = self._render(
+                binding, pending.arguments, pending.review.approval.payload["call_ordinal"],
+                phase=phase,
             )
-            require_remembered_consent(self, binding, pending.review.approval, phase=phase)
-            try:
-                rendering = self._render(
-                    binding, pending.arguments, pending.review.approval.payload["call_ordinal"],
-                    phase=phase,
-                )
-            except RemoteCatalogDiscoveryUnavailable:
-                raise FunctionToolAdmissionError("tool_operation_review_stale") from None
-            if (
-                self._closed.is_set()
-                or self._journal._now() >= pending.review.approval.payload["deadline"]
-                or self._journal._monotonic_time() >= pending.deadline_monotonic
-                or rendering != pending.review.rendering
-                or _rendering_digest(pending.review.rendering)
-                != pending.review.approval.payload["trusted_rendering_digest"]
-            ):
-                raise FunctionToolAdmissionError("tool_operation_review_stale")
+        except RemoteCatalogDiscoveryUnavailable:
+            raise FunctionToolAdmissionError("tool_operation_review_stale") from None
+        if (
+            self._closed.is_set()
+            or self._journal._now() >= pending.review.approval.payload["deadline"]
+            or self._journal._monotonic_time() >= pending.deadline_monotonic
+            or rendering != pending.review.rendering
+            or _rendering_digest(pending.review.rendering)
+            != pending.review.approval.payload["trusted_rendering_digest"]
+        ):
+            raise FunctionToolAdmissionError("tool_operation_review_stale")
 
     def _require_history(self, pending, *, phase=None, scope=None):
         binding, commitment, model_move, model_call = self._custody.require_proposal(
@@ -769,6 +802,12 @@ class FunctionToolOperationApprovals:
             self._journal._require_storage(current, scope=scope)
 
     def _read_approval(self, approval_id, *, phase=None):
+        snapshot = self._snapshot
+        if (phase is None and getattr(snapshot, "__self__", None) is self
+                and getattr(snapshot, "__func__", None) is _APPROVAL_SNAPSHOT):
+            record = self._journal._committed_receipt(approval_id, approval=True)
+            if record is not NotImplemented:
+                return record
         with self._snapshot(phase=phase) as current:
             return current.session.tool_approvals.get_by_id(approval_id)
 
@@ -792,6 +831,9 @@ class FunctionToolOperationApprovals:
             for_review=for_review,
             preliminary=preliminary,
         )
+        return self._checked_presenter(session)
+
+    def _checked_presenter(self, session):
         if (
             session is None
             or session.host_generation_id != self._admission._binding.payload["host_generation_id"]
@@ -926,3 +968,4 @@ def _timestamp(value):
 
 _PENDING_FACTS_DISPATCH = tuple((name, value) for name, value in vars(FunctionToolOperationApprovals).items()
                                if callable(value) or isinstance(value, (property, staticmethod, classmethod)))
+_APPROVAL_SNAPSHOT = FunctionToolOperationApprovals._snapshot

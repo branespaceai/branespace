@@ -432,6 +432,21 @@ class ToolInvocationJournalTests(unittest.TestCase):
         with self.assertRaises(ToolInvocationJournalError):
             self.journal.reserve(approval=approved, arguments=ARGUMENTS)
 
+    def test_failed_consumption_cas_rolls_back_reserved_graph_and_resource_frontier(self):
+        approved = self.approve()
+        before = tuple(event.id for event in self.events.list_events())
+        frontier = tuple(self.connection.execute("SELECT * FROM oauth_resource_use_global").fetchone())
+        self.connection.execute("""
+            CREATE TRIGGER fail_tool_consumption BEFORE UPDATE ON agent_tool_operation_approvals
+            WHEN NEW.state = 'consumed' BEGIN SELECT RAISE(ABORT,'fixture declined consumption'); END
+        """)
+        with self.assertRaises(ToolInvocationPersistenceError):
+            self.journal.reserve(approval=approved, arguments=ARGUMENTS)
+        self.assertEqual(self.store.get_by_id(approved.payload["approval_id"]), approved)
+        self.assertEqual(tuple(event.id for event in self.events.list_events()), before)
+        self.assertEqual(tuple(self.connection.execute("SELECT * FROM oauth_resource_use_global").fetchone()), frontier)
+        self.assertEqual(len(self.runtime_store.list_moves_for_run(self.parents["run_id"])), 1)
+
     def test_changed_arguments_scope_or_currentness_never_persists_a_tool_move(self):
         approved = self.approve()
         for change in (

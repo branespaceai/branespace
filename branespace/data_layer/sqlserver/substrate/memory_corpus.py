@@ -8,6 +8,7 @@ from branespace.data_layer.sqlserver.database.statements import execute, execute
 class SQLServerMemoryCorpusStore(SelectedMemoryCorpusStore):
     _receipt_limit = " OFFSET 0 ROWS FETCH NEXT 9 ROWS ONLY"
     _snapshot_binds = ("%(1)s", "%(2)s")
+    _observation_binds = ("%(3)s", "%(4)s")
     _encode = staticmethod(bytes)
     _decode = staticmethod(bytes)
 

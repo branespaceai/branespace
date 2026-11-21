@@ -46,7 +46,24 @@ class SelectedMemoryCorpusView:
 
 def dispatch_corpus(controller, session, scope, action, **kwargs):
     store, owner = session.memory_corpus, controller.owner
-    snapshot = store.snapshot(owner=owner)
+    if (controller.purpose == "observe" and controller.high_water is not None
+            and action in ("reserve", "decline") and not kwargs):
+        mutate = getattr(type(store), "mutate_pinned_observation", None)
+        if mutate is not None:
+            result = mutate(store, action, owner=owner, observation=controller.observation,
+                            expected_generation_pin=controller.generation_pin, scope=scope)
+            if result is not NotImplemented:
+                return result
+    combined = NotImplemented
+    if action == "observation" and controller.purpose == "observe":
+        observe = getattr(type(store), "snapshot_with_observation", None)
+        if observe is not None:
+            combined = observe(store, owner=owner, observation_id=controller.observation.observation_id,
+                               expected_generation_pin=controller.generation_pin)
+    if combined is NotImplemented:
+        snapshot = store.snapshot(owner=owner)
+    else:
+        snapshot, result = combined
     generation = snapshot.generation
     if (
         controller.purpose != "pin"
@@ -74,9 +91,10 @@ def dispatch_corpus(controller, session, scope, action, **kwargs):
     if controller.purpose != "observe":
         raise unavailable()
     if action == "observation":
-        result = store.read_receipt(
-            owner=owner, observation_id=controller.observation.observation_id
-        )
+        if combined is NotImplemented:
+            result = store.read_receipt(
+                owner=owner, observation_id=controller.observation.observation_id
+            )
         if result is not None and result.identity != controller.observation:
             raise unavailable()
         return result

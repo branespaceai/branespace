@@ -8,7 +8,10 @@ from contextlib import contextmanager, nullcontext
 from psycopg import Connection, Error
 from psycopg.pq import TransactionStatus
 
-from branespace.data_layer.agent_custody.tool_invocations.readback import read_approval_snapshot
+from branespace.data_layer.agent_custody.tool_invocations.readback import (
+    final_approval_snapshot,
+    read_approval_snapshot,
+)
 from branespace.data_layer.postgresql.sequential.challenges import (
     PostgreSQLSequentialRunChallengeStore,
 )
@@ -262,24 +265,27 @@ class PostgreSQLToolOperationApprovalStore:
                     expected, replacement, transitioned_at=transitioned_at
                 ),
             )
-            changed = self._connection.execute(
-                """UPDATE agent_tool_operation_approvals
-                   SET state = %s, revision = %s, record_digest = %s, record_json = %s, source_event_id = %s
-                   WHERE approval_id = %s AND revision = %s AND record_digest = %s""",
-                (
-                    replacement.payload["state"],
-                    replacement.payload["revision"],
-                    replacement.digest,
-                    self._record_json(replacement),
-                    event.id,
-                    expected.payload["approval_id"],
-                    expected.payload["revision"],
-                    expected.digest,
-                ),
-            )
-            if changed.rowcount != 1:
-                raise ToolApprovalCompareAndSetError("approval_compare_and_set_lost")
+            self._update_projection(expected, replacement, event.id)
             return self._readback(replacement)
+
+    def _update_projection(self, expected, replacement, event_id):
+        changed = self._connection.execute(
+            """UPDATE agent_tool_operation_approvals
+               SET state = %s, revision = %s, record_digest = %s, record_json = %s, source_event_id = %s
+               WHERE approval_id = %s AND revision = %s AND record_digest = %s""",
+            (
+                replacement.payload["state"],
+                replacement.payload["revision"],
+                replacement.digest,
+                self._record_json(replacement),
+                event_id,
+                expected.payload["approval_id"],
+                expected.payload["revision"],
+                expected.digest,
+            ),
+        )
+        if changed.rowcount != 1:
+            raise ToolApprovalCompareAndSetError("approval_compare_and_set_lost")
 
     def _require_reserved_invocation(
         self, approved: ToolOperationApproval, reservation: ToolInvocationReservation | None
@@ -289,12 +295,19 @@ class PostgreSQLToolOperationApprovalStore:
                 "approval_consumption_requires_atomic_invocation_reservation"
             )
         row = self._connection.execute(
-            """SELECT payload_json FROM events WHERE source = %s AND event_type = %s
-               AND (payload_json::jsonb ->> 'invocation_id') = %s LIMIT 2""",
+            "WITH reserved AS (SELECT payload_json FROM events WHERE source = %s AND event_type = %s AND "
+            "(payload_json::jsonb ->> 'invocation_id') = %s LIMIT 2), live_parent AS (SELECT m.id FROM "
+            "moves m JOIN runs r ON r.id = m.run_id JOIN jobs j ON j.id = r.job_id WHERE m.id = %s AND "
+            "r.id = %s AND j.id = %s AND m.move_type = 'agent.run.tool_invocation.v1' AND m.state = "
+            "'running' AND r.state = 'running' AND j.state = 'running') SELECT reserved.payload_json, "
+            "CASE WHEN EXISTS (SELECT 1 FROM live_parent) THEN 1 ELSE 0 END AS parent_live FROM reserved",
             (
                 TOOL_INVOCATION_EVENT_SOURCE,
                 TOOL_INVOCATION_RESERVED_EVENT,
                 reservation.payload["invocation_id"],
+                reservation.payload["move_id"],
+                approved.payload["run_id"],
+                approved.payload["job_id"],
             ),
         ).fetchall()
         if (
@@ -306,17 +319,7 @@ class PostgreSQLToolOperationApprovalStore:
             != reservation
         ):
             raise ToolApprovalPersistenceError("approval_reservation_missing")
-        live = self._connection.execute(
-            """SELECT m.id FROM moves m JOIN runs r ON r.id = m.run_id JOIN jobs j ON j.id = r.job_id
-               WHERE m.id = %s AND r.id = %s AND j.id = %s AND m.move_type = 'agent.run.tool_invocation.v1'
-               AND m.state = 'running' AND r.state = 'running' AND j.state = 'running'""",
-            (
-                reservation.payload["move_id"],
-                approved.payload["run_id"],
-                approved.payload["job_id"],
-            ),
-        ).fetchone()
-        if live is None:
+        if row[0]["parent_live"] != 1:
             raise ToolApprovalPersistenceError("approval_reservation_parent_not_live")
 
     def rebuild_projection(
@@ -403,7 +406,8 @@ class PostgreSQLToolOperationApprovalStore:
         return canonical_json_bytes(approval.payload).decode("utf-8")
 
     def _readback(self, expected: ToolOperationApproval) -> ToolOperationApproval:
-        persisted = self.get_by_id(expected.payload["approval_id"])
+        persisted = final_approval_snapshot(self, expected, dialect="postgresql", implementations=_APPROVAL_READERS,
+                                            lineage_sql=_APPROVAL_LINEAGE_SQL)
         if persisted is None or persisted.payload != expected.payload:
             raise ToolApprovalPersistenceError("approval_readback_uncertain")
         return persisted

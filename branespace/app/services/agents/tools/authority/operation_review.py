@@ -1,11 +1,72 @@
 """Complete host-authored tool review; transport presenters may not summarize it."""
 
 import json
+from contextlib import contextmanager, nullcontext
 
 from branespace.app.services.agents.tools.authority.remembered_consent import (
     remembered_consent_scopes,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
+
+
+def _can_read_preliminary_review(owner, binding, delegated):
+    """Let the saved consent lookup and its remote review share one local read."""
+    from branespace.app.services.agents.tools.authority.binding_observation import (
+        _original_dispatch,
+    )
+    from branespace.app.services.governance.connections.catalog.bindings import (
+        _TRANSFER_IMPLEMENTATIONS,
+        PreparedRemoteFunctionTool,
+    )
+    from branespace.app.services.governance.connections.catalog.saved_observations import (
+        _original_source_pipeline,
+        preparation_materializers_original,
+    )
+
+    from .operation_approval import _PENDING_FACTS_DISPATCH, FunctionToolOperationApprovals
+
+    if (delegated is not None or owner._remote is not None or owner._remember_context is None
+            or not _original_dispatch(owner, FunctionToolOperationApprovals, _PENDING_FACTS_DISPATCH)):
+        return False
+    remote = owner._admission._remote_tools.get(binding.digest)
+    return (_original_dispatch(remote, PreparedRemoteFunctionTool, _TRANSFER_IMPLEMENTATIONS)
+            and _original_source_pipeline(remote._catalog) and preparation_materializers_original())
+
+
+
+def preliminary_review_snapshot(owner, binding, delegated):
+    return owner._snapshot() if _can_read_preliminary_review(owner, binding, delegated) else nullcontext(None)
+
+
+@contextmanager
+def proposal_read(owner, binding, delegated):
+    """Resolve the original host presenter and proposal history on the same read as its review."""
+    from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
+    from branespace.app.services.agents.tools.execution.operations import (
+        FunctionToolInvocationJournal,
+    )
+    from branespace.app.services.governance.local_access.web_shell_presenter.registry import (
+        original_decision_writer,
+    )
+
+    registry, journal = owner._presenters, owner._journal
+    clocks = FunctionToolInvocationJournal.__init__.__kwdefaults__
+    if (owner._presenter is None or owner._presenter_origin != "local.http"
+            or not _can_read_preliminary_review(owner, binding, delegated)
+            or not original_decision_writer(registry)
+            or journal._utc_now is not clocks["utc_now"] or journal._monotonic_now is not clocks["monotonic_now"]):
+        yield None, owner._resolve_presenter
+        return
+    with plugin_runtime_callback_gate(), registry._lock, owner._snapshot() as phase:
+        def presenter():
+            child = registry._tool_presenters._active_locked(
+                owner._presenter_id, owner._admission._job_id, registry._utc_snapshot(), storage_session=phase.session)
+            return owner._checked_presenter(None if child is None else child.binding)
+        yield phase, presenter
+
+
+class _PresenterGone(Exception):
+    pass
 
 
 def render_operation_review(owner, binding, arguments, ordinal, *, phase=None):

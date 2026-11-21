@@ -139,7 +139,11 @@ class SQLServerRuntimeStore:
         )
 
     def get_job(self, job_id: str) -> Job | None:
-        record = row(self._connection, "SELECT * FROM jobs WHERE id=%(id)s", {"id": job_id})
+        from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import parent_input
+
+        record = parent_input(self, "job", job_id)
+        if record is NotImplemented:
+            record = row(self._connection, "SELECT * FROM jobs WHERE id=%(id)s", {"id": job_id})
         return None if record is None else _job(record)
 
     def list_jobs(self) -> tuple[Job, ...]:
@@ -163,7 +167,11 @@ class SQLServerRuntimeStore:
         )
 
     def get_run(self, run_id: str) -> Run | None:
-        record = row(self._connection, "SELECT * FROM runs WHERE id=%(id)s", {"id": run_id})
+        from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import parent_input
+
+        record = parent_input(self, "run", run_id)
+        if record is NotImplemented:
+            record = row(self._connection, "SELECT * FROM runs WHERE id=%(id)s", {"id": run_id})
         return None if record is None else _run(record)
 
     _parent_readers = (get_job, get_run)
@@ -180,11 +188,13 @@ class SQLServerRuntimeStore:
         return single_move_rows(self, job_id, dialect="sqlserver", original=_SINGLE_MOVE_READERS,
                                 decoders=(_job, _run, _move))
 
-    def read_single_move_evidence(self, job_id, *, events, roots, windows, child_types, relations, move_id, _admission=None):
+    def read_single_move_evidence(self, job_id, *, events, roots, windows, child_types, relations,
+                                  move_id, _admission=None):
         from branespace.data_layer.agent_custody.currentness.parents import single_move_rows
 
         return single_move_rows(self, job_id, dialect="sqlserver", original=_SINGLE_MOVE_READERS,
-                                evidence=(events, roots, windows, child_types, relations, move_id), admission=_admission,
+                                evidence=(events, roots, windows, child_types, relations, move_id),
+                                admission=_admission,
                                 decoders=(_job, _run, _move))
 
     def get_job_and_run(self, job_id: str, run_id: str):

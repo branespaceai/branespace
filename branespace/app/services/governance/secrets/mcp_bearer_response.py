@@ -39,6 +39,7 @@ OAUTH_MCP_BEARER_ADMISSION_PROTOCOL = (
 OAUTH_TYPED_BEARER_ADMISSION_PROTOCOL = (
     "connection.authorization.oauth.typed_bearer_response_admission.v1"
 )
+_SCAN_BYTES = require_unreflected_credential_response
 
 
 class _RawAdmission:
@@ -87,6 +88,7 @@ class McpBearerResponseCustody:
         access_token_release_seal_digest: str | None = None,
         protected_resource_dispatch_digest: str | None = None,
         require_local: Callable[[], None] | None = None,
+        require_scan_lifetime: Callable[[], None] | None = None,
     ):
         try:
             require_correlation_id(operation_id)
@@ -117,6 +119,9 @@ class McpBearerResponseCustody:
                 )
                 or require_local is not None
                 and (protected_resource_dispatch_digest is None or not callable(require_local))
+                or require_scan_lifetime is not None and (
+                    require_local is not None or not callable(require_scan_lifetime)
+                )
             ):
                 raise ValueError
         except Exception:
@@ -158,6 +163,7 @@ class McpBearerResponseCustody:
             invalidate_recipient,
         )
         self._local = require_current if require_local is None else require_local
+        self._scan_lifetime = require_scan_lifetime
         self._typed_local_release = (
             require_local is not None and protected_resource_dispatch_digest is not None
         )
@@ -219,7 +225,7 @@ class McpBearerResponseCustody:
 
     def admit_raw(self, response: bytes) -> object:
         try:
-            self._require_live(protocol_only=True)
+            self._begin_response(response)
             if self._raw_attempted or self._private is None:
                 raise ValueError
             self._raw_attempted = True
@@ -238,7 +244,7 @@ class McpBearerResponseCustody:
 
     def admit_normalized(self, response: bytes, *, raw_admission: object) -> str:
         try:
-            self._require_live(protocol_only=True)
+            self._begin_response(response)
             if self._finished or self._raw is None or raw_admission is not self._raw:
                 raise ValueError
             self._finished = True
@@ -298,14 +304,29 @@ class McpBearerResponseCustody:
         finally:
             self._private = None
 
+    def _begin_response(self, response):
+        # The exact bytes scanner has no calls into the provider. The admitted
+        # host checks its local lifetime on entry and durable authority at the
+        # first observable result (return or reflection-fence mutation).
+        if (self._scan_lifetime is None or type(response) is not bytes
+                or require_unreflected_credential_response is not _SCAN_BYTES
+                or getattr(self._scan, "__func__", None) is not _SCAN_RESPONSE):
+            self._require_live(protocol_only=True)
+        else:
+            self._require_open()
+            if self._scan_lifetime() is not None:
+                raise CredentialResponseUnavailable
+
     def _scan(self, response, limit):
         try:
             require_unreflected_credential_response(
                 private_value=self._private, response=response, maximum_bytes=limit
             )
         except CredentialReflectionBlocked:
-            self._reflection_blocked = True
             try:
+                if self._scan_lifetime is not None:
+                    self._require_live(protocol_only=True)
+                self._reflection_blocked = True
                 if self._invalidate() is not None:
                     raise ValueError
             except Exception:
@@ -314,10 +335,13 @@ class McpBearerResponseCustody:
                 self.close()
             raise CredentialReflectionBlocked from None
 
-    def _require_live(self, *, protocol_only=False):
+    def _require_open(self):
         if (not self._open or current_thread() is not self._thread
                 or self._typed_cell is not None and not self._typed_cell.active):
             raise CredentialResponseUnavailable
+
+    def _require_live(self, *, protocol_only=False):
+        self._require_open()
         if (self._local if protocol_only else self._current)() is not None:
             raise CredentialResponseUnavailable
 
@@ -327,7 +351,7 @@ class McpBearerResponseCustody:
         self._open = False
         self._private = self._raw = self._raw_digest = None
         self._prepared = None
-        self._current = self._local = self._read = self._invalidate = None
+        self._current = self._local = self._scan_lifetime = self._read = self._invalidate = None
 
     def __repr__(self):
         return "<private MCP bearer response custody>"
@@ -344,3 +368,6 @@ class McpBearerResponseCustody:
 
 def _bytes_digest(value: bytes) -> str:
     return "sha256:" + hashlib.sha256(value).hexdigest()
+
+
+_SCAN_RESPONSE = McpBearerResponseCustody._scan

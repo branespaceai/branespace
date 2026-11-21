@@ -756,14 +756,10 @@ class OraclePersonalPendingInputStore(PersonalInputReceiptReads):
     def turn_for_run(self, run_id):
         self._require()
         validate_uuid("run_id", run_id)
-        rows = native_rows(
-            self._connection,
-            "SELECT turn_id FROM conversation_agent_turns WHERE run_id=:run_id UNION SELECT "
-            + identity_key("turn_id")
-            + " FROM events WHERE event_type LIKE 'kernel.conversation.turn.%' AND "
-            + identity_match("run_id"),
-            {"run_id": run_id},
-        )
+        from branespace.data_layer.agent_custody.turns.run_binding import input_run_turn_query
+
+        parameters = {"input_run": run_id, "input_turn_pattern": "kernel.conversation.turn.%"}
+        rows = native_rows(self._connection, input_run_turn_query("oracle"), parameters)
         if len(rows) > 1:
             raise PendingInputConflict("Run has conflicting personal turns.")
         turn = None if not rows else self.get_turn(rows[0]["turn_id"])

@@ -1,5 +1,6 @@
 """Human decision acquisition and the original Run owner's atomic decision CAS."""
 
+from contextlib import ExitStack, contextmanager
 from threading import Event, Timer
 
 from branespace.app.services.agents.tools.authority.admission import FunctionToolAdmissionError
@@ -145,7 +146,6 @@ def decide_cas(
         _ApprovalObservationInvalidated,
         require_pending_observation,
     )
-    from .remembered_consent import publish_remembered_consent
 
     # The presenter already acquired the human decision. No human wait,
     # remote presentation or dispatch is allowed inside this transaction.
@@ -200,27 +200,27 @@ def decide_cas(
             elif remote_decision is not None:
                 raise FunctionToolAdmissionError("tool_remote_decision_unavailable")
             attempted = True
-            result = phase.session.tool_approvals.compare_and_set(
-                scope=scope,
-                expected=expected,
-                replacement=replacement,
-                transitioned_at=timestamp,
-            )
-            if result != replacement:
-                raise ValueError
-            remembered = publish_remembered_consent(
-                self,
-                pending,
-                replacement,
-                choice=remember_scope,
-                phase=phase,
-                scope=scope,
-                timestamp=timestamp,
-            )
+            remembered = _write_decision(self, phase, pending, expected, replacement, timestamp, remember_scope)
     except Exception as error:
         if attempted or cli_decision is not None and isinstance(error, TransactionOutcomeUnknownError):
             self._uncertain()
         raise
+    return _confirm_decision(self, replacement, remembered)
+
+
+def _write_decision(self, phase, pending, expected, replacement, timestamp, choice):
+    from .remembered_consent import publish_remembered_consent
+
+    result = phase.session.tool_approvals.compare_and_set(
+        scope=phase.scope, expected=expected, replacement=replacement, transitioned_at=timestamp,
+    )
+    if result != replacement:
+        raise ValueError
+    return publish_remembered_consent(self, pending, replacement, choice=choice, phase=phase,
+                                     scope=phase.scope, timestamp=timestamp)
+
+
+def _confirm_decision(self, replacement, remembered):
     self._readback(replacement)
     if remembered is not None:
         try:
@@ -235,3 +235,74 @@ def decide_cas(
         except Exception:
             self._uncertain()
     return replacement
+
+
+def has_web_decision_writer(owner, proof):
+    from branespace.app.runtime.storage.managed_history import has_native_phase_reader
+    from branespace.app.services.governance.local_access.web_shell_presenter.registry import (
+        original_decision_writer,
+    )
+
+    from .binding_observation import _original_dispatch
+    from .operation_approval import _PENDING_FACTS_DISPATCH, FunctionToolOperationApprovals
+    from .pending_facts import _capture
+
+    if (proof.payload["presenter_session_id"] != owner._presenter_id or owner._remote is not None
+            or owner._pending.review.approval.remote
+            or not _original_dispatch(owner, FunctionToolOperationApprovals, _PENDING_FACTS_DISPATCH)
+            or not has_native_phase_reader(owner._journal._storage.provider)
+            or not original_decision_writer(owner._presenters)):
+        return False
+    try:
+        return _capture(owner, owner._pending) is not None
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
+@contextmanager
+def web_decision_writer(owner, proof, resolve):
+    """Observe the pending review and apply its verified local proof under the same writer."""
+    from .operation_observation import require_pending_observation
+    from .pending_facts import pending_review_inputs
+
+    pending = owner._pending
+    choice = proof.payload.get("remember_scope", "once")
+    attempted = False
+    try:
+        with owner._journal._transaction() as phase, ExitStack() as readers:
+            tx, scope = phase.session.transactions, phase.scope
+            sources = readers.enter_context(pending_review_inputs(owner, pending, phase, scope))
+
+            def check():
+                owner._check_pending_sources(pending, phase=phase, scope=scope, sources=sources)
+
+            require_pending_observation(owner, phase=phase, resolve_presenter=resolve, check_pending=check)
+            checkpoint = tx.phase_checkpoint(scope)
+
+            def cas(expected, result, timestamp):
+                nonlocal attempted, replacement, remembered
+                if expected != pending.review.approval or owner._pending is not pending:
+                    raise FunctionToolAdmissionError("tool_operation_review_stale")
+                if choice != "once" and choice not in pending.review.remember_scopes:
+                    raise FunctionToolAdmissionError("remembered_consent_unavailable")
+                tx.require_phase_unchanged(scope, checkpoint)
+                # Proof verification may consume time. Apply the original live
+                # cancellation, rendering, recipient, deadline and consent checks
+                # again before mutation. Only the writer's protected raw rows
+                # may serve both checks. Leave this read interval before the CAS.
+                check()
+                readers.close()
+                attempted = True
+                replacement = result
+                remembered = _write_decision(owner, phase, pending, expected, result, timestamp, choice)
+                return result
+
+            replacement = remembered = None
+            yield phase.session, cas
+            if not attempted:
+                raise FunctionToolAdmissionError("tool_operation_review_stale")
+    except Exception as error:
+        if attempted or isinstance(error, TransactionOutcomeUnknownError):
+            owner._uncertain()
+        raise
+    _confirm_decision(owner, replacement, remembered)

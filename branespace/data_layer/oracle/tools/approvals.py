@@ -7,7 +7,10 @@ from contextlib import contextmanager
 
 from oracledb import Connection, Error
 
-from branespace.data_layer.agent_custody.tool_invocations.readback import read_approval_snapshot
+from branespace.data_layer.agent_custody.tool_invocations.readback import (
+    final_approval_snapshot,
+    read_approval_snapshot,
+)
 from branespace.data_layer.oracle.database.snapshots import authority_snapshot
 from branespace.data_layer.oracle.database.statements import execute as native_execute
 from branespace.data_layer.oracle.database.statements import row as native_row
@@ -246,25 +249,28 @@ class OracleToolOperationApprovalStore:
                     expected, replacement, transitioned_at=transitioned_at
                 ),
             )
-            changed = native_execute(
-                self._connection,
-                "UPDATE agent_tool_operation_approvals SET state = :1, revision = :2, record_digest = :3, "
-                "record_json = :4, source_event_id = :5 WHERE approval_id = :6 AND revision = :7 AND "
-                "record_digest = :8",
-                (
-                    replacement.payload["state"],
-                    replacement.payload["revision"],
-                    replacement.digest,
-                    self._record_json(replacement),
-                    event.id,
-                    expected.payload["approval_id"],
-                    expected.payload["revision"],
-                    expected.digest,
-                ),
-            )
-            if changed != 1:
-                raise ToolApprovalCompareAndSetError("approval_compare_and_set_lost")
+            self._update_projection(expected, replacement, event.id)
             return self._readback(replacement)
+
+    def _update_projection(self, expected, replacement, event_id):
+        changed = native_execute(
+            self._connection,
+            "UPDATE agent_tool_operation_approvals SET state = :1, revision = :2, record_digest = :3, "
+            "record_json = :4, source_event_id = :5 WHERE approval_id = :6 AND revision = :7 AND "
+            "record_digest = :8",
+            (
+                replacement.payload["state"],
+                replacement.payload["revision"],
+                replacement.digest,
+                self._record_json(replacement),
+                event_id,
+                expected.payload["approval_id"],
+                expected.payload["revision"],
+                expected.digest,
+            ),
+        )
+        if changed != 1:
+            raise ToolApprovalCompareAndSetError("approval_compare_and_set_lost")
 
     def _require_reserved_invocation(
         self, approved: ToolOperationApproval, reservation: ToolInvocationReservation | None
@@ -275,13 +281,20 @@ class OracleToolOperationApprovalStore:
             )
         row = native_rows(
             self._connection,
-            "SELECT payload_json FROM events WHERE source = :1 AND event_type = :2 AND "
-            "(JSON_VALUE(payload_json, '$.invocation_id.stringOnly()' RETURNING VARCHAR2(4000))) = :3 FETCH"
-            " FIRST 2 ROWS ONLY",
+            "WITH reserved AS (SELECT payload_json FROM events WHERE source = :1 AND event_type = :2 AND "
+            "(JSON_VALUE(payload_json, '$.invocation_id.stringOnly()' RETURNING VARCHAR2(4000))) = :3 "
+            "FETCH FIRST 2 ROWS ONLY), live_parent AS (SELECT m.id FROM moves m JOIN runs r ON r.id = "
+            "m.run_id JOIN jobs j ON j.id = r.job_id WHERE m.id = :4 AND r.id = :5 AND j.id = :6 AND "
+            "DBMS_LOB.COMPARE(m.move_type, 'agent.run.tool_invocation.v1')=0 AND m.state = 'running' AND "
+            "r.state = 'running' AND j.state = 'running') SELECT reserved.payload_json, CASE WHEN EXISTS "
+            "(SELECT 1 FROM live_parent) THEN 1 ELSE 0 END AS parent_live FROM reserved",
             (
                 TOOL_INVOCATION_EVENT_SOURCE,
                 TOOL_INVOCATION_RESERVED_EVENT,
                 reservation.payload["invocation_id"],
+                reservation.payload["move_id"],
+                approved.payload["run_id"],
+                approved.payload["job_id"],
             ),
         )
         if (
@@ -293,19 +306,7 @@ class OracleToolOperationApprovalStore:
             != reservation
         ):
             raise ToolApprovalPersistenceError("approval_reservation_missing")
-        live = native_row(
-            self._connection,
-            "SELECT m.id FROM moves m JOIN runs r ON r.id = m.run_id JOIN jobs j ON j.id = r.job_id WHERE "
-            "m.id = :1 AND r.id = :2 AND j.id = :3 AND DBMS_LOB.COMPARE(m.move_type, "
-            "'agent.run.tool_invocation.v1')=0 AND m.state = 'running' AND r.state = 'running' AND j.state "
-            "= 'running'",
-            (
-                reservation.payload["move_id"],
-                approved.payload["run_id"],
-                approved.payload["job_id"],
-            ),
-        )
-        if live is None:
+        if row[0]["parent_live"] != 1:
             raise ToolApprovalPersistenceError("approval_reservation_parent_not_live")
 
     def rebuild_projection(
@@ -396,7 +397,8 @@ class OracleToolOperationApprovalStore:
         return canonical_json_bytes(approval.payload).decode("utf-8")
 
     def _readback(self, expected: ToolOperationApproval) -> ToolOperationApproval:
-        persisted = self.get_by_id(expected.payload["approval_id"])
+        persisted = final_approval_snapshot(self, expected, dialect="oracle", implementations=_APPROVAL_READERS,
+                                            lineage_sql=_APPROVAL_LINEAGE_SQL)
         if persisted is None or persisted.payload != expected.payload:
             raise ToolApprovalPersistenceError("approval_readback_uncertain")
         return persisted

@@ -36,10 +36,10 @@ def remembered_consent_scopes(owner, binding):
     return ("conversation",)
 
 
-def find_remembered_consent(owner, binding):
+def find_remembered_consent(owner, binding, *, phase=None):
     if not remembered_consent_scopes(owner, binding):
         return None
-    with owner._snapshot() as phase:
+    with (owner._snapshot() if phase is None else owner._snapshot(phase=phase)) as phase:
         record = phase.session.tool_approvals.remembered.find_active(
             **owner._remember_context, identity=_identity(owner, binding)
         )

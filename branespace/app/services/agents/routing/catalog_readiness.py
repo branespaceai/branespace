@@ -2,6 +2,7 @@
 
 import hashlib
 import time
+from contextlib import ExitStack
 
 from branespace.app.services.governance.connections.catalog.discovery import (
     RemoteCatalogDiscovery,
@@ -19,6 +20,7 @@ from branespace.kernel.ports.tools.catalog_operations import CatalogObservationC
 
 # A submitting owner waits briefly for existing custody, then reports it as
 # unsettled. The admitted operation retains its independent network deadline.
+_SELECTED_OBSERVATIONS = selected_binding_observations
 _CATALOG_SETTLEMENT_WAIT_NS = 10_000_000_000
 
 
@@ -112,7 +114,8 @@ def _ready_in_stage(catalog, bindings, read_stage):
     return _fresh(observations)
 
 
-def refresh_routed_catalogs(catalog, *, profile, attempt_id, require_current, read_stage=None):
+def refresh_routed_catalogs(catalog, *, profile, attempt_id, require_current, read_stage=None,
+                            _review_provider=None):
     """Use existing local commands once per exact target, without renewing a Run.
 
     The caller checks its original deadline/presenter/cancellation before and
@@ -132,7 +135,7 @@ def refresh_routed_catalogs(catalog, *, profile, attempt_id, require_current, re
             raise RoutingCatalogPreflightFailed("unavailable")
         if (read_stage is not None and _original_source_pipeline(catalog)
                 and preparation_materializers_original()):
-            return _refresh_in_stages(catalog, bindings, attempt_id, require_current, read_stage)
+            return _refresh_in_stages(catalog, bindings, attempt_id, require_current, read_stage, _review_provider)
         if _ready_in_stage(catalog, bindings, read_stage):
             return
         require_current()
@@ -238,17 +241,21 @@ def refresh_routed_catalogs(catalog, *, profile, attempt_id, require_current, re
         raise RoutingCatalogPreflightFailed("unavailable") from None
 
 
-def _catalog_stage(catalog, bindings, read_stage):
-    """Acquire all saved lineage and routing authority in one owned snapshot."""
-    with read_stage() as storage:
-        observations = selected_binding_observations(catalog, bindings, storage_session=storage)
-        grouped = {}
-        for observation in observations:
-            payload = observation.journal.record.payload
-            key = (payload["authority_scope"]["remote_source_id"], payload["connection_id"])
-            grouped.setdefault(key, []).append(observation)
-        latest = {key: storage.catalog_operations.latest_for_source(
-            source_id=key[0], connection_id=key[1]) for key in grouped}
+def _catalog_inputs(catalog, bindings, storage):
+    """Acquire all saved lineage and routing authority in this owned snapshot."""
+    observations = selected_binding_observations(catalog, bindings, storage_session=storage)
+    grouped = {}
+    for observation in observations:
+        payload = observation.journal.record.payload
+        key = (payload["authority_scope"]["remote_source_id"], payload["connection_id"])
+        grouped.setdefault(key, []).append(observation)
+    selectors = tuple(grouped)
+    store = storage.catalog_operations
+    acquire = getattr(store, "latest_for_sources", None)
+    values = (acquire(selectors) if callable(acquire) and len(selectors) > 1 else
+              tuple(store.latest_for_source(source_id=source, connection_id=connection)
+                    for source, connection in selectors))
+    latest = dict(zip(selectors, values, strict=True))
     pending = []
     for key, current in latest.items():
         if current is None:
@@ -263,7 +270,22 @@ def _catalog_stage(catalog, bindings, read_stage):
     return grouped, pending
 
 
-def _refresh_in_stages(catalog, bindings, attempt_id, require_current, read_stage):
+def _catalog_stage(catalog, bindings, read_stage, *, review_provider=None, refreshed=()):
+    with ExitStack() as reviews:
+        with read_stage() as storage:
+            grouped, pending = _catalog_inputs(catalog, bindings, storage)
+            publish, selected = None, None
+            if (review_provider is not None and not pending
+                    and selected_binding_observations is _SELECTED_OBSERVATIONS):
+                selected = next((key for key, values in grouped.items() if not _fresh(values)), None)
+                if selected is not None and selected not in refreshed:
+                    publish = reviews.enter_context(catalog._authority._routed_saved_review(
+                        storage, review_provider, *selected))
+        # Leave the admitted read before issuing its short-lived selector.
+        return grouped, pending, (selected, publish()) if publish is not None else None
+
+
+def _refresh_in_stages(catalog, bindings, attempt_id, require_current, read_stage, review_provider):
     """One read per preparation boundary; the existing command owns every effect.
 
     A wait or a command retires all observations. Neither its success nor an
@@ -272,7 +294,8 @@ def _refresh_in_stages(catalog, bindings, attempt_id, require_current, read_stag
     cutoff = time.monotonic_ns() + _CATALOG_SETTLEMENT_WAIT_NS
     refreshed = set()
     while True:
-        grouped, pending = _catalog_stage(catalog, bindings, read_stage)
+        grouped, pending, reviewed = _catalog_stage(
+            catalog, bindings, read_stage, review_provider=review_provider, refreshed=refreshed)
         if pending:
             for source, connection in pending:
                 _latest(catalog, source, connection, require_current)
@@ -285,14 +308,16 @@ def _refresh_in_stages(catalog, bindings, attempt_id, require_current, read_stag
         source, connection = key = expired[0]
         if key in refreshed:
             raise RoutingCatalogPreflightFailed("unavailable")
-        review = catalog._authority.inspect_saved(source_id=source, connection_id=connection)
+        joined = reviewed is not None and reviewed[0] == key
+        review = (reviewed[1] if joined else
+                  catalog._authority.inspect_saved(source_id=source, connection_id=connection))
         if review.grant_status != "active" or review.grant_revision is None:
             raise RoutingCatalogPreflightFailed("authorization_required")
-        # Provider preparation above may run replaceable code. Reacquire all
-        # current facts after it, then hand directly to the existing fresh writer.
-        grouped, pending = _catalog_stage(catalog, bindings, read_stage)
-        if pending or _fresh(grouped[key]):
-            continue
+        if not joined:
+            # A separate provider preparation may have changed the selection.
+            grouped, pending, _ = _catalog_stage(catalog, bindings, read_stage)
+            if pending or _fresh(grouped[key]):
+                continue
         command_key = "routing-catalog-" + hashlib.sha256(
             canonical_json_bytes([attempt_id, source, connection])).hexdigest()
         try:

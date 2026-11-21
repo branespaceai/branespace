@@ -231,6 +231,13 @@ class AppRemoteToolEndpoint:
 
     def inspect_catalog(self, *, source_id, connection_id, operation_id):
         with _endpoint_errors():
+            if type(self.catalog) is RemoteCatalogDiscovery:
+                view = self.catalog.inspect_catalog_view(
+                    operation_id=operation_id, source_id=source_id, connection_id=connection_id,
+                ) if operation_id is not None else NotImplemented
+                if view is not NotImplemented:
+                    return self._catalog_operation(view[0], source_id=source_id,
+                                                   connection_id=connection_id, available=view[1])
             result = self.catalog.inspect_operation(
                 operation_id=operation_id, source_id=source_id, connection_id=connection_id
             )
@@ -238,20 +245,25 @@ class AppRemoteToolEndpoint:
 
     def latest_catalog(self, *, source_id, connection_id):
         with _endpoint_errors():
-            result = self.catalog.inspect_latest(source_id=source_id, connection_id=connection_id)
+            view = (self.catalog.inspect_catalog_view(source_id=source_id, connection_id=connection_id)
+                    if type(self.catalog) is RemoteCatalogDiscovery else NotImplemented)
+            if view is NotImplemented:
+                result = self.catalog.inspect_latest(source_id=source_id, connection_id=connection_id)
+                available = None
+            else:
+                result, available = view
             return RemoteCatalogLatestProjection(
                 source_id,
                 connection_id,
                 None
                 if result is None
                 else self._catalog_operation(
-                    result, source_id=source_id, connection_id=connection_id
+                    result, source_id=source_id, connection_id=connection_id, available=available,
                 ),
             )
 
-    def _catalog_operation(self, result, *, source_id, connection_id):
-        available = False
-        if result.status == "observed":
+    def _catalog_operation(self, result, *, source_id, connection_id, available=None):
+        if available is None and result.status == "observed":
             try:
                 self.catalog.observation(operation_id=result.operation_id)
                 available = True
@@ -266,7 +278,7 @@ class AppRemoteToolEndpoint:
             diagnostic_code=result.diagnostic_code,
             expires_at_epoch_ms=result.expires_at_epoch_ms,
             duplicate=result.duplicate,
-            catalog_available=available,
+            catalog_available=bool(available),
             accepted_count=result.accepted_count,
             rejected_count=result.rejected_count,
         )

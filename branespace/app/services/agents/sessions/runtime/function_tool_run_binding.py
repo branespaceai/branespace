@@ -168,7 +168,9 @@ def _turn_for_consent(connection, consent, *, storage):
     store = storage.function_tool_turns
     owner = getattr(consent.conversation_source, "context_owner", None)
     claimed = getattr(owner, "claimed", None)
-    facts = claimed_consent_facts(storage, metadata["turn_id"], claimed, consent.profile, consent.binding, consent.memory)
+    facts = claimed_consent_facts(
+        storage, metadata["turn_id"], claimed, consent.profile, consent.binding, consent.memory,
+    )
     if facts is NotImplemented:
         rows = store.by_id(metadata["turn_id"])
     elif facts is None:
@@ -243,9 +245,14 @@ def require_function_tool_initial_input(*, consent, turn, storage):
         storage.require_coherent_read()
         plan = consent.prepare_result.plan.payload
         request = AgentRunRequest.from_sequential_payload(plan["request"])
+        facts = claimed_consent_facts(storage, turn.turn_id, turn, consent.profile, consent.binding, consent.memory)
+        if facts is not NotImplemented and (
+            type(facts) is not FunctionToolTurnConsentFacts or facts.private_turns != (turn,)
+        ):
+            raise ValueError
         _require_submitted_input(
             None, home=consent.profile.home, turn=turn, text_blocks=request.text_goals,
-            actor=plan["actor_id"], storage=storage,
+            actor=plan["actor_id"], storage=storage, facts=None if facts is NotImplemented else facts,
         )
     except Exception:
         raise FunctionToolTurnBindingUnavailable() from None

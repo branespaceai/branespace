@@ -361,6 +361,14 @@ class MySQLCatalogOperationStore:
         return acquire_client_selection(self, source_id, connection_id, dialect="mysql",
                                         implementations=_SAVED_READERS, grant=grant)
 
+    def acquire_saved_binding_inputs(self, source_id, connection_id):
+        from branespace.data_layer.agent_custody.graph_sets.catalog_bindings import (
+            acquire_client_selection,
+        )
+
+        return acquire_client_selection(self, source_id, connection_id, dialect="mysql",
+                                        implementations=_SAVED_READERS, include_binding=True)
+
     def select_oauth_source_plugins(self, plugin_ids):
         from branespace.data_layer.authorization_journal.source.provenance import (
             catalog_activation_selectors,

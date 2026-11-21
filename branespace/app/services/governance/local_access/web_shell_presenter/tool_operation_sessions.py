@@ -173,17 +173,18 @@ class _ToolOperationPresenterSessions:
                 raise _unavailable()
             return operation()
 
-    def _parent_current_locked(self, parent, now, *, preliminary=False):
+    def _parent_current_locked(self, parent, now, *, preliminary=False, storage_session=None):
         owner = self._owner
         record = owner._live_record(parent.presenter_session_id, now=now)
         return (
             record is not None
             and record.binding == parent
             and _timestamp("issued_at", parent.issued_at) <= now
-            and owner._presenter_authority_is_active(parent, preliminary=preliminary)
+            and owner._presenter_authority_is_active(parent, preliminary=preliminary,
+                **({} if storage_session is None else {"storage_session": storage_session}))
         )
 
-    def _active_locked(self, identity, job_id, now, *, for_review=False, preliminary=False):
+    def _active_locked(self, identity, job_id, now, *, for_review=False, preliminary=False, storage_session=None):
         record = self._records.get(identity)
         if record is None or record.job_id != job_id:
             return None
@@ -197,7 +198,8 @@ class _ToolOperationPresenterSessions:
             self._retire_locked(identity)
             return None
         record.last_monotonic = monotonic
-        if not self._parent_current_locked(record.parent, now, preliminary=preliminary):
+        if not self._parent_current_locked(record.parent, now, preliminary=preliminary,
+                **({} if storage_session is None else {"storage_session": storage_session})):
             # A failed binding read denies this use without proving retirement.
             # Keep the original deadline and nonces; never follow a new parent.
             parent = self._owner._sessions.get(record.parent.presenter_session_id)
@@ -210,10 +212,11 @@ class _ToolOperationPresenterSessions:
             return None
         return record
 
-    def _apply_locked(self, *, proof, approval, host_generation_id, approval_cas, now):
+    def _apply_locked(self, *, proof, approval, host_generation_id, approval_cas, now, storage_session=None):
         """Called only under the parent lock; CAS must not reenter this registry."""
         record = self._active_locked(
-            proof.payload["presenter_session_id"], approval.payload["job_id"], now
+            proof.payload["presenter_session_id"], approval.payload["job_id"], now,
+            **({} if storage_session is None else {"storage_session": storage_session}),
         )
         if (
             record is None
@@ -284,3 +287,8 @@ def _rejected():
     from .registry import WebShellPresenterProofRejectedError
 
     return WebShellPresenterProofRejectedError("Tool operation presenter proof is unavailable.")
+
+
+_DECISION_METHODS = tuple((name, vars(_ToolOperationPresenterSessions)[name]) for name in (
+    "resolve", "_parent_current_locked", "_active_locked", "_apply_locked", "_retire_locked",
+))

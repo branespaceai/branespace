@@ -368,10 +368,21 @@ class RemoteCatalogDiscovery:
                 if (observation is None and _original_source_pipeline(self)
                         and _seal_exact_provider_runtime_route is _SEAL_ROUTE):
                     storage = readers.enter_context(_catalog_read_session(self))
-                current_requirement = self._authority._require_current(
+                # The local catalog command re-reads this authority inside its
+                # reservation writer. A credential that needs no maintenance
+                # already supplies the raw fence inputs for that proposal.
+                carry_oauth = (
+                    storage is not None and type(command) is _DiscoveryCommand and command.channel_refresh is None
+                    and requirement.authority.payload["authorization_binding_digest"] is not None
+                    and prepare_catalog_credentials is _PREPARE_CREDENTIALS
+                    and self._authority._clock is time.monotonic
+                )
+                checked = self._authority._require_current(
                     requirement, maintenance=True, _runtime_observation=observation,
                     **({"_storage_session": storage} if storage is not None else {}),
+                    **({"_with_authorization": True} if carry_oauth else {}),
                 )
+                current_requirement, initial_oauth = checked if carry_oauth else (checked, None)
                 route = self._route(requirement)
                 if storage is None:
                     storage = readers.enter_context(_catalog_read_session(self))
@@ -417,7 +428,23 @@ class RemoteCatalogDiscovery:
                 )
             with self._authority._lock:
                 checked_oauth = None
-                if (observation is None and requirement.authority.payload["authorization_binding_digest"] is not None
+                if (initial_oauth is not None and not refreshed
+                        and (current_requirement.refresh_at_ms is None
+                             or current_requirement.refresh_at_ms > refresh_deadline)
+                        and _original_source_pipeline(self) and prepare_catalog_credentials is _PREPARE_CREDENTIALS):
+                    from branespace.plugin_api.contracts.connection_authorization_oauth_v1._authorization import (
+                        direct_environment,
+                    )
+
+                    previous = initial_oauth.snapshot
+                    direct_environment.require_resource_state(
+                        lifecycle=previous.lifecycle, lease=previous.lease, binding=previous.binding,
+                        pointer=previous.pointer, operations=previous.operations,
+                    )
+                    if self._authority._clock() >= min(requirement.deadline, current_requirement.deadline):
+                        raise RemoteCatalogDiscoveryConflict("remote_catalog_review_unavailable")
+                    checked_oauth = initial_oauth
+                elif (observation is None and requirement.authority.payload["authorization_binding_digest"] is not None
                         and _original_source_pipeline(self)):
                     _, checked_oauth = self._authority._require_current(requirement, _with_authorization=True)
                 else:
@@ -783,7 +810,7 @@ class RemoteCatalogDiscovery:
         item, _ = self._binding_observation(operation_id, maintenance=maintenance)
         return item.result
 
-    def _binding_observation(self, operation_id, *, maintenance=False):
+    def _binding_observation(self, operation_id, *, maintenance=False, _storage_session=None):
         """Return contents and revision from the same completed observation."""
         try:
             require_correlation_id(operation_id)
@@ -794,9 +821,9 @@ class RemoteCatalogDiscovery:
 
                 def read():
                     with ExitStack() as readers:
-                        storage = None
+                        storage = _storage_session
                         with self._authority._lock:
-                            if (_revalidate_exact_provider_runtime_route is _REVALIDATE_ROUTE
+                            if (storage is None and _revalidate_exact_provider_runtime_route is _REVALIDATE_ROUTE
                                     and _original_source_pipeline(self)):
                                 storage = readers.enter_context(_catalog_read_session(self))
                             self._authority._require_operation_current(
@@ -918,6 +945,53 @@ class RemoteCatalogDiscovery:
             ),
         )
 
+    def inspect_catalog_view(self, *, source_id, connection_id, operation_id=None):
+        """Read the operation and its live availability under a single mounted read."""
+        from branespace.app.services.agents.tools.authority.binding_observation import (
+            _original_dispatch,
+        )
+
+        if (not _original_dispatch(self, RemoteCatalogDiscovery, _VIEW_READERS)
+                or _revalidate_exact_provider_runtime_route is not _REVALIDATE_ROUTE
+                or not _original_source_pipeline(self)):
+            return NotImplemented
+        entered = False
+
+        def read():
+            nonlocal entered
+            with self._authority._lock, _catalog_read_session(self) as storage:
+                entered = True
+                if operation_id is None:
+                    current = storage.catalog_operations.latest_for_source(
+                        source_id=source_id, connection_id=connection_id,
+                    )
+                    if current is None:
+                        return None, False
+                else:
+                    current = storage.catalog_operations.get(operation_id)
+                    if current is None or (
+                        current.record.payload["authority_scope"]["remote_source_id"],
+                        current.record.payload["connection_id"],
+                    ) != (source_id, connection_id):
+                        raise ValueError
+                result = self._inspect_current(current)
+                if result.status != "observed":
+                    return result, False
+                try:
+                    self._binding_observation(result.operation_id, _storage_session=storage)
+                except RemoteCatalogDiscoveryUnavailable:
+                    return result, False
+                return result, True
+
+        try:
+            with self._mounted.open_operation_scope() as scope:
+                return scope._run_while_active(read)
+        except Exception:
+            if not entered:
+                # Durable operation metadata can outlive its mounted owner.
+                return NotImplemented
+            raise RemoteCatalogDiscoveryUnavailable("remote_catalog_operation_unavailable") from None
+
     def inspect_latest(self, *, source_id: str, connection_id: str):
         """Find durable state after response or page loss without live custody."""
         try:
@@ -1016,8 +1090,14 @@ def _admit(origin):
 
 
 _SEAL_ROUTE = _seal_exact_provider_runtime_route
+_PREPARE_CREDENTIALS = prepare_catalog_credentials
 _REVALIDATE_ROUTE = _revalidate_exact_provider_runtime_route
 _READ_OPERATION = RemoteCatalogDiscovery._read
 _REQUIRE_COMMAND_CURRENT = RemoteCatalogDiscovery._require_command_current
+_VIEW_READERS = tuple((name, vars(RemoteCatalogDiscovery)[name]) for name in (
+    "inspect_latest", "inspect_operation", "_inspect_current", "_read", "observation", "_binding_observation",
+))
+
+
 _TRANSFER_DISPATCH = tuple((name, descriptor) for name, descriptor in RemoteCatalogDiscovery.__dict__.items()
     if isinstance(descriptor, (_FunctionType, staticmethod, classmethod, property)))

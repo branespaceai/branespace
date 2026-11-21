@@ -60,6 +60,8 @@ from branespace.kernel.domain.memory.memory_operations import MEMORY_OBSERVE_CAP
 from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.agents.conversation_storage import ConversationEventStore
+from branespace.kernel.ports.extensions.runtime import read_job_and_run
+from branespace.kernel.ports.substrate.events import EventReadWindow
 from branespace.kernel.ports.substrate.transactions import (
     TransactionOutcomeUnknownError,
 )
@@ -84,6 +86,7 @@ __all__ = (
 )
 
 _OBSERVATION_UNAVAILABLE_REASON = "sequential Memory observation unavailable."
+_OBSERVATION_TYPES = (SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE, SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE)
 _MEMORY_FACT_TYPES = (
     MEMORY_OPERATION_INTENT_RECORDED_EVENT_TYPE,
     MEMORY_OPERATION_OUTCOME_RECORDED_EVENT_TYPE,
@@ -545,15 +548,24 @@ class SequentialMemoryObservationLedger:
         try:
             with self._transaction("memory_observation_terminal") as (phase, scope, session):
                 checkpoint = session.transactions.phase_checkpoint(scope)
+                operation_facts = observation_facts = None
                 if self._memory_intent is not None:
+                    windows = getattr(session.events, "read_event_windows", None)
+                    operation_id = self._memory_intent.payload["operation_id"]
+                    if windows is not None:
+                        operation_facts, observation_facts = windows((
+                            EventReadWindow(_MEMORY_FACT_TYPES, 3, operation_id=operation_id),
+                            EventReadWindow(_OBSERVATION_TYPES, 3, run_id=identity.run_id),
+                        ))
                     intent, outcome = _operation_fact_pair(
                         session.events, operation_id=self._memory_intent.payload["operation_id"],
                         participant=self._memory_participant, parent_operation_id=identity.invocation_id,
+                        facts=operation_facts,
                     )
                     if intent != self._memory_intent or outcome is not None:
                         raise ValueError("Observation settlement has conflicting Memory facts.")
                 self._require_terminal(session, identity, agent_terminal_state)
-                claims, terminals = self._observation_facts(session, identity)
+                claims, terminals = self._observation_facts(session, identity, facts=observation_facts)
                 if claims != (claim_event,) or terminals:
                     raise ValueError
                 session.transactions.require_phase_unchanged(scope, checkpoint)
@@ -600,8 +612,7 @@ class SequentialMemoryObservationLedger:
         identity: SequentialMemoryObservationIdentity,
         agent_terminal_state: str,
     ) -> None:
-        run = session.runtime.get_run(identity.run_id)
-        job = session.runtime.get_job(identity.job_id)
+        job, run = read_job_and_run(session.runtime, identity.job_id, identity.run_id, run_first=True)
         expected_run = RunState(agent_terminal_state)
         expected_job = JobState(agent_terminal_state)
         if (
@@ -617,18 +628,14 @@ class SequentialMemoryObservationLedger:
     def _observation_facts(
         self,
         session,
-        identity: SequentialMemoryObservationIdentity,
+        identity: SequentialMemoryObservationIdentity, *, facts=None,
     ) -> tuple[tuple[Event, ...], tuple[Event, ...]]:
         claims: list[Event] = []
         terminals: list[Event] = []
-        facts = session.events.list_events_by_type(
-            event_types=(
-                SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE,
-                SEQUENTIAL_OBSERVATION_TERMINAL_EVENT_TYPE,
-            ),
-            run_id=identity.run_id,
-            limit=3,
-        )
+        if facts is None:
+            facts = session.events.list_events_by_type(
+                event_types=_OBSERVATION_TYPES, run_id=identity.run_id, limit=3,
+            )
         for fact in facts:
             if fact.event_type == SEQUENTIAL_OBSERVATION_CLAIM_EVENT_TYPE:
                 parsed = validate_agent_run_sequential_observation_claim_payload(fact.payload)
@@ -662,13 +669,14 @@ def _operation_fact_pair(
     *,
     operation_id: str,
     participant: PreparedMemoryObserveParticipant,
-    parent_operation_id: str,
+    parent_operation_id: str, facts=None,
 ) -> tuple[Event | None, Event | None]:
     # Do not filter provider/parent coordinates: conflicting same-operation
     # facts must remain visible. Two facts plus one witness bound the read.
-    facts = events.list_events_by_type(
-        event_types=_MEMORY_FACT_TYPES, operation_id=operation_id, limit=3
-    )
+    if facts is None:
+        facts = events.list_events_by_type(
+            event_types=_MEMORY_FACT_TYPES, operation_id=operation_id, limit=3
+        )
     intents: list[Event] = []
     outcomes: list[Event] = []
     for fact in facts:
@@ -724,16 +732,11 @@ def _require_effect_memory_facts(
     identity: SequentialMemoryObservationIdentity,
     effect: SequentialMemoryObserveEffectResult,
 ) -> None:
-    intent = (
-        None
-        if effect.memory_intent_event_id is None
-        else events.get_event(effect.memory_intent_event_id)
-    )
-    outcome = (
-        None
-        if effect.memory_outcome_event_id is None
-        else events.get_event(effect.memory_outcome_event_id)
-    )
+    ids = (effect.memory_intent_event_id, effect.memory_outcome_event_id)
+    if all(item is not None for item in ids) and getattr(type(events), "get_events", None) is not None:
+        intent, outcome = events.get_events(ids)
+    else:
+        intent, outcome = (None if item is None else events.get_event(item) for item in ids)
     if effect.memory_intent_event_id is not None:
         if type(intent) is not Event:
             raise ValueError

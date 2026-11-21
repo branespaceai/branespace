@@ -8,6 +8,7 @@ from branespace.data_layer.relevance.vectors.records import SPACE_COLUMNS
 
 class SQLiteMemoryCorpusStore(SelectedMemoryCorpusStore):
     _snapshot_binds = ("?", "?")
+    _observation_binds = ("?", "?")
     _encode = staticmethod(bytes)
     _decode = staticmethod(bytes)
 

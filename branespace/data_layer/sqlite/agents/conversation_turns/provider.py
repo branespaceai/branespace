@@ -354,6 +354,13 @@ class SQLiteConversationStorageProvider:
 
         return acquire_model_disclosure(self, request, context, dialect="sqlite", graph_adapter=_CONTEXT_GRAPH)
 
+    def read_committed_tool_receipt(self, history, identity, *, approval):
+        from branespace.data_layer.agent_custody.tool_invocations.readback import (
+            read_committed_tool_receipt,
+        )
+
+        return read_committed_tool_receipt(self, history, identity, approval=approval, dialect="sqlite")
+
     def function_tool_currentness_facts(self, request):
         from branespace.data_layer.agent_custody.currentness.read import (
             acquire_function_tool_currentness,

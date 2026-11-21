@@ -234,23 +234,40 @@ class MemoryCorpusContract:
             if populated:
                 self.publish((owner, observation, generation, items))
             meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
-            with self.provider.session() as session, session.read_snapshot():
-                with meter.enabled(), meter.measure("snapshot"):
-                    snapshot = session.memory_corpus.snapshot(owner=owner)
+            with (self.provider.session() as session, session.read_snapshot(),
+                  meter.enabled(), meter.measure("snapshot")):
+                snapshot = session.memory_corpus.snapshot(owner=owner)
             report = meter.report()
             self.assertTrue(report["valid"])
             self.assertEqual(report["windows"]["snapshot"]["product"]["execute"], 1)
             self.assertEqual(snapshot.generation, generation if populated else None)
             self.assertEqual(snapshot.high_water_sequence > 0, populated)
 
+    def test_observation_and_pin_are_read_at_the_same_cut(self):
+        facts = self.facts(count=8)
+        owner, observation, generation, _ = facts
+        receipt = self.publish(facts)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            store = session.memory_corpus
+            with patch.object(store, "_rows", wraps=store._rows) as reads:
+                snapshot, actual = store.snapshot_with_observation(
+                    owner=owner, observation_id=observation.observation_id,
+                    expected_generation_pin=generation.generation_pin,
+                )
+                self.assertEqual(reads.call_count, 1)
+            self.assertEqual(actual, receipt)
+            self.assertEqual(snapshot, store.snapshot(owner=owner))
+            self.assertEqual(store.snapshot_with_observation(
+                owner=owner, observation_id=observation.observation_id, expected_generation_pin=None,
+            ), (snapshot, None))
+
     def test_retained_receipt_reads_all_eight_items_in_one_statement(self):
         facts = self.facts(count=8)
         owner, observation, _, _ = facts
         published = self.publish(facts)
         meter = PortableDriverCalls(root=Path(__file__).resolve().parents[4])
-        with self.provider.session() as session, session.read_snapshot():
-            with meter.enabled(), meter.measure("receipt"):
-                actual = session.memory_corpus.read_receipt(owner=owner, observation_id=observation.observation_id)
+        with self.provider.session() as session, session.read_snapshot(), meter.enabled(), meter.measure("receipt"):
+            actual = session.memory_corpus.read_receipt(owner=owner, observation_id=observation.observation_id)
         self.assertEqual(actual, published)
         report = meter.report()
         self.assertTrue(report["valid"])

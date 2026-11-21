@@ -176,6 +176,27 @@ class SQLiteInvocationReadbackTests(InvocationReadbackContract, unittest.TestCas
     reopen = journal_fixture.SQLiteJournalTests.reopen
     parameter = "?"
 
+    def test_committed_invocation_and_approval_each_use_one_fresh_statement(self):
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        expected = self.reserved_record()
+        invocation = expected.reservation.payload["invocation_id"]
+        approval = expected.reservation.approval.payload["approval_id"]
+        with self.run_storage.read("fixture_expected_approval") as phase:
+            consumed = phase.session.tool_approvals.get_by_id(approval)
+        for identity, is_approval, value in ((invocation, False, expected), (approval, True, consumed)):
+            with self.subTest(approval=is_approval):
+                read = self.run_storage.committed_tool_receipt
+                self.assertEqual(read(identity, approval=is_approval), value)
+                meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+                with meter.enabled(), meter.measure("receipt"):
+                    self.assertEqual(read(identity, approval=is_approval), value)
+                self.assertTrue(meter.report()["valid"])
+                self.assertEqual(meter.report()["windows"]["receipt"]["product"]["execute"], 1)
+                self.assertIsNone(read(str(uuid4()), approval=is_approval))
+
     def test_combined_receipt_uses_both_canonical_identity_indexes(self):
         from branespace.data_layer.agent_custody.tool_invocations import readback
         from branespace.data_layer.transactions.query_parts import statement

@@ -33,27 +33,37 @@ from branespace.kernel.domain.models.model_invocations import (
     MODEL_INVOCATION_EVENT_SOURCE,
     MODEL_INVOCATION_STARTED_EVENT_TYPE,
 )
-from branespace.kernel.domain.substrate.branes import RelationTargetType
+from branespace.kernel.domain.substrate.branes import RelationParticipant, RelationTargetType
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 from branespace.kernel.domain.substrate.objects import ObjectId
 from branespace.kernel.ports.models.context_journal import (
     ContextToolSourceContent,
     ContextToolSourcesCommand,
 )
+from branespace.kernel.ports.substrate.events import EventReadWindow
+from branespace.kernel.ports.substrate.relations import RelationMatch, RelationTargetWindow
+from branespace.kernel.services.branes.identity_facts import require_relation_fact
 
 from .journal import _journal_transaction, _require_owned
-from .readback import _require_link
+from .readback import _event_rows, _link_rows
 from .sources import ConversationContextOwner
 
 
 def _require_disclosure(session, run_id, move_id, invocation_id, *, live=False):
     move = session.runtime.get_move(move_id)
-    intents = session.events.list_events_by_type(
-        event_types=(AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,), move_id=move_id, limit=2
-    )
-    starts = session.events.list_events_by_type(
-        event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,), invocation_id=invocation_id, limit=2
-    )
+    windows = getattr(session.events, "read_event_windows", None)
+    if windows is None:
+        intents = session.events.list_events_by_type(
+            event_types=(AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,), move_id=move_id, limit=2,
+        )
+        starts = session.events.list_events_by_type(
+            event_types=(MODEL_INVOCATION_STARTED_EVENT_TYPE,), invocation_id=invocation_id, limit=2,
+        )
+    else:
+        intents, starts = windows((
+            EventReadWindow((AGENT_RUN_MODEL_INFERENCE_INTENT_EVENT_TYPE,), 2, move_id=move_id),
+            EventReadWindow((MODEL_INVOCATION_STARTED_EVENT_TYPE,), 2, invocation_id=invocation_id),
+        ))
     if (
         move is None
         or move.run_id != run_id
@@ -217,28 +227,39 @@ class RetainedToolContext:
 
 def read_tool_source(session, owner, source):
     _require_owned(session, source.source_id, owner.principal, CONTEXT_TOOL_SOURCE_BRANE)
-    _require_link(
-        session,
-        CONVERSATION_TOOL_SOURCE,
-        (
-            ("conversation", "brane", owner.conversation_id),
-            ("source", "brane", source.source_id),
-        ),
-    )
-    relations = session.relations.list_relations_for_target_by_types(
-        target_type="brane", target_id=source.source_id, relation_types=(TOOL_SOURCE_FACT,), limit=2
-    )
-    if len(relations) != 1 or len(relations[0].participants) != 2:
+    conversation = RelationMatch(CONVERSATION_TOOL_SOURCE, (
+        RelationParticipant("conversation", RelationTargetType.BRANE, owner.conversation_id, 1),
+        RelationParticipant("source", RelationTargetType.BRANE, source.source_id, 2),
+    ))
+    content = RelationMatch(TOOL_SOURCE_CONTENT, (
+        RelationParticipant("source", RelationTargetType.BRANE, source.source_id, 1),
+        RelationParticipant("content", RelationTargetType.OBJECT, source.source_revision, 2),
+    ))
+    # Every exact fact link must occur in this target window. The second row
+    # detects ambiguity even when only one of the two links has valid roles.
+    conversation_rows, fact_rows, content_rows = _link_rows(session, (
+        conversation, RelationTargetWindow("brane", source.source_id, (TOOL_SOURCE_FACT,), 2), content,
+    ))
+    if len(conversation_rows) != 1:
+        raise ContextBudgetError("published context relation unavailable")
+    if len(fact_rows) != 1 or len(fact_rows[0].participants) != 2:
         raise ContextBudgetError("tool context source fact unavailable")
-    target = relations[0].participants[1]
+    target = fact_rows[0].participants[1]
     if target.target_type is not RelationTargetType.EVENT:
         raise ContextBudgetError("tool context source fact invalid")
-    _require_link(
-        session,
-        TOOL_SOURCE_FACT,
-        (("source", "brane", source.source_id), ("fact", "event", target.target_id)),
-    )
-    fact = session.events.get_event(target.target_id)
+    identifiers = [conversation_rows[0].source_event_id, fact_rows[0].source_event_id, target.target_id]
+    if len(content_rows) == 1:
+        identifiers.append(content_rows[0].source_event_id)
+    events = _event_rows(session, tuple(identifiers))
+    if len(events) != len(identifiers):
+        raise ContextBudgetError("published context creation evidence incomplete")
+    require_relation_fact(conversation_rows[0], events[0], relation_type=conversation.relation_type,
+                          participants=conversation.participants)
+    require_relation_fact(fact_rows[0], events[1], relation_type=TOOL_SOURCE_FACT, participants=(
+        RelationParticipant("source", RelationTargetType.BRANE, source.source_id, 1),
+        RelationParticipant("fact", RelationTargetType.EVENT, target.target_id, 2),
+    ))
+    fact = events[2]
     if (
         fact is None
         or fact.source != CONTEXT_EVENT_SOURCE
@@ -260,14 +281,10 @@ def read_tool_source(session, owner, source):
         or started.sequence >= fact.sequence
     ):
         raise ContextBudgetError("tool context source disclosure changed")
-    _require_link(
-        session,
-        TOOL_SOURCE_CONTENT,
-        (
-            ("source", "brane", source.source_id),
-            ("content", "object", source.source_revision),
-        ),
-    )
+    if len(content_rows) != 1:
+        raise ContextBudgetError("published context relation unavailable")
+    require_relation_fact(content_rows[0], events[3], relation_type=content.relation_type,
+                          participants=content.participants)
     identity = ObjectId(source.source_revision)
     metadata = session.structured_content.inspect_reference(
         brane_id=source.source_id,

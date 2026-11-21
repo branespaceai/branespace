@@ -4,7 +4,7 @@ from inspect import getattr_static
 from types import FunctionType
 
 from branespace.data_layer.agent_custody.model_start.rowsets import ModelStartRows
-from branespace.data_layer.transactions.observations import detached
+from branespace.data_layer.transactions.observations import detached, fixed_writer_reads_excluded
 from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.kernel.domain.governance.identity import PrincipalScope
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
@@ -57,6 +57,7 @@ class _ClaimReads:
         self.session, self.scope, self.adapter = session, scope, adapter
         self.transactions, self.phase = session.transactions, session.transactions._storage_phase
         self.closed, self.request, self.facts = False, None, None
+        self.steering_rows = ()
         if type(self.phase) is not StorageObservationPhase:
             raise TransactionScopeError("Model inputs require their original storage visit.")
         self.checkpoint = self.phase.read_checkpoint(scope)
@@ -100,6 +101,13 @@ class _ClaimReads:
         rows = self.adapter.model_start_rows
         return rows if rows.eligible(self.session) else None
 
+    def select_steering(self, request):
+        if request != self.request or not fixed_writer_reads_excluded(self.session):
+            return ()
+        from .steering import steering_part
+
+        return (steering_part(request, self.adapter.graph.dialect),)
+
     def steering(self):
         self.require()
         if self.facts is None or self.facts.identity is None:
@@ -114,11 +122,31 @@ class _ClaimReads:
             raise TransactionScopeError("Model steering input operation is already active.")
         store._operation_admission = (self.phase.observation.history, set(), {})
         try:
-            turn = store.turn_for_run(self.request.run_id)
+            turn = self.facts.private_turn
+            if (turn is not None and self.facts.turn is not None and turn == self.facts.turn.turn
+                    and turn.run_id == self.request.run_id and self.facts.conversation_ownership is not None
+                    and self.steering_rows == ((turn.turn_id, 0),)
+                    and fixed_writer_reads_excluded(self.session) and store._input_reads.eligible(store)
+                    and store._personal_turns is self.session.personal_turns
+                    and store._ownership is self.session.ownership
+                    and store._deletions is self.session.deletions):
+                from branespace.data_layer.agent_custody.inputs.personal_reads import (
+                    read_personal_list,
+                )
+
+                # The graph validated the current private turn and its owner. The
+                # same statement selected every historical Run correlation and
+                # proved the absence of a tombstone. Validate the complete queue.
+                store._operation_admission[1].add(turn.conversation_id)
+                store._operation_admission[2][turn.conversation_id, principal] = False
+                records = read_personal_list(store, turn.conversation_id, active=True,
+                    adapter=store._input_reads, known_turns={turn.turn_id: turn})
+            else:
+                turn = store.turn_for_run(self.request.run_id)
+                records = () if turn is None else store.list(turn.conversation_id)
             result = turn is not None and any(
                 item.mode == "steer" and item.target_turn_id == turn.turn_id
-                and item.state in {"pending", "applied"}
-                for item in store.list(turn.conversation_id)
+                and item.state in {"pending", "applied"} for item in records
             )
             self.require()
             return result

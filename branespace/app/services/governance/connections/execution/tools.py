@@ -370,25 +370,42 @@ class RemoteFunctionToolExecutor:
                     "request_commitment_digest": commitment,
                 }
             )
+            seal = None
             if value["authentication_class"] == "oauth_bearer":
+                from branespace.app.services.agents.tools.execution.provider_entry import (
+                    reserve_with_current_credential,
+                )
                 from branespace.app.services.governance.authorizations.lifecycle.refresh import (
                     OAuthRefreshUnavailable,
                 )
 
-                deadline = self._journal.preparation_deadline(approval)
-                try:
-                    self._refresh_before_reservation(prepared, deadline)
-                except (OAuthRefreshUnavailable, ValueError) as error:
-                    report_run_failure(
-                        challenge_id=approval.payload["challenge_id"],
-                        stage="credential_preparation",
-                        error=error,
+                prepared_reservation = NotImplemented
+                readiness_error = None
+                if getattr(self._refresh_before_reservation, "__func__", None) is _REFRESH_BEFORE_RESERVATION:
+                    prepared_reservation = reserve_with_current_credential(
+                        self._journal, prepared, self._admission, approval, arguments, result_limit_bytes,
                     )
-                    raise ToolOAuthPreparationUnavailable from None
+                if prepared_reservation is NotImplemented:
+                    deadline = self._journal.preparation_deadline(approval)
+                else:
+                    seal, deadline, readiness_error = prepared_reservation
+                if seal is None:
+                    try:
+                        if readiness_error is not None:
+                            raise readiness_error
+                        self._refresh_before_reservation(prepared, deadline)
+                    except (OAuthRefreshUnavailable, ValueError) as error:
+                        report_run_failure(
+                            challenge_id=approval.payload["challenge_id"],
+                            stage="credential_preparation",
+                            error=error,
+                        )
+                        raise ToolOAuthPreparationUnavailable from None
             # Only this exact Run's concrete admission gate can consume approval.
-            seal = self._journal.reserve(
-                approval=approval, arguments=arguments, result_limit_bytes=result_limit_bytes
-            )
+            if seal is None:
+                seal = self._journal.reserve(
+                    approval=approval, arguments=arguments, result_limit_bytes=result_limit_bytes
+                )
             invocation_id = self._journal.inspect(seal).reservation.payload["invocation_id"]
             report_home = prepared._catalog._authority._home
             context, entered = None, False
@@ -880,6 +897,7 @@ class RemoteFunctionToolExecutor:
         raise TypeError("remote_tool_executor_is_nonserializable")
 
 
+_REFRESH_BEFORE_RESERVATION = RemoteFunctionToolExecutor._refresh_before_reservation
 _RESULT_STAGING = tuple((name, getattr(RemoteFunctionToolExecutor, name))
                         for name in ("_result_frame", "_observation", "_settle"))
 _CUSTODY_STAGING = tuple((name, getattr(RunToolCustody, name))

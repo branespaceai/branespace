@@ -109,7 +109,7 @@ def create_catalog_bearer_custody(context):
     return _make_catalog_custody(context, current, require_current, lambda: _read_bearer(context, metadata))
 
 
-def _make_catalog_custody(context, current, require_current, read_bearer):
+def _make_catalog_custody(context, current, require_current, read_bearer, *, scan_lifetime=None):
     return McpBearerResponseCustody(
         operation_id=context._record.payload["operation_id"],
         source_binding_digest=context._requirement.selection.source_binding.digest,
@@ -119,6 +119,7 @@ def _make_catalog_custody(context, current, require_current, read_bearer):
         dispatch_fence_digest=current.dispatch_fact["dispatch_fence_digest"],
         normalized_limit=MCP_NORMALIZED_RESPONSE_LIMIT,
         require_current=require_current,
+        require_scan_lifetime=scan_lifetime,
         read_bearer=read_bearer,
         invalidate_recipient=lambda: _invalidate(context),
         **context._record.payload["credential_fences"],
@@ -170,8 +171,9 @@ def release_catalog_oauth(context):
         observed, selected = require_catalog_bearer_current(context)
         if releasing:
             local()
+            expected_fence = current.dispatch_fact["dispatch_fence_digest"]
             if (selected != metadata or observed.record != record
-                    or observed.dispatch_fact["dispatch_fence_digest"] != current.dispatch_fact["dispatch_fence_digest"]):
+                    or observed.dispatch_fact["dispatch_fence_digest"] != expected_fence):
                 raise ValueError("catalog_bearer_unavailable")
 
     def read_bearer():
@@ -190,7 +192,7 @@ def release_catalog_oauth(context):
     local()
     if context._bearer is not None:
         raise ValueError("catalog_bearer_unavailable")
-    custody = _make_catalog_custody(context, current, require_current, read_bearer)
+    custody = _make_catalog_custody(context, current, require_current, read_bearer, scan_lifetime=local)
     context._bearer = custody
     try:
         return custody.release_oauth_access_token()

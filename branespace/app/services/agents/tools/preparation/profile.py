@@ -7,7 +7,7 @@ must come from the existing paired preparation owner.
 
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from threading import get_ident
@@ -379,6 +379,7 @@ def prepare_function_tool_profile(
     _retained_remote_tools: tuple[PreparedRemoteFunctionTool, ...] | None = None,
     _retained_model: PreparedFunctionToolModel | None = None,
     _read_cancellation=None,
+    _start_observations=None,
 ) -> PreparedFunctionToolProfile:
     try:
         validate_preset_id(preset_id)
@@ -407,6 +408,7 @@ def prepare_function_tool_profile(
                     _retained_remote_tools,
                     _retained_model,
                     _read_cancellation,
+                    **({"start_observations": _start_observations} if _start_observations is not None else {}),
                 )
             )
     except (
@@ -454,6 +456,7 @@ def _prepare(
     retained_remote_tools,
     retained_model=None,
     read_cancellation=None,
+    *, start_observations=None,
 ):
     from branespace.app.services.agents.tools.authority.binding_observation import (
         original_profile_configuration,
@@ -467,6 +470,7 @@ def _prepare(
         if original_profile_configuration(profile):
             profile = _prepare_profile_current(
                 profile, remote_catalog, retained_remote_tools, rebuild_stale=True, read_cancellation=read_cancellation,
+                start_observations=start_observations,
             )
             if profile is not None:
                 return profile
@@ -483,6 +487,7 @@ def _prepare(
     return _prepare_profile_current(
         _materialize_profile(home, roots, mounted, configuration, read_cancellation),
         remote_catalog, retained_remote_tools, read_cancellation=read_cancellation,
+        start_observations=start_observations,
     )
 
 
@@ -512,6 +517,7 @@ def _materialize_profile(home, roots, mounted, configuration, read_cancellation=
 
 def _prepare_profile_current(
     profile, remote_catalog, retained_remote_tools, *, rebuild_stale=False, read_cancellation=None,
+    start_observations=None,
 ):
     from .services import original_service_preparation, prepare_profile_tool_services
 
@@ -520,10 +526,10 @@ def _prepare_profile_current(
     join_services = original_service_preparation()
     if not join_services:
         if read_cancellation is not None:
-            with profile_read_session(home, agent.generation) as session:
+            with profile_read_session(home, agent.generation, read_cancellation=read_cancellation) as session:
                 read_cancellation(session)
         profile = replace(profile, _host_tool_services=prepare_profile_tool_services(profile))
-    with profile_read_session(home, agent.generation) as session:
+    with profile_read_session(home, agent.generation, read_cancellation=read_cancellation) as session:
         if read_cancellation is not None:
             read_cancellation(session)
         try:
@@ -547,11 +553,16 @@ def _prepare_profile_current(
         )
         if current_computer != profile.computer_resource_reference:
             raise FunctionToolProfileUnavailable("function_tool_profile_computer_changed")
-        profile = replace(profile, remote_tools=prepare_remote_function_tools(
-            catalog=remote_catalog, bindings=record.document.function_tool_bindings,
-            home=home, roots=roots, mounted=mounted, _retained=retained_remote_tools,
-            _storage_session=session,
-        ))
+        # Acquire the first saved catalog on the same prompt owner that will
+        # later check the reviewed binding and submit the turn. Its lookup
+        # still validates the direct grant and OAuth recipient at each exit.
+        observations = None if start_observations is None else start_observations(profile)
+        with nullcontext() if observations is None else observations.bind_session(session):
+            profile = replace(profile, remote_tools=prepare_remote_function_tools(
+                catalog=remote_catalog, bindings=record.document.function_tool_bindings,
+                home=home, roots=roots, mounted=mounted, _retained=retained_remote_tools,
+                _storage_session=session,
+            ))
     require_profile_readiness_after_read(profile, ())
     return profile
 

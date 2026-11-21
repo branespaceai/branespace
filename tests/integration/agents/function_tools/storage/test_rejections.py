@@ -428,8 +428,13 @@ class SQLiteRejectionTests(SelectedRejectionContract, unittest.TestCase):
                 reader.tool_rejections.list_for_run(self.claim.run.id)
             finally:
                 connection.set_trace_callback(None)
-            queries = [query for query in statements if "json_extract(payload_json" in query]
+            queries = [query for query in statements if "json_extract(" in query
+                       and ("$.source_model_move_id" in query or "$.run_id" in query)]
             self.assertEqual(len(queries), 3)
+            ledger, = (query for query in queries if "$.run_id" in query)
+            self.assertIn("LEFT JOIN jobs", ledger)
+            self.assertFalse(any(query.startswith("SELECT * FROM runs") or
+                                 query.startswith("SELECT * FROM jobs") for query in statements))
             for query in queries:
                 plan = repr(
                     [tuple(row) for row in connection.execute("EXPLAIN QUERY PLAN " + query)]

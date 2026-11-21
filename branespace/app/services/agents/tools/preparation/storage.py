@@ -29,20 +29,21 @@ def runtime_storage_provider(home, generation):
 
 
 @contextmanager
-def profile_read_session(home, generation):
+def profile_read_session(home, generation, *, read_cancellation=None):
     """One read owned by the mounted publication's exact storage/history pins."""
     provider = runtime_storage_provider(home, generation)
     publication = generation._publication_metadata
-    with (
-        provider.phase_session(readonly=True, expected_history=publication.history) as owner,
-        admitted_publication_read(provider, owner, publication) as (session, history),
-    ):
-        if history != publication.history:
-            raise ValueError("profile_runtime_history_changed")
-        changes = session.preparation_changes.read(cursor=publication.cursor, runtime_only=True)
-        if changes.invalidate_all or changes.changed_keys:
-            raise ValueError("profile_runtime_publication_changed")
-        yield session
+    from .observations import select_pending_input
+
+    with provider.phase_session(readonly=True, expected_history=publication.history) as owner:
+        select_pending_input(owner, read_cancellation)
+        with admitted_publication_read(provider, owner, publication) as (session, history):
+            if history != publication.history:
+                raise ValueError("profile_runtime_history_changed")
+            changes = session.preparation_changes.read(cursor=publication.cursor, runtime_only=True)
+            if changes.invalidate_all or changes.changed_keys:
+                raise ValueError("profile_runtime_publication_changed")
+            yield session
     cleanup = getattr(session, "_fact_cleanup_receipt", None)
     if cleanup is not None and cleanup.confirmed is not True:
         raise ValueError("profile_runtime_read_cleanup_unconfirmed")

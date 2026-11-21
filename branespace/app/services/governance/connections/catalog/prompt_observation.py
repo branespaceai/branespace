@@ -50,6 +50,9 @@ def saved_catalog_facts(owner, *, revision, snapshot_id, readiness_revision, sel
         original, _, _ = lineage
         record = original.record.payload
         source_id = record["authority_scope"]["remote_source_id"]
+        acquire = getattr(type(store), "acquire_saved_binding_inputs", None)
+        if acquire is not None:
+            acquire(store, source_id, record["connection_id"])
         saved = storage.remote_client_selections.get(remote_client_selection_id(
             source_id=source_id, connection_id=record["connection_id"],
         ))
@@ -74,10 +77,21 @@ def saved_catalog_facts(owner, *, revision, snapshot_id, readiness_revision, sel
     # This acquisition contains only canonical storage facts. Temporary
     # discovery owners and mounted DTO identities are not dependencies; runtime
     # materialization and current authority remain with each caller below.
-    return observations.read_in_session(storage, (
-        "catalog.facts", revision, snapshot_id,
-        readiness_revision, selected_definitions, reader_key,
-    ), read, dependency="catalog", skip_result=None)
+    def key(witness):
+        return "catalog.facts", revision, snapshot_id, witness, selected_definitions, reader_key
+
+    from branespace.app.services.agents.tools.preparation.observations import (
+        PreparationObservations,
+    )
+
+    if readiness_revision is not None and type(observations) is PreparationObservations:
+        # Profile preparation asked for the latest witness and pinned the
+        # revision it received. That very witness also satisfies its exact
+        # revision selector as long as the catalog dependency is unchanged.
+        latest = observations.retained_in_session(storage, key(None), dependency="catalog")
+        if type(latest) is SavedCatalogFacts and latest.lineage[1] == readiness_revision:
+            return latest
+    return observations.read_in_session(storage, key(readiness_revision), read, dependency="catalog", skip_result=None)
 
 
 def checked_selection(owner, read, *, expected, generation, storage, observations, published_inputs):

@@ -186,6 +186,15 @@ class HistoryBoundStorage:
             reader = getattr(self.native, "model_disclosure_facts", None)
             return NotImplemented if reader is None else reader(request, context)
 
+    def read_committed_tool_receipt(self, history, identity, *, approval):
+        if history != self.binding.admission:
+            raise CoreStorageUnavailable("Tool receipt differs from admitted history.")
+        read = getattr(self.native, "read_committed_tool_receipt", None)
+        if read is None:
+            return NotImplemented
+        with admitted_history(self.binding):
+            return read(history, identity, approval=approval)
+
     def function_tool_currentness_facts(self, request):
         if request.history != self.binding.admission:
             raise CoreStorageUnavailable("Selected Run facts differ from admitted history.")

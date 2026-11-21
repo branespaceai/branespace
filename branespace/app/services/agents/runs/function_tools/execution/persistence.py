@@ -188,6 +188,27 @@ class RunStorage:
 
         return public_catalog_composition_supported(self._provider)
 
+    def committed_tool_receipt(self, identity, *, approval):
+        """Independently confirm an ordinary tool receipt in a fresh statement."""
+        from branespace.app.runtime.storage.managed_history import has_native_phase_reader
+
+        if (type(self) is not RunStorage or not has_native_phase_reader(self._provider)
+                or any(getattr(method := getattr(self, name), "__func__", None) is not original
+                       or getattr(method, "__self__", None) is not self for name, original in _TOOL_RECEIPT_READERS)):
+            return NotImplemented
+        self._require_available("tool_committed_receipt")
+        self._observing = True
+        try:
+            with plugin_runtime_callback_gate(), self._decoded_events():
+                result = self._provider.read_committed_tool_receipt(self._history, identity, approval=approval)
+        except BaseException:
+            self._discard_prompt_observations()
+            raise
+        finally:
+            self._observing = False
+        self._require_available("tool_committed_receipt")
+        return result
+
     def currentness_facts(self, request):
         """One closed acquisition; no fake phase or participant escapes cleanup."""
         self._require_available("model_currentness_facts")
@@ -454,3 +475,7 @@ _PUBLIC_CURRENTNESS_DISPATCH = tuple(
     (name, value) for name, value in vars(RunStorage).items()
     if type(value) in (FunctionType, staticmethod, classmethod, property)
 )
+
+_TOOL_RECEIPT_READERS = tuple((name, getattr(RunStorage, name)) for name in (
+    "read", "_admission", "_observed_session", "require_phase", "_require_available", "_decoded_events",
+))

@@ -9,11 +9,22 @@ from typing import Any
 
 from pymysql import Connection, Error
 
+from branespace.data_layer.agent_custody.tool_invocations.pending_history import (
+    capture_history_readers,
+    pending_history_inputs,
+    read_budget_parents,
+)
 from branespace.data_layer.agent_custody.tool_invocations.readback import (
     read_invocation_dependencies,
     read_invocation_rows,
 )
-from branespace.data_layer.agent_custody.tool_invocations.readback_set import read_invocations
+from branespace.data_layer.agent_custody.tool_invocations.readback_set import (
+    final_invocation_record,
+    read_invocation_history,
+    read_invocations,
+    require_unused_reservation,
+    transition_prefix,
+)
 from branespace.data_layer.mysql.database.snapshots import authority_snapshot
 from branespace.data_layer.mysql.database.statements import row as native_row
 from branespace.data_layer.mysql.database.statements import rows as native_rows
@@ -176,7 +187,7 @@ class MySQLToolInvocationStore:
                 ),
                 (after_invocation_id, limit),
             )
-            records = tuple(self._read(row["invocation_id"]) for row in rows)
+            records = read_invocation_history(self, rows, dialect="mysql", implementations=_READBACK_READERS)
             if any(
                 record is None
                 or record.dispatch is None
@@ -357,13 +368,15 @@ class MySQLToolInvocationStore:
         with self._mutation(scope):
             exact = ToolInvocationReservation(reservation.payload)
             self.require_oauth_fence(exact)
-            if self._read(exact.payload["invocation_id"]) is not None:
-                raise ToolInvocationPersistenceError("tool_invocation_identity_reused")
             approved = exact.approval
-            if self._approvals.get_by_id(approved.payload["approval_id"]) != approved:
-                raise ToolInvocationPersistenceError("tool_approval_compare_and_set_lost")
-            self._require_live(exact)
-            self._require_new_move_prefix(exact)
+            require_unused_reservation(self, exact, dialect="mysql", implementations=_READBACK_READERS)
+            from branespace.data_layer.agent_custody.tool_invocations.commands import (
+                confirmed_reservation_prefix,
+            )
+
+            if not confirmed_reservation_prefix(self, exact):
+                self._require_live(exact)
+                self._require_new_move_prefix(exact)
             self._require_budget(exact)
             if approved.delegated:
                 self._approvals.delegations.require_available(
@@ -371,33 +384,39 @@ class MySQLToolInvocationStore:
                 )
             if approved.remembered:
                 self._approvals.remembered.require_operation(approved, current=True)
-            event = self._events.append(
-                event_type=TOOL_INVOCATION_RESERVED_EVENT,
-                source=TOOL_INVOCATION_EVENT_SOURCE,
-                actor_id=approved.actor_id,
-                payload=exact.reserved_fact(),
+            from branespace.data_layer.agent_custody.tool_invocations.reservation import (
+                publish_consumed_reservation,
             )
-            self._branes.create_brane(
-                brane_id=exact.payload["invocation_id"],
-                brane_type=TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
-                source_event_id=event.id,
-            )
-            self._relations.create_relation(
-                relation_id=exact.payload["invocation_id"],
-                relation_type=TOOL_INVOCATION_RELATION_TYPE,
-                participants=_participants(exact, event.id),
-                source_event_id=event.id,
-            )
-            self._approvals.compare_and_set(
-                scope=scope,
-                expected=approved,
-                replacement=approved.transition(
-                    "consumed", expected_revision=2, now=exact.payload["issued_at"]
-                ),
-                transitioned_at=exact.payload["issued_at"],
-                reservation=exact,
-            )
-            result = self._read(exact.payload["invocation_id"])
+
+            if not publish_consumed_reservation(self, scope, exact, _participants):
+                event = self._events.append(
+                    event_type=TOOL_INVOCATION_RESERVED_EVENT,
+                    source=TOOL_INVOCATION_EVENT_SOURCE,
+                    actor_id=approved.actor_id,
+                    payload=exact.reserved_fact(),
+                )
+                self._branes.create_brane(
+                    brane_id=exact.payload["invocation_id"],
+                    brane_type=TOOL_INVOCATION_RESERVATION_SCHEMA_ID,
+                    source_event_id=event.id,
+                )
+                self._relations.create_relation(
+                    relation_id=exact.payload["invocation_id"],
+                    relation_type=TOOL_INVOCATION_RELATION_TYPE,
+                    participants=_participants(exact, event.id),
+                    source_event_id=event.id,
+                )
+                self._approvals.compare_and_set(
+                    scope=scope,
+                    expected=approved,
+                    replacement=approved.transition(
+                        "consumed", expected_revision=2, now=exact.payload["issued_at"]
+                    ),
+                    transitioned_at=exact.payload["issued_at"],
+                    reservation=exact,
+                )
+            result = final_invocation_record(self, exact.payload["invocation_id"], dialect="mysql",
+                                             implementations=_READBACK_READERS)
             if result is None or result.reservation != exact or result.revision != 1:
                 raise ToolInvocationPersistenceError("tool_reservation_readback_uncertain")
             return result
@@ -411,10 +430,8 @@ class MySQLToolInvocationStore:
         protected_resource_dispatch: Mapping[str, Any] | None = None,
     ) -> ToolInvocationRecord:
         with self._mutation(scope):
-            current = self._require_current(expected)
-            if current.revision != 1:
-                raise ToolInvocationPersistenceError("tool_dispatch_already_consumed")
-            self._require_live(current.reservation)
+            current = transition_prefix(self, expected, settling=False, dialect="mysql",
+                                        implementations=_READBACK_READERS)
             self.require_oauth_fence(current.reservation)
             fact = tool_invocation_dispatch_fact(
                 current.reservation,
@@ -427,7 +444,8 @@ class MySQLToolInvocationStore:
                 actor_id=current.reservation.approval.actor_id,
                 payload=fact,
             )
-            result = self._read(current.reservation.payload["invocation_id"])
+            result = final_invocation_record(self, current.reservation.payload["invocation_id"], dialect="mysql",
+                                             implementations=_READBACK_READERS)
             if result is None or result.dispatch != fact:
                 raise ToolInvocationPersistenceError("tool_dispatch_readback_uncertain")
             return result
@@ -506,10 +524,8 @@ class MySQLToolInvocationStore:
         settled_at: str,
     ) -> ToolInvocationRecord:
         with self._mutation(scope):
-            current = self._require_current(expected, check_move_state=False)
-            if current.settlement is not None:
-                raise ToolInvocationPersistenceError("tool_settlement_already_recorded")
-            self._require_live(current.reservation, move_state="completed")
+            current = transition_prefix(self, expected, settling=True, dialect="mysql",
+                                        implementations=_READBACK_READERS)
             fact = tool_invocation_settlement_fact(
                 current.reservation,
                 observation=observation,
@@ -524,18 +540,20 @@ class MySQLToolInvocationStore:
                 actor_id=current.reservation.approval.actor_id,
                 payload=fact,
             )
-            result = self._read(current.reservation.payload["invocation_id"])
+            result = final_invocation_record(self, current.reservation.payload["invocation_id"], dialect="mysql",
+                                             implementations=_READBACK_READERS)
             if result is None or result.settlement != fact:
                 raise ToolInvocationPersistenceError("tool_settlement_readback_uncertain")
             return result
 
     def _require_current(
-        self, expected: ToolInvocationRecord, *, check_move_state: bool = True
+        self, expected: ToolInvocationRecord, *, check_move_state: bool = True, _acquired=None
     ) -> ToolInvocationRecord:
         if type(expected) is not ToolInvocationRecord:
             raise ToolInvocationPersistenceError("tool_invocation_record_invalid")
         current = self._read(
-            expected.reservation.payload["invocation_id"], check_move_state=check_move_state
+            expected.reservation.payload["invocation_id"], check_move_state=check_move_state,
+            **({} if _acquired is None else {"_acquired": _acquired}),
         )
         if current is not None and (not check_move_state):
             if (
@@ -598,19 +616,22 @@ class MySQLToolInvocationStore:
 
     def _require_budget(self, reservation: ToolInvocationReservation) -> None:
         approval = reservation.approval.payload
-        ordinal = self._available_call_ordinal(
-            job_id=approval["job_id"],
-            run_id=approval["run_id"],
-            worker_generation=approval["worker_generation"],
-            source_model_move_id=approval["source_model_move_id"],
-            proposal_id=approval["proposal_id"],
-            binding_digest=approval["saved_profile_tool_binding_digest"],
-            limits=RunToolLimits(reservation.payload["limits"]),
-            argument_bytes=reservation.payload["argument_bytes"],
-            result_limit_bytes=reservation.payload["result_limit_bytes"],
-            pending_move_id=reservation.payload["move_id"],
-            nonce=reservation.payload["nonce"],
-        )
+        with pending_history_inputs(self, dialect="mysql", implementations=_PENDING_HISTORY_READERS,
+                                   reservations_query=_PENDING_RESERVATIONS_QUERY) as inputs:
+            ordinal = self._available_call_ordinal(
+                job_id=approval["job_id"],
+                run_id=approval["run_id"],
+                worker_generation=approval["worker_generation"],
+                source_model_move_id=approval["source_model_move_id"],
+                proposal_id=approval["proposal_id"],
+                binding_digest=approval["saved_profile_tool_binding_digest"],
+                limits=RunToolLimits(reservation.payload["limits"]),
+                argument_bytes=reservation.payload["argument_bytes"],
+                result_limit_bytes=reservation.payload["result_limit_bytes"],
+                pending_move_id=reservation.payload["move_id"],
+                nonce=reservation.payload["nonce"],
+                **({} if inputs is None else {"_history_inputs": inputs}),
+            )
         if approval["call_ordinal"] != ordinal:
             raise ToolInvocationPersistenceError("tool_call_budget_exhausted")
 
@@ -634,7 +655,11 @@ class MySQLToolInvocationStore:
         proposals, unsettled effects, and exhausted/disabled lanes are not a
         safe empty prefix.
         """
-        with self._read_boundary(), authority_snapshot(self._connection, self._transactions):
+        with (
+            self._read_boundary(), authority_snapshot(self._connection, self._transactions),
+            pending_history_inputs(self, dialect="mysql", implementations=_PENDING_HISTORY_READERS,
+                                   reservations_query=_PENDING_RESERVATIONS_QUERY) as inputs,
+        ):
             return self._available_call_ordinal(
                 job_id=job_id,
                 run_id=run_id,
@@ -645,6 +670,7 @@ class MySQLToolInvocationStore:
                 limits=limits,
                 argument_bytes=argument_bytes,
                 result_limit_bytes=result_limit_bytes,
+                **({} if inputs is None else {"_history_inputs": inputs}),
             )
 
     def _available_call_ordinal(
@@ -661,28 +687,20 @@ class MySQLToolInvocationStore:
         result_limit_bytes,
         pending_move_id=None,
         nonce=None,
+        _history_inputs=None,
     ):
         for identity in (job_id, run_id, worker_generation, source_model_move_id, proposal_id):
             require_correlation_id(identity)
         require_digest(binding_digest)
-        if (
-            native_row(
-                self._connection,
-                (
-                    "SELECT 1 FROM events WHERE event_type = %(1)s AND ((CASE WHEN "
-                    "CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, "
-                    "'$.source_model_move_id')) COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                    "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.source_model_move_id')) "
-                    "COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
-                    "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.source_model_move_id')) "
-                    "COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                    "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.source_model_move_id')) "
-                    "COLLATE utf8mb4_0900_bin) END END)) = %(2)s LIMIT 1"
-                ),
-                (TOOL_PROPOSAL_REJECTED_EVENT, source_model_move_id),
-            )
-            is not None
-        ):
+        acquired = None
+        if _history_inputs is None:
+            rejected = native_row(self._connection, _PENDING_REJECTION_QUERY,
+                                  (TOOL_PROPOSAL_REJECTED_EVENT, source_model_move_id)) is not None
+        else:
+            acquired = _history_inputs.acquire(run_id=run_id, job_id=job_id,
+                                               rejection=(source_model_move_id, _PENDING_REJECTION_QUERY))
+            rejected = _history_inputs.rejected()
+        if rejected:
             raise ToolInvocationPersistenceError("tool_proposal_already_rejected")
         if (
             type(limits) is not RunToolLimits
@@ -693,36 +711,14 @@ class MySQLToolInvocationStore:
         ):
             raise ToolInvocationPersistenceError("tool_run_budget_binding_changed")
         limits = limits.payload
-        rows = native_rows(
-            self._connection,
-            (
-                "SELECT ((CASE WHEN CHAR_LENGTH(CASE WHEN "
-                "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.invocation_id')) COLLATE "
-                "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
-                "'$.invocation_id')) COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
-                "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.invocation_id')) COLLATE "
-                "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
-                "'$.invocation_id')) COLLATE utf8mb4_0900_bin) END END)) AS invocation_id "
-                "FROM events WHERE source = %(1)s AND event_type = %(2)s AND ((CASE WHEN "
-                "CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, '$.run_id')) "
-                "COLLATE utf8mb4_0900_bin)='STRING' THEN "
-                "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.run_id')) COLLATE "
-                "utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
-                "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.run_id')) COLLATE "
-                "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
-                "'$.run_id')) COLLATE utf8mb4_0900_bin) END END)) = %(3)s ORDER BY "
-                "sequence LIMIT %(4)s"
-            ),
-            (
-                TOOL_INVOCATION_EVENT_SOURCE,
-                TOOL_INVOCATION_RESERVED_EVENT,
-                run_id,
-                MAX_TOOL_CALLS + 1,
-            ),
+        rows = (
+            acquired if acquired is not None else
+            native_rows(self._connection, _PENDING_RESERVATIONS_QUERY,
+                        (TOOL_INVOCATION_EVENT_SOURCE, TOOL_INVOCATION_RESERVED_EVENT, run_id, MAX_TOOL_CALLS + 1))
         )
         if len(rows) >= MAX_TOOL_CALLS:
             raise ToolInvocationPersistenceError("tool_call_budget_exhausted")
-        previous = [self._read(row["invocation_id"]) for row in rows]
+        previous = read_invocation_history(self, rows, dialect="mysql", implementations=_READBACK_READERS)
         for record in previous:
             if (
                 record is None
@@ -743,9 +739,9 @@ class MySQLToolInvocationStore:
         expected_moves = {record.reservation.payload["move_id"] for record in previous}
         if pending_move_id is not None:
             expected_moves.add(pending_move_id)
-        moves = self._runtime.list_moves_for_run(run_id)
+        moves, run, job = read_budget_parents(self, run_id, job_id, _history_inputs, _PENDING_HISTORY_READERS,
+                                              pending_move_id=pending_move_id)
         completed_prefix = moves if pending_move_id is None else moves[:-1]
-        run, job = (self._runtime.get_run(run_id), self._runtime.get_job(job_id))
         if (
             run is None
             or job is None
@@ -847,6 +843,38 @@ _READBACK_READERS = graph_reader_implementations(
     MySQLBraneStore, MySQLRelationStore, MySQLRuntimeStore,
     MySQLToolDelegationStore, MySQLRememberedToolApprovalStore,
     MySQLEventStore, MySQLBraneStore, MySQLEventStore, MySQLBraneStore,
+)
+
+
+_PENDING_REJECTION_QUERY = (
+    'SELECT 1 FROM events WHERE event_type = %(1)s AND ((CASE WHEN CHAR_LENGTH(CASE WHEN '
+    "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.source_model_move_id')) COLLATE "
+    "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
+    "'$.source_model_move_id')) COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
+    "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.source_model_move_id')) COLLATE "
+    "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
+    "'$.source_model_move_id')) COLLATE utf8mb4_0900_bin) END END)) = %(2)s LIMIT 1"
+)
+_PENDING_RESERVATIONS_QUERY = (
+    "SELECT ((CASE WHEN CHAR_LENGTH(CASE WHEN "
+    "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.invocation_id')) COLLATE "
+    "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
+    "'$.invocation_id')) COLLATE utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
+    "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.invocation_id')) COLLATE "
+    "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
+    "'$.invocation_id')) COLLATE utf8mb4_0900_bin) END END)) AS invocation_id "
+    "FROM events WHERE source = %(1)s AND event_type = %(2)s AND ((CASE WHEN "
+    "CHAR_LENGTH(CASE WHEN (JSON_TYPE(JSON_EXTRACT(payload_json, '$.run_id')) "
+    "COLLATE utf8mb4_0900_bin)='STRING' THEN "
+    "(JSON_UNQUOTE(JSON_EXTRACT(payload_json, '$.run_id')) COLLATE "
+    "utf8mb4_0900_bin) END)<=4000 THEN CASE WHEN "
+    "(JSON_TYPE(JSON_EXTRACT(payload_json, '$.run_id')) COLLATE "
+    "utf8mb4_0900_bin)='STRING' THEN (JSON_UNQUOTE(JSON_EXTRACT(payload_json, "
+    "'$.run_id')) COLLATE utf8mb4_0900_bin) END END)) = %(3)s ORDER BY "
+    "sequence LIMIT %(4)s"
+)
+_PENDING_HISTORY_READERS = capture_history_readers(
+    MySQLToolInvocationStore, MySQLRuntimeStore, _READBACK_READERS,
 )
 
 

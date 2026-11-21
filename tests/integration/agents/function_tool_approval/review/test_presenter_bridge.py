@@ -122,7 +122,7 @@ class FunctionToolOperationPresenterTests(unittest.TestCase):
             finally:
                 snapshot = response.result(timeout=10)
         self.assertEqual(refused.observation.payload["diagnostic_code"], "approval_denied")
-        self.assertEqual(self.f.owner._store.get_by_id(snapshot.approval_id).payload["revision"], 2)
+        self.assertEqual(self.f.owner._read_approval(snapshot.approval_id).payload["revision"], 2)
         self.f.assert_no_tool_move()
 
     def test_refresh_discards_the_shared_run_facts_immediately_before_waiting(self):
@@ -194,32 +194,22 @@ class FunctionToolOperationPresenterTests(unittest.TestCase):
                 copier(self.presenter)
 
     def test_explicit_host_shutdown_wakes_owner_and_never_fabricates_denial(self):
-        published, checking, closed = Event(), Event(), Event()
-        original_publish = self.presenter._publish
-        original_resolve = self.f.owner._resolve_presenter
+        parked = Event()
+        original_wait = self.presenter._wake.wait
 
-        def publish(state, *args):
-            original_publish(state, *args)
-            if state == "pending":
-                published.set()
-
-        def resolve(**options):
-            if published.is_set():
-                checking.set()
-                self.assertTrue(closed.wait(timeout=5))
-            return original_resolve(**options)
+        def wait(*args):
+            parked.set()
+            return original_wait(*args)
 
         def browser():
             snapshot = self.pending()
-            self.assertTrue(checking.wait(timeout=5))
+            self.assertTrue(parked.wait(timeout=5))
             self.presenter.close()
-            closed.set()
             return snapshot
 
         with (
             ThreadPoolExecutor(max_workers=1) as pool,
-            patch.object(self.presenter, "_publish", side_effect=publish),
-            patch.object(self.f.owner, "_resolve_presenter", side_effect=resolve),
+            patch.object(self.presenter._wake, "wait", side_effect=wait),
         ):
             response = pool.submit(self.browser, browser)
             try:
@@ -228,7 +218,7 @@ class FunctionToolOperationPresenterTests(unittest.TestCase):
             finally:
                 snapshot = response.result(timeout=10)
         self.assertEqual(
-            self.f.owner._store.get_by_id(snapshot.approval_id).payload["state"], "prepared"
+            self.f.owner._read_approval(snapshot.approval_id).payload["state"], "prepared"
         )
         self.assertIsNone(
             self.f.registry.resolve_tool_operation_session(
@@ -239,10 +229,10 @@ class FunctionToolOperationPresenterTests(unittest.TestCase):
         self.f.assert_no_tool_move()
 
     def test_lost_approval_acknowledgement_reaches_browser_without_retry_or_dispatch(self):
-        original = self.f.owner._store.get_by_id
+        original = self.f.owner._read_approval
 
-        def read(identity):
-            value = original(identity)
+        def read(identity, *, phase=None):
+            value = original(identity, phase=phase)
             if (
                 value is not None
                 and not self.f.h.connection.in_transaction
@@ -266,7 +256,7 @@ class FunctionToolOperationPresenterTests(unittest.TestCase):
 
         with (
             ThreadPoolExecutor(max_workers=1) as pool,
-            patch.object(self.f.owner._store, "get_by_id", side_effect=read),
+            patch.object(self.f.owner, "_read_approval", side_effect=read),
         ):
             response = pool.submit(self.browser, browser)
             try:

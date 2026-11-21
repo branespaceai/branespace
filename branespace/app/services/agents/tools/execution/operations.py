@@ -187,9 +187,21 @@ class FunctionToolInvocationJournal:
         if phase is not None:
             self._require_storage(phase)
             return phase.session.tool_invocations.get(invocation_id)
+        record = self._committed_receipt(invocation_id, approval=False)
+        if record is not NotImplemented:
+            return record
         with self._storage.read("tool_invocation_readback") as phase:
             self._require_storage(phase)
             return phase.session.tool_invocations.get(invocation_id)
+
+    def _committed_receipt(self, identity, *, approval):
+        require_storage = self._require_storage
+        if (getattr(require_storage, "__func__", None) is not _REQUIRE_STORAGE
+                or getattr(require_storage, "__self__", None) is not self):
+            return NotImplemented
+        if self._history != self._storage.history:
+            raise ToolInvocationJournalError("tool_journal_storage_changed")
+        return self._storage.committed_tool_receipt(identity, approval=approval)
 
     def _check(self) -> None:
         if self._closed or self._busy or get_ident() != self._thread:
@@ -235,23 +247,25 @@ class FunctionToolInvocationJournal:
                     raise ToolInvocationJournalError("tool_journal_currentness_invalid")
                 now = tool_timestamp(self._now())
                 started = self._monotonic_time()
-                remaining = self._run_deadline_monotonic - started
-                deadline = min(
-                    now + timedelta(seconds=min(MAX_TOOL_OPERATION_SECONDS, remaining)),
-                    tool_timestamp(approval.payload["deadline"]),
-                    tool_timestamp(self._limits.payload["deadline"]),
-                )
-                if deadline <= now:
-                    raise ToolInvocationJournalError("tool_journal_approval_expired")
-                retained = self._preparation_deadlines.setdefault(
-                    approval.digest,
-                    (int(deadline.timestamp() * 1000), started + (deadline - now).total_seconds()),
-                )
-                if retained[0] <= int(now.timestamp() * 1000) or retained[1] <= started:
-                    raise ToolInvocationJournalError("tool_journal_approval_expired")
-                return retained[0]
+                return self._retain_preparation_deadline(approval, now, started)
 
         return self._with_presenter(approval, read)
+
+    def _retain_preparation_deadline(self, approval, now, started):
+        remaining = self._run_deadline_monotonic - started
+        deadline = min(
+            now + timedelta(seconds=min(MAX_TOOL_OPERATION_SECONDS, remaining)),
+            tool_timestamp(approval.payload["deadline"]),
+            tool_timestamp(self._limits.payload["deadline"]),
+        )
+        if deadline <= now:
+            raise ToolInvocationJournalError("tool_journal_approval_expired")
+        retained = self._preparation_deadlines.setdefault(
+            approval.digest, (int(deadline.timestamp() * 1000), started + (deadline - now).total_seconds()),
+        )
+        if retained[0] <= int(now.timestamp() * 1000) or retained[1] <= started:
+            raise ToolInvocationJournalError("tool_journal_approval_expired")
+        return retained[0]
 
     def reserve(
         self,
@@ -271,7 +285,7 @@ class FunctionToolInvocationJournal:
             ),
         )
 
-    def _reserve(self, *, approval, arguments, result_limit_bytes, oauth_fences):
+    def _reserve(self, *, approval, arguments, result_limit_bytes, oauth_fences, _credential_read=None):
         self._check()
         if self._seal is not None or self._stopped or type(approval) is not ToolOperationApproval:
             raise ToolInvocationJournalError("tool_journal_reservation_unavailable")
@@ -306,11 +320,21 @@ class FunctionToolInvocationJournal:
         try:
             with self._transaction("tool_reservation") as phase:
                 scope = phase.scope
-                if self._require_current(scope, approval, phase=phase) is not None:
+                if (_credential_read is not None
+                        and phase.session.tool_approvals.get_by_id(approval.payload["approval_id"]) != approval):
+                    raise ToolInvocationJournalError("tool_journal_preparation_unavailable")
+                if self._require_current(scope, approval, phase=phase, **(
+                    {} if _credential_read is None else {"_provider_binding": _credential_read}
+                )) is not None:
                     raise ToolInvocationJournalError("tool_journal_currentness_invalid")
                 # Lock acquisition and authority reads may outlive an approval.
                 now = self._now()
                 started_monotonic = self._monotonic_time()
+                if _credential_read is not None:
+                    cutoff = self._retain_preparation_deadline(approval, tool_timestamp(now), started_monotonic)
+                    if not _credential_read.ready(phase, cutoff):
+                        # No Move, approval consumption or reservation precedes renewal.
+                        return None
                 remaining = int(self._run_deadline_monotonic - started_monotonic)
                 deadlines = [
                     tool_timestamp(now)
@@ -483,11 +507,23 @@ class FunctionToolInvocationJournal:
                 )
                 from branespace.app.services.agents.tools.authority.grants import (
                     model_release_grant_selectors,
+                    optional_role_grants,
                 )
 
                 selected = expected.reservation.approval.payload["saved_profile_tool_binding_digest"]
                 try:
-                    grants = model_release_grant_selectors(require.__self__, (selected,))
+                    admission = require.__self__
+                    live = (admission._read_settlement_boundary if settlement
+                            else admission._read_current_boundary).__self__
+                    grants = model_release_grant_selectors(admission, (selected,))
+                    from branespace.app.services.agents.tools.authority.binding_observation import (
+                        original_profile_configuration,
+                    )
+
+                    if original_profile_configuration(live._profile, consumer_local=True):
+                        native = optional_role_grants(live._profile, live._binding.payload["agent_provider_plugin_id"])
+                        if native is not None:
+                            grants = tuple(dict.fromkeys((*grants, *(selector for selector, _ in native))))
                 except FunctionToolAdmissionError:
                     grants = ()  # Preserve the original validation order for an unavailable binding.
                 from branespace.app.services.governance.connections.catalog.bindings import (
@@ -689,3 +725,4 @@ _BEARER_READ_IMPLEMENTATIONS = tuple((name, getattr(FunctionToolInvocationJourna
     "_require_storage", "_uses_selected_revalidation", "revalidate_bearer",
 ))
 _BEARER_CALLBACK_GATE = plugin_runtime_callback_gate
+_REQUIRE_STORAGE = FunctionToolInvocationJournal._require_storage

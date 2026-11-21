@@ -8,6 +8,7 @@ from branespace.data_layer.relevance.vectors.records import SPACE_COLUMNS
 
 class PostgreSQLMemoryCorpusStore(SelectedMemoryCorpusStore):
     _snapshot_binds = ("%s", "%s")
+    _observation_binds = ("%s", "%s")
     _encode = staticmethod(bytes)
     _decode = staticmethod(bytes)
 

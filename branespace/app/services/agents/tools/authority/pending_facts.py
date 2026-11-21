@@ -1,8 +1,8 @@
 """One pending-review fact program inside each existing approval observation.
 
 Publication, refresh and a human decision remain independent observations.
-Only original local public-MCP readers can lend raw inputs to the unchanged
-validator sequence. No readback, presenter or effect boundary is joined here.
+The original history and grant validators consume rows from this observation.
+Only the public-MCP path additionally lends its source namespace.
 """
 
 from contextlib import contextmanager
@@ -13,6 +13,7 @@ from branespace.app.services.agents.tools.authority.binding_observation import (
     _eligible,
     _original_dispatch,
     _plain_fields,
+    original_profile_configuration,
 )
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _borrow_observed_runtime_sources,
@@ -45,34 +46,44 @@ def _capture(owner, pending):
     if not _original_dispatch(admission, FunctionToolRunAdmission, admission_dispatch):
         return None
     if not _plain_fields(admission, ("_read_current_boundary", "_storage", "_remote_tools",
-                                     "_bindings", "_execution_facts", "_use_scopes", "_leaf_scopes")):
+                                     "_binding", "_bindings", "_history", "_execution_facts",
+                                     "_use_scopes", "_leaf_scopes", "_remote_presenter", "_job_id")):
         return None
     boundary = admission._read_current_boundary
     if type(boundary) is not MethodType:
         return None
     live = boundary.__self__
-    if not _original_dispatch(live, currentness.FunctionToolRunCurrentness, (
+    if (boundary.__func__ not in tuple(method for _, method in currentness._REVALIDATION_IMPLEMENTATIONS[:2])
+            or not _original_dispatch(live, currentness.FunctionToolRunCurrentness, (
         *currentness._REVALIDATION_IMPLEMENTATIONS, *currentness._INVOCATION_IMPLEMENTATIONS,
-    )):
+    ))):
         return None
     value = pending.review.approval.payload
     selected = (value["saved_profile_tool_binding_digest"],)
     if pending.review.approval.remembered or admission._remote_presenter is not None:
         return None
-    eligible = _eligible(admission, boundary, selected, False)
-    if eligible is None or not _public_context_original(live, live._selected, frozenset(selected)):
+    from branespace.app.services.governance.connections.catalog.bindings import (
+        PreparedRemoteFunctionTool,
+    )
+
+    profile = live._profile
+    tool = admission._remote_tools.get(selected[0])
+    if (type(tool) is not PreparedRemoteFunctionTool or not _plain_fields(tool, ("binding",))
+            or not original_profile_configuration(profile, consumer_local=True)
+            or admission._storage is not live._storage or admission._binding is not live._binding
+            or admission._execution_facts != live._execution_facts or admission._history != live._storage.history):
         return None
-    _, profile, tools = eligible
-    if len(tools) != 1:
-        return None
+    tools = (tool,)
     # Copy inert cursor coordinates only. The original lease and runtime
     # validators still check generation/currentness in their original order.
-    profile_cursor = profile._configuration.lease._owner._cursor
+    profile_cursor = profile._configuration.lease._publication_cursor
     publication = profile.agent.generation._publication_metadata
     if type(profile_cursor) is not ProfilePreparationChangeCursor or publication is None:
         return None
-    index = next(index for index, binding in enumerate(admission._bindings.bindings)
-                 if binding.digest == selected[0])
+    index = next((index for index, binding in enumerate(admission._bindings.bindings)
+                  if binding.digest == selected[0] and binding == tool.binding), None)
+    if index is None:
+        return None
     facts = admission._execution_facts
     requirements = (
         ("model.infer", RiskClass.HIGH, facts.model_scope),
@@ -81,11 +92,19 @@ def _capture(owner, pending):
         (tools[0].binding.payload["capability_name"],
          RiskClass(tools[0].binding.payload["effective_policy"]["risk_floor"]), admission._leaf_scopes[index]),
     )
-    grants = tuple(dict.fromkeys(ScopedPermissionGrant(
+    grants = tuple(ScopedPermissionGrant(
         caller_plugin_id=facts.caller_plugin_id, capability_name=capability, risk_class=risk,
         authority_scope_schema_id=scope.schema_id, authority_scope_digest=scope.digest,
-    ) for capability, risk, scope in requirements))
-    return profile, tools, profile_cursor, publication.cursor, grants
+    ) for capability, risk, scope in requirements)
+    from .grants import optional_role_grants
+
+    native = optional_role_grants(profile, facts.caller_plugin_id)
+    if native is None:
+        return None
+    grants = tuple(dict.fromkeys((*grants, *(selector for selector, _ in native))))
+    public = (_public_context_original(live, live._selected, frozenset(selected))
+              and _eligible(admission, boundary, selected, False) is not None)
+    return profile, tools, profile_cursor, publication.cursor, grants, public
 
 
 @contextmanager
@@ -98,7 +117,7 @@ def pending_review_inputs(owner, pending, phase, scope):
     if not callable(acquire):
         yield None
         return
-    profile, tools, profile_cursor, runtime_cursor, grants = captured
+    profile, tools, profile_cursor, runtime_cursor, grants, public = captured
     context = acquire(scope=scope, job_id=owner._admission._job_id, run_id=owner._journal._run_id,
                       profile_cursor=profile_cursor, runtime_cursor=runtime_cursor, grants=grants)
     if context is NotImplemented:
@@ -108,15 +127,14 @@ def pending_review_inputs(owner, pending, phase, scope):
         if program is None:
             yield None
             return
-        sources = _PendingPublicPlan(profile, tools, phase, program)
-        yield sources
+        yield _PendingPublicPlan(profile, tools, phase, program) if public else None
         # A late descriptor replacement does not retroactively select fallback
         # after raw acquisition; it refuses this still-provisional observation.
         current = _capture(owner, pending)
-        if (current is None or current[0] is not profile or len(current[1]) != len(tools)
+        if (current is None or current[0] is not profile or current[2:] != captured[2:] or len(current[1]) != len(tools)
                 or any(a is not b for a, b in zip(current[1], tools, strict=True))):
             raise ValueError("tool_operation_review_readers_changed")
-        sources.require()
+        program.require()
 
 
 @dataclass(frozen=True, slots=True)

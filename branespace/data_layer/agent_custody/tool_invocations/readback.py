@@ -253,7 +253,7 @@ def entry_catalog_binding(store, coordinate, fields):
     return evidence.binding_rows
 
 
-def _acquire_groups(connection, parts, *, dialect, maximum_rows):
+def _acquire_rows(connection, parts, *, dialect, maximum_rows):
     sql, parameters = statement(parts, dialect=dialect, maximum_rows=maximum_rows)
     if dialect in ("sqlite", "postgresql"):
         with closing(connection.execute(sql, parameters)) as cursor:
@@ -262,7 +262,12 @@ def _acquire_groups(connection, parts, *, dialect, maximum_rows):
         records = import_module(f"branespace.data_layer.{dialect}.database.statements").rows(
             connection, sql, parameters,
         )
-    return _groups(records, maximum_rows)
+    return records
+
+
+def _acquire_groups(connection, parts, *, dialect, maximum_rows):
+    rows = _acquire_rows(connection, parts, dialect=dialect, maximum_rows=maximum_rows)
+    return _groups(rows, maximum_rows)
 
 
 def _groups(records, maximum_rows):
@@ -307,6 +312,38 @@ def read_approval_snapshot(store, approval_id, *, dialect, implementations, line
                 return _approval(store, approval_id, _groups(relevant, 6))
             except ToolInvocationPersistenceError:
                 raise ToolApprovalPersistenceError("approval_readback_invalid") from None
+    try:
+        parts = _approval_parts(approval_id, dialect, lineage_sql)
+        groups = _acquire_groups(store._connection, parts, dialect=dialect, maximum_rows=6)
+        return _approval(store, approval_id, groups)
+    except ToolInvocationPersistenceError:
+        raise ToolApprovalPersistenceError("approval_readback_invalid") from None
+
+
+def final_approval_snapshot(store, expected, *, dialect, implementations, lineage_sql):
+    """Join the final canonical approval read to its writer's exit observation."""
+    from branespace.data_layer.transactions.admission import writer_receipt_records
+    from branespace.data_layer.transactions.fact_readers import installed_fact_components
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    identity = expected.payload["approval_id"]
+    phase = getattr(store._transactions, "_storage_phase", None)
+    if (type(phase) is StorageObservationPhase and phase.scope is not None and phase.session.tool_approvals is store
+            and phase.session._connection is store._connection and not expected.remembered and not expected.delegated
+            and native_readers_match((store, store._branes), implementations, store._connection)):
+        with store._read_boundary():
+            parts = _approval_parts(identity, dialect, lineage_sql)
+            parts_owner = getattr(phase.session, "_fact_components", None) or installed_fact_components(dialect)
+            rows = writer_receipt_records(phase, parts_owner, parts, 6)
+            if rows is not NotImplemented:
+                try:
+                    return _approval(store, identity, _groups(rows, 6))
+                except ToolInvocationPersistenceError:
+                    raise ToolApprovalPersistenceError("approval_readback_invalid") from None
+    return store.get_by_id(identity)
+
+
+def _approval_parts(approval_id, dialect, lineage_sql):
     bind = (lambda name: ":" + name) if dialect in ("sqlite", "oracle") else (
         lambda name: f"%({name})s"
     )
@@ -347,11 +384,7 @@ def read_approval_snapshot(store, approval_id, *, dialect, implementations, line
              + (f" AND {alias}.{position}=k.record_position" if position != "0" else "")],
             parameters if not parts else {},
         ))
-    try:
-        groups = _acquire_groups(store._connection, parts, dialect=dialect, maximum_rows=6)
-        return _approval(store, approval_id, groups)
-    except ToolInvocationPersistenceError:
-        raise ToolApprovalPersistenceError("approval_readback_invalid") from None
+    return parts
 
 
 def _one(groups, kind):
@@ -382,6 +415,8 @@ def _approval(store, approval_id, groups):
             or brane.source_event_id != rows[0]["id"]):
         raise ToolApprovalPersistenceError("approval_brane_mismatch")
     # Allowance and remembered-consent validation stay with their native owners.
+    if type(groups) is _StatementGroups and (canonical.delegated or canonical.remembered):
+        raise _NeedsConsentHistory
     if canonical.delegated:
         store._delegations.require_operation(canonical)
     if canonical.remembered:
@@ -398,6 +433,51 @@ def _approval(store, approval_id, groups):
             ))):
         raise ToolApprovalPersistenceError("approval_projection_mismatch")
     return canonical
+
+
+class _StatementGroups(dict):
+    """These rows belong to a single SELECT and cannot start another query."""
+
+
+class _NeedsConsentHistory(Exception):
+    """An allowance or remembered consent needs the ordinary multi-read owner."""
+
+
+def read_committed_tool_receipt(provider, history, identity, *, approval, dialect):
+    from branespace.data_layer.transactions.fact_readers import (
+        MAX_FACT_ROWS,
+        closed_payload_rows,
+        installed_fact_components,
+    )
+    from branespace.data_layer.transactions.observations import fixed_storage_acquisition
+    from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+
+    require_correlation_id(identity)
+    acquisition = fixed_storage_acquisition(provider, dialect=dialect, expected_history=history, single_statement=True)
+    with acquisition as session:
+        store = session.tool_approvals if approval else session.tool_invocations
+        native = modules.get(type(store).__module__)
+        readers = getattr(native, "_APPROVAL_READERS" if approval else "_READBACK_READERS", ())
+        if not readers or type(store) is not readers[0][0]:
+            return NotImplemented
+        if approval:
+            if not native_readers_match((store, store._branes), readers, session._connection):
+                return NotImplemented
+            parts, maximum = _approval_parts(identity, dialect, native._APPROVAL_LINEAGE_SQL), 6
+        else:
+            if (store._connection is not session._connection
+                    or not _native_readers(store, readers)):
+                return NotImplemented
+            parts, maximum = _parts(identity, dialect, lineage_sql=store._lineage_sql()), _MAX_ROWS
+        with store._read_boundary():
+            _, _, rows = closed_payload_rows(session, installed_fact_components(dialect), history, parts,
+                                             previous_clock=None, maximum_rows=MAX_FACT_ROWS, retain=False)
+            groups = _StatementGroups(_groups(rows, maximum))
+            try:
+                return (_approval(store, identity, groups) if approval
+                        else store._read(identity, _acquired=groups))
+            except _NeedsConsentHistory:
+                return NotImplemented
 
 
 def _native_readers(store, implementations):

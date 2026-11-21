@@ -775,17 +775,10 @@ class MySQLPersonalPendingInputStore(PersonalInputReceiptReads):
     def turn_for_run(self, run_id):
         self._require()
         validate_uuid("run_id", run_id)
-        rows = native_rows(
-            self._connection,
-            (
-                f"SELECT turn_id FROM conversation_agent_turns WHERE run_id=%(run_id)s UNION "
-                f"SELECT "
-                f"{identity_key('turn_id')}"
-                f" FROM events WHERE event_type LIKE %(event_pattern)s AND "
-                f"{identity_match('run_id')}"
-            ),
-            {"run_id": run_id, "event_pattern": "kernel.conversation.turn.%"},
-        )
+        from branespace.data_layer.agent_custody.turns.run_binding import input_run_turn_query
+
+        parameters = {"input_run": run_id, "input_turn_pattern": "kernel.conversation.turn.%"}
+        rows = native_rows(self._connection, input_run_turn_query("mysql"), parameters)
         if len(rows) > 1:
             raise PendingInputConflict("Run has conflicting personal turns.")
         turn = None if not rows else self.get_turn(rows[0]["turn_id"])

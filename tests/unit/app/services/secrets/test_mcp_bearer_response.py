@@ -123,6 +123,32 @@ class McpBearerResponseCustodyTests(unittest.TestCase):
         self.addCleanup(custody.close)
         return custody, vault, current, invalidate
 
+    def test_host_mcp_scans_check_durable_authority_at_each_result(self):
+        local = Mock(return_value=None)
+        custody, vault, current, invalidate = self.make(require_scan_lifetime=local)
+        custody.release_static_bearer("bearer_token")
+        self.assertEqual(current.call_count, 2)
+        raw = custody.admit_raw(b"safe wire")
+        self.assertEqual((local.call_count, current.call_count), (1, 3))
+        self.assertRegex(custody.admit_normalized(b"safe result", raw_admission=raw), r"^sha256:")
+        self.assertEqual((local.call_count, current.call_count), (2, 4))
+        self.assertEqual(len(vault.read_refs), 1)
+        invalidate.assert_not_called()
+
+    def test_revocation_during_host_scan_withholds_result_and_reflection_write(self):
+        for response in (b"safe", PRIVATE.encode()):
+            with self.subTest(reflected=response != b"safe"):
+                local = Mock(return_value=None)
+                custody, _, current, invalidate = self.make(require_scan_lifetime=local)
+                custody.release_static_bearer("bearer_token")
+                def revoke(current=current):
+                    current.side_effect = ValueError("revoked")
+                local.side_effect = revoke
+                with self.assertRaises(CredentialResponseUnavailable):
+                    custody.admit_raw(response)
+                invalidate.assert_not_called()
+                self.assertIsNone(custody._private)
+
     def test_typed_internal_scans_use_local_lifetime_but_bearer_release_stays_current(self):
         local = Mock(return_value=None)
         custody, vault, current, invalidated = self.make(

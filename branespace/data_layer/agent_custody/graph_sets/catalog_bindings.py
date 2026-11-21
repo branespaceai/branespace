@@ -87,7 +87,7 @@ def _current_grant_owner(components, grant):
 
 
 def acquire_client_selection(store, source_id, connection_id, *, dialect, implementations, include_saved=True,
-                             grant=None):
+                             grant=None, include_binding=False):
     """Read the active connection, optional custom source and requested saved intent together."""
     from branespace.data_layer.authorization_journal.source import remote_graph
     from branespace.data_layer.authorization_journal.source.provenance import (
@@ -150,6 +150,14 @@ def acquire_client_selection(store, source_id, connection_id, *, dialect, implem
                       updated=conn_module.CONNECTION_UPDATED_EVENT_TYPE,
                       disabled=conn_module.CONNECTION_DISABLED_EVENT_TYPE,
                       deleted=conn_module.CONNECTION_DELETED_EVENT_TYPE)
+        binding_join = ""
+        if include_binding:
+            selection = _latest("selection_id", "binding_selection_id", REMOTE_CLIENT_SELECTION_EVENTS, dialect=dialect)
+            source = _latest("source_brane_id", "binding_source_id", REMOTE_SOURCE_EVENTS, dialect=dialect)
+            prefix += ("binding_selection AS (" + selection + ")", "binding_source AS (" + source + ")")
+            fields += tuple(f"{alias}.{name} AS binding_{alias}_{name}" for alias in ("s", "r") for name in _EVENT)
+            binding_join = " LEFT JOIN binding_selection s ON 1=1 LEFT JOIN binding_source r ON 1=1"
+            values.update(binding_selection_id=identity, binding_source_id=source_id)
         if custom is not None:
             values.update(remote_graph.source_graph_parameters(custom))
         grant_join = ""
@@ -162,7 +170,7 @@ def acquire_client_selection(store, source_id, connection_id, *, dialect, implem
         prefix = ",".join(prefix)
         names = tuple(field.rsplit(" AS ", 1)[1] for field in fields)
         data = ("SELECT p.connection_id AS id," + ",".join(fields) + " FROM " + _table(dialect, "connections")
-                + " p LEFT JOIN current_client_connection e ON 1=1" + grant_join
+                + " p LEFT JOIN current_client_connection e ON 1=1" + binding_join + grant_join
                 + " WHERE p.connection_id=" + _bind(dialect, "connection_id"))
         if include_saved:
             query, args, event = selections._selection_query(
@@ -203,14 +211,22 @@ def acquire_client_selection(store, source_id, connection_id, *, dialect, implem
             record.update(record_role=header["direct_role"], record_key=header["direct_key"],
                           record_position=header["direct_position"])
             current_grant = components.grants.decode_current_grant_records((record,), grant)
+        binding = None
+        if include_binding:
+            # The exact raw column order is shared with _binding_statement.
+            heads = tuple(header["conn_" + name] for name in _CONNECTION_FIELDS) + tuple(
+                header[prefix + name] for prefix in ("parent_", "binding_s_", "binding_r_") for name in _EVENT)
+            binding = CatalogBindingRows(*active, heads)
         phase.require_read_unchanged(phase.scope, cut)
-        return active, graph, intent, current_grant
+        return active, graph, intent, current_grant, binding
 
     def related(result):
         if result is NotImplemented:
             return {}
-        active, graph, intent, current_grant = result
+        active, graph, intent, current_grant, binding = result
         shared = {("connections", ("active_revision", connection_id)): active}
+        if binding is not None:
+            shared[("catalog_operations", ("saved_binding", source_id, connection_id))] = binding
         if grant is not None:
             shared[("catalog_operations", ("direct_authority", connection_id, grant))] = active, current_grant
         if graph is not None:
@@ -221,8 +237,10 @@ def acquire_client_selection(store, source_id, connection_id, *, dialect, implem
             shared[("remote_client_selections", identity)] = intent
         return shared
 
-    result = retained.read(("catalog_operations", ("client_selection", source_id, connection_id, include_saved, grant)),
-                           acquire, related=related)
+    key = ("client_selection", source_id, connection_id, include_saved, grant)
+    if include_binding:
+        key = (*key, "binding")
+    result = retained.read(("catalog_operations", key), acquire, related=related)
     return NotImplemented if result is NotImplemented else None
 
 

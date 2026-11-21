@@ -44,6 +44,37 @@ def read_model_grants(store, facts):
     )))
 
 
+NATIVE_GRANT_ROLES = (("image_generation", "image.generate"), ("web_search", "web.search"))
+
+
+def optional_role_grants(profile, caller):
+    """Inspect only original, inert role fields before the first grant validator runs."""
+    from branespace.app.services.agents.runs.sequential.callbacks.native.preparation import (
+        ImageGenerationAuthorityScope,
+        PreparedSequentialNativeTool,
+        WebSearchAuthorityScope,
+    )
+    from branespace.app.services.agents.tools.authority.binding_observation import _plain_fields
+
+    if not _plain_fields(profile, tuple(name for name, _ in NATIVE_GRANT_ROLES)):
+        return None
+    result = []
+    for (name, capability), scope_type in zip(
+        NATIVE_GRANT_ROLES, (ImageGenerationAuthorityScope, WebSearchAuthorityScope), strict=True,
+    ):
+        role = getattr(profile, name)
+        if role is None:
+            continue
+        if type(role) is not PreparedSequentialNativeTool or not _plain_fields(role, ("authority_scope",)):
+            return None
+        scope = role.authority_scope
+        if type(scope) is not scope_type:
+            return None
+        result.append((ScopedPermissionGrant(caller, capability, RiskClass.HIGH,
+                                             scope.schema_id, scope.digest), scope))
+    return tuple(result)
+
+
 def require_grant_set(owner, phase, requirements):
     from .admission import _GRANT_FACT_CHECK
 

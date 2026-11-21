@@ -7,6 +7,11 @@ from contextlib import contextmanager, nullcontext
 from psycopg import Error
 from psycopg.pq import TransactionStatus
 
+from branespace.data_layer.agent_custody.tool_invocations.rejections import (
+    read_rejection_ledger,
+    rejection_root,
+    replay_rejections,
+)
 from branespace.data_layer.postgresql.extensions.runtime import PostgreSQLRuntimeStore
 from branespace.data_layer.postgresql.substrate.events import PostgreSQLEventStore
 from branespace.data_layer.postgresql.tools.approvals import PostgreSQLToolOperationApprovalStore
@@ -14,15 +19,9 @@ from branespace.data_layer.postgresql.transactions.unit_of_work import (
     PostgreSQLUnitOfWork,
     postgresql_read_snapshot,
 )
+from branespace.data_layer.transactions.observations import graph_reader_implementations
 from branespace.data_layer.transactions.phase import repository_write
-from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
-    validate_recorded_sequential_agent_run_job_metadata,
-)
-from branespace.kernel.domain.agents.sequential.contracts.sequential_requirements import (
-    AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES,
-)
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
-    SEQUENTIAL_AGENT_RUN_JOB_TYPE,
     validate_sequential_agent_run_job_metadata,
 )
 from branespace.kernel.domain.extensions.runtime import JobState, MoveState, RunState
@@ -117,6 +116,9 @@ class PostgreSQLToolProposalRejectionStore:
                     raise
 
     def _read(self, run_id):
+        current = read_rejection_ledger(self, run_id, dialect="postgresql", readers=_REJECTION_READERS)
+        if current is not NotImplemented:
+            return current
         _, _, metadata = self._root(run_id)
         rows = self._connection.execute(
             """SELECT id FROM events WHERE event_type = %s
@@ -128,39 +130,12 @@ class PostgreSQLToolProposalRejectionStore:
         ).fetchall()
         if len(rows) > MAX_PROPOSALS:
             raise ToolProposalRejectionPersistenceError("tool_rejection_limit_invalid")
-        result, sources, ordinal, source_sequence = [], set(), 0, 0
-        for row in rows:
-            event = self._events.get_event(row["id"])
-            if event is None:
-                raise ToolProposalRejectionPersistenceError("tool_rejection_event_missing")
-            value = validate_tool_proposal_rejection_fact(event.payload)
-            if (
-                event.event_type != TOOL_PROPOSAL_REJECTED_EVENT
-                or event.source != TOOL_INVOCATION_EVENT_SOURCE
-                or event.actor_id != metadata["agent_provider_plugin_id"]
-                or value["run_id"] != run_id
-                or value["proposal_ordinal"] <= ordinal
-                or value["source_model_move_id"] in sources
-            ):
-                raise ToolProposalRejectionPersistenceError("tool_rejection_lineage_invalid")
-            sequence = self._require_source(value, metadata)
-            if sequence <= source_sequence:
-                raise ToolProposalRejectionPersistenceError("tool_rejection_source_order_invalid")
-            sources.add(value["source_model_move_id"])
-            ordinal = value["proposal_ordinal"]
-            source_sequence = sequence
-            result.append(event)
-        return tuple(result)
+        return replay_rejections(self, run_id, metadata, (self._events.get_event(row["id"]) for row in rows))
 
     def _root(self, run_id):
         run = self._runtime.get_run(run_id)
         job = None if run is None else self._runtime.get_job(run.job_id)
-        if run is None or job is None or job.job_type != SEQUENTIAL_AGENT_RUN_JOB_TYPE:
-            raise ToolProposalRejectionPersistenceError("tool_rejection_root_invalid")
-        metadata = validate_recorded_sequential_agent_run_job_metadata(job.payload)
-        if metadata["execution_profile"] not in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES:
-            raise ToolProposalRejectionPersistenceError("tool_rejection_profile_invalid")
-        return job, run, metadata
+        return rejection_root(job, run)
 
     def _require_source(self, value, metadata):
         move = self._runtime.get_move(value["source_model_move_id"])
@@ -219,3 +194,8 @@ class PostgreSQLToolProposalRejectionStore:
             raise ToolProposalRejectionPersistenceError(
                 "tool_rejection_persistence_unavailable"
             ) from None
+
+
+_REJECTION_READERS = graph_reader_implementations(
+    PostgreSQLToolProposalRejectionStore, PostgreSQLRuntimeStore, PostgreSQLEventStore,
+)

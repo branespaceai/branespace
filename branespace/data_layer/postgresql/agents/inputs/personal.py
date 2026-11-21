@@ -755,12 +755,11 @@ class PostgreSQLPersonalPendingInputStore(PersonalInputReceiptReads):
     def turn_for_run(self, run_id):
         self._require()
         validate_uuid("run_id", run_id)
+        from branespace.data_layer.agent_custody.turns.run_binding import input_run_turn_query
+
+        parameters = {"input_run": run_id, "input_turn_pattern": "kernel.conversation.turn.%"}
         rows = self._connection.execute(
-            "SELECT DISTINCT turn_id FROM conversation_agent_turns WHERE run_id = %s UNION "
-            "SELECT payload_json::jsonb->>'turn_id' COLLATE \"C\" FROM events WHERE event_type LIKE "
-            "'kernel.conversation.turn.%%' "
-            "AND payload_json::jsonb->>'run_id' COLLATE \"C\" = %s",
-            (run_id, run_id),
+            input_run_turn_query("postgresql"), parameters,
         ).fetchall()
         if len(rows) > 1:
             raise PendingInputConflict("Run has conflicting personal turns.")

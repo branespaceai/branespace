@@ -26,6 +26,7 @@ from branespace.data_layer.agent_custody.memory_currentness import read as memor
 from branespace.data_layer.agent_custody.model_start.inputs import ModelClaimInputAdapter
 from branespace.data_layer.agent_custody.terminal.command import TerminalCommandAdapter
 from branespace.data_layer.agent_custody.terminal.model_settlement import ModelSettlementAdapter
+from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import PendingReviewAdapter
 from branespace.data_layer.agent_custody.turns.consent_reads import ConsentReadAdapter
 from branespace.data_layer.agent_custody.turns.personal_reads import PersonalTurnReadAdapter
 from branespace.data_layer.mysql.agents.conversations.debugging import MySQLProfileHistoryReader
@@ -273,7 +274,7 @@ class MySQLConversationSession(NativeContextJournalReads):
         self.preparation_changes = MySQLProfilePreparationSessionReader(
             connection,
             expected_store_id,
-            is_snapshot_active=lambda: self._preparation_snapshot_active,
+            is_snapshot_active=self._preparation_snapshot_current,
             transactions=self.transactions,
             expected_revision=expected_revision,
             expected_history=expected_history,
@@ -894,6 +895,13 @@ class MySQLConversationSession(NativeContextJournalReads):
         )
 
 
+    def _preparation_snapshot_current(self):
+        return self._preparation_snapshot_active
+
+    def pending_tool_approval_inputs(self, *, scope, **selectors):
+        return _PENDING_REVIEW_INPUTS.open(self, scope=scope, **selectors)
+
+
 _PROMPT_READ_OBSERVER = MySQLConversationSession.observe_prompt_reads
 _PROMPT_READ_SET_OBSERVER = MySQLConversationSession._observe_prompt_read_set
 
@@ -954,6 +962,17 @@ _CONSENT_READS = ConsentReadAdapter(
     MySQLBraneStore,
     MySQLEventStore,
     MySQLRelationStore,
+)
+
+
+_PENDING_REVIEW_INPUTS = PendingReviewAdapter(
+    "mysql",
+    MySQLConversationSession,
+    MySQLUnitOfWork,
+    MySQLRuntimeStore,
+    MySQLScopedPermissionGrantStore,
+    MySQLProfilePreparationSessionReader,
+    MySQLToolInvocationStore,
 )
 
 

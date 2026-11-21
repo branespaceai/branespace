@@ -200,18 +200,28 @@ class InvocationGraphAdapter:
         history, parts, maximum = selection
         pair = invocation_pair_parts(session, request.memory_authority)
 
+        from branespace.data_layer.agent_custody.model_start.inputs import claim_reads
+
+        claim = claim_reads(session, scope) if scope is not None else None
+        steering = () if claim is None else claim.select_steering(request)
+
         def acquire():
             checkpoint = phase.read_checkpoint(scope) if pair else None
-            bound = maximum + (MAX_FACT_ROWS if pair else 0)
-            sql, parameters = statement((*parts, *pair), dialect=self.dialect, maximum_rows=bound,
-                                        independent_owners=bool(pair))
+            bound = maximum + (MAX_FACT_ROWS if pair else 0) + (2 if steering else 0)
+            sql, parameters = statement((*parts, *pair, *steering), dialect=self.dialect, maximum_rows=bound,
+                                        independent_owners=bool(pair or steering))
             records = _read(
                 session._connection, sql, parameters, dialect=self.dialect, bound=bound
             )
+            if steering:
+                claim.require()
+                claim.steering_rows = tuple((row["model_input_turn_id"], row["model_input_deleted"])
+                                            for row in records if row["record_role"] == "model_steering")
+                records = [row for row in records if row["record_role"] != "model_steering"]
             if pair:
                 records = separate_invocation_pair(session, request.memory_authority, records, checkpoint)
-                if len(records) > maximum:
-                    raise TransactionScopeError("Invocation graph exceeds its bounded evidence.")
+            if (pair or steering) and len(records) > maximum:
+                raise TransactionScopeError("Invocation graph exceeds its bounded evidence.")
             facts = self._decode(records, request, history, session.ownership, parents_request)
             if facts is not NotImplemented:
                 observe_runtime_parents(session, request, records)

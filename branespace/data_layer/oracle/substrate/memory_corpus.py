@@ -11,6 +11,7 @@ from branespace.data_layer.relevance.vectors.records import SPACE_COLUMNS
 class OracleMemoryCorpusStore(SelectedMemoryCorpusStore):
     _receipt_limit = " FETCH FIRST 9 ROWS ONLY"
     _snapshot_binds = (":1", ":2")
+    _observation_binds = (":3", ":4")
     _encode = staticmethod(to_native)
     _decode = staticmethod(from_native)
 

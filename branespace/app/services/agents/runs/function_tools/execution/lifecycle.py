@@ -18,6 +18,7 @@ from branespace.app.services.agents.tools.execution.operations import (
     FunctionToolInvocationJournal,
 )
 from branespace.kernel.domain.extensions.runtime import MoveState
+from branespace.kernel.domain.tools.agent.values.primitives import MAX_TOOL_CALLS
 
 
 def freeze_function_tool_lifecycle(
@@ -86,9 +87,15 @@ def read_function_tool_lifecycle_records(*, model, journal, retained=(), storage
         records = acknowledged_function_tool_lifecycle_records(
             model=model, journal=journal, retained=retained
         )
-        for invocation_id, acknowledged in journal._records.items():
-            if phase.session.tool_invocations.get(invocation_id) != acknowledged:
-                raise ValueError
+        invocations = phase.session.tool_invocations
+        identities = tuple(journal._records)
+        if identities:
+            read_set = getattr(invocations, "get_many", None)
+            if callable(read_set) and 1 < len(identities) <= MAX_TOOL_CALLS:
+                if read_set(identities) != tuple(journal._records.values()):
+                    raise ValueError("function_tool_lifecycle_invocation_changed")
+            elif any(invocations.get(identity) != journal._records[identity] for identity in identities):
+                raise ValueError("function_tool_lifecycle_invocation_changed")
         store = phase.session.runtime
         if parents is None:
             moves = tuple(store.list_moves_for_run(model._bound.identity.run_id))

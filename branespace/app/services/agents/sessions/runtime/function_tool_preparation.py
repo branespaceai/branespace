@@ -63,6 +63,7 @@ from branespace.kernel.services.permissions.computer_delegation_policy import (
 )
 
 _UNAVAILABLE = "function_tool_run_roles_unavailable"
+_PREPARE_PROFILE = prepare_function_tool_profile
 
 
 class FunctionToolRunRolesUnavailable(RuntimeError):
@@ -270,6 +271,15 @@ def _prepare_roles(
             ):
                 raise ValueError
             scope = resources.enter_context(mounted_runtime.open_operation_scope())
+            observations = None
+
+            def start_observations(profile):
+                nonlocal observations
+                observations = resources.enter_context(PreparationObservations.for_profile(
+                    profile, read_cancellation=_read_cancellation,
+                ))
+                return observations
+
             profile = scope._run_while_active(
                 lambda: prepare_function_tool_profile(
                     home=home,
@@ -279,6 +289,8 @@ def _prepare_roles(
                     expected_revision=expected_revision,
                     remote_catalog=remote_catalog,
                     _read_cancellation=_read_cancellation,
+                    **({"_start_observations": start_observations}
+                       if prepare_function_tool_profile is _PREPARE_PROFILE else {}),
                 )
             )
             _surface_authority_scope(surface, app_home=profile.home)
@@ -286,7 +298,7 @@ def _prepare_roles(
                 seconds=SEQUENTIAL_RUN_CHALLENGE_LIFETIME_SECONDS
             )
             catalog = mounted_runtime.computer_resources
-            with (profile_read_session(profile.home, profile.agent.generation)
+            with (profile_read_session(profile.home, profile.agent.generation, read_cancellation=_read_cancellation)
                   if surface.remote is None and channel_grant_review is None
                   else nullcontext()) as computer_read:
                 presenter = _resolve_presenter_session(
@@ -344,8 +356,8 @@ def _prepare_roles(
                     _storage_session=computer_read,
                 )
                 resources.callback(computer._revoke_initial_challenge_preparation)
-            observations = PreparationObservations.for_profile(profile, read_cancellation=_read_cancellation)
-            resources.callback(observations.close)
+            if observations is None:
+                observations = start_observations(profile)
             document = profile.record.document
             memory = None
             if document.memory_mode.value == "bound":

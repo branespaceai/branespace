@@ -34,7 +34,7 @@ def create_tool_bearer_custody(context):
         read_bearer=lambda: _read_bearer(context, observation.selection))
 
 
-def _make_custody(context, observation, *, require_current, read_bearer):
+def _make_custody(context, observation, *, require_current, read_bearer, scan_lifetime=None):
     binding = context._prepared.binding.payload
     candidate = observation.recipient
     if binding["authentication_class"] == "static_bearer" and (
@@ -52,6 +52,7 @@ def _make_custody(context, observation, *, require_current, read_bearer):
         dispatch_fence_digest=current.dispatch["dispatch_fence_digest"],
         normalized_limit=MCP_NORMALIZED_TOOL_RESPONSE_LIMIT,
         require_current=require_current,
+        require_scan_lifetime=scan_lifetime,
         read_bearer=read_bearer,
         invalidate_recipient=lambda: _invalidate(
             context, None if candidate is None else candidate.record
@@ -121,7 +122,8 @@ def release_prepared_bearer(context, *, requirement_name=None):
         local()
         return value
 
-    custody = _make_custody(context, observation, require_current=current, read_bearer=read)
+    custody = _make_custody(context, observation, require_current=current, read_bearer=read,
+                           scan_lifetime=context._require_live)
     context._bearer = custody
     try:
         return (custody.release_oauth_access_token() if requirement_name is None

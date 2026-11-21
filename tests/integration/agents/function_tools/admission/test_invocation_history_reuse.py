@@ -384,8 +384,8 @@ class SelectedInvocationReceiptTests(unittest.TestCase):
         self.owner.setUp()
         self.addCleanup(self.owner.doCleanups)
         self.owner.arrange()
-        seal = self.owner.reserve()
-        self.record = self.owner.journal.inspect(seal)
+        self.seal = self.owner.reserve()
+        self.record = self.owner.journal.inspect(self.seal)
         self.identity = self.record.reservation.payload["invocation_id"]
         self.connection = connect_existing_database(database_path(self.owner.home))
         self.addCleanup(self.connection.close)
@@ -400,6 +400,24 @@ class SelectedInvocationReceiptTests(unittest.TestCase):
             self.connection.set_trace_callback(None)
         reads = [sql for sql in statements if sql.lstrip().startswith(("SELECT", "WITH"))]
         self.assertEqual(len(reads), 1)
+
+    def test_dispatch_reads_its_canonical_prefix_and_live_parents_together(self):
+        from branespace.data_layer.agent_custody.tool_invocations import readback_set
+
+        reads = []
+        acquire = readback_set._acquire_rows
+
+        def observe(connection, parts, **options):
+            rows = acquire(connection, parts, **options)
+            reads.append({row["record_role"] for row in rows})
+            return rows
+
+        with patch.object(readback_set, "_acquire_rows", observe):
+            dispatched = self.owner.journal.mark_dispatch_started(self.seal)
+        self.assertEqual(self.store.get(self.identity), dispatched)
+        self.assertEqual(len([roles for roles in reads if "ir_live_parent" in roles]), 1)
+        self.assertTrue(any({"ir_live_parent", "inv_read_invocation", "inv_read_approval"} <= roles
+                            for roles in reads))
 
     def test_caught_projection_failure_cannot_commit_a_fixed_dispatch_prefix(self):
         from branespace.data_layer.sqlite.substrate.events import store as events
@@ -481,6 +499,37 @@ class PendingReviewRawInputsTests(unittest.TestCase):
         self.f = fixture.ToolInvocationJournalTests()
         self.f.setUp()
         self.addCleanup(self.f.doCleanups)
+
+    def test_ordinary_review_reads_one_prefix_and_one_set_for_all_prior_calls(self):
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        for prior in range(3):
+            with self.subTest(prior=prior), self.f.run_storage.read("fixture.ordinal") as phase:
+                meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+                with meter.enabled(), meter.measure("ordinal"):
+                    self.assertEqual(self.available(phase.session.tool_invocations), prior + 1)
+                self.assertEqual(meter.report()["windows"]["ordinal"]["product"]["execute"], 1 + bool(prior))
+            if prior < 2:
+                seal = self.f.reserve()
+                self.f.journal.mark_dispatch_started(seal)
+                self.f.journal.settle(seal, observation=self.f.observation(success=True), result_bytes=0)
+                self.f.next_proposal()
+
+    def test_proposal_history_and_grants_share_one_query_and_decode_in_order(self):
+        from tests.integration.extensions.authorization.costs.portable_driver_calls import (
+            PortableDriverCalls,
+        )
+
+        meter = PortableDriverCalls(root=Path(__file__).resolve().parents[5])
+        with (self.f.run_storage.read("fixture.pending.combined") as phase, self.inputs(phase) as inputs,
+              meter.enabled(), meter.measure("pending")):
+            self.assertEqual(self.available(phase.session.tool_invocations), 1)
+            rows = phase.session.scoped_permissions.get_current_set_with_event_revisions(grants=inputs.grants)
+            self.assertEqual(rows, ((None, None),))
+            self.assertEqual(self.available(phase.session.tool_invocations), 1)
+        self.assertEqual(meter.report()["windows"]["pending"]["product"]["execute"], 1)
 
     @contextmanager
     def inputs(self, phase, *, grants=None):

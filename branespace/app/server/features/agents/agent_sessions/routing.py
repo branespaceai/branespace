@@ -653,14 +653,25 @@ class AppRoutingSessionEndpoint:
             resolve_routing_candidates,
         )
         from branespace.app.services.agents.routing_profiles.errors import RoutingProfileConflict
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
 
-        def require_current(storage_context=None):
+        observations = None
+
+        def require_local():
             with self._lock:
                 closed = self._closed
             if closed or cancellation.is_set():
                 raise RoutingCatalogPreflightFailed("cancelled")
             if time.monotonic_ns() >= deadline:
                 raise RoutingCatalogPreflightFailed("preparation_expired")
+
+        def require_current(storage_context=None):
+            require_local()
+            if storage_context is None and observations is not None:
+                # Waiting for a different refresh owner starts a new observation.
+                observations.discard_prompt_facts()
             try:
                 # Cancellation is read on every pass. All other local facts
                 # join this pass's coherent snapshot, including router custody.
@@ -694,17 +705,23 @@ class AppRoutingSessionEndpoint:
 
         @contextmanager
         def read_stage():
+            nonlocal observations
             with routing_session(self._execution, readonly=True) as storage_context:
                 require_current(storage_context)
-                yield storage_context[1].session
+                session = storage_context[1].session
+                if observations is None and session.admitted_history is not None:
+                    observations = lifetime.enter_context(PreparationObservations(
+                        provider=self._execution.provider, history=session.admitted_history,
+                        require_local=require_local,
+                    ))
+                with nullcontext() if observations is None else observations.bind_session(session):
+                    yield session
 
-        refresh_routed_catalogs(
-            self._catalog,
-            profile=selected.record,
-            attempt_id=record.attempt_id,
-            require_current=require_current,
-            read_stage=read_stage,
-        )
+        with ExitStack() as lifetime:
+            refresh_routed_catalogs(
+                self._catalog, profile=selected.record, attempt_id=record.attempt_id,
+                require_current=require_current, read_stage=read_stage, _review_provider=self._execution.provider,
+            )
 
     def _dispatch(self, record, selected, command, surface, *, parent_key=None):
         target = record.selected_target

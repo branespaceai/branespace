@@ -12,20 +12,25 @@ from inspect import getattr_static
 from types import FunctionType, MemberDescriptorType, MethodType
 
 from branespace.data_layer.agent_custody.currentness.parents import _FIELDS
-from branespace.data_layer.transactions.observations import graph_reader_implementations
+from branespace.data_layer.transactions.observations import (
+    fixed_writer_reads_excluded,
+    graph_reader_implementations,
+)
 from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.data_layer.transactions.query_parts import cursor_records, statement
 from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_EVENT_SOURCE,
     TOOL_INVOCATION_RESERVED_EVENT,
+    TOOL_PROPOSAL_REJECTED_EVENT,
 )
 from branespace.kernel.domain.tools.agent.values.primitives import MAX_TOOL_CALLS
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.ports.tools.invocations import ToolInvocationPersistenceError
 
 _MOVE_PAGE = 64
-_BOUND = MAX_TOOL_CALLS + 1 + _MOVE_PAGE + 1 + 2
+_BOUND = MAX_TOOL_CALLS + 1 + _MOVE_PAGE + 1 + 3
 _HISTORY_FIELDS = {"reservation": ("id", "sequence", "invocation_id"),
+                   "rejection": ("id",),
                    **{name: _FIELDS[name] for name in ("move", "run", "job")}}
 
 
@@ -102,10 +107,35 @@ def _eligible(store, implementations):
             and all(namespace.get(name) is original for namespace, name, original in decoders))
 
 
+def read_budget_parents(store, run_id, job_id, history, implementations, *, pending_move_id=None):
+    if history is not None:
+        moves = history.moves()
+        run, job = history.parents()
+        return moves, run, job
+    if pending_move_id is not None:
+        from .commands import reserved_move_prefix
+
+        parents = reserved_move_prefix(store, run_id, job_id, pending_move_id)
+        if parents is not None:
+            return parents
+    runtime = store._runtime
+    if _original(runtime, implementations[0][1]) and all(
+        namespace.get(name) is original for namespace, name, original in implementations[1]
+    ):
+        # A READ COMMITTED writer takes this statement at the point it needs
+        # the prefix. No rows are borrowed from an earlier reservation read.
+        prefix = runtime.get_job_run_moves(job_id, run_id, prefix_limit=_MOVE_PAGE + 1)
+        if prefix is not NotImplemented:
+            job, run, moves = prefix
+            if len(moves) <= _MOVE_PAGE:
+                return moves, run, job
+    return runtime.list_moves_for_run(run_id), runtime.get_run(run_id), runtime.get_job(job_id)
+
+
 @contextmanager
 def pending_history_inputs(store, *, dialect, implementations, reservations_query):
     """Decline unsupported readers before the program's first statement."""
-    if dialect not in ("sqlite", "postgresql", "oracle") or not _eligible(store, implementations):
+    if not _eligible(store, implementations):
         yield None
         return
     transactions = store._transactions
@@ -119,20 +149,36 @@ def pending_history_inputs(store, *, dialect, implementations, reservations_quer
     from branespace.data_layer.agent_custody.tool_invocations.pending_inputs import for_reader
 
     program = for_reader(store)
-    yield None if program is None else program.history
+    if program is not None:
+        yield program.history
+        return
+    # Ordinary OAuth proposals and consumption writers use the same ordinal
+    # validator. Its input rows need only this snapshot, independently of the
+    # presenter's policy or the source's authentication class.
+    if phase.scope is not None and not fixed_writer_reads_excluded(phase.session):
+        yield None
+        return
+    inputs = _PendingHistoryInputs(store, phase, dialect, implementations, reservations_query)
+    try:
+        yield inputs
+    finally:
+        inputs.close()
 
 
 class _PendingHistoryInputs:
-    def __init__(self, store, phase, dialect, implementations, reservations_query):
+    def __init__(self, store, phase, dialect, implementations, reservations_query, *, review=None):
         self.store, self.phase, self.dialect = store, phase, dialect
         self.implementations, self.reservations_query = implementations, reservations_query
+        self.review = review
         self.connection, self.transactions = store._connection, store._transactions
-        self.groups = self.run_id = None
+        self.groups = self.run_id = self.selectors = None
         self.closed = False
+        self.checkpoint = phase.read_checkpoint(phase.scope)
 
     def close(self):
         self.closed = True
         self.groups = None
+        self.review = None
 
     def _require(self):
         if (self.closed or self.transactions._storage_phase is not self.phase
@@ -142,16 +188,24 @@ class _PendingHistoryInputs:
                 or not _eligible(self.store, self.implementations)):
             raise TransactionScopeError("Pending history lost its original observation owner.")
         self.phase.require_scope(self.phase.scope)
+        self.phase.require_read_unchanged(self.phase.scope, self.checkpoint)
 
-    def acquire(self, *, run_id, job_id):
+    def acquire(self, *, run_id, job_id, rejection=None):
         self._require()
+        selectors = run_id, job_id, rejection
         if self.groups is not None:
-            raise TransactionScopeError("Pending history inputs were already acquired.")
-        query, parameters = statement(
-            _parts(run_id, job_id, self.dialect, self.reservations_query),
-            dialect=self.dialect, maximum_rows=_BOUND,
-        )
-        records = _read(self.connection, query, parameters, self.dialect, _BOUND)
+            if self.review is None or self.selectors != selectors:
+                raise TransactionScopeError("Pending history inputs were already acquired.")
+            return self._reservations()
+        parts = _parts(run_id, job_id, self.dialect, self.reservations_query, rejection=rejection)
+        if (self.review is not None and self.review.rows is None
+                and (run_id, job_id) == (self.review.run_id, self.review.job_id)):
+            records = self.review.acquire_with_history(parts)
+            if len(records) > _BOUND:
+                raise ToolInvocationPersistenceError("tool_invocation_dependency_overflow")
+        else:
+            query, parameters = statement(parts, dialect=self.dialect, maximum_rows=_BOUND)
+            records = _read(self.connection, query, parameters, self.dialect, _BOUND)
         self._require()
         groups = {kind: [] for kind in _HISTORY_FIELDS}
         for row in records:
@@ -162,8 +216,15 @@ class _PendingHistoryInputs:
                                  for field in _HISTORY_FIELDS[kind]})
         # Do not decode, validate a later parent, or collapse duplicate locator
         # values here. The original scalar program selects its first refusal.
-        self.groups, self.run_id = groups, run_id
-        return tuple(sorted(groups["reservation"], key=lambda row: row["sequence"]))
+        self.groups, self.run_id, self.selectors = groups, run_id, selectors
+        return self._reservations()
+
+    def _reservations(self):
+        return tuple(dict(row) for row in sorted(self.groups["reservation"], key=lambda row: row["sequence"]))
+
+    def rejected(self):
+        self._require()
+        return bool(self.groups["rejection"])
 
     def moves(self):
         self._require()
@@ -174,9 +235,10 @@ class _PendingHistoryInputs:
             rows = rows[:_MOVE_PAGE]
             while True:
                 bind = ":run_id" if self.dialect in ("sqlite", "oracle") else "%(run_id)s"
-                query = "SELECT * FROM moves WHERE run_id=" + bind + " ORDER BY sequence"
+                table = "[__core__].[moves]" if self.dialect == "sqlserver" else "moves"
+                query = "SELECT * FROM " + table + " WHERE run_id=" + bind + " ORDER BY sequence"
                 query += (f" OFFSET {len(rows)} ROWS FETCH NEXT {_MOVE_PAGE} ROWS ONLY"
-                          if self.dialect == "oracle"
+                          if self.dialect in ("oracle", "sqlserver")
                           else f" LIMIT {_MOVE_PAGE} OFFSET {len(rows)}")
                 page = _read(self.connection, query, {"run_id": self.run_id}, self.dialect, _MOVE_PAGE)
                 self._require()
@@ -213,7 +275,7 @@ def _read(connection, query, parameters, dialect, bound):
     return records
 
 
-def _parts(run_id, job_id, dialect, reservations_query):
+def _parts(run_id, job_id, dialect, reservations_query, *, rejection=None):
     def bind(name):
         return ":" + name if dialect in ("sqlite", "oracle") else "%(" + name + ")s"
 
@@ -225,16 +287,33 @@ def _parts(run_id, job_id, dialect, reservations_query):
     # named bindings and the event's ordering/identity columns are added.
     query = reservations_query.replace("SELECT ", "SELECT id, sequence, ", 1)
     for index, name in enumerate(("pending_source", "pending_kind", "pending_run", "pending_limit"), 1):
-        placeholder = (f":{index}" if dialect == "oracle" else "?" if dialect == "sqlite" else "%s")
+        placeholder = {"oracle": f":{index}", "sqlite": "?", "postgresql": "%s"}.get(dialect, f"%({index})s")
         if placeholder not in query:
             raise ToolInvocationPersistenceError("tool_invocation_history_selector_invalid")
         query = query.replace(placeholder, bind(name), 1)
-    move_query = "SELECT * FROM moves WHERE run_id=" + bind("pending_run") + " ORDER BY sequence"
+    def table(name):
+        return "[__core__].[" + name + "]" if dialect == "sqlserver" else name
+
+    query = query.replace("FROM events ", "FROM " + table("events") + " ")
+    move_query = "SELECT * FROM " + table("moves") + " WHERE run_id=" + bind("pending_run") + " ORDER BY sequence"
     move_query += (f" FETCH FIRST {_MOVE_PAGE + 1} ROWS ONLY" if dialect == "oracle"
+                   else f" OFFSET 0 ROWS FETCH NEXT {_MOVE_PAGE + 1} ROWS ONLY" if dialect == "sqlserver"
                    else f" LIMIT {_MOVE_PAGE + 1}")
     queries = {"reservation": query, "move": move_query,
-               "run": "SELECT * FROM runs WHERE id=" + bind("pending_run"),
-               "job": "SELECT * FROM jobs WHERE id=" + bind("pending_job")}
+               "run": "SELECT * FROM " + table("runs") + " WHERE id=" + bind("pending_run"),
+               "job": "SELECT * FROM " + table("jobs") + " WHERE id=" + bind("pending_job")}
+    if rejection is not None:
+        identity, rejected_query = rejection
+        if rejected_query.count("1 FROM events ") != 1:
+            raise ToolInvocationPersistenceError("tool_invocation_history_selector_invalid")
+        rejected_query = rejected_query.replace("1 FROM events ", "id FROM " + table("events") + " ")
+        for index, name in enumerate(("rejected_kind", "rejected_move"), 1):
+            marker = {"oracle": f":{index}", "sqlite": "?", "postgresql": "%s"}.get(dialect, f"%({index})s")
+            if marker not in rejected_query:
+                raise ToolInvocationPersistenceError("tool_invocation_history_selector_invalid")
+            rejected_query = rejected_query.replace(marker, bind(name), 1)
+        queries["rejection"] = rejected_query
+        parameters.update(rejected_kind=TOOL_PROPOSAL_REJECTED_EVENT, rejected_move=identity)
     parts = []
     for kind, query in queries.items():
         name, alias = "pending_history_" + kind, "v_" + kind

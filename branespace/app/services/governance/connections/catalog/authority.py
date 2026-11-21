@@ -262,6 +262,8 @@ class RemoteCatalogAuthority:
     def inspect_saved(self, *, source_id: str, connection_id: str):
         """Prepare a fresh grant review for the operator's existing saved choice."""
         with self._lock, _boundary():
+            if self._uses_saved_snapshot():
+                return self._inspect_saved_in_snapshot(source_id, connection_id)
             saved = self._options.read_selection(source_id=source_id, connection_id=connection_id)
             if saved is None or saved.payload["state"] != "selected":
                 raise RemoteCatalogClientSelectionRequired("remote_client_selection_required")
@@ -279,6 +281,76 @@ class RemoteCatalogAuthority:
                 remote_client_options_snapshot_id=options.remote_client_options_snapshot_id,
                 option_id=matches[0].option_id,
             )
+
+    def _uses_saved_snapshot(self):
+        from branespace.app.services.agents.tools.authority.binding_observation import (
+            _original_dispatch,
+        )
+
+        from .client_options import _TRANSFER_DISPATCH as options_methods
+        from .saved_observations import public_materializers_original
+
+        return (_original_dispatch(self, RemoteCatalogAuthority, _TRANSFER_DISPATCH)
+                and _original_dispatch(self._options, RemoteToolClientOptionsCatalog, options_methods)
+                and self._provider is self._options._provider and self._mounted is self._options._mounted
+                and self._clock is time.monotonic and self._options._clock is time.monotonic
+                and public_materializers_original())
+
+    def _read_saved_review(self, storage, source_id, connection_id):
+        query = dict(source_id=source_id, connection_id=connection_id, _storage_session=storage)
+        saved = self._options.read_selection(**query)
+        if saved is None or saved.payload["state"] != "selected":
+            raise RemoteCatalogClientSelectionRequired("remote_client_selection_required")
+        self._expire()
+        options = self._options.issue(**query)
+        matches = [item for item in options.options
+                   if item.client_id == saved.payload["client_binding"]["client_id"]]
+        if len(matches) != 1:
+            raise RemoteCatalogClientSelectionRequired("remote_client_selection_required")
+        self._expire()
+        if len(self._requirements) >= MAX_SNAPSHOTS:
+            raise RemoteCatalogAuthorityUnavailable("remote_catalog_requirement_capacity")
+        requirement = self._derive(maintenance=True, **query,
+            remote_client_options_snapshot_id=options.remote_client_options_snapshot_id,
+            option_id=matches[0].option_id)
+        record, revision = storage.scoped_permissions.get_current_with_event_revision(
+            **asdict(requirement.grant))
+        self._require_record(requirement, record)
+        return requirement, record, revision
+
+    def _publish_saved_review(self, inputs):
+        requirement, record, revision = inputs
+        self._requirements[requirement.identity] = requirement
+        return _view(requirement, record, revision, self._clock())
+
+    def _inspect_saved_in_snapshot(self, source_id, connection_id):
+        with self._mounted.open_operation_scope() as operation:
+            def read():
+                with _catalog_read_session(self) as storage:
+                    return self._read_saved_review(storage, source_id, connection_id)
+
+            inputs = operation._run_while_active(read)
+        return self._publish_saved_review(inputs)
+
+    @contextmanager
+    def _routed_saved_review(self, storage, provider, source_id, connection_id):
+        """Prepare a grant selector during the host's coherent routing read."""
+        publication = self._mounted.loading_result._publication_metadata
+        if (provider is not self._provider or publication is None
+                or storage.admitted_history != publication.history or not self._uses_saved_snapshot()
+                or not self._lock.acquire(blocking=False)):
+            yield None
+            return
+        try:
+            # Routing already owns storage. Never wait on an authority owner
+            # here. On contention the caller closes storage and uses inspect_saved.
+            with _boundary(), self._mounted.open_operation_scope() as operation:
+                inputs = operation._run_while_active(
+                    lambda: self._read_saved_review(storage, source_id, connection_id))
+            # Publication is requested only after the routing read closes cleanly.
+            yield lambda: self._publish_saved_review(inputs)
+        finally:
+            self._lock.release()
 
     def inspect_requirement(self, *, authority_requirement_id: str):
         """Read exact grant metadata without requiring a still-current provider."""
@@ -563,9 +635,19 @@ class RemoteCatalogAuthority:
         generation = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
         )
+        from branespace.app.services.agents.tools.authority.binding_observation import (
+            _original_dispatch,
+        )
+
+        from .client_options import _TRANSFER_DISPATCH
+
+        with_saved = _storage_session is not None and _original_dispatch(
+            self._options, RemoteToolClientOptionsCatalog, _TRANSFER_DISPATCH,
+        )
         selection = self._options.resolve(
             **query, _runtime_observation=_runtime_observation, _storage_session=_storage_session,
             _transaction_scope=_transaction_scope,
+            **({"_include_saved": True} if with_saved else {}),
         )
         saved_selection = self._options._require_saved_selection(
             selection, _storage_session=_storage_session

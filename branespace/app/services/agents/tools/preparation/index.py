@@ -400,7 +400,7 @@ def original_generation_lease(configuration, mounted, generation):
 
     lease = configuration.lease
     if (not _original_dispatch(lease, ProfilePreparationLease, _GENERATION_DISPATCH[0][1])
-            or not _plain_fields(lease, ("_owner",))):
+            or not _plain_fields(lease, ("_owner", "_publication_cursor"))):
         return False
     index = lease._owner
     if (not _original_dispatch(index, ProfilePreparationIndex, _GENERATION_DISPATCH[1][1])

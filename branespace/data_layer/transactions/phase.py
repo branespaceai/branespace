@@ -545,7 +545,8 @@ class DeferredStorageSession:
             )
 
             require_correlation_id(invocation_id)
-            if (type(grants) is not tuple or len(grants) > 4
+            # Model, context, use, leaf and the two optional native roles.
+            if (type(grants) is not tuple or len(grants) > 6
                     or any(type(g) is not ScopedPermissionGrant for g in grants)
                     or len(set(grants)) != len(grants)):
                 raise ValueError("Invalid tool readback grant selectors.")

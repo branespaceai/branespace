@@ -83,6 +83,26 @@ _PENDING_CHECK = PendingInputCancellation.__call__
 _PENDING_RUNNING = PendingInputCancellation.require_running
 
 
+def select_pending_input(owner, check):
+    """Include the exact pending input in this admission; its caller checks the result."""
+    selector = getattr(type(owner), "select_preparation_conversation", None)
+    if (selector is not None and type(check) is PendingInputCancellation
+            and type(check).__call__ is _PENDING_CHECK and type(check).require_running is _PENDING_RUNNING):
+        from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
+
+        identity = check.idempotency_key.removeprefix("pending-input-")
+        try:
+            request = PersonalConversationRead(
+                check.session_id, queue="preparation", routing_attempt_id=check.routing_attempt_id,
+                input_id=identity if identity != check.idempotency_key else None,
+            )
+        except ValueError:
+            # The live cancellation reader retains its own malformed-selector error.
+            pass
+        else:
+            selector(owner, request)
+
+
 class PreparationObservations:
     """One thread's prompt owner; human waits discard facts and completion closes it."""
 
@@ -141,7 +161,9 @@ class PreparationObservations:
                 and publication.storage_provider is self.provider):
             self._runtime_cursor = publication.cursor
             if original_profile_configuration(profile, consumer_local=True):
-                cursor = profile._configuration.lease._owner._cursor
+                # The consumer checks this lease's publication inside storage.
+                # The index may already have observed a later, unrelated prompt.
+                cursor = profile._configuration.lease._publication_cursor
                 if type(cursor) is ProfilePreparationChangeCursor:
                     self._profile_cursor = cursor
 
@@ -153,23 +175,7 @@ class PreparationObservations:
     def admission(self, owner, *, writer=False, runtime_cursor=None, reservation_time=None):
         from branespace.app.runtime.storage.selection import preparation_admission
 
-        selector = getattr(type(owner), "select_preparation_conversation", None)
-        check = self._read_cancellation
-        if (selector is not None and type(check) is PendingInputCancellation
-                and type(check).__call__ is _PENDING_CHECK and type(check).require_running is _PENDING_RUNNING):
-            from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
-
-            identity = check.idempotency_key.removeprefix("pending-input-")
-            try:
-                request = PersonalConversationRead(
-                    check.session_id, queue="preparation", routing_attempt_id=check.routing_attempt_id,
-                    input_id=identity if identity != check.idempotency_key else None,
-                )
-            except ValueError:
-                # The live cancellation reader retains its own malformed-selector error.
-                pass
-            else:
-                selector(owner, request)
+        select_pending_input(owner, self._read_cancellation)
         cursor = self._runtime_cursor if runtime_cursor is None else runtime_cursor
         return preparation_admission(self.provider, owner, writer=writer,
                                      runtime_hint=cursor, profile_hint=self._profile_cursor,

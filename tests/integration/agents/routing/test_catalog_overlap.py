@@ -18,6 +18,42 @@ from tests.support.extensions.mcp_gateway import fault_server, reply, tool
 
 
 class RoutedCatalogOverlapTests(unittest.TestCase):
+    def test_expired_catalog_review_uses_the_routing_read_and_waits_for_cleanup(self):
+        from branespace.data_layer.transactions.connections import StorageVisitCounter
+
+        remote = remote_fixture.RemoteFunctionToolPreparationTests()
+        remote.setUp(remote_only=True)
+        self.addCleanup(remote.doCleanups)
+        catalog, provider = remote.catalog, remote.catalog._provider
+        bindings = tuple(remote.harness.preset.document.function_tool_bindings.bindings)
+        reviews = catalog._authority._requirements
+
+        @contextmanager
+        def stage():
+            history = catalog._mounted.loading_result._publication_metadata.history
+            with (provider.phase_session(readonly=True, expected_history=history) as owner,
+                  owner.admitted_read() as (session, _)):
+                yield session
+            if fail_cleanup:
+                raise RuntimeError("unconfirmed routing read")
+
+        with patch.object(catalog_readiness, "_fresh", return_value=False):
+            fail_cleanup = True
+            before = dict(reviews)
+            with self.assertRaisesRegex(RuntimeError, "unconfirmed routing read"):
+                catalog_readiness._catalog_stage(catalog, bindings, stage, review_provider=provider)
+            self.assertEqual(reviews, before)
+            fail_cleanup = False
+            counter = StorageVisitCounter()
+            with counter.capture():
+                grouped, pending, (key, review) = catalog_readiness._catalog_stage(
+                    catalog, bindings, stage, review_provider=provider)
+            self.assertFalse(pending)
+            self.assertIn(key, grouped)
+            self.assertEqual(review.grant_status, "active")
+            self.assertIn(review.authority_requirement_id, reviews)
+            self.assertEqual(counter.snapshot()["visits"], 1)
+
     def test_ready_catalog_joins_parent_stage_and_rechecks_next_use(self):
         from branespace.app.services.governance.connections import disable_connection
         from branespace.data_layer.transactions.connections import StorageVisitCounter

@@ -219,20 +219,26 @@ class SelectedFunctionToolCurrentness:
                 raise FunctionToolSessionUnavailable("function_tool_memory_changed")
             if memory is not SEQUENTIAL_EXECUTION_CURRENT:
                 raise _FunctionToolCurrentnessReadUnavailable("function_tool_memory_unavailable")
-        for name, capability in (
-            ("image_generation", "image.generate"),
-            ("web_search", "web.search"),
-        ):
-            prepared = getattr(profile, name)
-            if prepared is not None:
-                live._require_exact_grant(
-                    capability,
-                    RiskClass.HIGH,
-                    prepared.authority_scope,
-                    phase=phase,
-                    connection=connection,
-                    persistence=persistence,
-                )
+        from branespace.app.services.agents.tools.authority.grants import (
+            NATIVE_GRANT_ROLES,
+            optional_role_grants,
+            read_current_grant_set,
+        )
+
+        native_roles = (optional_role_grants(profile, live._binding.payload["agent_provider_plugin_id"])
+                        if phase is not None and uses_original_invocation_currentness(live) else None)
+        if native_roles:
+            records = read_current_grant_set(phase.session.scoped_permissions,
+                                             tuple(selector for selector, _ in native_roles))
+            for (selector, authority), record in zip(native_roles, records, strict=True):
+                live._require_exact_grant(selector.capability_name, selector.risk_class, authority,
+                    phase=phase, connection=connection, persistence=persistence, _current=record)
+        else:
+            for name, capability in NATIVE_GRANT_ROLES:
+                role = getattr(profile, name)
+                if role is not None:
+                    live._require_exact_grant(capability, RiskClass.HIGH, role.authority_scope,
+                        phase=phase, connection=connection, persistence=persistence)
         computer = live._computer.inspect_fixture_computer_currentness(
             binding=live._binding,
             authority_scope=live._authority,

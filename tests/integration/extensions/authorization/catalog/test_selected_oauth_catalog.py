@@ -645,6 +645,37 @@ class SQLiteSelectedOAuthCatalogTests(SelectedOAuthCatalogContract, unittest.Tes
                             self.assertIsNone(session.remote_client_selections.get(selection_id))
                     self.assertEqual(statement_executions(timer.snapshot()), 1)
 
+    def test_saved_catalog_reads_intent_source_and_binding_heads_together(self):
+        from types import SimpleNamespace
+
+        from branespace.data_layer.transactions.leased_handles import LeaseConnection
+        from branespace.kernel.domain.tools.remote.client_selections import (
+            remote_client_selection_id,
+        )
+        from tests.support.agents.performance.budgets import statement_executions
+        from tests.support.agents.performance.timer import StageTimer
+
+        _, custom, _ = self.custom()
+        connection = self.connection.connection_id
+        for source in (self.source_id, custom["source_id"]):
+            selector = SimpleNamespace(record=SimpleNamespace(payload={
+                "authority_scope": {"remote_source_id": source}, "connection_id": connection,
+            }))
+            with self.provider.phase_session(readonly=True) as owner, owner.admitted_read() as (session, _):
+                expected = session.catalog_operations.saved_binding_guard(selector)
+            with (self.subTest(source=source), self.provider.phase_session(readonly=True) as owner,
+                  owner.admitted_read() as (session, _)):
+                timer = StageTimer(capture_statement_callsites=True)
+                timer.watch(LeaseConnection._invoke_native, kind="statement", label="native_statement")
+                with timer:
+                    self.assertIsNone(session.catalog_operations.acquire_saved_binding_inputs(source, connection))
+                    self.assertEqual(session.catalog_operations.saved_binding_guard(selector), expected)
+                    identity = remote_client_selection_id(source_id=source, connection_id=connection)
+                    self.assertIsNone(session.remote_client_selections.get(identity))
+                    if source == custom["source_id"]:
+                        self.assertEqual(session.remote_sources.get(source).connection_id, connection)
+                self.assertEqual(statement_executions(timer.snapshot()), 1)
+
 
 @unittest.skipUnless(
     os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "disposable PostgreSQL required"

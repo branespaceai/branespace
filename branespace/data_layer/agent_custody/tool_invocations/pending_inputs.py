@@ -24,6 +24,7 @@ from branespace.data_layer.transactions.grant_reads import (
     grant_parts,
     selected_grant_rows,
 )
+from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
 from branespace.data_layer.transactions.phase import StorageObservationPhase
 from branespace.data_layer.transactions.query_parts import (
     admitted_records,
@@ -106,7 +107,7 @@ class PendingReviewAdapter:
             return
         phase = session.transactions._storage_phase
         if (type(phase) is not StorageObservationPhase or phase.scope is not scope
-                or phase.session is not session):
+                or phase.session is not session or scope is not None and not fixed_writer_reads_excluded(session)):
             yield None
             return
         if (type(grants) is not tuple or not 1 <= len(grants) <= 16
@@ -147,6 +148,7 @@ class _PendingReviewInputs:
         self.history = _PendingHistoryInputs(
             session.tool_invocations, phase, adapter.dialect,
             adapter.history["_PENDING_HISTORY_READERS"], adapter.history["_PENDING_RESERVATIONS_QUERY"],
+            review=self,
         )
 
     def require(self):
@@ -155,6 +157,7 @@ class _PendingReviewInputs:
                 or not self.adapter.original(self.session)):
             raise TransactionScopeError("Pending review inputs lost their original owner.")
         self.phase.require_scope(self.phase.scope)
+        self.phase.require_read_unchanged(self.phase.scope, self.checkpoint)
 
     def close(self):
         self.closed, self.rows = True, None
@@ -165,27 +168,39 @@ class _PendingReviewInputs:
     def _metadata(self):
         self.require()
         if self.rows is None:
-            parts = tuple(preparation_frontier_part(
-                cursor, index, runtime_only=runtime_only, dialect=self.adapter.dialect,
-                namespace="pending_review",
-            ) for index, (cursor, runtime_only) in enumerate(self.frontiers))
-            self.binding = _snapshot_bound(self.session.scoped_permissions)
-            scope, components = ((None, installed_fact_components(self.adapter.dialect))
-                                 if self.binding is None else self.binding)
-            self.known = tuple(None if scope is None else scope.known(grant) for grant in self.grants)
-            # Preserve the ordinary set reader's protected invalidation heads
-            # and warm/cold payload selection, without decoding a later grant.
-            parts += grant_parts(components, self.grants, protected=scope is not None, known=self.known)
-            bound = len(self.frontiers) + 2 * len(self.grants)
-            records = admitted_records(components, history=self.session._expected_history, parts=parts,
-                read=lambda sql, values: components.read(self.session._connection, sql, values),
-                maximum_rows=MAX_FACT_ROWS)
-            self.admission_rows = tuple(row for row in records if row["record_role"].startswith("storage_"))
-            self.rows = tuple(row for row in records if not row["record_role"].startswith("storage_"))
-            if len(self.rows) > bound:
-                raise ValueError("Pending review metadata exceeds its row bound.")
-            self.require()
+            self.acquire_with_history(())
+        if len(self.rows) > len(self.frontiers) + 2 * len(self.grants):
+            raise ValueError("Pending review metadata exceeds its row bound.")
         return self.rows
+
+    def acquire_with_history(self, history_parts):
+        """Read the proposal's prefix and its authority inputs in one snapshot statement."""
+        self.require()
+        if self.rows is not None:
+            raise TransactionScopeError("Pending review metadata was already acquired.")
+        parts = tuple(preparation_frontier_part(
+            cursor, index, runtime_only=runtime_only, dialect=self.adapter.dialect, namespace="pending_review",
+        ) for index, (cursor, runtime_only) in enumerate(self.frontiers))
+        self.binding = _snapshot_bound(self.session.scoped_permissions)
+        scope, components = ((None, installed_fact_components(self.adapter.dialect))
+                             if self.binding is None else self.binding)
+        self.known = tuple(None if scope is None else scope.known(grant) for grant in self.grants)
+        parts += grant_parts(components, self.grants, protected=scope is not None, known=self.known)
+        records = admitted_records(components, history=self.session._expected_history, parts=(*parts, *history_parts),
+            read=lambda sql, values: components.read(self.session._connection, sql, values),
+            maximum_rows=MAX_FACT_ROWS, independent_owners=True)
+        admission, metadata, history = [], [], []
+        for row in records:
+            role = row["record_role"]
+            if role.startswith("storage_"):
+                admission.append(row)
+            elif role.startswith("pending_history_"):
+                history.append(row)
+            else:
+                metadata.append(row)
+        self.admission_rows, self.rows = tuple(admission), tuple(metadata)
+        self.require()
+        return history
 
     def frontier(self, reader, cursor, runtime_only, decode):
         self.require()

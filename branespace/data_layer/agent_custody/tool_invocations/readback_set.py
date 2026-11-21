@@ -5,13 +5,19 @@ Only keys are unioned; native JSON/LOB payload columns stay in typed joins.
 """
 
 import re
+from sys import modules
 
 from branespace.data_layer.agent_custody.graph_sets.read import _rows
 from branespace.data_layer.agent_custody.tool_invocations.readback import (
     _FIELDS,
     _MAX_ROWS,
+    _acquire_rows,
+    _approval,
     _approval_match,
+    _approval_parts,
+    _groups,
     _native_readers,
+    _parts,
 )
 from branespace.kernel.domain.tools.agent.authority.approvals import (
     TOOL_APPROVAL_EVENT_SOURCE,
@@ -22,6 +28,123 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
     require_correlation_id,
 )
 from branespace.kernel.ports.tools.invocations import ToolInvocationPersistenceError
+
+
+def require_unused_reservation(store, reservation, *, dialect, implementations):
+    """Read the new invocation's absence and its canonical approval at one cut."""
+    from branespace.data_layer.transactions.phase import _ClosedCommandPhase
+
+    phase = getattr(store._transactions, "_storage_phase", None)
+    approval = reservation.approval
+    identity, approval_id = reservation.payload["invocation_id"], approval.payload["approval_id"]
+    grouped = None
+    if (type(phase) is _ClosedCommandPhase and phase._native_invocation_command and phase._invocation_store is store
+            and not approval.delegated and not approval.remembered and _native_readers(store, implementations)):
+        phase.require_scope(phase.scope)
+        lineage = _parts(identity, dialect, lineage_sql=store._lineage_sql())[0]
+        # Only the indexed invocation window participates, without its other
+        # readers' parameters. In particular Oracle binds every supplied name.
+        lineage = (*lineage[:4], {"ir_invocation": identity})
+        approval_sql = modules[type(store._approvals).__module__]._APPROVAL_LINEAGE_SQL
+        parts = (lineage, *_approval_parts(approval_id, dialect, approval_sql))
+        rows = _acquire_rows(store._connection, parts, dialect=dialect, maximum_rows=10)
+        if not any(row["record_role"] == "inv_read_invocation" for row in rows):
+            grouped = _groups(rows, 10)
+    # An existing or malformed prefix still goes through its full decoder.
+    if grouped is None and store._read(identity) is not None:
+        raise ToolInvocationPersistenceError("tool_invocation_identity_reused")
+    current = (store._approvals.get_by_id(approval_id) if grouped is None
+               else _approval(store._approvals, approval_id, grouped))
+    if current != approval:
+        raise ToolInvocationPersistenceError("tool_approval_compare_and_set_lost")
+
+
+def transition_prefix(store, expected, *, settling, dialect, implementations):
+    """Read the exact receipt and its live parents together before dispatch or settlement."""
+    from branespace.data_layer.agent_custody.turns.graph import _Native
+    from branespace.data_layer.transactions.phase import _ClosedCommandPhase
+    from branespace.kernel.ports.tools.invocations import ToolInvocationRecord
+
+    state = "completed" if settling else "running"
+    phase = getattr(store._transactions, "_storage_phase", None)
+    rows = None
+    if (type(expected) is ToolInvocationRecord and type(phase) is _ClosedCommandPhase
+            and phase._invocation_store is store and phase._native_invocation_command
+            and _native_readers(store, implementations)
+            and not expected.reservation.approval.delegated and not expected.reservation.approval.remembered):
+        phase.require_scope(phase.scope)
+        value, approval = expected.reservation.payload, expected.reservation.approval.payload
+        native = _Native(dialect)
+        table, bind = native.table, native.bind
+        parents = (
+            [f"ir_live_parent AS (SELECT m.id, source.move_type FROM {table('moves')} m "
+             f"JOIN {table('runs')} r ON r.id=m.run_id JOIN {table('jobs')} j ON j.id=r.job_id "
+             f"JOIN {table('moves')} source ON source.run_id=r.id "
+             f"WHERE m.id={bind('ir_move')} AND r.id={bind('ir_run')} AND j.id={bind('ir_job')} "
+             f"AND source.id={bind('ir_model')} AND m.state={bind('ir_state')} "
+             "AND r.state='running' AND j.state='running' AND source.state='completed')"],
+            ["SELECT 'ir_live_parent' AS record_role,id AS record_key,0 AS record_position FROM ir_live_parent"],
+            ["ilp.move_type AS ir_model_type"],
+            ["LEFT JOIN ir_live_parent ilp ON k.record_role='ir_live_parent' AND ilp.id=k.record_key"],
+            dict(ir_move=value["move_id"], ir_run=approval["run_id"], ir_job=approval["job_id"],
+                 ir_model=approval["source_model_move_id"], ir_state=state),
+        )
+        parts = _parts(value["invocation_id"], dialect, lineage_sql=store._lineage_sql())
+        rows = _acquire_rows(store._connection, (*parts, parents), dialect=dialect, maximum_rows=_MAX_ROWS + 1)
+        live = [row["ir_model_type"] for row in rows if row["record_role"] == "ir_live_parent"]
+        groups = _groups([row for row in rows if row["record_role"] != "ir_live_parent"], _MAX_ROWS)
+        current = store._require_current(expected, check_move_state=not settling, _acquired=groups)
+    else:
+        current = (store._require_current(expected, check_move_state=False) if settling
+                   else store._require_current(expected))
+    if settling and current.settlement is not None:
+        raise ToolInvocationPersistenceError("tool_settlement_already_recorded")
+    if not settling and current.revision != 1:
+        raise ToolInvocationPersistenceError("tool_dispatch_already_consumed")
+    if rows is None:
+        if settling:
+            store._require_live(current.reservation, move_state=state)
+        else:
+            store._require_live(current.reservation)
+    elif live != ["agent.run.model_inference.v1"]:
+        raise ToolInvocationPersistenceError("tool_invocation_parent_not_live")
+    return current
+
+
+def final_invocation_record(store, identity, *, dialect, implementations):
+    """Verify the canonical record with its enclosing writer's final admission facts."""
+    from branespace.data_layer.transactions.admission import writer_receipt_records
+    from branespace.data_layer.transactions.fact_readers import installed_fact_components
+    from branespace.data_layer.transactions.phase import _ClosedCommandPhase
+
+    phase = getattr(store._transactions, "_storage_phase", None)
+    if (type(phase) is _ClosedCommandPhase and phase.parent is not None
+            and phase._native_invocation_command and phase._invocation_store is store
+            and _native_readers(store, implementations)):
+        parts = _parts(identity, dialect, lineage_sql=store._lineage_sql())
+        parts_owner = getattr(phase.session, "_fact_components", None) or installed_fact_components(dialect)
+        rows = writer_receipt_records(phase, parts_owner, parts, _MAX_ROWS)
+        if rows is not NotImplemented:
+            return store._read(identity, _acquired=_groups(rows, _MAX_ROWS))
+    return store._read(identity)
+
+
+def read_invocation_history(store, rows, *, dialect, implementations):
+    """Validate a Run's ordered history in the snapshot that selected its IDs."""
+    identities = tuple(row["invocation_id"] for row in rows)
+    if len(identities) <= 1:
+        return tuple(store._read(identity) for identity in identities)
+    try:
+        for identity in identities:
+            require_correlation_id(identity)
+    except ValueError:
+        # Preserve the scalar reader's first error on malformed stored coordinates.
+        return tuple(store._read(identity) for identity in identities)
+    records = []
+    for offset in range(0, len(identities), MAX_TOOL_CALLS):
+        records.extend(read_invocations(store, identities[offset:offset + MAX_TOOL_CALLS], dialect=dialect,
+                                        implementations=implementations, fallback=store._read))
+    return tuple(records)
 
 
 def read_invocations(store, identities, *, dialect, implementations, fallback):
