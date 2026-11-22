@@ -251,9 +251,14 @@ def worker_page(native, prior, cursor, limit):
         column = turn_key if index == 0 else "turn_id"
         if cursor is not None:
             branch += f" AND ({column}>{bind('wc_cursor')} OR {column} IS NULL)"
+        order = f"CASE WHEN {column} IS NULL THEN 0 ELSE 1 END,{column}"
         if index == 0:
             branch += f" GROUP BY {column}"
-        branch += f" ORDER BY CASE WHEN {column} IS NULL THEN 0 ELSE 1 END,{column}" + end
+            if dialect == "mysql":
+                # Ascending MySQL keys sort NULL first. The grouped alias also
+                # satisfies ONLY_FULL_GROUP_BY for the extracted JSON value.
+                order = "turn_id"
+        branch += " ORDER BY " + order + end
         pages.append(f"SELECT turn_id FROM ({branch}) page_{index}")
     join = "CROSS JOIN" if dialect == "sqlite" else "JOIN"
     match = native.match("turn_id", value="+q.turn_id" if dialect == "sqlite" else "q.turn_id")

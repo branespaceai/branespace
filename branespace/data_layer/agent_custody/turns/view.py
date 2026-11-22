@@ -109,12 +109,15 @@ def _view_parts(native, metadata_select):
         "view_starts AS (" + _bounded(native, starts, 2) + ")",
         "view_bodies AS (" + bodies + ")",
     ]
+    # MySQL's unsigned window rank otherwise widens every key in the UNION
+    # to DECIMAL, including the integer ordinals of the identity witnesses.
+    start_ordinal = "CAST(ordinal AS SIGNED)" if native.dialect == "mysql" else "ordinal"
     keys = [
         "SELECT 'view_metadata' AS record_role,conversation_id AS record_key,0 AS record_position FROM view_metadata",
         "SELECT 'view_node' AS record_role,id AS record_key,0 AS record_position FROM view_nodes",
         f"SELECT 'view_edge' AS record_role,r.id AS record_key,COALESCE(p.position,0) AS record_position "
         f"FROM view_edges r LEFT JOIN {members} p ON p.relation_id=r.id AND p.position<=17",
-        "SELECT 'view_start' AS record_role,id AS record_key,ordinal AS record_position FROM view_starts",
+        f"SELECT 'view_start' AS record_role,id AS record_key,{start_ordinal} AS record_position FROM view_starts",
         "SELECT 'view_body' AS record_role,message_id AS record_key,ordinal AS record_position FROM view_bodies",
     ]
     fields = [
