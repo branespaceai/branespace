@@ -884,6 +884,6 @@ class PreparationObservationTests(unittest.TestCase):
             self.assertIs(self.owner.read_in_session(session, "identity",
                 lambda: order.append("read") or result, skip_result=None,
                 retain=lambda _: order.append("retain") or Retained()), result)
-            self.assertEqual(order, ["checkpoint", "read", "checked", "retain", "checked", "retain_truth"])
+            self.assertEqual(order, ["checkpoint", "read", "checked", "retain", "retain_truth", "checked"])
             with self.assertRaisesRegex(ValueError, "invalid_skip_result"):
                 self.owner.read_in_session(session, "invalid", lambda: None, skip_result=Result())

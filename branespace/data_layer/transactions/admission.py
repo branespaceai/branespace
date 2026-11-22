@@ -915,7 +915,7 @@ def prompt_read_cut(session, observer, changes):
 
     if type(changes) is not LocalStorageChanges or observer is None:
         return None
-    transactions = session.transactions
+    transactions = getattr(session, "transactions", None)
     phase = getattr(transactions, "_storage_phase", None)
     module = modules.get(type(session).__module__)
     original = getattr(module, "_PROMPT_READ_OBSERVER", None)

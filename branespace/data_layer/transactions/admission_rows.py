@@ -258,7 +258,8 @@ def observed_visit_heads(reader, participant):
     from .phase import StorageObservationPhase
 
     phase = getattr(reader._transactions, "_storage_phase", None)
-    if (type(phase) is not StorageObservationPhase or phase._entry_visit is not phase.observation
+    if (type(phase) is not StorageObservationPhase or phase.observation is None
+            or phase._entry_visit is not phase.observation
             or phase.observation.visit_heads is None):
         return None
     owner = getattr(phase.session, participant)

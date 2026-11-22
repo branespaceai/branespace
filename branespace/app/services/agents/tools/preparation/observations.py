@@ -324,7 +324,7 @@ class PreparationObservations:
             if retain is not None:
                 # The just-checked unchanged checkpoint also opens this adjacent
                 # callback; acquisition must be accepted before it sees a value.
-                retained = retain(result)
+                retained = bool(retain(result))
                 if guarded:
                     if session.transactions is not transactions:
                         raise TransactionScopeError("Prompt retention changed its transaction owner.")

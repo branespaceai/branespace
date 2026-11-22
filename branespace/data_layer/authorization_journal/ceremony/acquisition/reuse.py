@@ -172,10 +172,11 @@ def _stable_guard_cut(session):
     # Both statements ran through the original registered reader. A fixed
     # snapshot or all-writer exclusion makes the direct guard's visibility cut
     # identical to the one that supplied its canonical provenance.
-    phase = getattr(session.transactions, "_storage_phase", None)
+    transactions = getattr(session, "transactions", None)
+    phase = getattr(transactions, "_storage_phase", None)
     if (phase is None or getattr(phase, "session", None) is not session
             or (type(phase) is not StorageObservationPhase
-                and eligible_fixed_observation(session.transactions) is not phase)):
+                and eligible_fixed_observation(transactions) is not phase)):
         return False
     phase.require_scope(phase.scope)
     return phase.scope is None or fixed_writer_reads_excluded(session)
