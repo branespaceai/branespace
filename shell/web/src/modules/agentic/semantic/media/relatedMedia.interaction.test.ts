@@ -1,3 +1,4 @@
+import { SpatialCandidateCorpusMonitor } from "../../../../host/workspace/runtime/spatialCandidateCorpus";
 import { createWorkspaceFixture } from "../../interactionFixtures/workspace.test.fixture";
 import { keepThumbnailsOutsideViewport } from "../../interactionFixtures/thumbnailVisibility.test.fixture";
 import { describe, test, vi, expect } from "vitest";
@@ -272,9 +273,7 @@ describe("Agentic workspace interaction boundary", () => {
         },
       ],
     };
-    let invalidate:
-      | ((observation: "changed" | "unavailable" | "recovered") => void)
-      | undefined;
+    const corpus = new SpatialCandidateCorpusMonitor();
     const getTurn = vi.fn<
       NonNullable<AgenticViewOperations["getAgentSessionTurn"]>
     >(async () => exactTurn);
@@ -286,10 +285,7 @@ describe("Agentic workspace interaction boundary", () => {
       querySpatialSemanticNeighborhood: vi.fn(async () => projection),
       getAgentSessionTurn: getTurn,
       getAgentSessionArtifactContent: getContent,
-      subscribeSpatialCandidateCorpusInvalidation(listener) {
-        invalidate = listener;
-        return { dispose: () => (invalidate = undefined) };
-      },
+      subscribeSpatialCandidateCorpusInvalidation: listener => corpus.subscribe(listener),
     });
     const surface = getSpatialSurface();
     await waitFor(
@@ -321,7 +317,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(getContent).not.toHaveBeenCalled();
 
     getTurn.mockImplementationOnce(async () => {
-      invalidate?.("unavailable");
+      corpus.markUnavailable();
       return exactTurn;
     });
     await expect(

@@ -214,6 +214,7 @@ describe("Profile selection owner", () => {
     setup.state.active = false;
     setup.state.active = true;
     setup.controller.startRequestedRefresh();
+    await settle(() => setup.operations.listModelOnlyCompositionPresets.mock.calls.length > 0);
     expect(setup.operations.listModelOnlyCompositionPresets).toHaveBeenCalledTimes(1);
     reply.resolve({ defaultPresetId: "authority-first", presets: [companion("first")] });
     await settle(() => !setup.controller.loading);

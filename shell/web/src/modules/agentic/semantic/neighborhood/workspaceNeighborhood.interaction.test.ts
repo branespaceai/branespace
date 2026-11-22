@@ -1,3 +1,4 @@
+import { SpatialCandidateCorpusMonitor } from "../../../../host/workspace/runtime/spatialCandidateCorpus";
 import { createWorkspaceFixture } from "../../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
 import { sessionWithTurn, emptySessionFor, SESSION_ID, completedTurnForSession, emptySession, completedSessionTurn, completedSubmission } from "../../interactionFixtures/sessions.test.fixture";
@@ -387,16 +388,11 @@ describe("Agentic workspace interaction boundary", () => {
         ],
       ]),
     );
-    let invalidateCorpus:
-      | ((observation: "changed" | "unavailable" | "recovered") => void)
-      | undefined;
+    const corpus = new SpatialCandidateCorpusMonitor();
     const moduleRuntime = await createAgenticModule({
       runtime: { listProviders: vi.fn() },
       commands,
-      subscribeSpatialCandidateCorpusInvalidation(listener) {
-        invalidateCorpus = listener;
-        return { dispose: () => (invalidateCorpus = undefined) };
-      },
+      subscribeSpatialCandidateCorpusInvalidation: listener => corpus.subscribe(listener),
     }).activate(moduleContext());
     disposers.push(moduleRuntime);
 
@@ -446,7 +442,7 @@ describe("Agentic workspace interaction boundary", () => {
     );
     expect(spatialSurfaceB?.getSemanticNeighborhood()).toBeNull();
 
-    invalidateCorpus?.("changed");
+    corpus.invalidate();
 
     await waitFor(() => querySessionA.mock.calls.length === 2);
     expect(spatialSurfaceB?.getSemanticNeighborhoodFreshness()).toBe(
@@ -455,7 +451,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(querySessionB).not.toHaveBeenCalled();
     expect(streamSessionB).not.toHaveBeenCalled();
 
-    invalidateCorpus?.("changed");
+    corpus.invalidate();
     await waitFor(() => querySessionA.mock.calls.length === 3);
     await controllerA.deactivate?.();
     await controllerB.activate?.();
@@ -671,16 +667,11 @@ describe("Agentic workspace interaction boundary", () => {
       >()
       .mockResolvedValueOnce(semanticNeighborhood(SESSION_ID, 41))
       .mockResolvedValueOnce(semanticNeighborhood(SESSION_ID, 42));
-    let observeCorpus:
-      | ((observation: "changed" | "unavailable" | "recovered") => void)
-      | undefined;
+    const corpus = new SpatialCandidateCorpusMonitor();
     const rendered = await renderAgentic({
       durableSession: durable,
       querySpatialSemanticNeighborhood: query,
-      subscribeSpatialCandidateCorpusInvalidation(listener) {
-        observeCorpus = listener;
-        return { dispose: () => (observeCorpus = undefined) };
-      },
+      subscribeSpatialCandidateCorpusInvalidation: listener => corpus.subscribe(listener),
     });
     await waitFor(
       () =>
@@ -691,7 +682,7 @@ describe("Agentic workspace interaction boundary", () => {
       rendered.getSpatialSurface().getSemanticNeighborhood()?.sourceWatermark,
     ).toBe(41);
 
-    observeCorpus?.("unavailable");
+    corpus.markUnavailable();
 
     expect(
       rendered.getSpatialSurface().getSemanticNeighborhoodFreshness(),
@@ -701,14 +692,14 @@ describe("Agentic workspace interaction boundary", () => {
 
     // A local invalidation cannot manufacture recovery while the canonical
     // observation boundary is still unavailable.
-    observeCorpus?.("changed");
+    corpus.invalidate();
     expect(query).toHaveBeenCalledTimes(1);
     expect(rendered.getSpatialSurface().getSemanticNeighborhoodProblem?.()).toBeUndefined();
     expect(
       rendered.getSpatialSurface().getSemanticNeighborhoodFreshness(),
     ).toBe("degraded");
 
-    observeCorpus?.("recovered");
+    corpus.observeRevision(1);
 
     await waitFor(() => query.mock.calls.length === 2);
     await waitFor(

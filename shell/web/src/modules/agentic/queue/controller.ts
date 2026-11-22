@@ -17,6 +17,7 @@ export class PromptQueueController {
   #reading: Promise<void> | undefined;
   #readAbort: AbortController | undefined;
   #refreshAgain = false;
+  #fallbackTimer: ReturnType<typeof setTimeout> | undefined;
   #abort = new AbortController();
   #pending: { command: PendingInputCommand; draft: string } | undefined;
   #editing: string | undefined;
@@ -36,7 +37,7 @@ export class PromptQueueController {
 
   constructor(private readonly options: {
     operations: PendingInputOperations; sessionId: string; elements: WorkspaceElements;
-    active?: boolean;
+    active?: boolean; monitorAvailable?: boolean;
     capture: (text: string, signal: AbortSignal) => Promise<PendingInputCommand>;
     onAccepted: (text: string, steering: boolean) => void; onChange: () => void;
     onProgress?: () => void;
@@ -88,6 +89,7 @@ export class PromptQueueController {
     else void this.refresh();
   }
   refresh(): Promise<void> {
+    clearTimeout(this.#fallbackTimer);
     if (this.#disposed || this.#busy || !this.observing) return Promise.resolve();
     if (this.#reading) return this.#reading;
     const sequence = ++this.#readSequence;
@@ -99,6 +101,8 @@ export class PromptQueueController {
       if (this.#refreshAgain) {
         this.#refreshAgain = false;
         void this.refresh();
+      } else if (this.options.monitorAvailable === false && !this.#disposed && this.observing && this.hasLiveWork) {
+        this.#fallbackTimer = setTimeout(() => void this.refresh(), 2_000);
       }
     });
     this.#reading = pending;
@@ -325,7 +329,7 @@ export class PromptQueueController {
   private beginMutation(): void {
     // A read begun before this command cannot undo its acknowledged projection.
     // Pause polling while preparation/admission is in flight; refresh afterward.
-    this.#readSequence++;
+    this.#readSequence++; clearTimeout(this.#fallbackTimer);
     this.#readAbort?.abort(); this.#readAbort = undefined; this.#reading = undefined;
     this.#feedback = undefined;
     this.#busy = true; this.options.onChange();
@@ -342,7 +346,7 @@ export class PromptQueueController {
     button.replaceChildren(createIconElement(icon)); return button;
   }
   dispose(): void {
-    this.#disposed = true; this.#abort.abort();
+    this.#disposed = true; this.#abort.abort(); clearTimeout(this.#fallbackTimer);
     this.#details?.dispose();
     this.panel.remove(); this.steer.remove();
   }

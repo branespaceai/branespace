@@ -365,6 +365,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     if (this.#operations?.pendingInputs) this.#queue = new PromptQueueController({
       operations: this.#operations.pendingInputs, sessionId: this.#sessionId, elements,
       active: this.#active,
+      monitorAvailable: this.bindings.subscribeSpatialCandidateCorpusInvalidation !== undefined,
       capture: (text, signal) => captureQueuedPrompt({ profiles: this.#profiles, artifacts: this.#artifacts,
         runControls: this.bindings.runControls, text, signal }),
       onChange: () => this.updateCommandAvailability(),

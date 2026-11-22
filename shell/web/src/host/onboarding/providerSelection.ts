@@ -109,8 +109,19 @@ export function createProviderSelection(snapshot: Accessor<OnboardingSnapshot | 
       if (!value && requirement?.required && requiresConnection(key))
         return `${label} ${requirement.displayName} is required for ${item.label}.`;
     }
-    if (field === "connection" && requiresConnection(key))
-      return schemaValuesIssue(item.connectionSettingsSchema, settings(key));
+    if (field === "connection" && requiresConnection(key)) {
+      const values = settings(key);
+      const issue = schemaValuesIssue(item.connectionSettingsSchema, values);
+      if (issue) return issue;
+      if (item.suggestedBaseUrl && typeof values.base_url === "string" && values.base_url) {
+        try {
+          const endpoint = new URL(values.base_url);
+          if (["http:", "https:"].includes(endpoint.protocol) && endpoint.hostname &&
+              !endpoint.username && !endpoint.password && !endpoint.hash) return undefined;
+        } catch { /* Report invalid input on the provider's own connection field. */ }
+        return "Enter an HTTP or HTTPS URL without credentials or a fragment.";
+      }
+    }
     if (field === "modelId") {
       if (!row.modelId.trim()) return `Choose an exact ${role} model before continuing.`;
       const option = row.options.find((candidate) => candidate.modelId === row.modelId.trim());

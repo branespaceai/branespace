@@ -437,7 +437,10 @@ describe("generic record spatial projection", () => {
     expect(document.body.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(false);
     expect(document.body.querySelector(".spatial-status")?.textContent)
       .toContain("Permission to search Customer records could not be confirmed.");
-    expect(document.body.querySelector(".spatial-status")?.textContent)
+    const indexingDetails = document.body.querySelector<HTMLButtonElement>(".related-read-status-button")!;
+    expect(indexingDetails.hidden).toBe(false);
+    indexingDetails.click();
+    expect(document.body.querySelector(".related-read-status-details")?.textContent)
       .toContain("Indexing needs attention for Inventory.");
     expect(document.body.querySelector(".spatial-status")?.textContent).not.toContain("example.");
     document.body.querySelector<HTMLButtonElement>(".spatial-relevance-permissions")?.click();
@@ -518,7 +521,10 @@ describe("generic record spatial projection", () => {
     } finally { vi.useRealTimers(); }
     semanticRecords.queryPagedSpatialSemanticRecordNeighborhood
       .mockResolvedValueOnce(relevanceProjection("complete"));
-    document.body.querySelector<HTMLButtonElement>(".related-read-status-details button")?.click();
+    const refreshRecords = [...document.body.querySelectorAll<HTMLButtonElement>(".related-read-status-details button")]
+      .find(button => button.textContent === "Refresh related records" && !button.hidden);
+    expect(refreshRecords).toBeDefined();
+    refreshRecords!.click();
     await waitFor(() => document.body.querySelector<HTMLElement>(".spatial-enhancement")?.dataset
       .domainRecordRelevanceState === "complete");
     expect(semanticRecords.queryPagedSpatialSemanticRecordNeighborhood).toHaveBeenCalledTimes(9);
@@ -532,8 +538,10 @@ describe("generic record spatial projection", () => {
     notifySpatialChange?.();
     await waitFor(() => document.body.querySelector<HTMLElement>(".spatial-enhancement")?.dataset
       .domainRecordRelevanceState === "indexing_needs_attention");
-    expect(document.body.querySelector(".spatial-status")?.textContent)
-      .toContain("Review indexing to see the current status and next step.");
+    expect(indexingDetails.hidden).toBe(false);
+    indexingDetails.click();
+    expect(document.body.querySelector(".related-read-status-details")?.textContent)
+      .toContain("Operational status explains the cause");
     expect(document.body.querySelector(".spatial-retrieval-retry")).toBeNull();
     expect(semanticRecords.queryPagedSpatialSemanticRecordNeighborhood).toHaveBeenCalledTimes(10);
 
@@ -542,8 +550,8 @@ describe("generic record spatial projection", () => {
       new Promise(resolve => { finishRead = resolve; }));
     turnId = "turn-8";
     notifySpatialChange?.();
-    expect(document.body.querySelector<HTMLElement>(".spatial-status")?.hidden).toBe(false);
-    expect(document.body.querySelector(".spatial-relevance-permissions")?.textContent)
+    expect(indexingDetails.hidden).toBe(false);
+    expect(document.body.querySelector(".related-read-status-details .spatial-relevance-permissions")?.textContent)
       .toBe("Operational status");
     finishRead!(relevanceProjection("complete"));
     await waitFor(() => document.body.querySelector<HTMLElement>(".spatial-status")?.hidden === true);

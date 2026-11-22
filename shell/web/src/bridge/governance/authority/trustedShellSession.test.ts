@@ -156,6 +156,7 @@ describe("trusted Web Shell session expiry", () => {
     const session = await trustedSession(fetchImpl);
 
     expect(Object.keys(session.commands).sort()).toEqual([
+      "acknowledgeReportingGap",
       "acquireRegistryPlugin",
       "activatePlugin",
       "addPluginRegistry",
@@ -167,6 +168,7 @@ describe("trusted Web Shell session expiry", () => {
       "cancelMemoryRebuild",
       "cancelOAuth",
       "changeNotificationAttention",
+      "changeNotificationAttentionBatch",
       "channelSetupCommand",
       "checkNativeToolCompatibility",
       "clearDefaultCompositionPreset",
@@ -249,6 +251,7 @@ describe("trusted Web Shell session expiry", () => {
       "listRemoteSources",
       "listSequentialCompositionOptions",
       "listSequentialCompositionPresets",
+      "loadRemoteCatalog",
       "managedContexts",
       "managedConversations",
       "managedQueue",

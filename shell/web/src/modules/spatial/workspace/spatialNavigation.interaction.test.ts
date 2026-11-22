@@ -219,7 +219,7 @@ describe("Spatial semantic surface interaction", () => {
       expect(intersectsRect(cardBounds, composerBounds)).toBe(false);
       expect(intersectsRect(cardBounds, actionBounds)).toBe(false);
       expect(intersectsRect(cardBounds, contentColumnBounds)).toBe(false);
-      cards[0]?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      cards[0]?.querySelector<HTMLButtonElement>(".spatial-reader-semantic-card__open")?.click();
       await flushMicrotasks();
       expect(navigateToTarget).toHaveBeenCalledOnce();
       expect(

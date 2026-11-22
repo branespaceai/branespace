@@ -89,7 +89,7 @@ describe("Shell contribution workspace", () => {
       vi.mocked(operations.listProviderAccountModels).mock.calls.length,
       vi.mocked(operations.inspectModelOnlyRunAuthority).mock.calls.length,
     ]);
-    expect(readCounts).toEqual(family === "sequential" ? [[1, 1, 1, 1], [1, 1, 1, 1]] : [[1, 1, 0, 0], [1, 1, 0, 0]]);
+    expect(readCounts).toEqual(family === "sequential" ? [[1, 1, 1, 1], [1, 1, 1, 1]] : [[0, 1, 0, 0], [0, 1, 0, 0]]);
     const toolReads = tools.listFunctionToolProfiles.mock.calls.length;
     const grantReads = tools.inspectFunctionToolGrants.mock.calls.length;
     expect(toolReads).toBe(family === "tools" ? 2 : 0);
@@ -371,16 +371,16 @@ describe("Shell contribution workspace", () => {
         activeTurnId: null,
         activeTurnState: null,
       };
-      let listCount = 0;
-      sessionWorkspace.listAgentSessions = vi.fn(async () => {
-        listCount += 1;
-        return { sessions: listCount === 1 ? [original] : [reconciled, original] };
-      });
+      let committed = false;
+      sessionWorkspace.listAgentSessions = vi.fn(async () => ({
+        sessions: committed ? [reconciled, original] : [original],
+      }));
       sessionWorkspace.createAgentSession = vi.fn<
         AgentSessionWorkspaceOperations["createAgentSession"]
       >(
         ({ signal } = {}) =>
           new Promise<never>((_resolve, reject) => {
+            committed = true;
             signal?.addEventListener(
               "abort",
               () => reject(new Error("request aborted")),
@@ -577,9 +577,9 @@ describe("Shell contribution workspace", () => {
 
   test.each(["active", "revoked"] as const)("refreshes failed profiles on connection recovery with %s run authority", async (runAuthority) => {
     const operations = testSessionOperations(spatialAgentSession());
-    for (const read of [operations.listModelOnlyCompositionPresets, operations.listSequentialCompositionPresets!]) {
-      vi.mocked(read).mockRejectedValueOnce(new DOMException("Core disconnected", "AbortError"));
-    }
+    vi.mocked(operations.listSequentialCompositionPresets!).mockRejectedValueOnce(
+      new DOMException("Core disconnected", "AbortError"),
+    );
     vi.mocked(operations.inspectModelOnlyRunAuthority).mockImplementation(async ({ selection }) =>
       authority("inspect", runAuthority, selection.modelId, selection.executionProfile));
     bindAgenticView.mockReturnValue(operations);

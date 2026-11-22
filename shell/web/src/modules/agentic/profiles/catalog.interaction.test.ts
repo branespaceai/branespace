@@ -104,7 +104,7 @@ describe("Agentic workspace interaction boundary", () => {
       const { host } = await renderAgentic({
         functionTools: tools,
         [method]: vi.fn().mockRejectedValue(new Error("Catalog unavailable")),
-        sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] },
+        sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [sequentialPresetV5()] },
       });
       await waitFor(() => host.textContent?.includes("Some profiles unavailable"));
       expect(profileMenuItems(host).some(option => option.dataset.profileId === CONVERSATION_TOOL_PROFILE.presetId)).toBe(true);
