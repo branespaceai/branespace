@@ -511,7 +511,7 @@ def _receipt(writer, expected, values, nodes, links, owners, body=None, pending_
     if len(rows) != len(plan):
         raise TransactionScopeError("Ordered graph receipts are incomplete.")
     if notice is not None:
-        notice.require_receipt(rows[0])
+        notice.require_receipt(rows[0], dialect=writer.dialect)
     if model_move is not None:
         model_move.check_receipt(rows, writer.dialect)
     if body is not None:

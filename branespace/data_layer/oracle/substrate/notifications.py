@@ -24,6 +24,10 @@ from branespace.data_layer.oracle.database.statements import (
 )
 from branespace.data_layer.oracle.substrate.branes import OracleBraneStore
 from branespace.data_layer.oracle.substrate.events import _event as event_from_row
+from branespace.data_layer.oracle.substrate.notification_text import (
+    notification_lob_lengths,
+    restore_empty_notification_text,
+)
 from branespace.data_layer.oracle.substrate.relations import OracleRelationStore
 from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 from branespace.kernel.domain.substrate.events import Event
@@ -56,10 +60,9 @@ _EVENT_COLUMNS = (
     "payload_json",
     "created_at",
 )
-_OPTIONAL_TEXT_LOBS = ("source_scope", "release_id", "body")
 _SELECT = (
     "SELECT n.*,"
-    + ",".join(f"DBMS_LOB.GETLENGTH(n.{name}) AS {name}_length" for name in _OPTIONAL_TEXT_LOBS)
+    + ",".join(notification_lob_lengths())
     + ",a.recipient_scope,a.read_event_sequence,a.dismissed_event_sequence,"
     "a.revision,a.last_event_sequence,"
     "a.published_event_sequence AS attention_published_sequence,b.brane_type,b.source_event_id,"
@@ -311,11 +314,7 @@ class OracleNotificationRepository:
                     "severity",
                 )
             }
-            # fetch_lobs=False can return None for an empty, non-NULL CLOB.
-            # GETLENGTH(NULL) is NULL; only native zero-length proof converts it.
-            for name in _OPTIONAL_TEXT_LOBS:
-                if fields[name] is None and row[f"{name}_length"] == 0:
-                    fields[name] = ""
+            restore_empty_notification_text(fields, row)
             draft = NotificationDraft(
                 **fields,
                 evidence=tuple(

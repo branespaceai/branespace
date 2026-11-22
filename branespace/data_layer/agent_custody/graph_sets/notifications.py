@@ -175,6 +175,12 @@ class NoticeProjection:
     def receipt_fields(self, dialect):
         native = _Native(dialect)
         fields = [f"n.{name} AS notice_{name}" for name in _COLUMNS]
+        if dialect == "oracle":
+            from branespace.data_layer.oracle.substrate.notification_text import (
+                notification_lob_lengths,
+            )
+
+            fields.extend(notification_lob_lengths(prefix="notice_"))
         fields.extend(f"a.{name} AS attention_{name}" for name in
                       ("revision", "last_event_sequence", "published_event_sequence"))
         joins = (f" LEFT JOIN {native.table('notifications')} n ON s.selector_index=0 "
@@ -183,11 +189,18 @@ class NoticeProjection:
                  f"AND a.recipient_scope={native.bind('receipt_recipient')} ")
         return fields, joins, dict(receipt_notice=self.draft.notification_id, receipt_recipient=NOTIFICATION_SCOPE)
 
-    def require_receipt(self, row):
+    def require_receipt(self, row, *, dialect):
         values = self.values()
         sequence = row["sequence"]
+        fields = {name: row["notice_" + name] for name in _COLUMNS[:-2]}
+        if dialect == "oracle":
+            from branespace.data_layer.oracle.substrate.notification_text import (
+                restore_empty_notification_text,
+            )
+
+            restore_empty_notification_text(fields, row, prefix="notice_")
         # Native JSON columns can return equivalent JSON with different whitespace.
-        if (any(row["notice_" + name] != values[name] for name in _COLUMNS[:-2])
+        if (any(value != values[name] for name, value in fields.items())
                 or json.loads(row["notice_evidence_json"]) != self.draft.payload()["evidence"]
                 or row["notice_published_event_sequence"] != sequence or row["attention_revision"] != 1
                 or row["attention_last_event_sequence"] != sequence

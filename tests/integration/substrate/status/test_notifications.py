@@ -513,6 +513,30 @@ class NotificationTests(unittest.TestCase):
         with self.assertRaises(NotificationsUnavailable):
             owner._decode(without_length)
 
+    def test_oracle_graph_receipt_distinguishes_empty_text_from_missing_text(self):
+        from branespace.data_layer.agent_custody.graph_sets.notifications import NoticeProjection
+
+        projection = NoticeProjection(replace(self.draft, body=""))
+        row = {"notice_" + field: value for field, value in projection.values().items()}
+        row.update(sequence=7, notice_published_event_sequence=7, attention_revision=1,
+                   attention_last_event_sequence=7, attention_published_event_sequence=7)
+        for field in ("source_scope", "release_id", "body"):
+            row["notice_" + field] = None
+            row["notice_" + field + "_length"] = 0
+        projection.require_receipt(row, dialect="oracle")
+        for field in ("source_scope", "release_id", "body"):
+            for length in (None, 1):
+                with self.subTest(field=field, length=length), self.assertRaises(NotificationConflict):
+                    projection.require_receipt({**row, "notice_" + field + "_length": length}, dialect="oracle")
+        missing_length = dict(row)
+        del missing_length["notice_body_length"]
+        with self.assertRaises(NotificationConflict):
+            projection.require_receipt(missing_length, dialect="oracle")
+        with self.assertRaises(NotificationConflict):
+            NoticeProjection(self.draft).require_receipt(row, dialect="oracle")
+        with self.assertRaises(NotificationConflict):
+            projection.require_receipt(row, dialect="sqlite")
+
     def oracle_projection(self, **changes):
         from branespace.data_layer.oracle.substrate.notifications import (
             OracleNotificationRepository,
