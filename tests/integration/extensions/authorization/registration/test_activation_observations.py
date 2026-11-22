@@ -108,7 +108,7 @@ class ActivationObservationContract(SelectionFixture):
         table = '[__core__].plugin_lifecycle' if self.dialect == 'sqlserver' else 'plugin_lifecycle'
         change = ('activation_event_sequence=activation_event_sequence+1' if corruption
                   else "state='disabled'")
-        column, plugin = self.activation_key()
+        column, plugin = self.activation_key(self.data['id'])
         sql = f'UPDATE {table} SET {change} WHERE {column}=?'
         if not foreign:
             with self.provider.session() as writer, writer.transaction():
@@ -123,8 +123,7 @@ class ActivationObservationContract(SelectionFixture):
             mutate_native_from_process(self, self.provider, dialect=self.dialect,
                 statement=sql.replace('?', marker), parameters={'plugin': plugin})
 
-    def activation_key(self):
-        plugin = self.data['id']
+    def activation_key(self, plugin):
         return ('plugin_id', plugin) if self.dialect in ('sqlite', 'postgresql') else (
             'plugin_key', sha256(plugin.encode('utf-8')).digest())
 
@@ -151,9 +150,10 @@ class ActivationObservationContract(SelectionFixture):
             return ":" + key if self.dialect in ("sqlite", "oracle") else "%(" + key + ")s"
 
         with self.owner() as owner, owner.stage() as stage:
-            for selected in (("fixture.first",), ("fixture.second",)):
+            for selected in (("fixture.first",), ("fixture.second",), ("fixture.first", "fixture.second")):
                 part = activation.invocation_query_part(stage.session, selected, bind=bind, dialect=self.dialect)
-                self.assertEqual(tuple(part[4].values()), selected)
+                expected = tuple(self.activation_key(plugin_id)[1] for plugin_id in selected)
+                self.assertEqual(tuple(part[4].values()), expected)
             with patch.object(self.lifecycle_module, "activation_facts_query") as substituted:
                 self.assertIsNone(activation.invocation_query_part(
                     stage.session, selected, bind=bind, dialect=self.dialect,
@@ -193,7 +193,7 @@ class ActivationObservationContract(SelectionFixture):
                 self.observe(writer)
                 table = ('[__core__].plugin_lifecycle' if self.dialect == 'sqlserver'
                          else 'plugin_lifecycle')
-                column, plugin = self.activation_key()
+                column, plugin = self.activation_key(self.data['id'])
                 write_graph_fixture(writer,
                     f'UPDATE {table} SET activation_event_sequence=activation_event_sequence+1 '
                     f'WHERE {column}=?', (plugin,))
@@ -255,7 +255,7 @@ class ActivationObservationContract(SelectionFixture):
                                 else 'ROLLBACK TO SAVEPOINT activation_probe')
                     write_graph_fixture(session, begin, ())
                     table = '[__core__].plugin_lifecycle' if self.dialect == 'sqlserver' else 'plugin_lifecycle'
-                    column, plugin = self.activation_key()
+                    column, plugin = self.activation_key(self.data['id'])
                     write_graph_fixture(session,
                         f'UPDATE {table} SET activation_event_sequence=activation_event_sequence+1 '
                         f'WHERE {column}=?', (plugin,))
