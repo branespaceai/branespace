@@ -1,12 +1,14 @@
 """Maintenance-only current schema witness constraints and native inventory."""
 
 import importlib
+import json
 import sqlite3
 import unittest
 from contextlib import closing
 from dataclasses import replace
 from unittest.mock import patch
 
+from branespace.data_layer.native_files import resources
 from branespace.data_layer.sqlite.database.manager import load_migrations
 from branespace.data_layer.sqlite.runtime.schema import runtime_authorizer
 from branespace.data_layer.transactions.fact_readers import installed_fact_components
@@ -73,6 +75,15 @@ class InstalledStorageCodeTests(unittest.TestCase):
                 sources = {value.source for value in migrations.load_migrations()}
                 self.assertIn("turn_projection_changes", tracking._SUBSTRATE_TABLES)
                 self.assertFalse(set(tracking.change_tracking_statements()) - sources)
+
+    def test_native_recovery_profiles_match_the_installed_migrations(self):
+        for dialect in ("mysql", "oracle", "postgresql", "sqlserver"):
+            with self.subTest(dialect=dialect):
+                package = f"branespace.data_layer.{dialect}.database"
+                migrations = importlib.import_module(package + ".migrations")
+                profile = resources.files(package).joinpath("fingerprint_profile.json")
+                expected = json.loads(profile.read_text(encoding="utf-8"))
+                self.assertEqual(migrations.manifest_digest(), expected["migration_digest"])
 
 
 class CurrentSchemaWitnessTests(unittest.TestCase):

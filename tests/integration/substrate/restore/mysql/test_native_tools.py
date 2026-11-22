@@ -14,7 +14,6 @@ from branespace.data_layer.mysql.runtime import archive
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from tests.integration.substrate.restore.mysql import test_core_storage as core_tests
 from tests.integration.substrate.restore.mysql import test_record_archive as record_tests
-from tests.integration.substrate.restore.mysql.test_record_lifecycle import disposable_profile
 from tests.support.substrate.mysql import MYSQL_AVAILABLE
 
 NATIVE_AVAILABLE = bool(
@@ -50,7 +49,6 @@ def native_fixture(test):
     (stage / "docker-config").mkdir(mode=0o700, exist_ok=True)
     tools = ContainerMySQLTools(Path("/usr/bin/mysqldump"), Path("/usr/bin/mysql"))
     test.enterContext(patch.object(archive, "_tools", return_value=tools))
-    disposable_profile(test)
 
 
 @unittest.skipUnless(NATIVE_AVAILABLE, "requires explicitly owned MySQL container/native utilities")
