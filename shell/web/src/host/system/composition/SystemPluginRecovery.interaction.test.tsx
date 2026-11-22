@@ -4,14 +4,15 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
 import type { PluginInventory, PluginLifecycleProjection, PluginPreviewOperations } from "../../../contracts/plugins/pluginSystem";
 import type { PluginRegistryOperations, PluginRegistrySource } from "../../../contracts/plugins/pluginRegistry";
-import { RegistryPluginDetailsDialog } from "../plugins/PluginDetailsDialog";
-import { SystemPluginsPanel } from "../plugins/SystemPluginsPanel";
+import { RegistryPluginDetailsDialog } from "../plugins/manager/PluginDetailsDialog";
+import { SystemPluginsPanel } from "../plugins/manager/SystemPluginsPanel";
 import { ManagedRuntimeReconciliationPendingError } from "../../../bridge/governance/authority/stableShellAuthority";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import type { ManagedRuntimeReconciler, PluginLifecycleMutationResult, PluginLifecycleOperations } from "../../../contracts/plugins/pluginLifecycle";
 import { fetchPluginInventory } from "../../../bridge/plugins/pluginSystemClient";
 import { SystemSurface } from "./SystemSurface";
-import { COMPUTER_SELECTION_ID, DIGEST, PLUGIN_ID, activeDisposers, clickButton, deferred, fetchMock, jsonResponse, lifecycleOperations, readProjection, setupSystemSurfaceFixtures, waitFor } from "./systemSurfaceFixtures";
+import { choosePluginOption } from "../plugins/manager/pluginManager.test.fixture";
+import { COMPUTER_SELECTION_ID, DIGEST, PLUGIN_ID, activeDisposers, clickButton, deferred, fetchMock, jsonResponse, lifecycleOperations, profileCategoryTabs, readProjection, renderSystem, setupSystemSurfaceFixtures, waitFor } from "./systemSurfaceFixtures";
 
 let dispose: (() => void) | undefined;
 beforeEach(() => vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }));
@@ -27,6 +28,8 @@ describe("Plugin update and activation recovery", () => {
     const dialog = document.body.querySelector(".plugin-detail-dialog")!;
     expect(dialog.textContent).toContain("Shared contract definitions are available from this source");
     expect(dialog.textContent).toContain("Installation and activation are not required");
+    expect(dialog.querySelector(".plugin-status-chip")?.textContent).toBe("Shared contracts");
+    button(dialog, "Technical details").click();
     expect(dialog.textContent).toContain("RuntimeNot required");
     expect(dialog.textContent).toContain("Activation checkNot required");
     expect([...dialog.querySelectorAll("button")].map((item) => item.textContent?.trim()))
@@ -62,9 +65,9 @@ describe("Plugin update and activation recovery", () => {
 
   test("explains an older registry release without an update badge or downgrade action", async () => {
     const { host, action } = mount(plugin(), registry("0.9.0"));
-    button(host, "Check for updates").click();
+    choosePluginOption(host, "Check for updates");
     await vi.waitFor(() => expect(host.textContent).toContain("No newer versions found"));
-    expect(host.querySelector(".plugin-card .br-badge:not(.plugin-activation-badge)")).toBeNull();
+    expect(host.querySelector(".plugin-card .br-badge")).toBeNull();
     expect(host.textContent).not.toContain("Installed version is newer");
     openDetails(host);
     const dialog = document.body.querySelector(".plugin-detail-dialog")!;
@@ -76,8 +79,8 @@ describe("Plugin update and activation recovery", () => {
 
   test("shows a new registry version with no local source as unavailable for installation", async () => {
     const { host, action } = mount(plugin(), registry("2.0.0"));
-    button(host, "Check for updates").click();
-    await vi.waitFor(() => expect(host.querySelector(".plugin-card .br-badge:not(.plugin-activation-badge)")?.textContent).toBe("New version"));
+    choosePluginOption(host, "Check for updates");
+    await vi.waitFor(() => expect(host.querySelector(".plugin-card .br-badge")?.textContent).toBe("New version"));
     openDetails(host);
     const dialog = document.body.querySelector(".plugin-detail-dialog")!;
     expect(dialog.textContent).toContain("not available from a configured local source");
@@ -132,10 +135,10 @@ describe("Plugin update and activation recovery", () => {
   test("discards a stale update badge when installed release changes", async () => {
     const entry = plugin();
     const { host, setInventory } = mount(entry, registry("2.0.0"));
-    button(host, "Check for updates").click();
-    await vi.waitFor(() => expect(host.querySelector(".plugin-card .br-badge:not(.plugin-activation-badge)")?.textContent).toBe("New version"));
+    choosePluginOption(host, "Check for updates");
+    await vi.waitFor(() => expect(host.querySelector(".plugin-card .br-badge")?.textContent).toBe("New version"));
     setInventory(inventory({ ...entry, version: "2.0.0", sourceVersion: "2.0.0", lifecycleVersion: "2.0.0" }));
-    expect(host.querySelector(".plugin-card .br-badge:not(.plugin-activation-badge)")).toBeNull();
+    expect(host.querySelector(".plugin-card .br-badge")).toBeNull();
     expect(host.textContent).not.toContain("Update check complete");
   });
 });
@@ -388,28 +391,28 @@ describe("Plugin preview artwork", () => {
     expect(operations.readPluginPreview).toHaveBeenCalledExactlyOnceWith(
       { pluginId: "ai.branespace.example", descriptorDigest: FIRST }, { signal: expect.any(AbortSignal) });
     expect(artwork()?.getAttribute("aria-busy")).toBe("true");
-    expect(artwork()?.textContent).not.toContain("No preview image");
     const dialog = document.body.querySelector(".plugin-detail-dialog")!;
-    expect(dialog.textContent).toContain("Core lifecycle");
+    expect(dialog.querySelector('[aria-label="Core plugin status"]')).not.toBeNull();
     expect(button(dialog, "Disable").disabled).toBe(false);
     pending.resolve(png());
     await vi.waitFor(() => expect(shown()?.getAttribute("src")).toMatch(/^data:image\/png;base64,/));
     expect(shown()?.getAttribute("alt")).toBe("Example plugin in a workspace");
   });
 
-  test("keeps the placeholder when the read fails or the image cannot be decoded", async () => {
+  test("shows no artwork when the read fails or the image cannot be decoded", async () => {
     const failing = mount(declared(), undefined, {
       previewOperations: reader(async () => { throw new Error("unavailable"); }),
     });
     openDetails(failing.host);
-    await vi.waitFor(() => expect(artwork()?.textContent).toContain("No preview image"));
+    await vi.waitFor(() => expect(artwork()).toBeNull());
+    expect(document.body.querySelector(".plugin-detail-dialog")?.textContent).not.toContain("No preview image");
     dispose?.();
     document.body.replaceChildren();
     const decoding = mount(declared(), undefined, { previewOperations: reader() });
     openDetails(decoding.host);
     await vi.waitFor(() => expect(shown()).not.toBeNull());
     shown()!.dispatchEvent(new Event("error"));
-    await vi.waitFor(() => expect(artwork()?.textContent).toContain("No preview image"));
+    await vi.waitFor(() => expect(artwork()).toBeNull());
   });
 
   test("reads once per declaration and never for unchanged refreshes", async () => {
@@ -428,7 +431,7 @@ describe("Plugin preview artwork", () => {
     expect(operations.readPluginPreview.mock.calls[1]![0])
       .toEqual({ pluginId: "ai.branespace.example", descriptorDigest: SECOND });
     setInventory(inventory(plugin()));
-    await vi.waitFor(() => expect(artwork()?.textContent).toContain("No preview image"));
+    await vi.waitFor(() => expect(artwork()).toBeNull());
     expect(operations.readPluginPreview).toHaveBeenCalledTimes(2);
   });
 
@@ -458,14 +461,50 @@ describe("Plugin preview artwork", () => {
     expect(operations.readPluginPreview).toHaveBeenCalledTimes(3);
   });
 
-  test("registry listings keep the placeholder and never read a preview", async () => {
+  test("registry listings show no artwork and never read a preview", async () => {
     const operations = registry("1.0.0");
     const source = (await operations.listPluginRegistries()).sources[0]!;
     const item = (await operations.listPluginRegistryCatalog({ sourceId: source.sourceId })).items[0]!;
     const host = document.createElement("div");
     document.body.append(host);
     dispose = render(() => <RegistryPluginDetailsDialog detail={{ item, source }} onClose={vi.fn()} />, host);
-    expect(artwork()?.textContent).toContain("No preview image");
-    expect(shown()).toBeNull();
+    expect(artwork()).toBeNull();
+    expect(document.body.querySelector('table[aria-label="Registry listing"]')).not.toBeNull();
+  });
+});
+
+describe("Plugin details navigation", () => {
+  setupSystemSurfaceFixtures();
+
+  test("opens capability contracts in Profiles and the Skills tab from what a plugin adds", async () => {
+    fetchMock.mockImplementation(async (input) => jsonResponse(readProjection(String(input), { restartPending: true })));
+    const skills = { read: vi.fn(), save: vi.fn(), list: vi.fn(async () => [{ id: `${PLUGIN_ID}/draft`, plugin_id: PLUGIN_ID,
+      plugin_version: "1.0.0", name: "draft", description: "Drafts.", manifest_digest: DIGEST, runtime_artifact_revision: DIGEST }]) };
+    const { host } = renderSystem(undefined, { ...lifecycleOperations({}), skills });
+    const added = () => [...document.querySelectorAll('table[aria-label="Adds to Branespace"] th')].map((cell) => cell.textContent);
+    const openDetails = async () => {
+      clickButton(host, "Plugins");
+      await waitFor(() => host.querySelector('[aria-label="Open details for Example plugin"]') !== null);
+      host.querySelector<HTMLButtonElement>('[aria-label="Open details for Example plugin"]')!.click();
+      await waitFor(() => added().length === 2);
+    };
+    const selectedTab = (list: string) => host.querySelector(`[aria-label="${list}"] [role="tab"][aria-selected="true"]`)?.textContent;
+
+    await openDetails();
+    // The fixture's runtime is not loaded, so System > Modules could not open its settings: no Settings row.
+    expect(added()).toEqual(["Contracts", "Skills"]);
+    clickButton(document.body, "View in Profiles");
+    await waitFor(() => selectedTab("System sections") === "Profiles");
+    await waitFor(() => profileCategoryTabs(host).querySelector('[aria-selected="true"]')?.textContent === "Capability contracts");
+    // A closing window hands focus back on a timer; nothing may take it from the destination afterwards.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(document.activeElement).toBe(host.querySelector("#system-tab-profiles"));
+    expect(document.querySelector(".plugin-detail-dialog")).toBeNull();
+
+    await openDetails();
+    clickButton(document.body, "Open Skills");
+    await waitFor(() => selectedTab("Plugins and skills") === "Skills");
+    expect(document.activeElement?.textContent).toBe("Skills");
+    expect(document.querySelector(".plugin-detail-dialog")).toBeNull();
   });
 });

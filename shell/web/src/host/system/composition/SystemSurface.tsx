@@ -64,7 +64,7 @@ import type {
   RelevanceAuthorizationFocus,
   RelevanceAuthorizationOperations,
 } from "../../../contracts/relevance/relevanceAuthorizations";
-import { RegistryManager } from "../plugins/RegistryManager";
+import { RegistryManager } from "../plugins/registries/RegistryManager";
 import { SystemBrowsersPanel } from "../browsers/SystemBrowsersPanel";
 import { SystemConnectionsPanel, type ConnectionToolsSetupRequest, type ConnectionReviewRequest } from "../connections/SystemConnectionsPanel";
 import { SystemDomainRecordAuthoritiesPanel } from "../recordAuthorities/SystemDomainRecordAuthoritiesPanel";
@@ -74,15 +74,15 @@ import { SystemRelevancePermissionsPanel, type RelevanceRouteNavigationRequest }
 import {
   SystemPluginsPanel,
   lifecycleOperationLabel,
-} from "../plugins/SystemPluginsPanel";
+} from "../plugins/manager/SystemPluginsPanel";
 import { SystemProfilesPanel, type SetupProfileRequest } from "../profiles/catalog/SystemProfilesPanel";
 import { SystemSkillsPanel } from "../skills/SystemSkillsPanel";
 import { UiCloseIcon as CloseIcon, UiRefreshIcon as RefreshIcon, UiTooltip } from "../../ui/UiPrimitives";
 import {
   pluginRuntimeInventoryMatchesCandidate,
-} from "../plugins/pluginRuntimeReconciliation";
-import { pluginActivationRepair } from "../plugins/pluginLifecyclePresentation";
-import { PluginUpdateBatchDialog } from "../plugins/PluginUpdateCheckPanel";
+} from "../plugins/manager/pluginRuntimeReconciliation";
+import { pluginActivationRepair } from "../plugins/manager/pluginLifecyclePresentation";
+import { PluginUpdateBatchDialog } from "../plugins/manager/PluginUpdateCheckPanel";
 import { createPluginUpdateBatch, localPluginUpdates } from "./pluginUpdateBatch";
 
 const MANAGED_RUNTIME_GENERATION_UNCHANGED_MESSAGE =
@@ -185,6 +185,9 @@ export function SystemSurface(props: SystemSurfaceProps) {
   const [activationConfirmation, setActivationConfirmation] =
     createSignal<string>();
   const [pluginDetailsRequest, setPluginDetailsRequest] = createSignal<{ id: number; pluginId: string }>();
+  // One counter for every way into Profiles › Capability contracts, so neither request masks the other.
+  const [contractsRequest, setContractsRequest] = createSignal<number>();
+  const [skillsRequest, setSkillsRequest] = createSignal<number>();
   let systemSequence = 0;
   let queryController: AbortController | undefined;
   let lifecycleController: AbortController | undefined;
@@ -193,6 +196,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
   let lifecycleSequence = 0;
   let previousSectionRequest = 0;
   let pluginDetailsRequestId = 0;
+  let contractsRequestId = 0;
+  let skillsRequestId = 0;
   let previousCoreConfigurationRevision =
     props.coreConfigurationRevision ?? 0;
   let previousPluginLifecycle = props.pluginLifecycle;
@@ -229,8 +234,15 @@ export function SystemSurface(props: SystemSurfaceProps) {
       setSection(request.section);
       setPluginDetailsRequest(request.section === "plugins" && request.pluginId
         ? { id: ++pluginDetailsRequestId, pluginId: request.pluginId } : undefined);
+      if (request.profileCategory === "contracts") setContractsRequest(++contractsRequestId);
     }
   });
+
+  /** Opens another tab from inside one and moves focus to that tab, as Health's links do. */
+  function openSection(next: SystemSection): void {
+    setSection(next);
+    document.getElementById(`system-tab-${next}`)?.focus();
+  }
 
   createEffect(() => {
     const visible = props.visible !== false;
@@ -733,7 +745,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
       </SystemPanel>
 
       <SystemPanel id="plugins" active={props.visible !== false && section() === "plugins"}>
-        <SystemPluginTabs detailsRequestId={pluginDetailsRequest()?.id} skillsAvailable={props.pluginLifecycle?.skills !== undefined}
+        <SystemPluginTabs detailsRequestId={pluginDetailsRequest()?.id} skillsRequestId={skillsRequest()}
+          skillsAvailable={props.pluginLifecycle?.skills !== undefined}
           skills={<Show when={props.pluginLifecycle?.skills}>{(operations) =>
             <SystemSkillsPanel operations={operations()} inventory={inventory()} onChanged={() => { void refreshSystem(); }} />
           }</Show>}>
@@ -742,6 +755,13 @@ export function SystemSurface(props: SystemSurfaceProps) {
             authorityAvailable={props.pluginLifecycle !== undefined && !managedRuntimeReconciliationPending()}
             registryOperations={props.pluginRegistries}
             previewOperations={props.pluginPreviews}
+            settingsCatalog={settingsCatalog()}
+            contractProfiles={profiles()}
+            skillOperations={props.pluginLifecycle?.skills}
+            onOpenModuleSettings={props.onOpenModuleSettings}
+            onOpenConnections={() => openSection("connections")}
+            onOpenContracts={() => { setContractsRequest(++contractsRequestId); openSection("profiles"); }}
+            onOpenSkills={() => setSkillsRequest(++skillsRequestId)}
             inventory={inventory()}
             error={inventoryError()}
             loading={systemLoading()}
@@ -844,7 +864,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           refreshRevision={props.coreConfigurationRevision}
           runControls={props.runControls}
           runControlOperations={props.runControlOperations}
-          capabilityContractsRequest={props.sectionRequest?.profileCategory === "contracts" ? props.sectionRequest.id : undefined}
+          capabilityContractsRequest={contractsRequest()}
           onOpenRunControls={props.onOpenRunControls}
           onOpenConnectionTools={target => {
             setConsumedProfileDetailsRequest(props.sectionRequest?.id);

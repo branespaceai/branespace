@@ -6,9 +6,9 @@ import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { fetchActivatedSettingsCatalog } from "../../../bridge/plugins/pluginSystemClient";
 import { DefaultConnectionCredentialMutationError, type DefaultConnectionCredentialOperations } from "../../../contracts/connections/defaultConnectionCredential";
 import type { ActivatedSettingsCatalog, PluginInventory } from "../../../contracts/plugins/pluginSystem";
-import type { PluginViewOperations, PluginViewTypeDescriptor } from "../../../contracts/plugins/pluginViews";
+import type { PluginViewOperations, PluginViewTypeCatalog, PluginViewTypeDescriptor } from "../../../contracts/plugins/pluginViews";
 import type { PluginSettingsOperations } from "../../../contracts/plugins/pluginSettings";
-import type { ChannelSetupOperations } from "../../../contracts/channels/channelSetup";
+import type { ChannelSetupCatalog, ChannelSetupOperations } from "../../../contracts/channels/channelSetup";
 import { DeclaredModuleHost, type DeclaredModuleOpenRequest } from "./DeclaredModuleHost";
 
 vi.mock("../../../bridge/plugins/pluginSystemClient", () => ({ fetchActivatedSettingsCatalog: vi.fn() }));
@@ -66,6 +66,38 @@ describe("declared module settings", () => {
     await waitFor(() => state.unavailable.mock.calls.length === 1);
     expect(state.unavailable).toHaveBeenCalledWith("unknown.plugin");
     expect(document.querySelector('input[type="password"]')).toBeNull();
+  });
+
+  test("opens a request after a System menu visit whose catalog reads all returned", async () => {
+    const reads = catalogReads();
+    const state = mount({ menuOpen: false, credentials: authority(), channels: reads.channels, pluginViews: reads.pluginViews });
+    reads.deferSettings();
+    state.setMenuOpen(true);
+    expect(reads.pending()).toEqual(catalogReadKinds);
+    await reads.answer();
+    state.setMenuOpen(false);
+    await requestCalendar(state, reads, 1);
+  });
+
+  test("opens a request after a module window closed", async () => {
+    const reads = catalogReads();
+    const state = mount({ menuOpen: false, credentials: authority(), channels: reads.channels, pluginViews: reads.pluginViews });
+    reads.deferSettings();
+    await requestCalendar(state, reads, 1);
+    document.querySelector<HTMLButtonElement>('[aria-label="Close module settings"]')!.click();
+    await waitFor(() => document.querySelector(".br-dialog-window__title") === null);
+    await requestCalendar(state, reads, 2);
+  });
+
+  test.each(catalogReadKinds)("opens a request after the System menu closed during its %s read", async (kind) => {
+    const reads = catalogReads();
+    const state = mount({ menuOpen: false, credentials: authority(), channels: reads.channels, pluginViews: reads.pluginViews });
+    reads.deferSettings();
+    state.setMenuOpen(true);
+    await reads.answer(catalogReadKinds.filter((other) => other !== kind));
+    expect(reads.pending()).toEqual([kind]);
+    state.setMenuOpen(false);
+    await requestCalendar(state, reads, 1);
   });
 
   test("clears secrets, aborts requests and closes on lifecycle drift or safe mode", async () => {
@@ -360,6 +392,44 @@ function inventory(overrides: Partial<PluginInventory["entries"][number]> = {}):
       sourceVersion: "1.0.0", sourceManifestDigest: null, installed: true, lifecycleVersion: "1.0.0", lifecycleState: "enabled", enabled: true, activated: true,
       runtimeLoaded: true, preflightState: "eligible", preflightBlockers: [], runtimeState: "loaded", runtimeDetail: null, ...overrides })),
   };
+}
+const catalogReadKinds = ["channels", "settings", "views"] as const;
+type CatalogRead = typeof catalogReadKinds[number];
+/** Catalog reads that only the test answers; an aborted read rejects as fetch does. */
+function catalogReads() {
+  const pending: { readonly kind: CatalogRead; answer(): void }[] = [];
+  function read<T>(kind: CatalogRead, signal: AbortSignal | undefined, value: T): Promise<T> {
+    return new Promise<T>((resolve, reject) => {
+      const entry = { kind, answer: () => { finish(); resolve(value); } };
+      const abort = () => { finish(); reject(new DOMException("The operation was aborted.", "AbortError")); };
+      const finish = () => { pending.splice(pending.indexOf(entry), 1); signal?.removeEventListener("abort", abort); };
+      pending.push(entry);
+      signal?.addEventListener("abort", abort, { once: true });
+    });
+  }
+  return {
+    channels: { listChannelSetup: (options) => read<ChannelSetupCatalog>("channels", options?.signal, { modules: [], profiles: [], routes: [] }),
+      channelSetupCommand: vi.fn() } satisfies ChannelSetupOperations,
+    pluginViews: { listPluginViewTypes: (options) => read<PluginViewTypeCatalog>("views", options?.signal, { schemaVersion: 1, viewTypes: [] }),
+      readPluginViewAsset: vi.fn() } satisfies PluginViewOperations,
+    /** Replaces the answered settings catalog that mount installs. */
+    deferSettings() { vi.mocked(fetchActivatedSettingsCatalog).mockImplementation((options) => read("settings", options?.signal, catalog())); },
+    pending: () => pending.map((entry) => entry.kind).sort(),
+    async answer(kinds: readonly CatalogRead[] = catalogReadKinds) {
+      for (const entry of pending.filter((item) => kinds.includes(item.kind))) entry.answer();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    },
+  };
+}
+/** The window must wait for the reads this request starts, then open over their answers. */
+async function requestCalendar(state: ReturnType<typeof mount>, reads: ReturnType<typeof catalogReads>, id: number) {
+  state.setModuleRequest({ id, pluginId: ids[1]! });
+  expect(reads.pending()).toEqual(catalogReadKinds);
+  expect(document.querySelector(".br-dialog-window__title")).toBeNull();
+  await reads.answer();
+  await waitFor(() => !!findButton("Save credential"));
+  expect(document.querySelector(".br-dialog-window__title")?.textContent).toBe("Calendar service");
+  expect(state.unavailable).not.toHaveBeenCalled();
 }
 function findButton(label: string) { return [...document.querySelectorAll("button")].find((item) => (item.getAttribute("aria-label") ?? item.textContent?.trim()) === label); }
 function button(label: string) { const match = findButton(label); if (!match) throw new Error(`Missing ${label}`); return match; }

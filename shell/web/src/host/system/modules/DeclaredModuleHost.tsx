@@ -77,10 +77,7 @@ export function DeclaredModuleHost(props: {
     props.inventory?.activatedRuntimeIdentities,
     props.inventory?.entries.map((entry) => [entry.pluginId, entry.activated, entry.enabled, entry.runtimeLoaded]),
   ]));
-  const current = () => !props.inventoryError &&
-    props.inventory?.runtimeStarted === true &&
-    props.inventory.lifecycleError === null && props.inventory.activationError === null &&
-    props.inventory.runtimeLifecycleError === null && props.inventory.runtimeActivationError === null;
+  const current = () => moduleInventoryCurrent(props.inventory, props.inventoryError);
   function channelModule(pluginId: string): ChannelModule | undefined {
     const identity = props.inventory?.activatedRuntimeIdentities.find(item => item.pluginId === pluginId);
     return channelCatalog()?.modules.find(module => module.plugin_id === pluginId &&
@@ -147,9 +144,14 @@ export function DeclaredModuleHost(props: {
   });
   onCleanup(() => { opened()?.controller.abort(); });
 
+  // Catalogs kept after observation stops are reset and reread when it resumes, and this effect can
+  // run before that reset. Every observation starts with a settings read, so a request waits for it.
+  let observedSettingsRead = false;
   createEffect(() => {
+    if (!observing()) observedSettingsRead = false;
+    else if (loading()) observedSettingsRead = true;
     const request = props.moduleRequest;
-    if (!request || request.id === previousModuleRequestId || props.inventoryLoading ||
+    if (!request || request.id === previousModuleRequestId || !observedSettingsRead || props.inventoryLoading ||
         loading() || channelsLoading() || installedViews.catalogLoading()) return;
     previousModuleRequestId = request.id;
     const plugin = entries().find((entry) => entry.pluginId === request.pluginId);
@@ -229,3 +231,13 @@ function hasSettings(schema: JsonValue): boolean {
   const properties = (schema as Record<string, JsonValue>).properties;
   return properties !== null && typeof properties === "object" && !Array.isArray(properties) && Object.keys(properties).length > 0;
 }
+
+/** Module settings open only over an inventory Core read completely. */
+function moduleInventoryCurrent(inventory: PluginInventory | undefined, inventoryError: string | undefined): boolean {
+  return !inventoryError && inventory?.runtimeStarted === true &&
+    inventory.lifecycleError === null && inventory.activationError === null &&
+    inventory.runtimeLifecycleError === null && inventory.runtimeActivationError === null;
+}
+
+/** The rules above, shared so plugin details offer settings only where this host can open them. */
+export { hasSettings as schemaHasSettings, moduleInventoryCurrent, ready as moduleSettingsReady };

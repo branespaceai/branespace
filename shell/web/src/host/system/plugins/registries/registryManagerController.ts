@@ -5,7 +5,7 @@ import {
   onCleanup,
   onMount,
 } from "solid-js";
-import { ApiClientError } from "../../../bridge/transport/apiClient";
+import { ApiClientError } from "../../../../bridge/transport/apiClient";
 import type {
   PluginRegistryCatalogPage,
   PluginRegistryCatalogItem,
@@ -14,7 +14,7 @@ import type {
   PluginRegistryOperations,
   PluginRegistryProbe,
   PluginRegistrySource,
-} from "../../../contracts/plugins/pluginRegistry";
+} from "../../../../contracts/plugins/pluginRegistry";
 
 export interface RegistryManagerProps {
   operations: PluginRegistryOperations | undefined;

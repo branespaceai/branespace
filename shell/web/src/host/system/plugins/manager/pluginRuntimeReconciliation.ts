@@ -1,15 +1,15 @@
 import type {
   PluginLifecycleMutationResult,
   PluginLifecycleOperation,
-} from "../../../contracts/plugins/pluginLifecycle";
+} from "../../../../contracts/plugins/pluginLifecycle";
 import type {
   PluginInventory,
   PluginLifecycleProjection,
-} from "../../../contracts/plugins/pluginSystem";
+} from "../../../../contracts/plugins/pluginSystem";
 import {
   managedRuntimeSubjectVerified,
   managedRuntimeVerificationSubject,
-} from "../../../bridge/governance/authority/managedRuntimeVerification";
+} from "../../../../bridge/governance/authority/managedRuntimeVerification";
 
 export function pluginRuntimeReconciliationVerified(
   inventory: PluginInventory | undefined,

@@ -281,10 +281,36 @@ Browsers, Data Authority, Permissions, Profiles, and module settings.
   availability filters. Keep plugin cards compact; the whole card opens details
   with an accessible equivalent, and the title is a regular label. The card's
   ellipsis menu remains a separate action and does not accidentally open details.
-- Plugin cards omit internal contract namespaces. Details use key/value facts,
-  standard accordions, and room for plugin artwork. Reuse the same cards in the
+- A card Core verified stays quiet. A card that needs the owner shows one status
+  line in its tone and, where the lifecycle allows, its next step as a small
+  button that the menu also offers. Unknown is never quiet; a failed runtime
+  load reads “Failed to load”. Release differences keep exact versions and
+  **Replace release**; never call them updates. Their card step is **Review**,
+  which opens details, because replacing a release can leave the plugin disabled.
+- Order cards A to Z. **Release changes** and **Needs attention** lead; a group
+  heading counts the whole group, and the plain plugin group drops its heading
+  when it is the only one. Search covers names, descriptions and status labels;
+  its count shows only while searching. Empty filters say so when Core could
+  not report which plugins are installed or could not read every source.
+- Shared contract packages are not installable: Available omits them and says
+  when a search matches one; All lists them last under **Shared contracts**.
+- On wide screens the plugin toolbar is one row: filter, search, **Update all
+  (N)** and **Resume update setup** only when there is something to do, and a ⋯
+  menu for rare tools (**Check for updates**, **Check all setup**) paired with
+  the info button.
+- Plugin cards omit internal contract namespaces. Reuse the same cards in the
   registry catalog. Support declared plugin icons/artwork through the admitted
   resource boundary, not arbitrary remote loads or unverified markup.
+- Plugin details read as a page: status chip and version in the header,
+  previous/next through the visible order, and an Installed › Enabled ›
+  Activated › Running track with screen-reader states. Show Core's explanation
+  only when the plugin needs the owner or is a shared contract package, About
+  only with a description or registry summary, and artwork only when declared. **Adds to Branespace** lists settings, connection
+  types, contract capabilities and skills, each opening its owning section.
+  Exact lifecycle facts sit in a Technical details accordion. On a plugin's page
+  the registry listing starts collapsed (the registry browser opens it); its publisher,
+  verification and trust values read as the registry's claims, never checked
+  against installed files.
 - The onboarding review prioritizes the selected default inference and
   embedding models. Put all selected providers in a compact collapsible
   sub-table below. Render `Provider (model-id)` on one line where space permits;

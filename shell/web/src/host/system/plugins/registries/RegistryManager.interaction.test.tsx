@@ -1,14 +1,14 @@
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
-import { ApiClientError } from "../../../bridge/transport/apiClient";
+import { ApiClientError } from "../../../../bridge/transport/apiClient";
 import type {
   PluginRegistryCatalogPage,
   PluginRegistryList,
   PluginRegistryOperations,
   PluginRegistryProbe,
   PluginRegistrySource,
-} from "../../../contracts/plugins/pluginRegistry";
+} from "../../../../contracts/plugins/pluginRegistry";
 import { RegistryManager } from "./RegistryManager";
 
 const IDENTITY = `sha256:${"a".repeat(64)}`;
@@ -375,8 +375,8 @@ describe("RegistryManager trusted interaction boundary", () => {
     await waitFor(() => document.body.textContent?.includes("Example memory"));
     button(document.body, "Open details for Example memory").click();
     await waitFor(() => document.body.querySelector('.plugin-detail-dialog') !== null);
-    const metadata = document.body.querySelector('table[aria-label="Registry metadata"]');
-    expect(metadata?.textContent).toContain("Publisher claim");
+    const metadata = document.body.querySelector('table[aria-label="Registry listing"]');
+    expect(metadata?.textContent).toContain("Publisher");
     expect(metadata?.textContent).toContain("Trust claim");
     expect(metadata?.textContent).toContain("Verification claim");
     expect(listPluginRegistryCatalog).toHaveBeenCalledTimes(1);

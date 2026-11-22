@@ -2,10 +2,10 @@ import { Button, DialogWindow, Icon, NumberField } from "@brane-uikit";
 import type { JSX } from "solid-js";
 import { For, Show, createEffect, createSignal } from "solid-js";
 
-import { UiAlert, UiLoadingIndicator } from "../../ui/UiPrimitives";
+import { UiAlert, UiLoadingIndicator } from "../../../ui/UiPrimitives";
 import type { RegistryManagerController } from "./registryManagerController";
-import { PluginCard } from "./pluginLifecyclePresentation";
-import { RegistryPluginDetailsDialog, type PluginCatalogDetail } from "./PluginDetailsDialog";
+import { PluginCard } from "../manager/pluginLifecyclePresentation";
+import { RegistryPluginDetailsDialog, type PluginCatalogDetail } from "../manager/PluginDetailsDialog";
 
 interface RegistrySubdialogProps {
   readonly title: string;

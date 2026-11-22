@@ -78,7 +78,7 @@ import {
 import { SystemModuleHost } from "../system/composition/SystemModuleHost";
 import { DeclaredModuleHost, type DeclaredModuleOpenRequest } from "../system/modules/DeclaredModuleHost";
 import type { DefaultConnectionCredentialOperations } from "../../contracts/connections/defaultConnectionCredential";
-import { hasLocalPluginReleaseDifference } from "../system/plugins/pluginReleasePresentation";
+import { hasLocalPluginReleaseDifference } from "../system/plugins/manager/pluginReleasePresentation";
 import { OperationalStatus } from "../operational/OperationalStatus";
 import type { OperationalFailureOperations } from "../../bridge/operational/types";
 import type { NotificationOperations } from "../../contracts/operational/notifications";

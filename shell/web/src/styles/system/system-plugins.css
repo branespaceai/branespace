@@ -1,10 +1,98 @@
 
 @layer br.layout {
+/* One row: the filter, search, the batch actions when they apply, then an even square pair. */
 .plugin-agenda-toolbar {
-  display: grid;
-  grid-template-columns: auto minmax(240px, 1fr) auto auto;
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+.plugin-agenda-toolbar .plugin-search { flex: 1 1 240px; }
+
+.plugin-toolbar-pair {
+  display: inline-flex;
+  flex: none;
+  margin-inline-start: auto;
+}
+
+.plugin-toolbar-pair .br-icon-button,
+.plugin-detail-dialog__stepper .br-icon-button {
+  --br-icon-button-size: var(--br-control-height);
+  border: 1px solid var(--br-border);
+  border-radius: 0;
+  background: var(--br-surface);
+}
+
+.plugin-toolbar-pair > .br-icon-button:first-child,
+.plugin-detail-dialog__stepper > .br-icon-button:first-child {
+  border-radius: var(--br-radius-control) 0 0 var(--br-radius-control);
+}
+
+.plugin-toolbar-pair > :last-child .br-icon-button,
+.plugin-detail-dialog__stepper > .br-icon-button:last-child {
+  border-inline-start-width: 0;
+  border-radius: 0 var(--br-radius-control) var(--br-radius-control) 0;
+}
+
+/* These rules sit above UIKit's control layer, so they restate its hover and pressed feedback. */
+.plugin-toolbar-pair .br-icon-button:not(:disabled):hover,
+.plugin-toolbar-pair .br-icon-button[data-expanded],
+.plugin-detail-dialog__stepper .br-icon-button:not([aria-disabled="true"]):hover {
+  border-color: var(--br-border-strong);
+  background: linear-gradient(var(--br-highlight), var(--br-highlight)), var(--br-surface);
+  color: var(--br-text);
+}
+
+/* An end of the list stays focusable but looks and acts unavailable: no hover tint, no press. */
+.plugin-detail-dialog__stepper .br-icon-button[aria-disabled="true"],
+.plugin-detail-dialog__stepper .br-icon-button[aria-disabled="true"]:hover {
+  opacity: .4;
+  color: var(--br-text-secondary);
+  cursor: default;
+}
+
+.plugin-detail-dialog__stepper .br-icon-button[aria-disabled="true"]:active { transform: none; }
+
+.plugin-detail-dialog__stepper { display: inline-flex; margin-inline-end: 4px; }
+
+/* A long status chip moves under the title rather than squeezing it mid-word. */
+.plugin-detail-dialog .br-dialog-window__title-row { flex-wrap: wrap; row-gap: 4px; }
+
+.plugin-options-menu { width: min(320px, calc(100vw - 48px)); }
+.plugin-options-menu .br-menu-item { align-items: flex-start; }
+.plugin-options-menu__description {
+  display: block;
+  margin-top: 2px;
+  color: var(--br-text-muted);
+  font-size: .68rem;
+  line-height: 1.35;
+  white-space: normal;
+}
+
+/* Groups lead with what needs the owner; a heading is a quiet label, never a divider. */
+.plugin-catalog { display: grid; gap: 16px; margin-top: 12px; }
+.plugin-group { display: grid; gap: 6px; min-width: 0; }
+.plugin-group__heading {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  margin: 0;
+  color: var(--br-text-secondary);
+  font-size: .72rem;
+  font-weight: 550;
+}
+.plugin-group__count { color: var(--br-text-muted); font-weight: 400; }
+.plugin-group__note { margin: -2px 0 2px; color: var(--br-text-muted); font-size: .68rem; }
+
+.plugin-shared-hint {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 12px 0 0;
+  color: var(--br-text-muted);
+  font-size: .7rem;
 }
 
 .plugin-sections__panel { padding: 1rem 0 0; }
@@ -17,16 +105,6 @@
 
 .plugin-search .system-search__field {
   max-width: none;
-}
-
-.plugin-help {
-  justify-self: end;
-}
-
-.plugin-update-check__button {
-  min-height: var(--br-control-height);
-  padding-inline: 12px;
-  white-space: nowrap;
 }
 
 .plugin-update-check__loading {
@@ -219,8 +297,10 @@
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr));
   gap: 8px;
-  margin-top: 10px;
 }
+
+/* Plugin groups space themselves; the registry catalog keeps its gap under the summary. */
+.registry-catalog .plugin-grid { margin-top: 10px; }
 
 .plugin-card,
 .profile-card {
@@ -365,16 +445,34 @@
   font-size: 0.65rem;
 }
 
-.plugin-version--difference {
-  color: var(--br-warning);
-  font-weight: 550;
-}
-
 .plugin-card-menu__panel {
   width: min(300px, calc(100vw - 48px));
 }
 
-.plugin-card__lifecycle { margin: 0; color: var(--br-text-muted); font-size: .7rem; line-height: 1.5; }
+/* A card is quiet when healthy; a status line appears only when it needs the owner. */
+.plugin-card__status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 26px;
+  margin-top: 8px;
+}
+
+.plugin-status { color: var(--br-text-muted); font-size: .7rem; font-weight: 550; }
+.plugin-status[data-tone="accent"] { color: var(--br-accent); }
+.plugin-status[data-tone="warning"] { color: var(--br-warning); }
+.plugin-status[data-tone="danger"] { color: var(--br-danger); }
+/* UIKit badges have no danger tone; the plugin manager's own chips and badges add it here. */
+.plugin-card .br-badge[data-tone="danger"],
+.plugin-detail-dialog .br-badge[data-tone="danger"],
+.plugin-update-check .br-badge[data-tone="danger"] {
+  border-color: color-mix(in srgb, var(--br-danger) 40%, var(--br-border));
+  color: var(--br-danger);
+}
+
+/* The card's next step sits above the card-wide open button, like its menu. */
+.plugin-card__action { position: relative; z-index: 2; flex: none; }
 .plugin-card__summary {
   display: -webkit-box;
   margin: 7px 0 0;
@@ -477,6 +575,59 @@
   object-fit: contain;
 }
 
+.plugin-lifecycle-track {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.plugin-lifecycle-track__step { display: inline-flex; align-items: center; gap: 4px; }
+.plugin-lifecycle-track__step + .plugin-lifecycle-track__step::before {
+  content: "›";
+  color: var(--br-text-muted);
+  font-size: .8rem;
+}
+
+.plugin-lifecycle-track__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 1.5rem;
+  padding: 2px 9px;
+  border: 1px solid var(--br-border);
+  border-radius: 99rem;
+  color: var(--br-text-muted);
+  font-size: .7rem;
+}
+
+.plugin-lifecycle-track__chip .br-icon { width: .75rem; height: .75rem; }
+[data-state="done"] > .plugin-lifecycle-track__chip {
+  border-color: color-mix(in srgb, var(--br-success) 40%, var(--br-border));
+  color: var(--br-success);
+}
+[data-state="problem"] > .plugin-lifecycle-track__chip {
+  border-color: color-mix(in srgb, var(--br-danger) 45%, var(--br-border));
+  color: var(--br-danger);
+}
+[data-state="unknown"] > .plugin-lifecycle-track__chip { border-style: dashed; }
+.plugin-lifecycle-track__mark { font-weight: 700; line-height: 1; }
+
+@media (forced-colors: active) {
+  /* Colours collapse here: a problem keeps a heavier border, an unknown step its dashes. */
+  [data-state="problem"] > .plugin-lifecycle-track__chip { border-width: 2px; }
+}
+
+.plugin-detail-dialog__status-note { margin: 8px 0 0; color: var(--br-text-muted); font-size: .72rem; line-height: 1.5; }
+.plugin-contributions__value { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.plugin-detail-dialog__registry-note { margin: 0 0 8px; }
+
+/* A chevron turns over when its section opens; the recipe's 45° turn suits only a plus. */
+.plugin-detail-dialog__accordions .br-accordion__trigger[data-expanded] .br-icon { transform: rotate(180deg); }
+
 .plugin-detail-dialog__footer {
   display: flex;
   align-items: center;
@@ -511,12 +662,8 @@
 }
 
 @media (max-width: 880px) {
-  .plugin-agenda-toolbar {
-    grid-template-columns: minmax(0, 1fr) auto auto;
-  }
-
   .plugin-filter-group {
-    grid-column: 1 / -1;
+    flex: 1 1 100%;
   }
 
   .plugin-filter-group .br-segmented__item {
@@ -525,19 +672,6 @@
 }
 
 @media (max-width: 560px) {
-  .plugin-agenda-toolbar {
-    grid-template-columns: minmax(0, 1fr) auto;
-  }
-
-  .plugin-update-check__button {
-    grid-column: 1;
-  }
-
-  .plugin-help {
-    grid-column: 2;
-    grid-row: 2;
-  }
-
   .plugin-update-check__header,
   .plugin-update-check__local-action {
     align-items: flex-start;
@@ -548,8 +682,8 @@
     text-align: left;
   }
 
-  .plugin-search {
-    grid-column: 1 / -1;
+  .plugin-agenda-toolbar .plugin-search {
+    flex-basis: 100%;
     min-width: 0;
   }
 

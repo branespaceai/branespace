@@ -1,9 +1,9 @@
-import { Badge, Button, DropdownMenu, Icon } from "@brane-uikit";
-import { For, Show, createSignal, createUniqueId, onMount, type JSX } from "solid-js";
+import { Button, DropdownMenu, Icon } from "@brane-uikit";
+import { For, Show, createSignal, createUniqueId, type JSX } from "solid-js";
 
-import type { PluginLifecycleOperation } from "../../../contracts/plugins/pluginLifecycle";
-import type { PluginInventory, PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
-import { UiAlert } from "../../ui/UiPrimitives";
+import type { PluginLifecycleOperation } from "../../../../contracts/plugins/pluginLifecycle";
+import type { PluginInventory, PluginLifecycleProjection } from "../../../../contracts/plugins/pluginSystem";
+import { UiAlert } from "../../../ui/UiPrimitives";
 import { hasLocalPluginReleaseDifference } from "./pluginReleasePresentation";
 import { pluginRuntimeReconciliationVerified } from "./pluginRuntimeReconciliation";
 
@@ -22,16 +22,25 @@ export function PluginCard(props: {
   readonly icon?: JSX.Element;
   readonly actions?: readonly PluginCardAction[];
   readonly actionNote?: string;
+  /** A status line under the summary, for a card that needs the owner. */
+  readonly status?: JSX.Element;
   readonly children?: JSX.Element;
   readonly onOpen: (origin: HTMLButtonElement) => void;
 }) {
   const summaryId = `plugin-summary-${createUniqueId()}`;
   const releaseId = `plugin-release-${createUniqueId()}`;
+  const statusId = `plugin-status-${createUniqueId()}`;
+  const describedBy = () => [releaseId, props.summary ? summaryId : undefined, props.status ? statusId : undefined]
+    .filter((id) => id !== undefined).join(" ");
   const [owner, setOwner] = createSignal<HTMLElement>();
   const [menuOpen, setMenuOpen] = createSignal(false);
   let detailsButton!: HTMLButtonElement;
   let openingDetails = false;
-  onMount(() => setOwner(detailsButton.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]') ?? document.body));
+  // The menu portals into the enclosing dialog; Settings can reopen this card in a new window, so look it up on open.
+  function changeMenuOpen(open: boolean) {
+    if (open) setOwner(detailsButton.closest<HTMLElement>('[role="dialog"], [role="alertdialog"]') ?? document.body);
+    setMenuOpen(open);
+  }
   function openFromMenu() {
     openingDetails = true;
     setMenuOpen(false);
@@ -39,8 +48,8 @@ export function PluginCard(props: {
     props.onOpen(detailsButton);
   }
   return <article class="plugin-card">
-    <button class="plugin-card__open" type="button" ref={detailsButton}
-      aria-label={`Open details for ${props.name}`} aria-haspopup="dialog" aria-describedby={`${releaseId} ${summaryId}`}
+    <button class="plugin-card__open" type="button" ref={detailsButton} data-plugin-id={props.pluginId}
+      aria-label={`Open details for ${props.name}`} aria-haspopup="dialog" aria-describedby={describedBy()}
       onClick={(event) => props.onOpen(event.currentTarget)} />
     <header class="plugin-card__header">
       <div class="plugin-card__identity">
@@ -49,7 +58,7 @@ export function PluginCard(props: {
       </div>
       <Show when={props.actions !== undefined}>
         <div class="plugin-card__tools">
-          <DropdownMenu open={menuOpen()} onOpenChange={setMenuOpen} modal={false} placement="bottom-end" gutter={6} fitViewport>
+          <DropdownMenu open={menuOpen()} onOpenChange={changeMenuOpen} modal={false} placement="bottom-end" gutter={6} fitViewport>
             <DropdownMenu.Trigger as={Button} variant="quiet" size="small" class="br-icon-button"
               aria-label={`Actions and details for ${props.name}`}><Icon name="more" /></DropdownMenu.Trigger>
             <DropdownMenu.Portal mount={owner()}>
@@ -72,9 +81,29 @@ export function PluginCard(props: {
         </div>
       </Show>
     </header>
-    <p id={summaryId} class="plugin-card__summary">{props.summary}</p>
+    <Show when={props.summary}><p id={summaryId} class="plugin-card__summary">{props.summary}</p></Show>
+    <Show when={props.status}><div id={statusId} class="plugin-card__status">{props.status}</div></Show>
     {props.children}
   </article>;
+}
+
+/** A card's status line: its label in tone, and the obvious next step as a quiet button. */
+export function PluginStatusLine(props: {
+  readonly status: PluginCardStatus;
+  /** The plugin's name, so a list of buttons reads "Activate Example", not just "Activate". */
+  readonly subject: string;
+  readonly actionLabel?: string;
+  readonly actionDisabled?: boolean;
+  readonly onAction?: (origin: HTMLButtonElement) => void;
+}) {
+  return <>
+    <span class="plugin-status" data-tone={props.status.tone}>{props.status.label}</span>
+    <Show when={props.actionLabel && props.onAction}>
+      <Button variant="secondary" size="small" type="button" class="plugin-card__action"
+        aria-label={`${props.actionLabel} ${props.subject}`} disabled={props.actionDisabled}
+        onClick={(event) => props.onAction?.(event.currentTarget)}>{props.actionLabel}</Button>
+    </Show>
+  </>;
 }
 
 export function PluginIcon(props: { pluginId: string }) {
@@ -123,8 +152,124 @@ export function PluginIcon(props: { pluginId: string }) {
   );
 }
 
-export function pluginSummary(plugin: PluginLifecycleProjection, inventory?: PluginInventory): string {
-  return plugin.summary ?? pluginLifecycleSummary(plugin, inventory);
+
+export type PluginStatusTone = "success" | "accent" | "warning" | "danger" | "muted";
+
+/** The one line a card shows when it needs the owner; a verified healthy plugin shows none. */
+export interface PluginCardStatus {
+  readonly label: string;
+  readonly tone: PluginStatusTone;
+  /** The obvious next lifecycle step, offered on the card as well as in its menu. */
+  readonly action?: PluginLifecycleOperation;
+  /** Release changes and attention items lead the list; the rest follows A to Z. */
+  readonly group: "release" | "attention" | "rest";
+}
+
+const FAILED_RUNTIME_STATES: ReadonlySet<string> = new Set([
+  "failed_import", "failed_entrypoint", "failed_provider_validation",
+]);
+
+export function pluginRuntimeFailed(plugin: PluginLifecycleProjection): boolean {
+  return plugin.runtimeState !== null && FAILED_RUNTIME_STATES.has(plugin.runtimeState);
+}
+
+/** As the lifecycle sentence: a loaded runtime Core has not confirmed, rather than one awaiting a reconnect. */
+function runtimeLoadUnconfirmed(plugin: PluginLifecycleProjection, inventory?: PluginInventory): boolean {
+  const identity = inventory?.activatedRuntimeIdentities.find((item) => item.pluginId === plugin.pluginId);
+  return plugin.runtimeLoaded && (identity === undefined || identity.manifestDigest === plugin.sourceManifestDigest);
+}
+
+/**
+ * Quiet only for a plugin that is not installed or whose activated runtime Core verified;
+ * unknown is never quiet. Release differences keep exact versions and never say "update".
+ */
+export function pluginCardStatus(
+  plugin: PluginLifecycleProjection,
+  inventory?: PluginInventory,
+): PluginCardStatus | undefined {
+  if (plugin.sourceOnly || plugin.installed === false) return undefined;
+  if (plugin.installed === null) return { label: "Status unknown", tone: "muted", group: "attention" };
+  if (plugin.preflightBlockers.some((blocker) => blocker.code === "manifest_path_mismatch")) {
+    return { label: "Source location changed", tone: "warning", action: "install", group: "release" };
+  }
+  if (hasLocalPluginReleaseDifference(plugin)) {
+    return { label: `Local source v${plugin.sourceVersion}`, tone: "warning", action: "install", group: "release" };
+  }
+  if (!plugin.sourceDiscovered) return { label: "Source missing", tone: "warning", group: "attention" };
+  if (inventory?.activationError != null) return { label: "Activation unknown", tone: "muted", group: "attention" };
+  if (plugin.activated) {
+    if (plugin.runtimeReconciliationRequired === true) {
+      return { label: "Reload to apply", tone: "accent", action: "activate", group: "attention" };
+    }
+    if (plugin.runtimeReconciliationRequired === null) {
+      return { label: "Load not confirmed", tone: "muted", group: "attention" };
+    }
+    if (pluginRuntimeFailed(plugin)) return { label: "Failed to load", tone: "danger", group: "attention" };
+    if (pluginRuntimeReconciliationVerified(inventory, plugin, "activate", undefined)) return undefined;
+    return runtimeLoadUnconfirmed(plugin, inventory)
+      ? { label: "Load not confirmed", tone: "muted", group: "attention" }
+      : { label: "Waiting for reconnect", tone: "warning", group: "attention" };
+  }
+  if (plugin.enabled === true) {
+    return plugin.preflightState === "eligible"
+      ? { label: "Ready to activate", tone: "accent", action: "activate", group: "attention" }
+      : { label: "Can't activate yet", tone: "warning", group: "attention" };
+  }
+  if (plugin.enabled === false) return { label: "Disabled", tone: "muted", group: "rest" };
+  return { label: "Status unknown", tone: "muted", group: "attention" };
+}
+
+/** The details header chip: the card's status, or what a quiet card means. */
+export function pluginStatusChip(
+  plugin: PluginLifecycleProjection,
+  inventory?: PluginInventory,
+): { readonly label: string; readonly tone: PluginStatusTone } {
+  const status = pluginCardStatus(plugin, inventory);
+  if (status !== undefined) return status;
+  if (plugin.sourceOnly) return { label: "Shared contracts", tone: "muted" };
+  if (plugin.installed === false) return { label: "Not installed", tone: "muted" };
+  return { label: "Active", tone: "success" };
+}
+
+export interface PluginLifecycleStep {
+  readonly label: string;
+  readonly state: "done" | "waiting" | "problem" | "unknown";
+}
+
+/** Installed › Enabled › Activated › Running, from the same facts the card status reads. */
+export function pluginLifecycleTrack(
+  plugin: PluginLifecycleProjection,
+  inventory?: PluginInventory,
+): readonly PluginLifecycleStep[] | undefined {
+  if (plugin.sourceOnly) return undefined;
+  const installed: PluginLifecycleStep["state"] =
+    plugin.installed === true ? "done" : plugin.installed === null ? "unknown" : "waiting";
+  const enabled: PluginLifecycleStep["state"] = plugin.enabled === true ? "done" : installed === "unknown" ? "unknown" : "waiting";
+  const activated: PluginLifecycleStep["state"] = inventory?.activationError != null ? "unknown"
+    : plugin.activated ? "done"
+    : plugin.enabled === true && plugin.preflightState !== "eligible" ? "problem" : "waiting";
+  let running: PluginLifecycleStep = { label: "Running", state: "waiting" };
+  if (activated === "unknown") running = { label: "Running", state: "unknown" };
+  else if (plugin.activated) {
+    if (plugin.runtimeReconciliationRequired === null) running = { label: "Running", state: "unknown" };
+    else if (plugin.runtimeReconciliationRequired === true) running = { label: "Reload to apply", state: "waiting" };
+    else if (pluginRuntimeFailed(plugin)) running = { label: "Failed to load", state: "problem" };
+    else if (pluginRuntimeReconciliationVerified(inventory, plugin, "activate", undefined)) {
+      running = { label: plugin.runtimeState === "skipped_no_runtime_entrypoint" ? "No runtime needed" : "Running", state: "done" };
+    } else if (runtimeLoadUnconfirmed(plugin, inventory)) running = { label: "Running", state: "unknown" };
+  }
+  return [
+    { label: "Installed", state: installed },
+    { label: plugin.installed === true && plugin.enabled === false ? "Disabled" : "Enabled", state: enabled },
+    { label: "Activated", state: activated },
+    running,
+  ];
+}
+
+/** A to Z by display name, numbers in numeric order, plugin ID as the tie-break. */
+export function comparePluginNames(left: PluginLifecycleProjection, right: PluginLifecycleProjection): number {
+  return left.name.localeCompare(right.name, undefined, { sensitivity: "base", numeric: true })
+    || left.pluginId.localeCompare(right.pluginId);
 }
 
 export function pluginActivationLabel(plugin: PluginLifecycleProjection, inventory?: PluginInventory): string | undefined {
@@ -132,17 +277,6 @@ export function pluginActivationLabel(plugin: PluginLifecycleProjection, invento
   if (plugin.installed === null) return "Status unknown";
   if (inventory?.activationError != null) return "Activation unknown";
   return plugin.activated ? "Activated" : "Not activated";
-}
-
-export function PluginActivationBadge(props: {
-  plugin: PluginLifecycleProjection; inventory?: PluginInventory; fallback?: JSX.Element;
-}) {
-  return <Show when={pluginActivationLabel(props.plugin, props.inventory)} fallback={props.fallback}>{(label) =>
-    <Badge class="br-badge plugin-activation-badge" aria-label={`Activation status: ${label()}`}
-      data-tone={label() === "Not activated" ? "warning" : label() === "Activated" ? "success" : undefined}>
-      {label()}
-    </Badge>
-  }</Show>;
 }
 
 export function pluginLifecycleSummary(plugin: PluginLifecycleProjection, inventory?: PluginInventory): string {
@@ -164,6 +298,11 @@ export function pluginLifecycleSummary(plugin: PluginLifecycleProjection, invent
     }
     if (plugin.runtimeReconciliationRequired === null) {
       return "Activated; Core could not confirm whether this release is loaded. Refresh Settings to check again.";
+    }
+    if (pluginRuntimeFailed(plugin)) {
+      return plugin.runtimeDetail
+        ? `Activated, but Core could not load its runtime: ${plugin.runtimeDetail}`
+        : "Activated, but Core could not load its runtime.";
     }
     if (pluginRuntimeReconciliationVerified(inventory, plugin, "activate", undefined)) {
       return plugin.runtimeState === "skipped_no_runtime_entrypoint"

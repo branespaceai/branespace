@@ -15,9 +15,9 @@ import { SystemRelevancePermissionsPanel } from "../permissions/SystemRelevanceP
 import { egressLabel } from "../permissions/RelevancePermissionPresentation";
 import type { OnboardingProfileAuthorization } from "./onboardingHelpers";
 import { SetupStatus } from "./OnboardingStatus";
-import { RegistryManager } from "../system/plugins/RegistryManager";
-import type { RegistryContinueAction } from "../system/plugins/registryManagerController";
-import { InfoIcon } from "../system/plugins/RegistryPresentation";
+import { RegistryManager } from "../system/plugins/registries/RegistryManager";
+import type { RegistryContinueAction } from "../system/plugins/registries/registryManagerController";
+import { InfoIcon } from "../system/plugins/registries/RegistryPresentation";
 import { UiAlert, UiAsyncButton, UiKeyValueTable, UiLoadingIndicator, UiTooltip } from "../ui/UiPrimitives";
 import { ProviderSetupTable } from "./ProviderSetupTable";
 import type { ProviderRole, ProviderSelection } from "./providerSelection";

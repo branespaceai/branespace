@@ -5,7 +5,7 @@ import {
   UiKeyValueTable,
   UiLoadingIndicator,
   UiTooltip,
-} from "../../ui/UiPrimitives";
+} from "../../../ui/UiPrimitives";
 import { createRegistryManagerController, type RegistryManagerProps } from "./registryManagerController";
 import {
   InfoIcon,

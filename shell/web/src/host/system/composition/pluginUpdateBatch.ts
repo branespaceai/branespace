@@ -2,8 +2,8 @@ import { createSignal, onCleanup } from "solid-js";
 
 import type { PluginLifecycleOperation } from "../../../contracts/plugins/pluginLifecycle";
 import type { PluginInventory, PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
-import { compareRegistryRelease } from "../plugins/pluginUpdateCheck";
-import { pluginRuntimeReconciliationVerified } from "../plugins/pluginRuntimeReconciliation";
+import { compareRegistryRelease } from "../plugins/manager/pluginUpdateCheck";
+import { pluginRuntimeReconciliationVerified } from "../plugins/manager/pluginRuntimeReconciliation";
 
 export interface PluginUpdateBatchItem {
   readonly plugin: PluginLifecycleProjection;

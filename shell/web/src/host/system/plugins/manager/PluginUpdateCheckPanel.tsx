@@ -1,11 +1,11 @@
 import { Accordion, Badge, Button, DialogWindow, Icon } from "@brane-uikit";
 import { For, Show } from "solid-js";
 
-import type { PluginLifecycleProjection } from "../../../contracts/plugins/pluginSystem";
-import { UiAlert, UiKeyValueTable } from "../../ui/UiPrimitives";
+import type { PluginLifecycleProjection } from "../../../../contracts/plugins/pluginSystem";
+import { UiAlert, UiKeyValueTable } from "../../../ui/UiPrimitives";
 import { hasLocalPluginReleaseDifference } from "./pluginReleasePresentation";
 import type { PluginRegistryReleaseClaim, PluginUpdateCheckResult } from "./pluginUpdateCheck";
-import { restoresPluginActivation, type PluginUpdateBatchState } from "../composition/pluginUpdateBatch";
+import { restoresPluginActivation, type PluginUpdateBatchState } from "../../composition/pluginUpdateBatch";
 
 export function PluginUpdateBatchDialog(props: {
   readonly state: PluginUpdateBatchState;

@@ -20,6 +20,7 @@ import type { PluginSettingsOperations } from "../../../contracts/plugins/plugin
 import type { SystemSectionRequest } from "./SystemSurface";
 import { SystemSurface } from "./SystemSurface";
 import { SystemPluginTabs } from "./SystemTabs";
+import { choosePluginOption } from "../plugins/manager/pluginManager.test.fixture";
 import {
   PLUGIN_ID,
   activeDisposers,
@@ -114,7 +115,7 @@ describe("SystemSurface Core projection boundary", () => {
     await waitFor(() => document.body.textContent?.includes("Example plugin"));
     clickButton(host, "Plugins");
     expect(document.body.textContent).not.toContain("Resume update setup");
-    clickButton(host, "Check all setup"); expect(checkAll).toHaveBeenCalledOnce();
+    choosePluginOption(host, "Check all setup"); expect(checkAll).toHaveBeenCalledOnce();
     setPending(true); clickButton(host, "Resume update setup"); expect(resume).toHaveBeenCalledOnce();
     buttonByLabel(document.body, "Actions and details for Example plugin").dispatchEvent(
       new PointerEvent("pointerdown", { button: 0, pointerType: "mouse", bubbles: true }),
@@ -365,7 +366,8 @@ describe("SystemSurface Core projection boundary", () => {
       await waitFor(() => document.querySelector(".plugin-detail-dialog") !== null);
       const dialog = document.querySelector<HTMLElement>(".plugin-detail-dialog")!;
       expect(document.getElementById(dialog.getAttribute("aria-labelledby")!)?.textContent).toBe("Example plugin");
-      expect(dialog.textContent).toContain(PLUGIN_ID);
+      clickButton(dialog, "Technical details");
+      expect(dialog.querySelector('table[aria-label="Technical details"]')?.textContent).toContain(PLUGIN_ID);
       expect(dialog.textContent).toContain("Missing example dependency");
       clickButton(document.body, "Close plugin details");
       await waitFor(() => document.querySelector(".plugin-detail-dialog") === null);
@@ -542,9 +544,10 @@ describe("SystemSurface Core projection boundary", () => {
 
     const card = document.body.querySelector<HTMLElement>(".plugin-card");
     expect(card?.textContent).toContain("Example plugin");
-    expect(card?.textContent).toContain(
-      "Available from a configured plugin source; not installed.",
-    );
+    // An available plugin's card is quiet: its version, and no lifecycle sentence or status.
+    expect(card?.querySelector(".plugin-version")?.textContent).toBe("v1.0.0");
+    expect(card?.querySelector(".plugin-status")).toBeNull();
+    expect(card?.textContent).not.toContain("not installed");
     expect(card?.querySelector(".plugin-phases")).toBeNull();
     const lifecycleHelp = buttonByLabel(document.body, "About plugin lifecycle");
     lifecycleHelp.focus();
@@ -580,11 +583,13 @@ describe("SystemSurface Core projection boundary", () => {
     const details = document.body.querySelector<HTMLDivElement>(
       ".plugin-detail-dialog",
     );
-    expect(details?.textContent).toContain("SourceYes");
-    expect(details?.textContent).toContain("InstalledNo");
-    expect(details?.textContent).toContain("EnabledNo");
-    expect(details?.textContent).toContain("ActivationNot installed");
-    expect(details?.textContent).toContain("RuntimeNot loaded");
+    // The lifecycle track leads; the exact facts stay in Technical details.
+    expect(details?.querySelector('[aria-label="Lifecycle"]')?.textContent).toContain("Enabled");
+    clickButton(details!, "Technical details");
+    const facts = details?.querySelector('table[aria-label="Technical details"]')?.textContent;
+    for (const fact of ["SourceYes", "InstalledNo", "EnabledNo", "ActivationNot installed", "RuntimeNot loaded"]) {
+      expect(facts).toContain(fact);
+    }
     buttonByLabel(details!, "Close plugin details").click();
     await Promise.resolve();
     expect(document.body.textContent).toContain("Command authority is unavailable");
@@ -977,6 +982,6 @@ describe("SystemSurface Core projection boundary", () => {
     setAvailableOperations(operations);
 
     await waitFor(() => fetchMock.mock.calls.length === initialFetchCount + 5);
-    await waitFor(() => document.body.textContent?.includes("Installed v1.0.0"));
+    await waitFor(() => document.querySelector(".plugin-card .plugin-status")?.textContent === "Local source v1.1.0");
   });
 });

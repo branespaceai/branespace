@@ -1,6 +1,6 @@
 import { Button, DropdownMenu, Icon } from "@brane-uikit";
 import { For, Show, createSignal, createUniqueId, onMount } from "solid-js";
-import type { PluginRegistrySource } from "../../../contracts/plugins/pluginRegistry";
+import type { PluginRegistrySource } from "../../../../contracts/plugins/pluginRegistry";
 import { RegistryPriorityField } from "./RegistryPresentation";
 import type { RegistryManagerController } from "./registryManagerController";
 

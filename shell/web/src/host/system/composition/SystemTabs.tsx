@@ -56,15 +56,24 @@ export function SystemPluginTabs(props: {
   skills: JSX.Element;
   skillsAvailable: boolean;
   detailsRequestId?: number;
+  /** A plugin's details asked to show its skills. */
+  skillsRequestId?: number;
 }) {
   const [active, setActive] = createSignal("plugins");
   createEffect(on(() => props.detailsRequestId, (id) => {
     if (id !== undefined) setActive("plugins");
   }));
+  let skillsTab: HTMLElement | undefined;
+  createEffect(on(() => props.skillsRequestId, (id) => {
+    if (id === undefined || !props.skillsAvailable) return;
+    setActive("skills");
+    skillsTab?.focus();
+  }));
   return <Tabs class="br-tabs plugin-sections" value={active()} onChange={setActive}>
     <Tabs.List class="br-tab-list" aria-label="Plugins and skills">
       <Tabs.Trigger class="br-tab" value="plugins">Plugins</Tabs.Trigger>
-      <Tabs.Trigger class="br-tab" value="skills" disabled={!props.skillsAvailable}>Skills</Tabs.Trigger>
+      <Tabs.Trigger class="br-tab" value="skills" disabled={!props.skillsAvailable}
+        ref={(element: HTMLElement) => { skillsTab = element; }}>Skills</Tabs.Trigger>
       <Tabs.Indicator class="br-tab-indicator" />
     </Tabs.List>
     <Tabs.Content class="br-tab-panel plugin-sections__panel" value="plugins" forceMount hidden={active() !== "plugins"}>

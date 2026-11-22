@@ -19,7 +19,7 @@ import type {
 import type { PluginRegistryOperations } from "../../contracts/plugins/pluginRegistry";
 import type { ManagedContextOperations } from "../../contracts/onboarding/managedContexts";
 import type { RelevanceAuthorizationFocus, RelevanceAuthorizationOperations } from "../../contracts/relevance/relevanceAuthorizations";
-import type { RegistryContinueAction } from "../system/plugins/registryManagerController";
+import type { RegistryContinueAction } from "../system/plugins/registries/registryManagerController";
 import { OnboardingCommandRejectedError } from "../../bridge/onboarding/onboardingClient";
 import { OnboardingStatusNotice } from "./OnboardingStatus";
 import {

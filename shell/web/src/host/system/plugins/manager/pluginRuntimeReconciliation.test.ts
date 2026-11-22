@@ -1,15 +1,15 @@
 import { describe, expect, test } from "vitest";
 
-import type { PluginLifecycleMutationResult } from "../../../contracts/plugins/pluginLifecycle";
+import type { PluginLifecycleMutationResult } from "../../../../contracts/plugins/pluginLifecycle";
 import type {
   PluginInventory,
   PluginLifecycleProjection,
-} from "../../../contracts/plugins/pluginSystem";
+} from "../../../../contracts/plugins/pluginSystem";
 import {
   pluginRuntimeInventoryMatchesCandidate,
   pluginRuntimeReconciliationVerified,
 } from "./pluginRuntimeReconciliation";
-import { pluginSummary } from "./pluginLifecyclePresentation";
+import { pluginLifecycleSummary } from "./pluginLifecyclePresentation";
 
 const MANIFEST_DIGEST = `sha256:${"a".repeat(64)}`;
 const ARTIFACT_DIGEST = `sha256:${"b".repeat(64)}`;
@@ -19,23 +19,23 @@ describe("plugin lifecycle summaries", () => {
   test("a loaded old runtime cannot hide install or enable state", () => {
     const installed = projection({ enabled: false, activated: false, lifecycleState: "installed" });
     const enabled = projection({ activated: false, preflightState: "eligible" });
-    expect(pluginSummary(installed, runtimeInventory(installed))).toBe("Installed but disabled.");
-    expect(pluginSummary(enabled, runtimeInventory(enabled))).toContain("eligible for activation");
+    expect(pluginLifecycleSummary(installed, runtimeInventory(installed))).toBe("Installed but disabled.");
+    expect(pluginLifecycleSummary(enabled, runtimeInventory(enabled))).toContain("eligible for activation");
   });
 
   test("an activated replacement stays pending until its exact runtime is observed", () => {
     const plugin = projection({ sourceManifestDigest: REPLACEMENT_MANIFEST_DIGEST });
-    expect(pluginSummary(plugin, runtimeInventory(plugin))).toContain("a different release is still loaded");
-    expect(pluginSummary(plugin, runtimeInventory(plugin, {
+    expect(pluginLifecycleSummary(plugin, runtimeInventory(plugin))).toContain("a different release is still loaded");
+    expect(pluginLifecycleSummary(plugin, runtimeInventory(plugin, {
       activatedRuntimeIdentities: [{ pluginId: plugin.pluginId, manifestDigest: REPLACEMENT_MANIFEST_DIGEST, runtimeArtifactRevision: ARTIFACT_DIGEST }],
     }))).toBe("Installed, activated, and loaded in this Core process.");
-    expect(pluginSummary(plugin, runtimeInventory(plugin, { activatedRuntimeIdentities: [] })))
+    expect(pluginLifecycleSummary(plugin, runtimeInventory(plugin, { activatedRuntimeIdentities: [] })))
       .toContain("has not been confirmed");
   });
 
   test("inert activated plugins do not request an impossible runtime restart", () => {
     const plugin = projection({ runtimeLoaded: false, runtimeState: "skipped_no_runtime_entrypoint" });
-    expect(pluginSummary(plugin, runtimeInventory(plugin, {
+    expect(pluginLifecycleSummary(plugin, runtimeInventory(plugin, {
       activatedRuntimeIdentities: [{ pluginId: plugin.pluginId, manifestDigest: MANIFEST_DIGEST, runtimeArtifactRevision: null }],
     }))).toBe("Activated; this plugin does not require an executable runtime.");
   });
@@ -82,7 +82,7 @@ describe("plugin runtime reconciliation proof", () => {
     const inventory = runtimeInventory(plugin);
     expect(pluginRuntimeReconciliationVerified(inventory, plugin, "activate", undefined)).toBe(false);
     expect(pluginRuntimeReconciliationVerified(inventory, plugin, "enable", undefined)).toBe(false);
-    expect(pluginSummary(plugin, inventory)).toContain("Choose Reload activated release");
+    expect(pluginLifecycleSummary(plugin, inventory)).toContain("Choose Reload activated release");
     const current = { ...plugin, runtimeReconciliationRequired: false };
     expect(pluginRuntimeReconciliationVerified(runtimeInventory(current), current, "activate", undefined)).toBe(true);
   });
