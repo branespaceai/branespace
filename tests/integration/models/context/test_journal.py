@@ -42,6 +42,30 @@ from . import test_cache_candidates
 
 
 class ContextJournalTests(unittest.TestCase):
+    def test_answer_window_finds_publication_by_its_full_context_digest(self):
+        from branespace.data_layer.agent_custody.context_journal.answer import _answer_part
+        from branespace.data_layer.agent_custody.currentness.parents import _read
+        from branespace.data_layer.agent_custody.turns.graph import _Native
+        from branespace.kernel.domain.model_context.persistence import CONTEXT_GENERATION_PUBLISHED
+
+        journal, _ = self._publish_summary()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            publication, = session.events.list_events_by_type(
+                event_types=(CONTEXT_GENERATION_PUBLISHED,), operation_id=journal.operation_id,
+            )
+            self.assertRegex(publication.payload["parent_operation_id"], r"^sha256:[0-9a-f]{64}$")
+            dialect = type(session.events).__module__.split(".")[2]
+            native = _Native(dialect)
+            definitions, *_ = _answer_part(native, str(uuid4()), self.conversation)
+            lifecycle = (f"generation_lifecycles AS (SELECT id FROM {native.table('events')} "
+                         f"WHERE id={native.bind('published')})")
+            ancestry = [cte for cte in definitions if cte.startswith(("answer_publication AS", "record_window AS"))]
+            rows = _read(session._connection, "WITH " + ",".join([lifecycle, *ancestry])
+                         + " SELECT id FROM record_window", {
+                             "published": publication.id, "publication_kind": publication.event_type,
+                         }, dialect=dialect, bound=2)
+            self.assertEqual([row["id"] for row in rows], [publication.id])
+
     def test_generation_delta_digest_is_verified_from_native_records(self):
         context_publication.reject_corrupt_generation(self, {"digest": "sha256:" + "0" * 64})
 

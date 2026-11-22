@@ -6,6 +6,7 @@ from branespace.data_layer.agent_custody.context_journal.progress_reads import _
 from branespace.data_layer.agent_custody.currentness.parents import _read
 from branespace.data_layer.agent_custody.graph_sets.read import remember_target_types
 from branespace.data_layer.agent_custody.graph_sets.rowsets import event_decoder
+from branespace.data_layer.agent_custody.turns.event_fields import event_text
 from branespace.data_layer.agent_custody.turns.graph import _Native
 from branespace.data_layer.transactions.canonical_commands import capture_command_implementations
 from branespace.data_layer.transactions.phase import StorageObservationPhase
@@ -31,8 +32,11 @@ def _answer_part(native, turn_id, conversation_id):
         native, bind("answer_selection"), bind("answer_conversation"),
         f"(SELECT MAX(sequence) FROM answer_turn WHERE event_type={bind('answer_selection')})",
     )
+    # A generation namespace is a sha256 digest. The UUID selector used for
+    # graph identities would discard it on the server adapters.
+    namespace = event_text(dialect, "parent_operation_id", value="e.payload_json")
     publication = (
-        f"SELECT e.sequence,{native.identity('parent_operation_id')} AS namespace_id FROM generation_lifecycles l "
+        f"SELECT e.sequence,{namespace} AS namespace_id FROM generation_lifecycles l "
         f"JOIN {table} e ON e.id=l.id WHERE e.event_type={bind('publication_kind')}"
     )
     window = records.window_select(
@@ -131,7 +135,8 @@ def read_turn_answer_inputs(session, conversation_id, turn_id, terminal_id, invo
 
         owner = _AnswerRun(session, dialect, parts, bound)
         run = read_selected_model_evidence(session, locator, dialect, owner)
-        if run is NotImplemented or owner.rows is None or run.terminal_event is None or run.terminal_event.id != terminal_id:
+        if (run is NotImplemented or owner.rows is None or run.terminal_event is None
+                or run.terminal_event.id != terminal_id):
             return NotImplemented
         rows = owner.rows
     phase.require_read_unchanged(phase.scope, cut)

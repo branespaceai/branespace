@@ -6,6 +6,7 @@ The caller owns the snapshot, scope admission, native executor and history reade
 
 from collections import defaultdict
 
+from branespace.data_layer.agent_custody.turns.event_fields import event_text
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_EVENT_SOURCE,
     validate_uuid,
@@ -74,35 +75,10 @@ def _wanted(dialect, values, columns):
     return " UNION ALL ".join(statements), parameters
 
 
-def _json_string(dialect, field):
-    value = "payload_json"
-    if dialect == "sqlite":
-        return f"CASE WHEN json_type({value},'$.{field}')='text' THEN json_extract({value},'$.{field}') END"
-    if dialect == "postgresql":
-        return f"CASE WHEN jsonb_typeof({value}::jsonb->'{field}')='string' THEN {value}::jsonb->>'{field}' END"
-    if dialect == "mysql":
-        return (
-            f"CASE WHEN JSON_TYPE(JSON_EXTRACT({value},'$.{field}')) "
-            f"COLLATE utf8mb4_0900_bin='STRING' THEN JSON_UNQUOTE(JSON_EXTRACT({value},'$.{field}')) "
-            "COLLATE utf8mb4_0900_bin END"
-        )
-    if dialect == "oracle":
-        return (
-            f'CASE WHEN JSON_EXISTS({value}, \'$?(@.{field}.type() == "string")\') THEN '
-            f"JSON_VALUE({value},'$.{field}' RETURNING VARCHAR2(4000) NULL ON ERROR) END"
-        )
-    if dialect == "sqlserver":
-        return (
-            f"CASE WHEN [__core__].core_json_type({value},N'$',N'{field}')=1 "
-            f"THEN [__core__].core_json_scalar({value},N'$',N'{field}',N'1') END"
-        )
-    raise ValueError("First submission dialect is invalid.")
-
-
 def _sources(dialect, read, conversation_ids, principal_scope, current):
     wanted, values = _wanted(dialect, ((key,) for key in conversation_ids), ("conversation_id",))
     values |= {"principal": principal_scope.principal_id, "space": principal_scope.private_space_id}
-    canonical_key = _json_string(dialect, "conversation_id")
+    canonical_key = event_text(dialect, "conversation_id")
     source_index = " INDEXED BY events_accepted_conversation" if dialect == "sqlite" else ""
     source_history, history_join = "t.history_id", ""
     if dialect == "sqlite":
@@ -141,7 +117,7 @@ def _sources(dialect, read, conversation_ids, principal_scope, current):
 
 def _acceptance_counts(dialect, read, sources):
     wanted, values = _wanted(dialect, ((item["turn_id"],) for item in sources), ("turn_id",))
-    key = _json_string(dialect, "turn_id")
+    key = event_text(dialect, "turn_id")
     source_index = " INDEXED BY events_accepted_turn" if dialect == "sqlite" else ""
     return {
         item["slot"]: item["total"]
@@ -158,7 +134,7 @@ def _acceptance_counts(dialect, read, sources):
 
 def _accepted_selector(dialect, field):
     """Use a bounded candidate index without replacing the full typed equality."""
-    value = _json_string(dialect, field)
+    value = event_text(dialect, field)
     wanted = f"SELECT {field} FROM wanted"
     if dialect == "sqlserver":
         exact = (
