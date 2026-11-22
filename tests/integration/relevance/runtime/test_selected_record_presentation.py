@@ -4,12 +4,12 @@ import json
 import os
 import socket
 import subprocess
-import tempfile
 import threading
 import time
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -23,20 +23,23 @@ from branespace.app.services.extensions.domain_records import authority, queries
 from branespace.app.services.extensions.management.settings.commands import (
     _settings_schema_activation_resolver,
 )
-from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.extensions.plugin_settings import validate_plugin_settings_document
 from branespace.kernel.services.extensions.plugin_settings import PluginSettingsService
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.domain_records import test_domain_record_commands as fixture
 from tests.integration.relevance.federation.test_http import AUTHORIZATION
 from tests.integration.relevance.runtime import test_selected_record_retrieval as records
-from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
+from tests.integration.relevance.storage.fixture import SelectedPostgreSQLRecordFixture
+from tests.integration.substrate.persistence.test_conversation_storage import (
+    ConversationStorageContract,
+)
 
 AUTHORITY_API = "/api/v1/domain-record-authorities"
 
 
 class SelectedRecordPresentationContract:
     arrange = records.SelectedRecordRetrievalContract.arrange
+    prepare_record_schema = records.SelectedRecordRetrievalContract.prepare_record_schema
     create = records.SelectedRecordRetrievalContract.create
     send = records.SelectedRecordRetrievalContract.send
     prepare = records.SelectedRecordRetrievalContract.prepare
@@ -188,11 +191,18 @@ class SelectedRecordPresentationContract:
 
     def test_ownership_loss_after_ranking_prevents_canonical_body_disclosure(self):
         created = self.prepare_indexed_presentation()
+        other_owner = ConversationStorageContract.provision_scope(
+            SimpleNamespace(provider=self.storage)
+        )
         reads = []
 
         def remove_ownership():
+            # Native record fields reference this row. Change its scope while
+            # keeping the record and its fields available to the storage reader.
             self.edit_projection(
-                "DELETE FROM resource_ownerships WHERE resource_id=?", (created["record_id"],)
+                "UPDATE resource_ownerships SET principal_id=?, private_space_id=? "
+                "WHERE resource_id=?",
+                (other_owner.principal_id, other_owner.private_space_id, created["record_id"]),
             )
             read = queries._read_exact_document
 
@@ -302,15 +312,10 @@ class SelectedRecordPresentationContract:
 
 class SQLiteSelectedRecordPresentationTests(SelectedRecordPresentationContract, unittest.TestCase):
     setUp = records.SQLiteSelectedRecordRetrievalTests.setUp
+    prepare_record_schema = records.SQLiteSelectedRecordRetrievalTests.prepare_record_schema
 
 
 class PostgreSQLSelectedRecordPresentationTests(
-    SelectedRecordPresentationContract, PostgreSQLRestoreFixture
+    SelectedRecordPresentationContract, SelectedPostgreSQLRecordFixture
 ):
-    def setUp(self):
-        super().setUp()
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())) / "home"
-        with self.provider().session(readonly=True) as session, session.read_snapshot():
-            self.history = session.history.current()
-        self.storage = self.provider(self.history)
-        self.addCleanup(lambda: self.assertFalse(database_path(self.home).exists()))
+    pass
