@@ -490,7 +490,7 @@ class SelectedRecordContract(RecordWriterContract, RecordPageContract):
 
     def edit_projection(self, statement, values):
         with self.storage.session() as session, session.transaction():
-            if type(session._connection).__module__.startswith("psycopg"):
+            if type(session.transactions).__module__.startswith("branespace.data_layer.postgresql."):
                 statement = statement.replace("?", "%s")
             session._connection.execute(statement, values)
 
