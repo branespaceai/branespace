@@ -47,7 +47,10 @@ def notification_storage(provider, *, readonly=False, expected_history=None, req
                 select(owner, private_read)
             admitted = getattr(type(owner), "admitted_transaction", None)
             with (owner.transaction() if admitted is None else admitted(owner)) as opened:
-                storage, scope = opened[:2]
+                if admitted is None:
+                    storage, scope = opened
+                else:
+                    storage, scope, _ = opened
                 yield storage, scope, require_local_notification_scope(storage)
         _require_cleanup(storage)
         return

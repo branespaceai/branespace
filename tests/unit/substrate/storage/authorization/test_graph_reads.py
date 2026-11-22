@@ -322,6 +322,7 @@ class OracleAuthorizationReplayGraphTests(unittest.TestCase):
         from types import SimpleNamespace
         from uuid import UUID, uuid5
 
+        from branespace.data_layer.oracle.database import statements
         from branespace.data_layer.oracle.substrate import branes, relations
         from branespace.data_layer.oracle.tools import authorization_graph as graph
         from branespace.plugin_api.contracts.connection_authorization_oauth_v1._operation_records.operations import (
@@ -402,8 +403,8 @@ class OracleAuthorizationReplayGraphTests(unittest.TestCase):
         for module, name, function in (
             (graph, "native_rows", self.rows),
             (branes, "row", self.row),
-            (relations, "row", self.row),
             (relations, "rows", self.rows),
+            (statements, "rows", self.rows),
         ):
             self.enterContext(patch.object(module, name, function))
 

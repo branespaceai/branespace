@@ -85,8 +85,7 @@ class TerminalStorageTests(unittest.TestCase):
             with (patch.object(session.runtime, "get_job", wraps=session.runtime.get_job) as job,
                   patch.object(session.runtime, "get_run", wraps=session.runtime.get_run) as run):
                 result = original(session, command, scope=scope)
-            # SQLite currently rereads each UPDATE result once. Neither command
-            # equality nor RuntimeService may repeat the original parent reads.
+            # The writer uses the two prepared parents through their state transitions.
             reads.append((job.call_count, run.call_count))
             return result
 
@@ -95,7 +94,7 @@ class TerminalStorageTests(unittest.TestCase):
             result = self.terminalizer.terminalize_success(**self.values)
         self.assertEqual(result.state, "succeeded")
         self.assertEqual(len(acquired), 1)
-        self.assertEqual(reads, [(1, 1)])
+        self.assertEqual(reads, [(0, 0)])
         self.assertIs(acquired[0].job.state, JobState.RUNNING)
         self.assertIs(self.job_state(), JobState.COMPLETED)
         self.assert_released()

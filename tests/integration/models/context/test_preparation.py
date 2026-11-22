@@ -465,6 +465,13 @@ class ContextPromptDomainTests(unittest.TestCase):
         with patch.object(begin, "_write", substituted):
             self.provider.begin_context_operation(context_begin.command(self))
         self.assertEqual(commits, [True, True])
+        # The native entry and exit also verify that the work queue stayed empty.
+        self.assertEqual(work, [])
+        # Without either the original command or a work witness, wake the listener.
+        with (patch.object(begin, "_write", substituted),
+              patch.object(type(changes), "observing_agent_work", False)):
+            self.provider.begin_context_operation(context_begin.command(self))
+        self.assertEqual(commits, [True, True, True])
         self.assertEqual(work, [True])
 
     def test_context_progress_preserves_catalog_and_authorization(self):

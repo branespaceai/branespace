@@ -71,7 +71,7 @@ class PhysicalStructureLifetimeTests(unittest.TestCase):
         from branespace.data_layer.transactions.observations import _PromptWriteInterval
 
         interval = object.__new__(_PromptWriteInterval)
-        interval.depth, interval.safe, interval.last = 0, True, ("transaction", 7)
+        interval.depth, interval.safe, interval.entry_pending, interval.last = 0, True, False, ("transaction", 7)
         interval.preserved, interval.fragments = frozenset({"history"}), []
         interval._witness = Mock(return_value=("transaction", 8))
         interval.enter({"history"}, _checked=("transaction", 7))
@@ -87,7 +87,7 @@ class PhysicalStructureLifetimeTests(unittest.TestCase):
         from branespace.data_layer.transactions.observations import _PromptWriteInterval
 
         interval = object.__new__(_PromptWriteInterval)
-        interval.depth, interval.safe, interval.last = 0, True, ("transaction", 7)
+        interval.depth, interval.safe, interval.entry_pending, interval.last = 0, True, False, ("transaction", 7)
         interval.preserved, interval.fragments = frozenset({"history"}), []
         interval._witness = Mock(return_value=("transaction", 8))
         interval.enter({"history"})

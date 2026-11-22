@@ -190,8 +190,11 @@ class CatalogBearerConjunctiveReadTests(unittest.TestCase):
 
         self.assertEqual(result.status, "observed", result)
         self.assertEqual(len(requests), 1)
+        # The original response scanners examine private bytes locally. Each
+        # response still has a fresh authority check before its result leaves.
         self.assertEqual(callbacks, [(name, True) for name in (
-            "require_oauth_access_token", "admit_bearer_response", "_admit_normalized") for _ in range(2)])
+            "require_oauth_access_token", "require_oauth_access_token",
+            "admit_bearer_response", "_admit_normalized")])
         self.assertEqual(len(owners), 1)
         self.assertTrue(owners[0]._closed)
         self.assertTrue(any(0 < installed < declared for installed, declared in lifecycle_reads),

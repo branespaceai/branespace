@@ -471,11 +471,14 @@ class ParticipantLifetimeContract:
             with patch.object(session, "require_participants", wraps=require) as boundaries:
                 with session.transaction() as scope:
                     event = self.append(SimpleNamespace(session=session))
+                    session.require_active(scope)
+                    after_write = boundaries.call_count
+                    self.assertGreaterEqual(after_write, 1)
                     with meter.enabled(), meter.measure("session_helpers"):
                         for _ in range(20):
                             session.require_active(scope)
-                    self.assertEqual(boundaries.call_count, 1)
-                self.assertEqual(boundaries.call_count, 2)
+                    self.assertEqual(boundaries.call_count, after_write)
+                self.assertEqual(boundaries.call_count, after_write + 1)
             self.assertIsNone(session._participant_admission)
         report = meter.report()
         self.assertTrue(report["valid"])

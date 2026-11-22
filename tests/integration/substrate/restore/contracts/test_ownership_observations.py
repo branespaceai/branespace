@@ -123,8 +123,8 @@ class OwnershipObservationContract:
         report = meter.report()
         self.assertTrue(report["valid"])
         if self.dialect == "sqlite":
-            # One unchanged exclusion query and one complete ownership graph.
-            self.assertEqual(report["windows"]["scalar_owner"]["product"]["execute"], 2)
+            # Entry already supplies the exclusions. Only the ownership graph is read here.
+            self.assertEqual(report["windows"]["scalar_owner"]["product"]["execute"], 1)
 
     def test_owned_set_shares_visit_check_but_custom_validator_keeps_native_brackets(self):
         turn = self.create()

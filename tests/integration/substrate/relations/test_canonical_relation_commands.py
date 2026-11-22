@@ -176,7 +176,10 @@ class CanonicalRelationCommandContract:
                 self.assertEqual(session.notifications.get(published.notification_id), published)
             projections = [call for call in meter.calls if call["window"] == str(count)
                            and call["method"] == "execute" and not call["driver_internal"]
-                           and any(site.endswith(":_insert_notice") for site in call["sites"])]
+                           and any("/graph_sets/notifications.py:" in site and site.endswith(":publish_new")
+                                   for site in call["sites"])
+                           and any(site.endswith((":write_document", ":_postgres_graph", ":_server_graph"))
+                                   for site in call["sites"])]
             self.assertEqual(len(projections), 1)
             with provider.session(readonly=True) as session, session.read_snapshot():
                 self.assertEqual(session.notifications.get(draft.notification_id).evidence, draft.evidence)

@@ -165,7 +165,7 @@ class OAuthSavedPromptObservationTests(unittest.TestCase):
             self.check_options()
             self.check_options()
         self.assertEqual(graph_acquisitions(meter, "options", "/remote_sources.py:", "_read_current"), 0)
-        self.assertEqual(graph_acquisitions(meter, "options", "/source/remote_current.py:", "_fresh_head"), 2)
+        self.assertEqual(graph_acquisitions(meter, "options", "/graph_sets/catalog_bindings.py:", "acquire"), 2)
 
     def corrupt_source_before_option_revalidation(self, *, external):
         self.warm()
