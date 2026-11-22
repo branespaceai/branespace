@@ -16,11 +16,11 @@ from branespace.data_layer.postgresql.database.connection import (
     open_connection,
     open_refresh_connection,
 )
+from branespace.data_layer.postgresql.database.migrations import load_migrations
 from branespace.data_layer.postgresql.database.schema import initialize_postgresql_core
 from branespace.data_layer.postgresql.runtime.history import (
     current_admission_query_parts,
     decode_current_admission_records,
-    load_migrations,
     read_current_admission,
 )
 from branespace.data_layer.postgresql.transactions.unit_of_work import (

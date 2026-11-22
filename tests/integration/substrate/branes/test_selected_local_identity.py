@@ -20,7 +20,7 @@ from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_personal_scope,
 )
 from branespace.app.services.agents.sessions.lifecycle.session_mutations import create_session
-from branespace.app.services.agents.sessions.projections.queries import list_sessions
+from branespace.app.services.agents.sessions.projections.queries import read_session_catalog
 from branespace.app.services.governance.identity.local import (
     initialize_local_identity_in_session,
     read_local_identity,
@@ -88,13 +88,13 @@ class _SelectedIdentityCases:
                 origin="local.http",
                 storage_provider=self.storage,
             )
-            listed = list_sessions(
+            catalog = read_session_catalog(
                 app_home=nonexistent_home,
                 include_archived=False,
                 normalized_limit=10,
                 storage_provider=self.storage,
             )
-        self.assertEqual(tuple(row.session_id for row in listed), (result.session.session_id,))
+        self.assertEqual(tuple(row.session_id for row in catalog.sessions), (result.session.session_id,))
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             principal = require_personal_scope(session)
             self.assertEqual(principal.principal_id, identity.principal_id)
@@ -187,7 +187,7 @@ class _SelectedIdentityCases:
         with self.assertRaises(LocalIdentityUnavailable):
             self.read()
         with self.assertRaises(AgentSessionUnavailable):
-            list_sessions(
+            read_session_catalog(
                 app_home=Path("/unused"),
                 include_archived=False,
                 normalized_limit=10,
@@ -196,7 +196,7 @@ class _SelectedIdentityCases:
 
     def test_foreign_identity_participant_is_refused_before_read_or_write(self):
         self.initialize()
-        with self.storage.session() as one, self.storage.session() as other:
+        with self.storage.session() as one, self.storage.session(readonly=True) as other:
             one.local_identity = other.local_identity
             with self.assertRaises(TransactionScopeError), one.read_snapshot():
                 self.fail("foreign participant was read")

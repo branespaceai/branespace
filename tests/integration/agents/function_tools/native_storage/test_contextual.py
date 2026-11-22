@@ -51,6 +51,7 @@ from tests.integration.models.context.agent_fixture import (
     with_context_install,
     with_context_profile,
 )
+from tests.integration.substrate.persistence.test_conversation_storage import ConversationStorageContract
 from tools.repository.repository_paths import REPOSITORY_ROOT
 
 WORKER = """
@@ -233,7 +234,7 @@ class SelectedContextualContract(SelectedWorkerFixture):
     def test_foreign_unowned_and_cross_parent_artifacts_fail_before_object_access(self):
         self.with_attachment = True
         self.arrange_intake()
-        foreign = test_profile.native.ConversationStorageContract.provision_scope(self)
+        foreign = ConversationStorageContract.provision_scope(self)
         candidates = []
         for owned in (True, False):
             with self.provider.session() as session, session.transaction() as scope:

@@ -3,7 +3,7 @@
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from datetime import timedelta
+from datetime import datetime, timedelta
 from threading import Event
 from unittest.mock import patch
 
@@ -196,15 +196,25 @@ class ArtifactApprovalTerminalWaitTests(unittest.TestCase):
 
     def test_approval_expiry_wakes_parked_owner_without_a_commit_notification(self):
         original = self.owner.prepare
+        parked_at = None
+
+        def start_expiry_clock():
+            nonlocal parked_at
+            parked_at = time.monotonic()
 
         def prepare(**request):
             review = original(**request)
-            now, started = self.now, time.monotonic()
-            self.owner._utc_now = lambda: now + timedelta(seconds=299.99 + time.monotonic() - started)
+            expires = datetime.fromisoformat(review.approval.payload["deadline"])
+
+            def now():
+                elapsed = 0 if parked_at is None else time.monotonic() - parked_at
+                return expires + timedelta(seconds=elapsed - 0.05)
+
+            self.owner._utc_now = now
             return review
 
         with patch.object(self.owner, "prepare", prepare):
-            review, count = self.parked_owner(lambda: None)
+            review, count = self.parked_owner(start_expiry_clock)
         self.assertEqual(count, 2)
         self.assertEqual(self.read_approval(review.approval.payload["approval_id"]).payload["state"],
                          "expired")

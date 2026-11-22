@@ -33,7 +33,7 @@ from branespace.app.services.agents.sessions.lifecycle.submission import (
     submit_function_tool_cli_turn,
     submit_function_tool_web_turn,
 )
-from branespace.app.services.agents.sessions.personal import function_tools as intake_owner
+from branespace.app.services.agents.sessions.personal.submission_owner import _PersonalSubmissionOwner
 from branespace.app.services.agents.sessions.runtime.function_tool_preparation import (
     prepare_function_tool_web_roles,
 )
@@ -398,7 +398,7 @@ class IntakeContract(fixture.ProfileFixture):
 
     def test_lost_commit_acknowledgement_allows_inspection_but_no_second_claim(self):
         self.arrange_intake()
-        transaction = intake_owner.personal_turn_session
+        transaction = _PersonalSubmissionOwner.transaction
 
         @contextmanager
         def lose_acknowledgement(*arguments, **options):
@@ -407,7 +407,7 @@ class IntakeContract(fixture.ProfileFixture):
             raise TransactionOutcomeUnknownError("injected acceptance acknowledgement loss")
 
         with (
-            patch.object(intake_owner, "personal_turn_session", lose_acknowledgement),
+            patch.object(_PersonalSubmissionOwner, "transaction", lose_acknowledgement),
             self.assertRaises(AgentSessionOutcomeUnknown),
         ):
             submit_function_tool_cli_turn(**self.intake)
@@ -509,7 +509,7 @@ class IntakeContract(fixture.ProfileFixture):
 
     def test_competing_profile_commit_before_writer_blocks_acceptance(self):
         self.arrange_intake()
-        transaction = intake_owner.personal_turn_session
+        transaction = _PersonalSubmissionOwner.transaction
         before_turns = self.sessions.get_session(session_id=self.intake["session_id"]).turns
 
         @contextmanager
@@ -526,7 +526,7 @@ class IntakeContract(fixture.ProfileFixture):
                 yield selected
 
         with (
-            patch.object(intake_owner, "personal_turn_session", change_profile),
+            patch.object(_PersonalSubmissionOwner, "transaction", change_profile),
             patch.object(self.content_store_type(), "publish") as store,
             self.assertRaises(AgentSessionConflict),
         ):

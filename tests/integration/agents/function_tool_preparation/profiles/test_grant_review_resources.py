@@ -226,8 +226,8 @@ class FunctionToolGrantReviewResourceTests(unittest.TestCase):
             return binding
 
         @contextmanager
-        def stage(owner):
-            with original_stage(owner) as current:
+        def stage(owner, **options):
+            with original_stage(owner, **options) as current:
                 yield current
             if captured and not changed:
                 disable_plugin(

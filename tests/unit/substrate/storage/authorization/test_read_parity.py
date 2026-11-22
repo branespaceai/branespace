@@ -13,6 +13,32 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 
+def bounded_selects(sql):
+    import re
+
+    # Translate this fixture's finite SELECTs, including bounded CTEs.
+    while top := re.search(r"SELECT TOP \((\d+)\) ", sql):
+        depth, quoted, end = 0, False, len(sql)
+        for index in range(top.end(), len(sql)):
+            char = sql[index]
+            if char == "'":
+                quoted = not quoted
+            elif not quoted:
+                if char == "(":
+                    depth += 1
+                elif char == ")":
+                    if depth == 0:
+                        end = index
+                        break
+                    depth -= 1
+                elif char == ";" and depth == 0:
+                    end = index
+                    break
+        sql = (sql[:top.start()] + "SELECT " + sql[top.end():end]
+               + " LIMIT " + top[1] + sql[end:])
+    return re.sub(r" FETCH FIRST (:\w+|\d+) ROWS ONLY", r" LIMIT \1", sql)
+
+
 class NativeRegistrationCurrentReadParityTests(unittest.TestCase):
     """Run native read algorithms on shared real facts; no native-engine claim.
 
@@ -58,15 +84,17 @@ class NativeRegistrationCurrentReadParityTests(unittest.TestCase):
         def rows(connection, statement, parameters=()):
             self.assertIs(connection, database)
             if engine == "oracle":
-                statement = statement.replace(
-                    "(" + modules["registrations"].REGISTRATION_ID_EXPRESSION + ")",
-                    "oauth_registration_id",
-                )
-            statement = re.sub(r"FETCH FIRST (\d+) ROWS ONLY", r"LIMIT \1", statement)
+                expression = "(" + modules["registrations"].REGISTRATION_ID_EXPRESSION + ")"
+                qualified = expression.replace("event_type", "e.event_type").replace("payload_json", "e.payload_json")
+                statement = statement.replace(expression, "oauth_registration_id").replace(
+                    qualified, "e.oauth_registration_id")
+            statement = re.sub(r"COLLATE (utf8mb4_0900_bin|Latin1_General_100_BIN2)", "COLLATE BINARY", statement)
+            statement = bounded_selects(statement).replace(" FROM dual", "")
             statement = re.sub(r"OFFSET 0 ROWS FETCH NEXT (\d+) ROWS ONLY", r"LIMIT \1", statement)
             statement = re.sub(r"%\(\d+\)s|:\d+", "?", statement)
+            statement = re.sub(r"%\((\w+)\)s", r":\1", statement)
             result = [dict(row) for row in database.execute(statement, parameters)]
-            statements.append((statement, len(result)))
+            statements.append(result)
             return result
 
         def row(connection, statement, parameters=()):
@@ -88,6 +116,9 @@ class NativeRegistrationCurrentReadParityTests(unittest.TestCase):
         selection._registrations = registration
         selection._snapshot = selection._boundary
         with ExitStack() as stack:
+            native_statements = importlib.import_module(f"branespace.data_layer.{engine}.database.statements")
+            stack.enter_context(patch.object(native_statements, "iter_rows",
+                                             lambda *args: (value for value in rows(*args))))
             for module in modules.values():
                 stack.enter_context(patch.object(module, "native_rows", rows))
                 stack.enter_context(patch.object(module, "native_row", row))
@@ -144,7 +175,17 @@ class NativeRegistrationCurrentReadParityTests(unittest.TestCase):
                         self.assertEqual(
                             selection.get_current(selected.payload["slot_digest"]), selected
                         )
-                    self.assertTrue(all(count <= 3 for _, count in statements))
+                    for rows in statements:
+                        if rows and "parent_role" in rows[0]:
+                            # The combined parent query returns one row per role at each cutoff.
+                            roles = {(row["request_ordinal"], row["parent_role"]) for row in rows}
+                            self.assertEqual(len(roles), len(rows))
+                            self.assertLessEqual(len({ordinal for ordinal, _ in roles}), 3)
+                            self.assertLessEqual({role for _, role in roles}, {
+                                "registration", "registration_head", "connection", "connection_head", "source",
+                            })
+                        else:
+                            self.assertLessEqual(len(rows), 3)
                     if version == 1:
                         first_counts[engine] = len(statements)
                     else:
@@ -473,6 +514,8 @@ class NativeRecipientProjectionTests(unittest.TestCase):
         migrations = Path("branespace/data_layer/sqlite/migrations/oauth")
         for migration in ("0015_oauth_recipient_index.sql", "0021_oauth_resource_current.sql"):
             relational.executescript((migrations / migration).read_text())
+        command = migrations.parent / "commands/0072_oauth_resource_projection.sql"
+        relational.executescript(command.read_text())
         complete_projection(relational, dialect="sqlite")
         for kind, payload in (
             (CATALOG_EVENTS[0], catalog_reservation_fact(reserved.record)),
@@ -484,29 +527,6 @@ class NativeRecipientProjectionTests(unittest.TestCase):
                 source="kernel.agent_tools",
                 payload=payload,
             )
-
-        def bounded_selects(sql):
-            # Translate this fixture's finite SELECTs, including bounded CTEs.
-            while top := re.search(r"SELECT TOP \((\d+)\) ", sql):
-                depth, quoted, end = 0, False, len(sql)
-                for index in range(top.end(), len(sql)):
-                    char = sql[index]
-                    if char == "'":
-                        quoted = not quoted
-                    elif not quoted:
-                        if char == "(":
-                            depth += 1
-                        elif char == ")":
-                            if depth == 0:
-                                end = index
-                                break
-                            depth -= 1
-                        elif char == ";" and depth == 0:
-                            end = index
-                            break
-                sql = (sql[:top.start()] + "SELECT " + sql[top.end():end]
-                       + " LIMIT " + top[1] + sql[end:])
-            return re.sub(r" FETCH FIRST (:\w+|\d+) ROWS ONLY", r" LIMIT \1", sql)
 
         class Database:
             def __init__(self):
@@ -582,6 +602,15 @@ class NativeRecipientProjectionTests(unittest.TestCase):
             return [dict(row) for row in db.execute(sql, args).fetchall()]
 
         with ExitStack() as stack:
+            from branespace.data_layer.authorization_journal.ceremony.projection.access import (
+                ProjectionAccess,
+            )
+
+            # This fake executes the portable compare-and-set statements individually.
+            # Native procedure execution is covered by the disposable database suites.
+            stack.enter_context(
+                patch.object(ProjectionAccess, "write", autospec=True, side_effect=ProjectionAccess.write)
+            )
             if engine != "postgresql":
                 statements = importlib.import_module(
                     f"branespace.data_layer.{engine}.database.statements"

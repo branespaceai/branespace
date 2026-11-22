@@ -5,6 +5,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from time import time_ns
 from uuid import uuid4
 
 from branespace.data_layer.authorization_journal.resource.resource_custody import (
@@ -22,6 +23,7 @@ from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.kernel.domain.tools.remote.operations import (
     CATALOG_EVENTS,
+    catalog_dispatch_fact,
     catalog_rejected_fact,
     catalog_reservation_fact,
 )
@@ -58,6 +60,7 @@ class RecipientProjectionTests(unittest.TestCase):
 
     def test_denial_is_durable_and_exactly_scoped(self):
         self.reserve()
+        self.append(CATALOG_EVENTS[1], catalog_dispatch_fact(self.reserved, dispatched_at_epoch_ms=1_000_001))
         self.append(CATALOG_EVENTS[3], self.rejected)
         with self.assertRaises(OAuthResourceUseUnavailable):
             require_recipient_current(self.database, None, self.binding)
@@ -133,46 +136,55 @@ class RecipientProjectionTests(unittest.TestCase):
             finally:
                 fresh.close()
 
-    def test_migration_backfills_old_negative_facts_without_changing_events(self):
+    def legacy_database(self, facts):
         old = connect_database(self.path.parent / "old.sqlite3")
         self.addCleanup(old.close)
-        migrations = load_migrations()
-        run_migrations(old, tuple(m for m in migrations if int(m.version) < 15))
-        for kind, payload in (
-            (CATALOG_EVENTS[0], catalog_reservation_fact(self.reserved.record)),
-            (CATALOG_EVENTS[3], self.rejected),
-            # Earlier malformed explicit rejection evidence must remain blocked,
-            # rather than becoming absence when the projection is introduced.
-            (
-                "kernel.agent_tool.recipient_acceptance.invalidated",
-                {"authorization_binding_digest": "sha256:" + "b" * 64},
-            ),
-        ):
+        run_migrations(old, tuple(m for m in load_migrations() if int(m.version) < 15))
+        for kind, payload in facts:
             old.execute(
                 "INSERT INTO events(id,event_type,actor_id,source,payload_json) VALUES(?,?,?,?,?)",
-                (
-                    str(uuid4()),
-                    kind,
-                    "local.node.operator",
-                    "kernel.agent_tools",
-                    json.dumps(to_json_compatible(payload)),
-                ),
+                (str(uuid4()), kind, "local.node.operator", "kernel.agent_tools",
+                 json.dumps(to_json_compatible(payload))),
             )
+        return old
+
+    def test_migration_backfills_old_negative_facts_without_changing_events(self):
+        old = self.legacy_database((
+            (CATALOG_EVENTS[0], catalog_reservation_fact(self.reserved.record)),
+            (CATALOG_EVENTS[1], catalog_dispatch_fact(self.reserved, dispatched_at_epoch_ms=1_000_001)),
+            (CATALOG_EVENTS[3], self.rejected),
+        ))
         before = SQLiteEventStore(old).list_events()
-        run_migrations(old, migrations)
+        run_migrations(old, load_migrations())
         self.assertEqual(SQLiteEventStore(old).list_events(), before)
         with self.assertRaises(OAuthResourceUseUnavailable):
             require_recipient_current(old, None, self.binding)
+
+    def test_malformed_old_denial_blocks_its_binding_and_refuses_full_replay(self):
+        binding = "sha256:" + "b" * 64
+        old = self.legacy_database(((
+            "kernel.agent_tool.recipient_acceptance.invalidated",
+            {"authorization_binding_digest": binding},
+        ),))
+        before = SQLiteEventStore(old).list_events()
+        migrations = load_migrations()
+        run_migrations(old, tuple(m for m in migrations if int(m.version) <= 15))
         with self.assertRaises(OAuthResourceUseUnavailable):
-            require_recipient_current(old, None, "sha256:" + "b" * 64)
+            require_recipient_current(old, None, binding)
+        with self.assertRaises(OAuthResourceUseUnavailable):
+            run_migrations(old, migrations)
+        self.assertEqual(SQLiteEventStore(old).list_events(), before)
 
     def test_direct_rejection_remains_unknown_and_blocks_only_its_binding(self):
         from branespace.plugin_api.contracts.connection_authorization_oauth_v1._journals.direct_invocations import (
+            direct_resource_dispatch,
             direct_resource_trace,
         )
         from tests.contract.authorization.ceremonies.test_direct_resource_invocations import records
 
         base, reserved, dispatch = records()
+        reserved = dict(reserved, deadline_epoch_ms=time_ns() // 1_000_000 + 45_000)
+        dispatch = direct_resource_dispatch(reserved, dispatch["protected_resource_dispatch"])
         terminal = {
             "state": "outcome_unknown",
             "diagnostic_code": "credential_reflection_blocked",

@@ -72,7 +72,7 @@ class HttpQueueTests(unittest.TestCase):
         from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
 
         visits.assert_called_once_with(wait_for_locks=False, atomic=True,
-            private_read=PersonalConversationRead(self.session_id, queue="inventory"))
+            private_read=PersonalConversationRead(self.session_id, queue="claim"))
         dispatch.assert_called_once()
         self.assertEqual(
             self.endpoint.snapshot(session_id=self.session_id)["items"][0]["state"], "dispatching"
@@ -159,8 +159,8 @@ class HttpQueueTests(unittest.TestCase):
         inserted = []
 
         @contextmanager
-        def intervene(*, readonly=False, wait_for_locks=True):
-            with transaction(readonly=readonly, wait_for_locks=wait_for_locks) as value:
+        def intervene(**options):
+            with transaction(**options) as value:
                 yield value
             if not inserted:
                 inserted.append(True)

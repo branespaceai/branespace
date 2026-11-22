@@ -277,8 +277,8 @@ class PendingInputTests(unittest.TestCase):
         intervened = []
 
         @contextmanager
-        def intervene(*, readonly=False):
-            with transaction(readonly=readonly) as store:
+        def intervene(*, readonly=False, **options):
+            with transaction(readonly=readonly, **options) as store:
                 yield store
             if readonly:
                 # The cancelled turn initially needs reconciliation. A real

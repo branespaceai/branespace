@@ -134,11 +134,9 @@ class InputPrefixContract:
     def prefix(self, fixture):
         return fixture.storage._no_work_proof._inputs._slot.frontier
 
-    def test_input_prefix_requires_both_clean_exits_and_never_publishes_from_writer(self):
+    def test_input_prefix_requires_clean_read_exits_or_a_committed_pristine_writer(self):
         fixture = self.fixture()
         self.closed_input(fixture)
-        with fixture.transaction() as (_, store, __):
-            self.assertEqual(store.sessions(), ())
         self.assertIsNone(self.prefix(fixture))
         with fixture.storage.session(readonly=True) as session:
             with session.read_snapshot(), session.personal_inputs.reader(fixture.principal) as store:
@@ -152,6 +150,16 @@ class InputPrefixContract:
             self.assertEqual(store.sessions(), ())
             raise RuntimeError("fixture abort")
         self.assertIsNone(self.prefix(fixture))
+        with (self.assertRaisesRegex(RuntimeError, "abort writer"),
+              fixture.transaction() as (_, store, __)):
+            self.assertEqual(store.sessions(), ())
+            self.assertIsNone(self.prefix(fixture))
+            raise RuntimeError("abort writer")
+        self.assertIsNone(self.prefix(fixture))
+        with fixture.transaction() as (_, store, __):
+            self.assertEqual(store.sessions(), ())
+            self.assertIsNone(self.prefix(fixture))
+        self.assertIsNotNone(self.prefix(fixture))
 
     def test_warm_input_prefix_rejects_new_duplicate_terminal_fact(self):
         fixture = self.fixture()
@@ -598,8 +606,7 @@ class RoutingQueueTests(unittest.TestCase):
         def consume():
             nonlocal pending
             observed = original()
-            # This later acknowledged enqueue/revision cannot be consumed by
-            # the first request, even when both are covered by its fresh writer.
+            # A second commit while consuming the first hint must get its own turn.
             pending = endpoint.service.enqueue(session_id=other, input_id=str(uuid4()), mode="queue",
                                                command=command)
             self.assertTrue(polling._observe())
@@ -609,9 +616,11 @@ class RoutingQueueTests(unittest.TestCase):
               patch.object(endpoint._executor, "submit", side_effect=lambda *_a, **_k: Future()) as dispatched,
               patch.object(endpoint.service, "claim", wraps=endpoint.service.claim) as claims):
             endpoint._poll_once()
+            self.assertEqual(dispatched.call_count, 1)
+            self.assertEqual(claims.call_count, 1)
+            endpoint._poll_once()
         self.assertEqual(dispatched.call_count, 2)
         self.assertEqual(claims.call_count, 2)
-        self.assertTrue(endpoint._work_poll.read_nowait().pending_inputs)
         self.assertIsNone(endpoint._work_poll.read_nowait())
         self.assertEqual(endpoint.snapshot(session_id=f.session)["items"][0]["input_id"], identity)
         self.assertEqual(endpoint.snapshot(session_id=other)["items"][0]["input_id"], pending.input_id)

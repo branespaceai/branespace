@@ -441,12 +441,20 @@ class PromptDomainContract:
                     timer.watch(observations._acquire_prompt_observations, kind="count", label="proof_set")
                     timer.watch(fact_readers.read_committed_revision, kind="count", label="read_clock")
                     timer.watch(observations.read_serialized_clock, kind="count", label="writer_clock")
+                    if self.engine == "oracle" and writer:
+                        from branespace.data_layer.oracle.transactions.prompt_clock import entry_prompt_versions
+
+                        timer.watch(entry_prompt_versions, kind="count", label="admission_clock")
                     with timer:
                         acquired = session._observe_prompt_read_set(dependencies)
                     self.assertEqual({key: acquired.get(key) for key in dependencies}, expected)
                     calls = {row["boundary"]: row["calls"] for row in timer.snapshot()["calls"]}
                     self.assertEqual(calls.get("proof_set"), 1)
-                    self.assertEqual(calls.get("writer_clock" if writer else "read_clock"), 1)
+                    clock = "writer_clock" if writer else "read_clock"
+                    if self.engine == "oracle" and writer:
+                        clock = "admission_clock"
+                        self.assertNotIn("writer_clock", calls)
+                    self.assertEqual(calls.get(clock), 1)
 
     def test_prompt_domain_set_preserves_supplied_observer_dispatch(self):
         from branespace.data_layer.transactions import observations
