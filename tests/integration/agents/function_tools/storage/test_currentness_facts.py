@@ -710,6 +710,9 @@ class CurrentnessFactsContract(InvocationRowsContract, SelectedWorkerFixture):
         )
 
     def test_memory_grants_share_the_invocation_read_only_at_the_same_cut(self):
+        from branespace.data_layer.agent_custody.memory_currentness.read import (
+            invocation_pair_parts,
+        )
         from branespace.kernel.ports.governance.authority_storage import RuntimeAuthorityRequest
 
         request = self.request_facts()
@@ -728,6 +731,9 @@ class CurrentnessFactsContract(InvocationRowsContract, SelectedWorkerFixture):
             self.assertIsNone(phase._invocation_memory_pair)
         with self.storage.read("unretained_turn_and_memory") as visit:
             session = visit.session
+            for unknown in (object(), False):
+                with patch.object(session, "_fact_components", unknown, create=True):
+                    self.assertEqual(invocation_pair_parts(session, pair, dialect=self.dialect), ((), None))
             with patch.object(session, "_fact_components", None, create=True):
                 session.read_function_tool_invocation_currentness(
                     replace(invocation, memory_authority=pair), scope=None

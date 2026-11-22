@@ -85,8 +85,10 @@ def invocation_pair_parts(session, request, *, dialect):
             or phase.scope is not None and not fixed_writer_reads_excluded(session)
             or observed_preparation_cursor(session.preparation_changes) is None):
         return (), None
-    components = getattr(session, "_fact_components", None) or installed_fact_components(dialect)
-    if components.dialect != dialect:
+    components = getattr(session, "_fact_components", None)
+    if components is None:
+        components = installed_fact_components(dialect)
+    if type(components) is not FactComponents or components.dialect != dialect:
         return (), None
     parts = _pair_parts(session, _require_pair_request(request), components)
     return ((), None) if parts is NotImplemented else (parts, components)
