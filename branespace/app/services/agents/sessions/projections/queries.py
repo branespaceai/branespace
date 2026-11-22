@@ -101,8 +101,8 @@ def read_session_catalog(
     try:
         with (
             local_conversation_storage(app_home, storage_provider) as provider,
-            provider.phase_session(readonly=True) as owner,
-            owner.admitted_read() as (session, _),
+            provider.session(readonly=True) as session,
+            session.read_snapshot(),
         ):
             principal_scope = require_personal_scope(session)
             records = session.conversations.list_private_sessions(

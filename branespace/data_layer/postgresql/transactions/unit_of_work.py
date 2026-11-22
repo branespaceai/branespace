@@ -208,6 +208,7 @@ class PostgreSQLUnitOfWork(AtomicCommands):
                 row = self._connection.execute(
                     "SELECT singleton,pg_catalog.pg_current_xact_id()::text AS transaction_id "
                     "FROM core_write_serialization WHERE singleton = 1 FOR UPDATE"
+                    + (" NOWAIT" if defer_unstarted else "")
                 ).fetchone()
             else:
                 # The closed refresh owner has an immutable admitted namespace.

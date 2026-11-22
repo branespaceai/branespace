@@ -181,23 +181,24 @@ def fixed_set_statement_budget(case):
     report = meter.report()
     case.assertTrue(report["valid"])
     acquisitions = {"ordinary": 0, "fixed": 0}
+    progress_read = (
+        "branespace/data_layer/agent_custody/context_journal/progress_reads.py", "read_progress_events",
+    )
+    direct = ("branespace/data_layer/agent_custody/graph_sets/read.py", "_rows")
+    admitted = [
+        ("branespace/data_layer/transactions/query_parts.py", "admitted_records"),
+        ("branespace/data_layer/transactions/admission.py", "writer_entry_records"),
+    ]
     for call in report["calls"]:
         if call["method"] != "execute" or call["driver_internal"] or call["fixture"]:
             continue
-        # Count the immediate query producer, not a distant progress frame:
-        # native custody/control reads keep their own producer and cannot count.
-        wrappers = {
-            (f"branespace/data_layer/{call['engine']}/database/statements.py", "rows"),
-            (f"branespace/data_layer/{call['engine']}/database/statements.py", "_execute"),
-        }
-        sites = [(path, name) for path, _, name in
-                 (site.rsplit(":", 2) for site in call["sites"])
-                 if path != "branespace/data_layer/transactions/leased_handles.py"
-                 and (path, name) not in wrappers]
-        if sites[:2] == [
-            ("branespace/data_layer/agent_custody/graph_sets/read.py", "_rows"),
-            ("branespace/data_layer/agent_custody/context_journal/progress_reads.py", "read_progress_events"),
-        ]:
+        # The progress reader can select its facts directly or in the writer's
+        # admission statement. The decoder's later authority reads are separate.
+        sites = [(path, name) for path, _, name in (site.rsplit(":", 2) for site in call["sites"])]
+        if progress_read not in sites:
+            continue
+        producers = sites[:sites.index(progress_read)]
+        if producers[-1:] == [direct] or producers[-2:] == admitted:
             acquisitions[call["window"]] += 1
     case.assertEqual(acquisitions, {"ordinary": 0, "fixed": 1})
     if type(case.provider) is SQLiteConversationStorageProvider:
