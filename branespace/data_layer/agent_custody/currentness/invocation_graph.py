@@ -200,7 +200,7 @@ class InvocationGraphAdapter:
         if selection is NotImplemented:
             return NotImplemented
         history, parts, maximum = selection
-        pair = invocation_pair_parts(session, request.memory_authority)
+        pair, pair_components = invocation_pair_parts(session, request.memory_authority, dialect=self.dialect)
 
         from branespace.data_layer.agent_custody.model_start.inputs import claim_reads
 
@@ -242,7 +242,9 @@ class InvocationGraphAdapter:
                                             for row in records if row["record_role"] == "model_steering")
                 records = [row for row in records if row["record_role"] != "model_steering"]
             if pair:
-                records = separate_invocation_pair(session, request.memory_authority, records, checkpoint)
+                records = separate_invocation_pair(
+                    session, request.memory_authority, records, checkpoint, components=pair_components
+                )
             if moves:
                 move_rows = invocation_move_rows(records)
                 records = [row for row in records if row["record_role"] != "currentness_move"]

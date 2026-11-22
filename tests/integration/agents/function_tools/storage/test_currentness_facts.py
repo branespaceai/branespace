@@ -726,6 +726,13 @@ class CurrentnessFactsContract(InvocationRowsContract, SelectedWorkerFixture):
             self.assertEqual(phase._invocation_memory_pair[0], pair)
             self.assertEqual(session.memory_pair_authority_facts(pair), expected)
             self.assertIsNone(phase._invocation_memory_pair)
+        with self.storage.read("unretained_turn_and_memory") as visit:
+            session = visit.session
+            with patch.object(session, "_fact_components", None, create=True):
+                session.read_function_tool_invocation_currentness(
+                    replace(invocation, memory_authority=pair), scope=None
+                )
+                self.assertEqual(session.memory_pair_authority_facts(pair), expected)
         self.revoke_model()
         with self.storage.read("next_memory_boundary") as visit:
             self.assertIsNone(getattr(visit.session.transactions._storage_phase, "_invocation_memory_pair", None))

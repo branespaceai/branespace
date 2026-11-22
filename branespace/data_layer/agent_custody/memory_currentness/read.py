@@ -78,19 +78,21 @@ def _pair_parts(session, request, components):
     return (frontier, *parts)
 
 
-def invocation_pair_parts(session, request):
+def invocation_pair_parts(session, request, *, dialect):
     """Read the pair's direct grants with the invocation parents in this same native snapshot."""
     phase = session.transactions._storage_phase
     if (request is None or type(phase) is not StorageObservationPhase or phase.session is not session
             or phase.scope is not None and not fixed_writer_reads_excluded(session)
             or observed_preparation_cursor(session.preparation_changes) is None):
-        return ()
-    components = session._fact_components
+        return (), None
+    components = getattr(session, "_fact_components", None) or installed_fact_components(dialect)
+    if components.dialect != dialect:
+        return (), None
     parts = _pair_parts(session, _require_pair_request(request), components)
-    return () if parts is NotImplemented else parts
+    return ((), None) if parts is NotImplemented else (parts, components)
 
 
-def separate_invocation_pair(session, request, records, checkpoint):
+def separate_invocation_pair(session, request, records, checkpoint, *, components):
     graph, memory = [], []
     for row in records:
         (memory if row["record_role"].startswith(("authority_", "memory_pair_frontier_")) else graph).append(row)
@@ -98,7 +100,7 @@ def separate_invocation_pair(session, request, records, checkpoint):
         raise TransactionScopeError("Memory pair exceeds its bounded observation.")
     phase = session.transactions._storage_phase
     observation = observed_preparation_cursor(session.preparation_changes)
-    result = _decode_pair(request, memory, observation, session._fact_components)
+    result = _decode_pair(request, memory, observation, components)
     phase.require_read_unchanged(phase.scope, checkpoint)
     if result is not NotImplemented:
         phase._invocation_memory_pair = request, checkpoint, result
