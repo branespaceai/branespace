@@ -655,7 +655,7 @@ class ScalarSavedFactsContract:
 
         self.arrange_profile()
         with self.provider.session(readonly=True) as storage:
-            self.assertIsNone(getattr(storage.catalog_operations, "public_saved_binding_facts", None))
+            catalog_type = type(storage.catalog_operations)
             connection = storage.connections.get_active_with_event_revision.__func__.__code__
             selection = storage.remote_client_selections.get.__func__.__code__
         acquisition = read_public_saved_binding_facts.__code__
@@ -672,8 +672,9 @@ class ScalarSavedFactsContract:
 
         previous = sys.getprofile()
         try:
-            sys.setprofile(observe)
-            observed = self.saved_source()
+            with patch.object(catalog_type, "public_saved_binding_facts", None):
+                sys.setprofile(observe)
+                observed = self.saved_source()
         finally:
             sys.setprofile(previous)
         self.assertEqual(set(calls), {"connection", "selection"})
@@ -685,7 +686,8 @@ class _NativeSavedSourceFixture(native_fixture._NativeFactsFixture):
 
 
 class MySQLSavedSourceTests(
-    _NativeSavedSourceFixture, ScalarSavedFactsContract, SavedSourceContract, launch_fixture.MySQLRestoreFixture,
+    _NativeSavedSourceFixture, PublicSavedFactsContract, ScalarSavedFactsContract,
+    SavedSourceContract, launch_fixture.MySQLRestoreFixture,
 ):
     fixture_type = launch_fixture.MySQLRestoreFixture
     reopen = launch_fixture.MySQLLaunchTests.reopen
@@ -698,7 +700,8 @@ class OracleSavedSourceTests(
 
 
 class SQLServerSavedSourceTests(
-    _NativeSavedSourceFixture, ScalarSavedFactsContract, SavedSourceContract, launch_fixture.SQLServerRestoreFixture,
+    _NativeSavedSourceFixture, PublicSavedFactsContract, ScalarSavedFactsContract,
+    SavedSourceContract, launch_fixture.SQLServerRestoreFixture,
 ):
     fixture_type = launch_fixture.SQLServerRestoreFixture
 
