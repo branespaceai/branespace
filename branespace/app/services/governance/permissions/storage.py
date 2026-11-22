@@ -1,6 +1,6 @@
 """Selected, pinned persistence for the existing personal permission owner."""
 
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 
 from branespace.app.runtime.storage.selection import (
     admitted_publication_read,
@@ -275,6 +275,15 @@ def runtime_authority_transaction(
                 "Authority acknowledgement is unavailable."
             ) from exc
         raise
+
+
+def initial_runtime_authority_snapshot(*, home, runtime_loading_result, storage_provider):
+    """Offer a read-only authority snapshot only for an original preparation provider."""
+    if not initial_preparation_provider_original(storage_provider):
+        return nullcontext(None)
+    return runtime_authority_snapshot(
+        home=home, runtime_loading_result=runtime_loading_result, storage_provider=storage_provider,
+    )
 
 
 @contextmanager

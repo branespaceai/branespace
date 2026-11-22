@@ -15,8 +15,14 @@ def connection_storage(
     return storage_provider
 
 
+def has_connection_history(provider, expected_history):
+    return expected_history is not None or any(getattr(provider, name, None) is not None for name in (
+        "expected_identity", "expected_revision", "expected_history",
+    ))
+
+
 @contextmanager
-def connection_read_session(provider, *, expected_history=None, runtime_cursor=None):
+def connection_read_session(provider, *, expected_history=None):
     """One admitted snapshot for the complete current metadata read.
 
     Repositories share its history and standing facts. The native owner still
@@ -26,19 +32,15 @@ def connection_read_session(provider, *, expected_history=None, runtime_cursor=N
     # Standalone callers can deliberately supply an unselected provider. Keep
     # their original full admission; do not discover a pin and use it to admit
     # itself, or fall back after a selected phase fails.
-    if expected_history is None and all(getattr(provider, name, None) is None for name in (
-        "expected_identity", "expected_revision", "expected_history",
-    )):
+    if not has_connection_history(provider, expected_history):
         with provider.session(readonly=True) as storage, storage.read_snapshot():
             yield storage
         return
-    from branespace.app.runtime.storage.selection import preparation_admission
-
-    with provider.phase_session(readonly=True, expected_history=expected_history) as owner:
-        boundary = (owner.admitted_read() if runtime_cursor is None else
-                    preparation_admission(provider, owner, writer=False, runtime_hint=runtime_cursor))
-        with boundary as (storage, _):
-            yield storage
+    with (
+        provider.phase_session(readonly=True, expected_history=expected_history) as owner,
+        owner.admitted_read() as (storage, _),
+    ):
+        yield storage
 
 
 class CurrentConnectionTransaction:

@@ -10,6 +10,7 @@ from branespace.app.services.extensions.runtime.mounted.observations import (
     observe_runtime_publications,
 )
 from branespace.app.services.governance.permissions.storage import (
+    initial_runtime_authority_snapshot,
     runtime_authority_snapshot,
     runtime_authority_transaction,
 )
@@ -40,19 +41,16 @@ __all__: tuple[str, ...] = ()
 @contextmanager
 def current_pair_snapshot(home, runtime, recall_plan, observe_plan):
     """Leave the snapshot before a missing grant is created or reactivated."""
-    from branespace.app.runtime.storage.selection import initial_preparation_provider_original
-
-    provider = runtime._publication_metadata.storage_provider
-    if (initial_preparation_provider_original(provider)
-            and type(recall_plan) is PreparedMemoryRecallPlan and type(observe_plan) is PreparedMemoryObservePlan
+    if (type(recall_plan) is PreparedMemoryRecallPlan and type(observe_plan) is PreparedMemoryObservePlan
             and len(recall_plan.participants) == len(observe_plan.participants) == 1):
-        with (
-            runtime_authority_snapshot(home=home, runtime_loading_result=runtime, storage_provider=provider) as session,
-            closing(_ActiveMemoryGrantPair(session, recall_plan.participants[0], observe_plan.participants[0])) as pair,
-        ):
-            if pair.active():
-                yield pair
-                return
+        with initial_runtime_authority_snapshot(home=home, runtime_loading_result=runtime,
+                storage_provider=runtime._publication_metadata.storage_provider) as session:
+            if session is not None:
+                active_pair = _ActiveMemoryGrantPair(session, recall_plan.participants[0], observe_plan.participants[0])
+                with closing(active_pair) as pair:
+                    if pair.active():
+                        yield pair
+                        return
     yield None
 
 

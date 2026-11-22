@@ -24,6 +24,7 @@ from branespace.app.services.extensions.runtime.loading.queries import (
 from branespace.app.services.governance.connections.lifecycle.storage import (
     connection_read_session,
     connection_storage,
+    has_connection_history,
 )
 from branespace.app.services.relevance.maintenance.diagnostics import failure_evidence
 from branespace.kernel.domain.governance.command_idempotency import (
@@ -110,6 +111,7 @@ def report_catalog_review_failure(error, *, phase):
         )
 
 
+@contextmanager
 def _catalog_read_session(owner, *, runtime_cursor=None):
     """Use the mounted publication's prior history pin for this metadata phase.
 
@@ -118,9 +120,20 @@ def _catalog_read_session(owner, *, runtime_cursor=None):
     that expectation, rather than adopting the history from their own query.
     Namespace and generation currentness remain with the catalog operation.
     """
+    from branespace.app.runtime.storage.selection import preparation_admission
+
     publication = owner._mounted.loading_result._publication_metadata
-    return connection_read_session(owner._provider,
-        expected_history=None if publication is None else publication.history, runtime_cursor=runtime_cursor)
+    history = None if publication is None else publication.history
+    provider = owner._provider
+    if runtime_cursor is None or not has_connection_history(provider, history):
+        with connection_read_session(provider, expected_history=history) as session:
+            yield session
+        return
+    with (
+        provider.phase_session(readonly=True, expected_history=history) as visit,
+        preparation_admission(provider, visit, writer=False, runtime_hint=runtime_cursor) as (session, _),
+    ):
+        yield session
 
 
 @contextmanager
@@ -134,9 +147,7 @@ def _catalog_writer(owner, observations=None, *, check_receipt_expiry=False):
 
     publication = owner._mounted.loading_result._publication_metadata
     history = None if publication is None else publication.history
-    if history is None and all(getattr(owner._provider, name, None) is None for name in (
-        "expected_identity", "expected_revision", "expected_history",
-    )):
+    if not has_connection_history(owner._provider, history):
         with owner._provider.session() as session, session.transaction() as scope:
             yield session, scope
         return
