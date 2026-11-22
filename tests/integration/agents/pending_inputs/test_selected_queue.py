@@ -668,6 +668,18 @@ class SQLiteQueueSnapshotObservationTests(unittest.TestCase):
 
 
 class SQLiteSelectedQueueTests(SelectedQueueContract, unittest.TestCase):
+    def test_ordinary_writer_leaves_terminal_receipts_to_its_registered_readers(self):
+        from branespace.data_layer.agent_custody.terminal.validation import closing_command_rows
+
+        with self.provider.session(readonly=True) as reader, reader.read_snapshot():
+            history = reader.history.current()
+        with (self.provider.phase_session(readonly=False, expected_history=history) as owner,
+              owner.admitted_transaction() as (session, scope, _history)):
+            self.assertFalse(hasattr(session, "_fact_components"))
+            self.assertIs(session.read_terminal_run_receipt(None, scope=scope), NotImplemented)
+            writer = SimpleNamespace(transactions=session.transactions, connection=session._connection)
+            self.assertIs(closing_command_rows(writer, None, None, (), 1), NotImplemented)
+
     def test_http_update_pause_refuses_unadmitted_prompt_then_resumes_without_replay(self):
         self.prepare()
         command = self.command("A new prompt refused before update admission")

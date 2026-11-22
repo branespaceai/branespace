@@ -139,11 +139,14 @@ def closing_command_rows(writer, locator, part, names, bound):
     from branespace.data_layer.transactions.phase import StorageObservationPhase
 
     phase = getattr(writer.transactions, "_storage_phase", None)
-    if (type(phase) is not StorageObservationPhase or phase.scope is None or phase.session._connection is not writer.connection
-            or not fixed_fact_program(phase.session._fact_components)):
+    if (type(phase) is not StorageObservationPhase or phase.scope is None
+            or phase.session._connection is not writer.connection):
+        return NotImplemented
+    components = getattr(phase.session, "_fact_components", None)
+    if not fixed_fact_program(components):
         return NotImplemented
     cut = phase.read_checkpoint(phase.scope)
-    owner = _WriterRunReceipt(phase, phase.session._fact_components, (part,), bound)
+    owner = _WriterRunReceipt(phase, components, (part,), bound)
     result = read_selected_model_evidence(phase.session, locator, writer.dialect, owner)
     if result is NotImplemented or owner.extra_rows is None:
         return NotImplemented
@@ -159,8 +162,9 @@ def read_terminal_run_receipt(session, locator, scope, *, dialect):
     from branespace.data_layer.transactions.phase import StorageObservationPhase
 
     phase = getattr(session.transactions, "_storage_phase", None)
+    components = getattr(session, "_fact_components", None)
     if (type(phase) is not StorageObservationPhase or phase.session is not session or phase.scope is not scope
-            or scope is None or not fixed_fact_program(session._fact_components)):
+            or scope is None or not fixed_fact_program(components)):
         return NotImplemented
     cut = phase.read_checkpoint(scope)
     previous = getattr(phase, "_terminal_classification", None)
@@ -168,6 +172,6 @@ def read_terminal_run_receipt(session, locator, scope, *, dialect):
         phase._terminal_classification = None
         if previous[:2] == (locator, cut) and native_validation_current(session, dialect):
             return previous[2]
-    receipt = read_selected_model_evidence(session, locator, dialect, _WriterRunReceipt(phase, session._fact_components))
+    receipt = read_selected_model_evidence(session, locator, dialect, _WriterRunReceipt(phase, components))
     phase.require_read_unchanged(scope, cut)
     return receipt
