@@ -76,6 +76,35 @@ class MySQLPendingInputContractTests(PersonalPendingContract, SelectedMySQLFixtu
         super().setUp()
         self.initialize()
 
+    def test_changed_input_pages_preserve_distinct_keys_and_reject_missing_ids(self):
+        from uuid import UUID
+
+        from branespace.data_layer.agent_custody.inputs.inventory import _changed
+        from branespace.data_layer.agent_custody.turns.graph import _Native
+        from branespace.kernel.domain.agents.sessions.pending_inputs import INPUT_EVENT
+        from branespace.kernel.domain.agents.sessions.session_turns import (
+            AgentSessionTurnValidationError,
+        )
+
+        expected = tuple(str(UUID(int=i)) for i in range(1, 102))
+        native = _Native("mysql")
+        with self.storage.session() as session, session.transaction():
+            prior = (None, session.events.head_sequence(), None, 0)
+            for input_id in (*reversed(expected), expected[0]):
+                session.events.append(
+                    event_type=INPUT_EVENT, actor_id=None, source="fixture.input",
+                    payload={"input_id": input_id},
+                )
+            self.assertEqual(
+                tuple(_changed(session._connection, prior, native)),
+                (expected[:100], expected[100:]),
+            )
+            session.events.append(
+                event_type=INPUT_EVENT, actor_id=None, source="fixture.input", payload={}
+            )
+            with self.assertRaises(AgentSessionTurnValidationError):
+                next(_changed(session._connection, prior, native))
+
 
 class MySQLCatalogJournalContractTests(SelectedCatalogJournalContract, SelectedMySQLFixture):
     def setUp(self):

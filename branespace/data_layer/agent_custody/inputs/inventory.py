@@ -93,9 +93,14 @@ def _changed(connection, prior, native):
             column = identity if index == 0 else "input_id"
             if cursor is not None:
                 branch += f" AND ({column}>{bind('cursor')} OR {column} IS NULL)"
+            order = f"CASE WHEN {column} IS NULL THEN 0 ELSE 1 END,{column}"
             if index == 0:
                 branch += f" GROUP BY {column}"
-            branch += f" ORDER BY CASE WHEN {column} IS NULL THEN 0 ELSE 1 END,{column}"
+                if dialect == "mysql":
+                    # MySQL's ascending grouped key puts NULL first. Repeating the
+                    # JSON extraction inside a CASE fails ONLY_FULL_GROUP_BY.
+                    order = "input_id"
+            branch += " ORDER BY " + order
             branch += _limit(dialect)
             pages.append(f"SELECT input_id FROM ({branch}) page_{index}")
         query = ("WITH candidates AS (" + " UNION ".join(pages)
