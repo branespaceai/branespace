@@ -32,6 +32,7 @@ from branespace.data_layer.authorization_journal.ceremony.projection.access impo
 )
 from branespace.data_layer.authorization_journal.resource.resource_custody import (
     OAuthResourceUseUnavailable,
+    require_valid_recipient_history,
 )
 from branespace.data_layer.postgresql.governance.composition.reads import authority_snapshot
 from branespace.data_layer.postgresql.governance.connections.store import PostgreSQLConnectionStore
@@ -59,7 +60,11 @@ from branespace.plugin_api.contracts.connection_authorization_oauth_v1._protocol
 
 from .authorization_graph import PostgreSQLAuthorizationCeremonyGraph, prefetch_graph
 from .authorization_queries import require_refresh_grant
-from .authorization_resources import require_recipient_current, require_resources_idle
+from .authorization_resources import (
+    require_recipient_current,
+    require_resources_idle,
+    resource_uses,
+)
 
 
 class PostgreSQLAuthorizationCeremonyStore(TransactionCeremonyReads, AuthorizationCeremonyJournal):
@@ -275,7 +280,11 @@ class PostgreSQLAuthorizationCeremonyStore(TransactionCeremonyReads, Authorizati
     def require_recipient_current(self, binding_digest):
         if self._projection.observed_recipient_current(binding_digest):
             return
-        require_recipient_current(self._db, self._transactions, binding_digest)
+        with self._snapshot():
+            require_recipient_current(self._db, self._transactions, binding_digest)
+            require_valid_recipient_history(
+                resource_uses(self._db, self._transactions, binding_digest)
+            )
 
     def _effect_reservation_ids(self, effect_id):
         rows = self._db.execute(

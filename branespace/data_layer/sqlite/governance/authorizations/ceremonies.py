@@ -24,6 +24,9 @@ from branespace.data_layer.authorization_journal.ceremony.history.dependencies i
 from branespace.data_layer.authorization_journal.ceremony.projection.access import (
     current_projection,
 )
+from branespace.data_layer.authorization_journal.resource.resource_custody import (
+    require_valid_recipient_history,
+)
 from branespace.data_layer.sqlite.governance.authorizations.ceremony_graph import (
     AuthorizationCeremonyGraph,
 )
@@ -312,10 +315,13 @@ class SQLiteAuthorizationCeremonyStore(AuthorizationCeremonyJournal):
     def require_recipient_current(self, binding_digest):
         if self._projection.observed_recipient_current(binding_digest):
             return
-        from .resource_use import require_recipient_current
+        from .resource_use import require_recipient_current, resource_uses
 
         with self._snapshot():
             require_recipient_current(self._db, self._transactions, binding_digest)
+            require_valid_recipient_history(
+                resource_uses(self._db, self._transactions, binding_digest)
+            )
 
     def _effect_reservation_ids(self, effect_id):
         rows = self._db.execute(

@@ -195,6 +195,11 @@ class RecipientHistoryReadTests(unittest.TestCase):
     def test_corrupt_historical_catalog_projection_is_not_hidden_by_an_earlier_read(self):
         self.assertEqual(self.read().journal, self.journal)
         self.standalone()
+        # A newer, intact catalog must not conceal damage to this binding's earlier journal.
+        with fault_server(self.f.http, lambda body, _: reply(body, {"tools": [tool("newer")]})):
+            successor = self.f.discover()
+        self.assertEqual(successor.status, "observed")
+        self.assertNotEqual(successor.operation_id, self.journal.record.payload["operation_id"])
         with closing(connect_existing_database(database_path(self.f.home))) as database:
             database.execute(
                 "DELETE FROM relation_adjacency WHERE relation_id = ?",

@@ -242,6 +242,14 @@ def require_tool_custody_closure(operation, event, dispatch_sequence):
     return event.payload
 
 
+def require_valid_recipient_history(uses):
+    """Consume validated resource journals before declaring this binding ready."""
+    for kind, operation in uses:
+        fact = operation.terminal_fact if kind == "catalog" else operation.settlement
+        if fact is not None and fact.get("diagnostic_code") == "credential_reflection_blocked":
+            raise OAuthResourceUseUnavailable
+
+
 def require_idle_resource_uses(
     operations, *, inspect_closure, inspect_rejection, rejection_exists, replacement=False
 ):
