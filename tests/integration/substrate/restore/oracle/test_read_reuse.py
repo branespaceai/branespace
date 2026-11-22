@@ -2,6 +2,7 @@
 
 import unittest
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
@@ -46,6 +47,11 @@ class OracleTransactionObservationTests(OracleFixture, unittest.TestCase):
                 cursor.execute("INSERT INTO evidence VALUES(1,1)")
                 cursor.execute("CREATE TABLE core_write_serialization(singleton NUMBER)")
                 cursor.execute("INSERT INTO core_write_serialization VALUES(1)")
+                cursor.execute(
+                    "CREATE TABLE conversation_pending_inputs(input_id VARCHAR2(36) PRIMARY KEY, "
+                    "session_id VARCHAR2(36), turn_id VARCHAR2(36), revision NUMBER, state VARCHAR2(16))"
+                )
+                cursor.execute("INSERT INTO conversation_pending_inputs VALUES('input','session','turn',2,'running')")
             connection.commit()
         # Oracle can reject READ ONLY immediately after a new table's DDL with
         # ORA-01466. This fixture starts beyond that native DDL timestamp window.
@@ -64,6 +70,38 @@ class OracleTransactionObservationTests(OracleFixture, unittest.TestCase):
         execute(self.connection, "UPDATE evidence SET value=1")
         self.connection.commit()
         self.manager_type, self.execute, self.row = OracleUnitOfWork, execute, row
+
+    def test_answer_row_lock_acknowledges_only_its_own_native_step(self):
+        from branespace.data_layer.agent_custody.inputs.turn_publication import InputHandoff
+        from branespace.data_layer.transactions.phase import StorageObservationPhase
+        from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
+
+        work = self.manager_type(self.connection)
+        personal = SimpleNamespace(_transactions=work)
+        # The canonical graph reader can legitimately decline the handoff after locking its row.
+        adapter = SimpleNamespace(dialect="oracle", group_creation_links=lambda store: True,
+                                  read=lambda *args, **kwargs: ((None, False),))
+        store = SimpleNamespace(_connection=self.connection, _transactions=work,
+                                _personal_turns=personal, _input_reads=adapter)
+        inputs = SimpleNamespace(bound=lambda principal, scope: store)
+        session = SimpleNamespace(transactions=work, personal_inputs=inputs)
+        turn = SimpleNamespace(state=AgentSessionTurnState.RUNNING, command_origin="local.http",
+                               conversation_id="session", turn_id="turn")
+        with work.transaction() as scope:
+            phase = StorageObservationPhase(session=session, scope=scope, observation=None,
+                                            observe=work._callback_witness, active=lambda: True)
+            try:
+                with patch.object(work, "_storage_phase", phase):
+                    before = phase.finish()
+                    self.assertIsNone(InputHandoff.for_answer(("input", 2), personal, phase, None, turn))
+                    self.assertNotEqual(phase.finish(), before)
+                    self.execute(self.connection, "UPDATE evidence SET value=2")
+                    with self.assertRaises(TransactionScopeError):
+                        InputHandoff.for_answer(("input", 2), personal, phase, None, turn)
+                    with self.assertRaises(TransactionScopeError):
+                        phase.finish()
+            finally:
+                phase.close()
 
     def test_stable_read_identity_is_not_changed_by_queries_and_dml_remains_denied(self):
         import oracledb

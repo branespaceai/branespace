@@ -1,9 +1,11 @@
 """Advance the exact queued input alongside acceptance or publication of its answer."""
 
+from contextlib import nullcontext
 from dataclasses import dataclass
 
 from branespace.data_layer.agent_custody.inputs.personal_facts import relation_fields
 from branespace.data_layer.agent_custody.turns.graph import _Native
+from branespace.data_layer.transactions.admission_rows import repository_write
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
     INPUT_EVENT,
     INPUT_SOURCE,
@@ -80,7 +82,12 @@ class InputHandoff:
                 sql += " FOR UPDATE"
             params = dict(input_id=identity, session_id=turn.conversation_id, turn_id=turn.turn_id,
                           revision=revision)
-            if not _read(store._connection, sql, params, dialect=adapter.dialect, bound=1):
+            # Oracle advances DBMS_TRANSACTION.STEP_ID when this row is locked.
+            # Check the prior witness and acknowledge only the fixed locking statement.
+            lock_scope = repository_write(store, phase.scope) if adapter.dialect == "oracle" else nullcontext()
+            with lock_scope:
+                locked = _read(store._connection, sql, params, dialect=adapter.dialect, bound=1)
+            if not locked:
                 return None
         try:
             (previous, current), = adapter.read(store, (identity,), known_turns={turn.turn_id: turn})
