@@ -128,16 +128,17 @@ class MemoryParticipantFactsContract:
         self.prepare_facts()
         request = replace(self.request.authority,
                           runtime_cursors=self.request.authority.runtime_cursors[:1], settings_plugin_ids=())
-        opened = type(self.selected).phase_session
+        name = "_resource_read_phase" if hasattr(self.selected, "_resource_read_phase") else "phase_session"
+        opened = getattr(type(self.selected), name)
         modes = []
 
         @contextmanager
         def acquire(provider, **options):
-            modes.append(options.get("readonly", False))
             with opened(provider, **options) as owner:
+                modes.append(options["readonly"] if name == "phase_session" else owner._session._idle_proof._readonly)
                 yield owner
 
-        with patch.object(type(self.selected), "phase_session", acquire):
+        with patch.object(type(self.selected), name, acquire):
             facts = self.selected.memory_pair_authority_facts(request)
         self.assertEqual(modes, [True])
         self.assertEqual(facts.request, request)
@@ -157,10 +158,13 @@ class MemoryParticipantFactsContract:
         def lost_cleanup(provider, **options):
             with opened(provider, **options) as owner:
                 yield owner
+            if self.dialect == "sqlite":
+                # The private SQLite reader reports cleanup failure directly.
+                raise CoreStorageUnavailable("SQLite read cleanup could not be confirmed.")
             owner._session._fact_cleanup_receipt.confirmed = False
 
-        with (patch.object(type(self.selected), "phase_session", lost_cleanup),
-              self.assertRaises(TransactionScopeError)):
+        with (patch.object(type(self.selected), name, lost_cleanup),
+              self.assertRaises(CoreStorageUnavailable if self.dialect == "sqlite" else TransactionScopeError)):
             self.selected.memory_pair_authority_facts(request)
         foreign_history = replace(request.history,
                                   identity=replace(request.history.identity, store_id=str(uuid4())))
