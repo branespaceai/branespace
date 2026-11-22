@@ -291,7 +291,9 @@ def acquire_function_tool_currentness(
     expected_history = read_history_pin(provider.expected_history, request.history)
     fresh = request.fresh_authority or (request.context is not None and request.context.fresh_authority)
     known = None if fresh else known_facts(provider, request, dialect=dialect)
-    if (all(globals()[name] is original for name, original in _MODEL_READERS)
+    # The combined model query can terminate an Oracle session during routed execution.
+    # Read its graph and authority in bounded parts within the same admitted snapshot.
+    if (dialect != "oracle" and all(globals()[name] is original for name, original in _MODEL_READERS)
             and not catalogs and not request.expected_turn.attachments
             and not request.read_steering_inputs and len(request.grants) <= _GRANTS_PER_STATEMENT
             and len(request.settings_plugin_ids) <= 8 and expected_history.transition_event_id is None):

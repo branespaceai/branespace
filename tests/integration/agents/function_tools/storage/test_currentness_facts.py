@@ -1004,6 +1004,19 @@ class OracleCurrentnessFactsTests(_NativeFactsFixture, CurrentnessFactsContract,
     dialect = "oracle"
     fixture_type = OracleRestoreFixture
 
+    def test_model_release_observes_revocation_with_separate_native_reads(self):
+        from branespace.data_layer.agent_custody.currentness import read
+
+        request = self.request_facts()
+        with patch.object(read, "_closed_model_facts", side_effect=AssertionError("combined Oracle query")):
+            first = self.provider.function_tool_currentness_facts(request)
+            self.revoke_model()
+            current = self.provider.function_tool_currentness_facts(request)
+        self.assertEqual(first.grants[0].record.status.value, "active")
+        self.assertEqual(current.grants[0].record.status.value, "revoked")
+        self.assertGreater(current.grants[0].event_revision, first.grants[0].event_revision)
+        self.assertEqual((current.job, current.run), (first.job, first.run))
+
 
 class SQLServerCurrentnessFactsTests(
     _NativeFactsFixture, CurrentnessFactsContract, SQLServerRestoreFixture,
