@@ -14,6 +14,7 @@ from branespace.data_layer.mysql.database.change_tracking import (
     capture_mutation_profile,
     writer_profile_dependencies,
 )
+from branespace.data_layer.mysql.database.locks import MySQLNamespaceBusy, session_lock
 from branespace.data_layer.mysql.database.statements import execute, row
 from branespace.data_layer.mysql.transactions.observations import NativeCustodyObservations
 from branespace.data_layer.transactions import AtomicCommands
@@ -275,6 +276,51 @@ class MySQLUnitOfWork(AtomicCommands):
         if type(owner) is MySQLRuntimeConnections and owner._revision is not None:
             owner.require_structure_revision(self._connection, revision)
 
+    def _begin_serialized_writer(self, fail_if_busy):
+        execute(self._connection, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        execute(self._connection, "START TRANSACTION")
+        # This procedure takes one row lock. It writes no data.
+        record = row(self._connection, "CALL core_acquire_writer(%s)", (fail_if_busy,))
+        if record is None:
+            raise TransactionError("Core write serialization is unavailable.")
+
+    def _admit_writer(self, defer_unstarted):
+        fail_if_busy = defer_unstarted or not self._wait_for_locks
+        self._begin_serialized_writer(fail_if_busy)
+        custody = row(
+            self._connection,
+            "SELECT IS_USED_LOCK(SHA2(CONCAT('branespace:',DATABASE(),':initialization'),256)) "
+            "AS owner,CONNECTION_ID() AS current,DATABASE() AS db",
+        )
+        if custody["owner"] is None or custody["owner"] == custody["current"]:
+            return
+        if fail_if_busy:
+            error = TransactionAdmissionBusy if defer_unstarted else TransactionError
+            raise error("Core schema maintenance excludes writes.")
+
+        # A cold runtime connection audits under the same lock as maintenance.
+        # Drop the unentered writer before waiting so an actual restorer can
+        # drain the row. Reacquire in maintenance order before admitting any work.
+        try:
+            self._rollback(require_active=True)
+        except BaseException:
+            self._uncertain = True
+            raise TransactionRollbackOutcomeUnknownError(
+                "MySQL could not confirm rollback before waiting for writer admission."
+            ) from None
+        guard = None
+        try:
+            with session_lock(
+                self._connection, custody["db"], "initialization", wait_for_owner=True
+            ) as guard:
+                self._begin_serialized_writer(False)
+        except MySQLNamespaceBusy:
+            raise TransactionError("Core schema maintenance excludes writes.") from None
+        except BaseException:
+            if guard is None or guard.failed:
+                self._uncertain = True
+            raise
+
     @publishes_storage_changes
     @contextmanager
     def transaction(self, *, defer_unstarted: bool = False) -> Iterator[TransactionScope]:
@@ -287,30 +333,7 @@ class MySQLUnitOfWork(AtomicCommands):
         self.observations.clear()
         entered = False
         try:
-            # The session default does not override a caller's one-shot mode.
-            # Pin this writer's declared isolation immediately before it starts.
-            execute(self._connection, "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-            execute(self._connection, "START TRANSACTION")
-            # Database exclusion precedes all authoritative reads, including
-            # sequence allocation. An independent process uses the same lock.
-            record = row(
-                self._connection,
-                "CALL core_acquire_writer(%s)",
-                (defer_unstarted or not self._wait_for_locks,),
-            )
-            if record is None:
-                raise TransactionError("Core write serialization is unavailable.")
-            # A native restore owner first takes the initialization session lock
-            # and then drains this row gate. Check after acquiring the row so
-            # neither a racing old writer nor table replacement can bypass it.
-            custody = row(
-                self._connection,
-                "SELECT IS_USED_LOCK(SHA2(CONCAT('branespace:',DATABASE(),':initialization'),256)) "
-                "AS owner,CONNECTION_ID() AS current",
-            )
-            if custody["owner"] is not None and custody["owner"] != custody["current"]:
-                error = TransactionAdmissionBusy if defer_unstarted else TransactionError
-                raise error("Core schema maintenance excludes writes.")
+            self._admit_writer(defer_unstarted)
             entered = True
             self._write_generation += 1
             self._admission_step = self._native_step()

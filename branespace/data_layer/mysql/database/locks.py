@@ -8,6 +8,10 @@ from branespace.data_layer.mysql.database.statements import row
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
 
+class MySQLNamespaceBusy(CoreStorageUnavailable):
+    """A different MySQL session holds the requested namespace lock."""
+
+
 class _SessionLock:
     def __init__(self, connection, key, connection_id):
         self.connection, self.key, self.connection_id = connection, key, connection_id
@@ -31,11 +35,11 @@ class _SessionLock:
 
 
 @contextmanager
-def session_lock(connection, database, purpose, *, shared=False):
+def session_lock(connection, database, purpose, *, shared=False, wait_for_owner=False):
     # MySQL user locks have no shared mode. The first profile conservatively
-    # serializes these short admission intervals without waiting; writers still
-    # use the separate transactional gate. Custody survives DDL, with no takeover.
-    if type(shared) is not bool:
+    # serializes these short admission intervals. Ordinary contended writer
+    # admission can wait once. Custody survives DDL, with no takeover.
+    if type(shared) is not bool or type(wait_for_owner) is not bool:
         raise CoreStorageUnavailable("MySQL lock mode is invalid.")
     key = sha256(("branespace:" + database + ":" + purpose).encode()).hexdigest()
     # Recursive acquisition would hide ownership depth. Never reacquire to check
@@ -43,9 +47,14 @@ def session_lock(connection, database, purpose, *, shared=False):
     state = row(connection, "SELECT IS_USED_LOCK(%s) AS owner,CONNECTION_ID() AS current", (key,))
     if state["owner"] == state["current"]:
         raise CoreStorageUnavailable("MySQL namespace operation is already owned.")
-    facts = row(connection, "SELECT GET_LOCK(%s,0) AS acquired, CONNECTION_ID() AS current", (key,))
+    timeout = 2 if wait_for_owner else 0
+    facts = row(
+        connection, f"SELECT GET_LOCK(%s,{timeout}) AS acquired, CONNECTION_ID() AS current", (key,)
+    )
+    if facts["acquired"] == 0:
+        raise MySQLNamespaceBusy("MySQL namespace operation is busy.")
     if facts["acquired"] != 1:
-        raise CoreStorageUnavailable("MySQL namespace operation is busy.")
+        raise CoreStorageUnavailable("MySQL namespace lock acquisition is unavailable.")
     lease = _SessionLock(connection, key, facts["current"])
     primary = None
     try:

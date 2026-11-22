@@ -450,6 +450,7 @@ class MySQLTransactionObservationTests(native_fixture.MySQLRestoreFixture):
         from branespace.data_layer.mysql.transactions.unit_of_work import MySQLUnitOfWork
         from branespace.kernel.ports.substrate.transactions import (
             TransactionAdmissionBusy,
+            TransactionError,
             TransactionScopeError,
         )
 
@@ -458,12 +459,11 @@ class MySQLTransactionObservationTests(native_fixture.MySQLRestoreFixture):
             maintenance = MySQLUnitOfWork(operator, wait_for_locks=False)
             # Existing personal maintenance excludes new writers before any
             # profile can be captured or dynamic record schema DDL dispatched.
-            with (
-                _initialization_lock(operator, self.runtime.database),
-                self.assertRaises(TransactionAdmissionBusy),
-                writer.transaction(defer_unstarted=True),
-            ):
-                self.fail("Writer entered during personal schema maintenance.")
+            with _initialization_lock(operator, self.runtime.database):
+                with self.assertRaises(TransactionAdmissionBusy), writer.transaction(defer_unstarted=True):
+                    self.fail("Deferred writer entered during personal schema maintenance.")
+                with self.assertRaisesRegex(TransactionError, "maintenance excludes"), writer.transaction():
+                    self.fail("Ordinary writer entered during personal schema maintenance.")
             with writer.transaction() as scope:
                 checkpoint = writer.phase_checkpoint(scope)
                 with _initialization_lock(operator, self.runtime.database):

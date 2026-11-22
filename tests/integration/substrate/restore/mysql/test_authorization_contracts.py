@@ -65,6 +65,52 @@ class MySQLCeremonyStoreContractTests(CeremonyStoreContract, _MySQLAuthorization
     def erase_projection(self, session, relation_id):
         native_fixture_execute(session, "DELETE FROM relations WHERE id = ?", (relation_id,))
 
+    def test_ordinary_decision_can_start_as_another_connection_finishes_its_open_audit(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
+        from unittest.mock import patch
+
+        from branespace.data_layer.mysql.transactions import connections, unit_of_work
+
+        self.prepare()
+        auditing, observed_foreign_owner = Event(), Event()
+        capture, native_row = connections.capture_mutation_profile, unit_of_work.row
+
+        def hold_audit(connection):
+            auditing.set()
+            self.assertTrue(observed_foreign_owner.wait(5))
+            return capture(connection)
+
+        def observe_owner(connection, sql, *args):
+            record = native_row(connection, sql, *args)
+            if ("IS_USED_LOCK" in sql and record and record.get("owner") is not None
+                    and record["owner"] != record["current"]):
+                observed_foreign_owner.set()
+            return record
+
+        cold = connections.MySQLRuntimeConnections(
+            self.runtime, expected_revision=self.revision, expected_history=self.history
+        )
+        self.addCleanup(cold.close)
+
+        def open_reader():
+            with cold.session(readonly=True):
+                pass
+
+        with (
+            self.provider.session() as writer,
+            patch.object(connections, "capture_mutation_profile", hold_audit),
+            patch.object(unit_of_work, "row", observe_owner),
+            ThreadPoolExecutor(max_workers=1) as pool,
+        ):
+            opened = pool.submit(open_reader)
+            self.assertTrue(auditing.wait(5))
+            with writer.transaction() as scope:
+                self.store(writer).decide(scope=scope, expected=self.approval, successor="approved")
+            opened.result(timeout=5)
+        self.assertTrue(observed_foreign_owner.is_set())
+        self.assertEqual(self.read().approvals[0].payload["state"], "approved")
+
 
 # Run the same mounted consent, callback, publication and ambiguous-outcome
 # scenarios as SQLite/PostgreSQL against each explicitly provisioned fixture.
