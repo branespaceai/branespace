@@ -120,8 +120,9 @@ def revision_query_parts():
             "SELECT 'committed_change'::text AS record_role,'1'::text AS record_key,"
             "NULL::integer AS record_position FROM committed_change_input"
         ],
-        ["c.revision AS committed_change_revision"],
-        [f"LEFT JOIN {CLOCK_TABLE} c ON k.record_role='committed_change' AND c.singleton=1"],
+        ["committed_clock.revision AS committed_change_revision"],
+        [f"LEFT JOIN {CLOCK_TABLE} committed_clock "
+         "ON k.record_role='committed_change' AND committed_clock.singleton=1"],
         {},
     )
 

@@ -973,6 +973,28 @@ class PostgreSQLCurrentnessFactsTests(CurrentnessFactsContract, unittest.TestCas
 
     reopen = test_profile.PostgreSQLProfileTests.reopen
 
+    def test_cold_clock_and_turn_creation_can_be_read_together(self):
+        from branespace.data_layer.agent_custody.turns.graph import (
+            MAXIMUM_GRAPH_ROWS, decode_turn_graph, turn_graph_parts,
+        )
+        from branespace.data_layer.postgresql.transactions.change_tracking import (
+            decode_revision, revision_query_parts,
+        )
+        from branespace.data_layer.transactions.query_parts import statement
+
+        turn_id = self.request_facts().expected_turn.turn_id
+        parts = (turn_graph_parts(dialect=self.dialect, turn_id=turn_id), revision_query_parts())
+        sql, params = statement(parts, dialect=self.dialect,
+                                maximum_rows=MAXIMUM_GRAPH_ROWS + 1, independent_owners=True)
+        with self.storage.read("fixture_turn_and_clock") as phase:
+            with phase.session._connection.execute(sql, params) as cursor:
+                rows = cursor.fetchall()
+        clock_rows = [row for row in rows if row["record_role"] == "committed_change"]
+        self.assertGreaterEqual(decode_revision(clock_rows), 0)
+        graph = decode_turn_graph(rows, dialect=self.dialect)
+        self.assertEqual(graph.brane.id, turn_id)
+        self.assertEqual(graph.brane_event.id, graph.brane.source_event_id)
+
 
 class _NativeFactsFixture:
     def setUp(self):

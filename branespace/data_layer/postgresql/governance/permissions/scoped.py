@@ -376,7 +376,10 @@ def current_grant_query_parts(grant, *, known_head=None):
         )
         + " ORDER BY sequence DESC LIMIT 1)"
     )
-    keys.append("SELECT 'operation_grant','1',NULL")
+    keys.append(
+        "SELECT 'operation_grant' AS record_role,'1' AS record_key,"
+        "CAST(NULL AS bigint) AS record_position"
+    )
     columns.extend(
         "operation_grant." + name + " AS operation_grant_" + name for name in GRANT_COLUMNS
     )

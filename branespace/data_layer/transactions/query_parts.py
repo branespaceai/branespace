@@ -389,6 +389,7 @@ def _authority_settings_parts(plugin_id, index, *, dialect):
         lambda name: "%(" + name + ")s"
     )
     coordinate = PLUGIN_SETTINGS_SCOPE_TYPE, plugin_id, PLUGIN_SETTINGS_DOCUMENT_KEY
+    position = "CAST(NULL AS bigint)" if dialect == "postgresql" else "NULL"
     columns = ("scope_id", "value_json", "created_at", "updated_at")
     if dialect in ("sqlite", "postgresql"):
         names = ("scope_type", "scope_id", "key")
@@ -404,7 +405,7 @@ def _authority_settings_parts(plugin_id, index, *, dialect):
         head = "h.coordinate_key=" + bind(prefix + "coordinate")
     return (
         [prefix + "records AS (SELECT * FROM settings " + alias + " WHERE " + selected + ")"],
-        [f"SELECT '{role}' AS record_role,'1' AS record_key,NULL AS record_position"
+        [f"SELECT '{role}' AS record_role,'1' AS record_key,{position} AS record_position"
          + (" FROM dual" if dialect == "oracle" else "")],
         [alias + "." + name + " AS " + prefix + name for name in columns]
         + ["(SELECT revision FROM settings_fact_state h WHERE " + head + ") AS " + prefix + "fact_revision"],
