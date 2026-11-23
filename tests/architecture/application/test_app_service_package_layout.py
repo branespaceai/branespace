@@ -172,8 +172,10 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             Path("app/services/extensions/views"): {
                 "tool_results.py",
                 "__init__.py",
+                "agent_tools.py",
                 "assets.py",
                 "catalog.py",
+                "live_document.py",
                 "operations.py",
             },
         }
@@ -421,11 +423,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 "publication_metadata.py",
                 "scopes.py",
             },
+            "agents/runs/function_tools": {"proposal_history.py"},
             "agents/runs/function_tools/construction": {
                 "execution.py",
                 "preparation.py",
             },
             "agents/runs/function_tools/execution": {
+                "app_document.py",
                 "persistence.py",
                 "selected_currentness.py",
                 "artifact_composition.py",
@@ -726,7 +730,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             expected = {f"{service}/__init__.py"} | {
                 f"{leaf}/{module}"
                 for leaf, modules in grouped_service_modules.items()
-                if leaf.startswith(f"{service}/")
+                if leaf == service or leaf.startswith(f"{service}/")
                 for module in modules | {"__init__.py"}
             }
             self.assertEqual(
@@ -757,6 +761,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             "context": {
                 "__init__.py",
+                "app_history.py",
                 "artifact_authority.py",
                 "history.py",
                 "turn_context.py",
