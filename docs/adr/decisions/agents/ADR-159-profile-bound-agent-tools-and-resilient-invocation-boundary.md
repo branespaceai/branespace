@@ -5,15 +5,10 @@ Date: 2026-09-06
 ## Status
 Accepted
 
-Amended in place with ADR-153 on 2026-11-23 for explicitly attached workspace documents.
 
-Owner-approved in-place amendment, 2026-11-16, coordinated with ADR-175/160: the former 2026-11-12
-ten-second, host-only and model-request-claim limits are replaced by ADR-175's prompt-owned change proof.
-Profile, roles, consent, saved-binding, catalog and resource-input derivations may be reused only with
-complete local dependency and current database change evidence. Irreversible exits read direct grant,
-consent, binding, turn-state and cancellation rows fresh; writers check their changed rows. Human waits,
-rollback and prompt completion discard observations. The owner-approved 2026-11-18 amendment applies ADR-175's native visit rule;
-custody paths, public plugin edges and semantic deadlines stay binding. No message text or permission crosses prompts.
+Owner-approved in-place amendment, 2026-11-16, coordinated with ADR-175/160: the former 2026-11-12 ten-second, host-only and model-request-claim limits are replaced by ADR-175's prompt-owned change proof.
+Profile, roles, consent, saved-binding, catalog and resource-input derivations may be reused only with complete local dependency and current database change evidence. Irreversible exits read direct grant, consent, binding, turn-state and cancellation rows fresh; writers check their changed rows.
+Human waits, rollback and prompt completion discard observations. The owner-approved 2026-11-18 amendment applies ADR-175's native visit rule; custody paths, public plugin edges and semantic deadlines stay binding. No message text or permission crosses prompts.
 
 Clarified 2026-11-04 with ADR-123/175: acknowledged model/native settlements stay host-private under local identity/lifetime checks.
 The actual worker frame and subsequent model or remote disclosures retain fresh authority/destination checks; internal handoffs acquire no storage.
@@ -79,7 +74,7 @@ Typed integrations and custom MCP catalogs need model-native function proposals;
 
 ## Decision
 
-Under ADR-153 a Run may add a live app's two registered tools after binding the conversation, approved recipients, Profile, exact app release and live document.
+Under the owner-approved 2026-11-23 amendment with ADR-153, a Run may add a live app's two registered tools after binding the conversation, approved recipients, Profile, exact app release and live document.
 Core retains policy and settlement. Only a human action can commit it to the document. Under ADR-040/116, app-derived conversation history requires a durable decision for each newly named recipient, including after detachment. Unattached Runs perform no app discovery or polling.
 
 ### Unified model-facing callable catalogue
