@@ -1,3 +1,5 @@
+import { createWorkspaceDocumentConnection } from "./workspaceDocument";
+import type { WorkspaceDocument } from "../../../contracts/plugins/workspaceDocument";
 import type { ScheduledPresentationVault } from "./scheduledPresentation";
 import type { AgenticViewAttribution } from "../../../contracts/agents/agentic";
 import type { RoutingConversationOperations } from "../../../contracts/routing/routingRuns";
@@ -46,6 +48,7 @@ import { readQueuedFunctionToolTurn } from "./queuedFunctionToolTurn";
 
 /** Internal construction seam. None of these operations is exposed to a view. */
 export interface FunctionToolRunAuthority {
+  signWorkspaceReview?(digest:string):Promise<string>;
   current(): {
     readonly metadata: WebShellPresenterSessionMetadata;
     readonly generation: string;
@@ -56,6 +59,8 @@ export interface FunctionToolRunAuthority {
   deriveKey(descriptor: ToolPresenterDescriptor): Promise<CryptoKey>;
 }
 export interface FunctionToolConversationHost {
+  setWorkspaceDocument?(session?: string, document?: WorkspaceDocument): void;
+  requireStandaloneChat?(sessionId: string): void;
   bindView(
     attribution: AgenticViewAttribution,
   ): FunctionToolConversationOperations;
@@ -145,6 +150,7 @@ export function createFunctionToolConversationHost(
       ...(mutation ? { Origin: parent.shellOrigin } : {}),
     };
   }
+  const workspace = createWorkspaceDocumentConnection(client, () => headers(true), authority.signWorkspaceReview);
   function wipe(turn: OwnedTurn) {
     if (turn.terminal) scheduled?.release(turn.selection.turnId);
     turn.initial = null;
@@ -242,6 +248,7 @@ export function createFunctionToolConversationHost(
           });
       };
       const routing = createRoutingConversationOperations(client, {
+        requireStandaloneChat: workspace.requireStandaloneChat,
         current() { requireView(); return current(); }, adopt,
       });
       async function attachQueuedTurn(options: { sessionId: string; turnId: string; signal?: AbortSignal }) {
@@ -385,16 +392,25 @@ export function createFunctionToolConversationHost(
           }
           pendingSubmissions.set(owner, pending);
           try {
-            const value = await waitForSubmissionResponse(client.post(
+            const post = (grant?:string) => waitForSubmissionResponse(client.post(
               `/api/v1/agent-sessions/${request.sessionId}/function-tool-turns`,
               {
                 signal: options.signal,
                 headers: requestHeaders,
                 maxResponseBytes: 2_097_152,
-                errorDetails: PROFILE_TOOLS_CHANGED_HTTP,
-                body: request.body,
+                errorDetails: {409:["profile_tools_changed","app_history_review_required"]},
+                body: grant ? {...request.body, app_document_grant:grant} : request.body,
               },
             ), options.signal);
+            const reviewDocument = (history: boolean) =>
+              workspace.prepare(request.sessionId, request.body, history, options.signal);
+            const grant = await reviewDocument(false);
+            let value;
+            try { value = await post(grant); }
+            catch (error) {
+              if (!(error instanceof ApiClientError && error.status===409 && error.detailCode==="app_history_review_required")) throw error;
+              value = await post(await reviewDocument(true));
+            }
             try {
               if (options.signal?.aborted) throw unavailable();
               return acceptSubmission(pending, value);
@@ -798,9 +814,12 @@ export function createFunctionToolConversationHost(
       return Object.freeze({ functionTools: Object.freeze(operations), routing });
   }
   return {
+    setWorkspaceDocument: workspace.select,
+    requireStandaloneChat: workspace.requireStandaloneChat,
     bindView(attribution) { return bindView(attribution).functionTools; },
     bindRoutingView: bindView,
     clear() {
+      workspace.close();
       retired = true;
       for (const turn of turns.values()) wipe(turn);
       turns.clear();

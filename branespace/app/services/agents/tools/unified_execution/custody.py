@@ -55,7 +55,7 @@ class RunOperationCustody:
     currentness owner. This object neither creates Moves nor grants permissions.
     """
 
-    def __init__(self, *, saved_bindings, run_binding_digest, operations, image_model_id=None):
+    def __init__(self, *, saved_bindings, run_binding_digest, operations, image_model_id=None, app_definitions=()):
         self._thread = get_ident()
         self._closed = False
         self._entries = []
@@ -71,6 +71,7 @@ class RunOperationCustody:
         ):
             raise ValueError("bound_image_model_unavailable")
         definitions = [item.definition.payload for item in saved_bindings.bindings]
+        definitions.extend(app_definitions)
         definitions.extend(definition for _, definition in operations)
         # Aliases are presentation identities; never infer a provider from one.
         definitions.sort(key=lambda value: value["tool_alias"])
@@ -191,6 +192,11 @@ class RunOperationCustody:
             raise ValueError("bound_operation_result_unsettled")
         self._entries.append(self._staged)
         self._staged = self._pending = None
+
+    def add_app_exchange(self, position, proposal, result):
+        self._check()
+        validate_unified_tool_exchange((proposal, result), self.definitions)
+        self._entries.append((position, (proposal, result)))
 
     def merge(self, selected_exchange):
         self._check()

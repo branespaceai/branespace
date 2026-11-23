@@ -414,6 +414,7 @@ class SelectedTerminalContract(SelectedHostFixture):
             terminalizer,
             self.claim,
             self.outer,
+            before_disclosure=self.admit_disclosure,
             live_control_ready=None,
         )
 

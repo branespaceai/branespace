@@ -786,10 +786,13 @@ removes just that preview and calls the same method. Async handlers receive an
 `AbortSignal` in `call.signal`. Call `live.close()` when the document closes.
 Registering another document also retires the old handlers.
 
-The R&D branch implements registration, the sandbox transport and opening the
-ordinary conversation beside the app. Automatic tool dispatch from a Run and
-the corresponding recipient review are still under development. The SDK
-types specify the complete app-facing methods. [SDK types](../../shell/web/public/plugin-app-api.d.ts)
+Open the Agent beside the workspace and choose a tool-capable Agent profile.
+Before the first turn, the Shell shows the document and the recipients selected
+by that profile. A single confirmation covers further reads and proposals for
+this attachment. If a later turn would share the chat history with a new
+recipient, the Shell names it and asks first. Closing or replacing the document
+retires the attachment. Keep Apply, Discard and Save inside your app.
+[SDK types](../../shell/web/public/plugin-app-api.d.ts)
 
 ## Developing contextual plugin views
 

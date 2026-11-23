@@ -67,6 +67,7 @@ class FunctionToolReceiptRows:
     rejections: tuple[Event, ...]
     source_models: tuple[SequentialMoveFactRows, ...]
     invocation_events: tuple[Event, ...]
+    app_dispatches: tuple[Event, ...] = ()
 
 
 class FunctionToolRunReadError(RuntimeError):

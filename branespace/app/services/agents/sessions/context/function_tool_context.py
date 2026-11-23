@@ -16,6 +16,10 @@ from branespace.app.services.agents.runs.function_tools.inspection.turn_facts im
 from branespace.app.services.agents.runs.sequential.execution.currentness.transactions import (
     runtime_currentness_transaction,
 )
+from branespace.app.services.agents.sessions.context.app_history import (
+    function_recipients,
+    require_shared,
+)
 from branespace.app.services.agents.sessions.context.history import (
     materialize_turn_history,
 )
@@ -386,6 +390,11 @@ def _select_personal_context(
             storage, scope = resources.enter_context(selection_owner.transaction())
         storage.require_participants(scope)
         storage.history.require_current(computer._storage_history, scope=scope)
+        require_shared(
+            storage,
+            claimed.conversation_id,
+            lambda: function_recipients(storage, binding, memory, profile),
+        )
         if owned_input:
             observations = web_roles._observations
             resources.enter_context(observations.bind_session(storage))
@@ -473,6 +482,11 @@ def require_function_tool_context_authority(connection, *, profile, binding, mem
 
 def require_function_tool_turn_context(connection, *, consent, rows, storage):
     turn, profile = rows.turn, consent.profile
+    require_shared(
+        storage,
+        turn.conversation_id,
+        lambda: function_recipients(storage, consent.binding, consent.memory, profile),
+    )
     require_function_tool_context_authority(
         connection, profile=profile, binding=consent.binding, memory=consent.memory, storage=storage
     )

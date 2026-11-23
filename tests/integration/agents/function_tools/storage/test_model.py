@@ -8,7 +8,9 @@ from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
-from branespace.app.services.agents.runs.function_tools.execution.coordinator import _identity
+from branespace.app.services.agents.runs.function_tools.execution.callbacks import (
+    model_callback_identity,
+)
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
     SequentialAgentModelCallbackUnavailable,
@@ -122,7 +124,7 @@ class SelectedModelFixture(fixture.ProfileFixture):
             maximum_model_rounds=self.prepared.model_policy.policy.maximum_model_rounds,
         )
         self.addCleanup(self.custody.close)
-        self.identity = _identity(self.claim, self.profile, self.worker)
+        self.identity = model_callback_identity(self.claim, self.profile, self.worker)
         self.bound = _BoundFunctionToolModel(
             storage=self.storage,
             expected_history=self.history,

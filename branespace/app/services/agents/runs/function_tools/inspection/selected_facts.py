@@ -1,5 +1,8 @@
 """Exact role and receipt evidence through one selected persistence session."""
 
+from branespace.app.services.agents.runs.function_tools.proposal_history import (
+    app_dispatches_for_rejections,
+)
 from branespace.app.services.agents.sessions.personal.storage import SELECTED_FUNCTION_TOOL_PROFILES
 from branespace.kernel.domain.agents.sequential.contracts.sequential_recorded_job_metadata import (
     validate_recorded_sequential_agent_run_job_metadata,
@@ -24,6 +27,7 @@ def receipt_source_ids(rows):
         dict.fromkeys(
             [a.payload["source_model_move_id"] for a in rows.approvals]
             + [e.payload["source_model_move_id"] for e in rows.rejections]
+            + [e.payload["source_model_move_id"] for e in rows.app_dispatches]
         )
     )
     if len(sources) > MAX_PROPOSALS:
@@ -74,6 +78,7 @@ def receipt_rows(storage, job_id, *, acquired=None):
     )
     if any(event is None for event in invocation_events):
         raise ValueError("selected_inspection_invocation_event_missing")
+    app_dispatches = app_dispatches_for_rejections(storage.events, run.id, metadata["execution_profile"], rejections)
     return FunctionToolReceiptRows(
         job,
         run,
@@ -84,4 +89,5 @@ def receipt_rows(storage, job_id, *, acquired=None):
         rejections,
         (),  # The caller supplies source models from its proven, ordered prefix.
         invocation_events,
+        app_dispatches,
     )

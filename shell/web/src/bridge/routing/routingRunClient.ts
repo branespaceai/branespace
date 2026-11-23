@@ -10,6 +10,7 @@ import { createRoutingProfileOperations } from "./routingProfileClient";
 import { uuid } from "./routingValidation";
 
 export interface RoutingRunAuthority {
+  requireStandaloneChat?(sessionId: string): void;
   current(): { readonly metadata: WebShellPresenterSessionMetadata; readonly generation: string };
   adopt(submission: AgentSessionTurnSubmissionOutcome, selection: FunctionToolRunSelection): void;
 }
@@ -65,6 +66,7 @@ export function createRoutingConversationOperations(client: TrustedRouteClient, 
   return Object.freeze({
     profiles: createRoutingProfileOperations(client, () => current().metadata),
     async submit(options) {
+      authority.requireStandaloneChat?.(options.sessionId);
       let original: Pending;
       try {
         const parent = current();

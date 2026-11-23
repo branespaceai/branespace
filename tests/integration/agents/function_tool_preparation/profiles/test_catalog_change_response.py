@@ -314,12 +314,12 @@ class FunctionToolCatalogChangeGrantRollbackTests(unittest.TestCase):
             writes.append(result)
             return result
 
-        def require_current():
+        def require_current(session, scope=None):
             checks.append(None)
             if len(checks) == 2:
                 self.assertEqual(len(writes), 1)
                 raise FunctionToolProfileToolsChanged("profile_tools_changed")
-            return original_current()
+            return original_current(session, scope)
 
         with (
             patch.object(

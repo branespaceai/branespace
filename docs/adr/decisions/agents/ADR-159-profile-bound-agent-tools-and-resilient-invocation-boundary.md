@@ -80,7 +80,7 @@ Typed integrations and custom MCP catalogs need model-native function proposals;
 ## Decision
 
 Under ADR-153 a Run may add a live app's two registered tools after binding the conversation, approved recipients, Profile, exact app release and live document.
-Core retains policy and settlement. An app acknowledges staging. Only a human action can commit it to the document. Unattached Runs perform no app discovery or polling.
+Core retains policy and settlement. Only a human action can commit it to the document. Under ADR-040/116, app-derived conversation history requires a durable decision for each newly named recipient, including after detachment. Unattached Runs perform no app discovery or polling.
 
 ### Unified model-facing callable catalogue
 

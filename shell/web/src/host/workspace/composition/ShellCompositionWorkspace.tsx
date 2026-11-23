@@ -283,6 +283,13 @@ export function ShellCompositionWorkspace(
     openConversation: () => openAgenticView(false),
     showApp: id => activateWorkspaceView(id, false),
   });
+  createEffect(() => {
+    const chat = appChat.visible();
+    const app = activePluginViewId();
+    props.agenticHost?.setWorkspaceDocument?.(chat ? sessionIdForView(viewSnapshots().get(chat)) : undefined,
+      chat && app ? pluginViewInstances().get(app)?.document : undefined);
+  });
+  onCleanup(() => props.agenticHost?.setWorkspaceDocument?.());
   const archiveDialog = createArchivedSessionDialog({
     archivedSessionSummaries,
     sessionChanging,

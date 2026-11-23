@@ -243,6 +243,11 @@ class PreparedRemoteFunctionTool:
     _selected_definitions: tuple[tuple[str, str], ...] | None = field(default=None, compare=False)
     _catalog_connection_id: str | None = field(default=None, compare=False)
 
+    @property
+    def review_destination(self) -> str:
+        """The exact destination sealed by the resolved MCP tool selection."""
+        return self._review_destination
+
     def _require_lifetime_current(self) -> None:
         """Check retained custody/deadlines only; never substitute for authority joins."""
         if self._catalog._closed.is_set() or self._catalog._authority._closed:

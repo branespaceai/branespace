@@ -14,6 +14,10 @@ from branespace.app.services.agents.runs.function_tools.execution.selected_curre
     _require_private_invocation_facts,
     uses_original_invocation_currentness,
 )
+from branespace.app.services.agents.runs.function_tools.proposal_history import (
+    app_dispatches_for_rejections,
+    require_proposal_order,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
@@ -36,7 +40,6 @@ from branespace.kernel.domain.tools.agent.execution.operations import (
     TOOL_INVOCATION_MOVE_TYPE,
     RunToolLimits,
 )
-from branespace.kernel.domain.tools.agent.values.primitives import MAX_PROPOSALS
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from branespace.kernel.ports.tools.currentness import FunctionToolInvocationCurrentnessRequest
 
@@ -221,27 +224,10 @@ class FunctionToolTerminalFacts:
             item.payload["approval_id"] for item in approvals if item.payload["state"] == "consumed"
         }:
             raise ValueError("function_tool_terminal_approval_inventory_changed")
-        if len(invocations) + len(rejections) > MAX_PROPOSALS:
-            raise ValueError("function_tool_terminal_proposal_budget_exceeded")
-        source_order = {move.id: move.sequence for move in moves}
-        proposals = sorted(
-            [
-                (source_order[item.reservation.approval.payload["source_model_move_id"]], None)
-                for item in invocations
-            ]
-            + [
-                (
-                    source_order[event.payload["source_model_move_id"]],
-                    event.payload["proposal_ordinal"],
-                )
-                for event in rejections
-            ]
+        app_dispatches = app_dispatches_for_rejections(
+            self._phase.session.events, live._run.id, metadata["execution_profile"], rejections
         )
-        if any(
-            actual is not None and actual != ordinal
-            for ordinal, (_, actual) in enumerate(proposals, 1)
-        ):
-            raise ValueError("function_tool_terminal_proposal_order_changed")
+        require_proposal_order({move.id: move.sequence for move in moves}, invocations, rejections, app_dispatches)
         self._require_invocations(invocations, records, moves, rejections)
         self._require_storage()
         return frozenset(move.id for move in actual)

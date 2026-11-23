@@ -5,6 +5,10 @@ from dataclasses import replace
 
 from branespace.app.services.agents.routing.context import RoutingContextOwner
 from branespace.app.services.agents.routing.storage import routing_session
+from branespace.app.services.agents.sessions.context.app_history import (
+    from_model_scope,
+    require_shared,
+)
 from branespace.app.services.agents.sessions.context.history import (
     _materialize_bounded_conversation_history,
     complete_history_before,
@@ -36,6 +40,11 @@ def routing_context(*, home, execution, record, profile, binding, generation_id,
             raise ValueError("Routing context custody changed.")
         source = None
         if binding.classifier is not None:
+            require_shared(
+                session,
+                record.session_id,
+                lambda: (from_model_scope(session, binding.classifier.authority_scope.payload),),
+            )
             owner = RoutingContextOwner(
                 execution.provider,
                 require_personal_scope(session),

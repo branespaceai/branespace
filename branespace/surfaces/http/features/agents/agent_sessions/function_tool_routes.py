@@ -40,10 +40,12 @@ from .artifact_approval_schemas import (
     ComputerArtifactDecisionResponse,
 )
 from .function_tool_contracts import (
+    AppHistoryReviewNeeded,
     FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointOutcomeUnknown,
     FunctionToolWebEndpointToolsChanged,
     FunctionToolWebEndpointUnavailable,
+    WorkspaceProfileUnavailable,
 )
 from .function_tool_schemas import (
     FunctionToolApprovalQuery,
@@ -94,6 +96,22 @@ async def _controls(
 type Controls = Annotated[tuple, Depends(_controls)]
 
 
+@router.post("/api/v1/agent-sessions/{session_id}/workspace-document/{action}")
+async def workspace_document(session_id: str, action: str, request: Request, controls: Controls):
+    from starlette.responses import JSONResponse
+
+    from .app_document_schemas import ACTIONS
+
+    _, endpoint, surface = controls
+    _id(session_id)
+    if action not in ACTIONS:
+        raise_http_error(404, "Unknown workspace action.")
+    data = await _body(request, ACTIONS[action], maximum=100_000 if action=="reply" else 4096)
+    result = await _call(endpoint.workspace_document, session_id=session_id, action=action,
+                         data=data.model_dump(exclude_unset=True), **surface)
+    return JSONResponse(result,headers=NO_STORE_HEADERS)
+
+
 @router.get("/api/v1/agent-tools/remembered-approvals", response_model=RememberedToolConsentPage)
 async def list_remembered_tool_approvals(request: Request, controls: Controls):
     _, endpoint, surface = controls
@@ -132,6 +150,7 @@ async def submit_function_tool_turn(session_id: str, request: Request, controls:
         **surface,
         session_id=session_id,
         preset_id=body.preset_id,
+        **({"app_document_grant":body.app_document_grant} if body.app_document_grant else {}),
         expected_revision=body.expected_revision,
         text_blocks=tuple(block.text for block in body.goal),
         attachments=tuple(item.model_dump() for item in body.attachments),
@@ -509,6 +528,10 @@ async def _wait_for_disconnect(request):
 async def _call(operation, **inputs):
     try:
         return await run_in_threadpool(operation, **inputs)
+    except WorkspaceProfileUnavailable:
+        raise_http_error(409, "workspace_profile_unavailable")
+    except AppHistoryReviewNeeded:
+        raise_http_error(409, "app_history_review_required")
     except FunctionToolWebEndpointToolsChanged:
         raise_http_error(409, "profile_tools_changed")
     except FunctionToolWebEndpointConflict:

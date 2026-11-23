@@ -6,6 +6,14 @@ from typing import Any, Protocol
 from .contracts import AgentSessionTurnSubmissionProjection
 
 
+class WorkspaceProfileUnavailable(RuntimeError):
+    pass
+
+
+class AppHistoryReviewNeeded(RuntimeError):
+    pass
+
+
 class FunctionToolWebEndpointUnavailable(RuntimeError):
     def __init__(self):
         super().__init__("function_tool_web_control_unavailable")
@@ -31,6 +39,8 @@ class FunctionToolWebEndpoint(Protocol):
     def remembered_consents(self, **query) -> Mapping[str, Any]: ...
 
     def revoke_remembered_consent(self, **command) -> Mapping[str, Any]: ...
+
+    def workspace_document(self, **inputs) -> Mapping: ...
 
     def require_surface(self, **surface) -> Mapping[str, str]: ...
 

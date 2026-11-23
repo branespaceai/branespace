@@ -201,6 +201,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                 saved_bindings=bound.document.function_tool_bindings,
                 run_binding_digest=identity.binding_digest,
                 operations=operations,
+                app_definitions=callbacks._app.definitions if callbacks._app else (),
                 image_model_id=(
                     currentness._profile.image_generation.binding.payload["model_id"]
                     if currentness._profile.image_generation is not None

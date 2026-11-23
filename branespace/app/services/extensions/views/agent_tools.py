@@ -23,6 +23,13 @@ class AppDocumentTool:
     request: AgentToolArgumentsSchema
     response: AgentToolArgumentsSchema
 
+    def accepts_arguments(self, encoded: str) -> bool:
+        try:
+            self.request.parse_arguments(encoded)
+        except (TypeError, ValueError):
+            return False
+        return True
+
     def model_definition(self, alias: str) -> AgentToolDefinition:
         return AgentToolDefinition.create(
             tool_alias=alias,

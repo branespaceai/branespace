@@ -26,6 +26,13 @@ conversation, Profile, recipients and scopes. A Run rejoins these facts on every
 dispatch and result disclosure. Model-controlled fields cannot select the
 mount, conversation, Run, capability, destination or document.
 
+Before admitting live data, record the conversation's exact approved model
+and downstream recipients. This history scope survives a closed window, a
+changed Profile and a restart. Before a later history release, compare the
+actual recipients with recorded decisions. Show each new recipient together
+in one review and wait for acceptance. A cancelled or stale review releases
+no data. A history decision provides no access to a live window.
+
 A request has one live correlation and deadline. A description may page data
 using an opaque document revision. A proposal includes the revision it read and
 may replace only the identified current preview. Rejected proposals are bounded

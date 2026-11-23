@@ -524,6 +524,14 @@ export function createTrustedShellSession(
       const { metadata, generation } = functionToolParent();
       return { metadata, generation };
     },
+    async signWorkspaceReview(digest) {
+      if (!/^[0-9a-f]{64}$/.test(digest)) throw Error("Invalid workspace review.");
+      const {key} = functionToolParent();
+      const bytes = new TextEncoder().encode("core.workspace.app_recipient_review.v1\0"+digest);
+      const signature = await crypto.subtle.sign("HMAC",key,bytes);
+      if (functionToolParent().key !== key) throw Error("Workspace review expired.");
+      return Array.from(new Uint8Array(signature),n=>n.toString(16).padStart(2,"0")).join("");
+    },
     async signInitial(unsigned) {
       if (unsigned.target_kind === "run_plan" && scheduled.hasPresenter(unsigned.presenter_session_id)) return scheduled.sign(unsigned);
       const { metadata, key } = functionToolParent();

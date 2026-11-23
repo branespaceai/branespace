@@ -110,6 +110,8 @@ class AppFunctionToolWebEndpoint:
         self._lock, self._closed = RLock(), False
         self._owners = OrderedDict()
         self.scheduled_owners = lambda: ()
+        from .app_documents import WorkspaceDocuments
+        self._documents = WorkspaceDocuments(self, storage_provider)
 
     def require_surface(self, *, authority_scope, shell_origin, presenter_session_id, _storage_session=None):
         """Check real presenter authority before a route reads a command body."""
@@ -144,6 +146,10 @@ class AppFunctionToolWebEndpoint:
                 presenter_session_id=presenter_session_id,
             )
 
+    def workspace_document(self, **inputs):
+        with _errors():
+            return self._documents.action(**inputs)
+
     def submit(
         self,
         *,
@@ -160,6 +166,7 @@ class AppFunctionToolWebEndpoint:
         response_construction=None,
         _routing_attempt_id=None,
         _routing_parent_key=None,
+        app_document_grant=None,
         **surface,
     ):
         with _errors(), self._lifecycle_admission.agent_activity():
@@ -185,6 +192,8 @@ class AppFunctionToolWebEndpoint:
             )
             if _routing_attempt_id is not None:
                 command["_routing_attempt_id"] = require_correlation_id(_routing_attempt_id)
+            if app_document_grant is not None:
+                command["app_document_grant"] = require_correlation_id(app_document_grant)
             digest = hashlib.sha256(canonical_json_bytes(command)).digest()
             with self._lock:
                 if self._closed:
@@ -205,6 +214,29 @@ class AppFunctionToolWebEndpoint:
                     if _routing_parent_key is not None and FunctionToolWebTurn is _LIVE_TURN:
                         # A locator for this live owner never contributes to durable idempotency.
                         command["_routing_parent_key"] = _routing_parent_key
+                    if _routing_attempt_id is None:
+                        self._documents.require_history(
+                            session_id,
+                            surface,
+                            preset_id,
+                            expected_revision,
+                            computer_allowance,
+                            delegation_lifetime_seconds,
+                        )
+                    if app_document_grant is not None:
+                        identity = (
+                            session_id,
+                            surface["presenter_session_id"],
+                            surface["authority_scope"],
+                            surface["shell_origin"],
+                        )
+                        grant = self._documents.get(command.pop("app_document_grant"), identity)
+                        if (
+                            grant.review["profile"] != preset_id
+                            or grant.review["revision"] != expected_revision
+                        ):
+                            raise FunctionToolWebEndpointUnavailable()
+                        command["app_document"] = grant
                     owner = FunctionToolWebTurn(**self._configuration, **command)
                     self._owners[key] = (digest, owner)
             return _submission_projection(owner.submit(**surface))
@@ -561,6 +593,7 @@ class AppFunctionToolWebEndpoint:
         raise FunctionToolWebEndpointUnavailable()
 
     def close(self):
+        self._documents.close()
         with self._lock:
             self._closed = True
             owners = tuple(owner for _, owner in self._owners.values())

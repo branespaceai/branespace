@@ -38,9 +38,10 @@ class AgentContextLayout:
     layout: object
     build_request: object
     updates: tuple
+    restore_exchange: object = None
 
     @classmethod
-    def capture(cls, *, source, layout, build_request, updates=(), tool_units=()):
+    def capture(cls, *, source, layout, build_request, updates=(), tool_units=(), restore_exchange=None):
         positions = [
             index for index, item in enumerate(layout.references) if item.kind == "history"
         ]
@@ -51,7 +52,7 @@ class AgentContextLayout:
             or layout.text_inputs[positions[0]] != history_reference(source)
         ):
             raise ContextBudgetError("exact conversation history handle must occur once")
-        return cls(source.context_owner, (*units, *tool_units), layout, build_request, updates)
+        return cls(source.context_owner, (*units, *tool_units), layout, build_request, updates, restore_exchange)
 
     def render(self, units, *, refresh=True):
         # Raw remaining exchanges retain their native pairing. Derived summaries
@@ -59,6 +60,8 @@ class AgentContextLayout:
         history = tuple(unit for unit in units if unit.role != "tool_exchange")
         exchange_texts = tuple(unit.materialized_text for unit in units if unit.role == "tool_exchange")
         exchange = tuple(entry for text in exchange_texts for entry in json.loads(text)["tool_exchange"])
+        if self.restore_exchange is not None:
+            exchange = self.restore_exchange(exchange)
         settled = dict(getattr(self.layout, "settled_results", ()))
         raw = set(exchange_texts)
         texts = tuple(

@@ -32,10 +32,11 @@ def handle(request, context):
     base = context.seal_base_blocks(tuple(request['goal']))
     instructions = context.seal_transient_blocks(({
         'type':'text', 'text':'Use the selected native search for this synthetic weather question.'},))
+    layout = (*context.conversation_history_handles, *base)
     transcript = None
     for _ in range(3):
         model = context.invoke_bound_instruction_tool_model_inference(
-            instructions=instructions, layout=base, generation={}, transcript=transcript)
+            instructions=instructions, layout=layout, generation={}, transcript=transcript)
         transcript = model.transcript
         if type(model.result) is ModelAssistantOutput:
             return {'schema_version':1,'output':[{'type':'text','text':model.result.text}]}
@@ -83,7 +84,7 @@ class UnifiedWorkerTests(unittest.TestCase):
             ),
             patch.object(worker, "WORKER_SOURCE", WORKER),
         ):
-            fixture.setUp(public_submission=True)
+            fixture.setUp()
         responses = [
             {
                 "schema_version": 2,

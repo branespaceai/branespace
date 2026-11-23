@@ -6,6 +6,10 @@ Date: 2026-07-10
 
 Accepted
 
+Amended with ADR-040/153/159 on 2026-11-23. Once a conversation admits live app
+data, every subsequent history disclosure requires that conversation's recorded
+consent for the actual recipients. The ordinary Profile grants also apply.
+
 Amended by ADR-144 on 2026-08-26 to add two distinct single-Move conversation
 artifact profiles with a separately versioned provider/public result. The
 existing profiles and their text-only result retain their exact meaning.

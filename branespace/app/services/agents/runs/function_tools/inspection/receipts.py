@@ -4,6 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from branespace.app.services.agents.runs.function_tools.proposal_history import (
+    require_proposal_order,
+)
 from branespace.app.services.agents.runs.sequential.execution.terminal.computer_scope_integrity import (
     job_metadata_matches_immutable_delegation_scope,
 )
@@ -276,23 +279,9 @@ def _require_context(rows):
             or sources[value["source_model_move_id"]].sequence != record.move.sequence - 1
         ):
             raise ValueError
-    order = sorted(
-        [
-            (sources[record.reservation.approval.payload["source_model_move_id"]].sequence, None)
-            for record in rows.invocations
-        ]
-        + [
-            (
-                sources[event.payload["source_model_move_id"]].sequence,
-                event.payload["proposal_ordinal"],
-            )
-            for event in rows.rejections
-        ]
+    require_proposal_order(
+        {move.id: move.sequence for move in sources.values()}, rows.invocations, rows.rejections, rows.app_dispatches
     )
-    if len(order) > MAX_PROPOSALS or any(
-        value is not None and value != ordinal for ordinal, (_, value) in enumerate(order, 1)
-    ):
-        raise ValueError
     return selected
 
 

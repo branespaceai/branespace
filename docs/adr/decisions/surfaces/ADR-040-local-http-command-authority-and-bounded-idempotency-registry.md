@@ -6,6 +6,10 @@ Date: 2026-06-24
 
 Accepted
 
+Amended with ADR-116/153/159 on 2026-11-23. The authenticated Shell presents
+new recipients of app-derived chat history and records the operator's decision
+for that conversation before disclosure. A sandboxed view cannot consent.
+
 Amended by ADR-176 on 2026-10-13 for dedicated local registry acquisition,
 bootstrap-trust and install commands. Admission precedes parsing, home access
 and egress; registry websites gain no local command authority.

@@ -230,6 +230,7 @@ class _BoundFunctionToolModel:
             transactions,
             vault,
         )
+        self.app_run = None
         self.unified_custody = None
         if not function_tool_profile_accepts_artifacts(
             document.execution_profile, bool(artifact_inputs)
@@ -346,6 +347,8 @@ class _BoundFunctionToolModel:
                     self.prepared._require_loaded_route(self.document)
             except Exception:
                 raise FunctionToolModelUnavailable("function_tool_model_stale") from None
+        if self.app_run is not None:
+            self.app_run.require_current(phase.session)
         self.admission.require_model_release(
             phase=phase,
             scope=scope,
@@ -694,14 +697,17 @@ class _BoundFunctionToolModel:
                 )
 
             def retain_sources(require_authority):
+                exchange = request.payload["tool_exchange"]
                 return self._retained_tools.units(
-                    request.payload["tool_exchange"],
+                    self.app_run.for_retention(exchange) if self.app_run else exchange,
                     disclosure_move_id=move.id,
                     disclosure_invocation_id=context.invocation_id,
                     require_authority=require_authority,
                 )
 
             context_layout = AgentContextLayout.capture(
+                restore_exchange=(lambda retained: self.app_run.restore_live_exchange(
+                    request.payload["tool_exchange"], retained)) if self.app_run else None,
                 source=self._conversation_source,
                 layout=layout,
                 updates=updates,

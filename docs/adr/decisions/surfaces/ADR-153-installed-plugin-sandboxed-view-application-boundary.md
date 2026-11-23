@@ -15,7 +15,9 @@ recipients. The frame may answer correlated requests and stage a preview.
 Applying the preview and saving are separate human actions. Code running inside
 the frame is trusted to implement its own document semantics. It receives no
 Profile, transcript, provider connection, bearer or general capability invoker.
-Document replacement, close, revocation, release drift or recipient change
+ADR-040/116 and ADR-159 require a separate conversation history decision for
+new recipients, including after this document closes. Only the presenter may
+accept the named recipients. Document replacement, close, revocation, release drift or recipient change
 invalidate the binding. Window loss after delivery preserves uncertain outcomes.
 Workspace-v5 file and worker rules apply to the opt-in version. Ordinary v5
 mounts keep their original closed protocol and public API.

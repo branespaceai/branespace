@@ -29,6 +29,7 @@ from branespace.app.services.agents.runs.function_tools.execution.artifact_compo
 )
 from branespace.app.services.agents.runs.function_tools.execution.callbacks import (
     FunctionToolWorkerCallbacks,
+    model_callback_identity,
 )
 from branespace.app.services.agents.runs.function_tools.execution.cli_presenter import (
     FunctionToolCliOperationPresenter,
@@ -57,9 +58,6 @@ from branespace.app.services.agents.runs.function_tools.preparation.launch_custo
 )
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.presenter import (
     LocalSequentialComputerOperationApprovalPresenter,
-)
-from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
-    SequentialAgentModelCallbackIdentity,
 )
 from branespace.app.services.agents.runs.sequential.execution.coordinator.results import (
     SequentialAgentRunExecutionResult,
@@ -174,6 +172,7 @@ def execute_function_tool_web_launch(
     live_control_ready=None,
     provisional_response_ready=None,
     model_input_capture=None,
+    app_document=None,
 ):
     """Attach the actual Web tool presenter before the first worker model request.
 
@@ -194,6 +193,7 @@ def execute_function_tool_web_launch(
         live_control_ready=live_control_ready,
         provisional_response_ready=provisional_response_ready,
         model_input_capture=model_input_capture,
+        app_document=app_document,
     )
 
 
@@ -245,6 +245,7 @@ def _execute_function_tool_launch(
     provisional_response_ready,
     artifact_presenter_ready=None,
     model_input_capture=None,
+    app_document=None,
 ):
     if (
         type(custody) is not FunctionToolInitialLaunchCustody
@@ -319,6 +320,8 @@ def _execute_function_tool_launch(
                 model_input_capture=model_input_capture,
                 context_activity=activity,
             )
+            if app_document is not None:
+                callbacks.attach_document(app_document, prepared, turn, claim)
             native = None
             if (
                 profile.image_generation is not None
@@ -378,6 +381,7 @@ def _execute_function_tool_launch(
                 values,
                 session_id,
                 acquisition_available=acquisition_available,
+                app_definitions=callbacks._app.definitions if callbacks._app else (),
             )
             terminalizer = _terminalizer(live)
             result = _execute(
@@ -496,7 +500,7 @@ def _callbacks(
             prepared=profile.agent.model,
             admission=admission,
             custody=values,
-            identity=_identity(claim, profile, worker),
+            identity=model_callback_identity(claim, profile, worker),
             session=live,
             **persistence,
             vault=vault,
@@ -682,45 +686,11 @@ def _operation_presenter(
     return presenter
 
 
-def _identity(claim, profile, worker):
-    metadata, bound, model_scope = (
-        claim.job.payload,
-        claim.binding.payload,
-        profile.agent.model.authority_scope,
-    )
-    return SequentialAgentModelCallbackIdentity(
-        invocation_id=metadata["invocation_id"],
-        job_id=claim.job.id,
-        run_id=claim.run.id,
-        initiator=metadata["initiator"],
-        binding_digest=claim.binding.digest,
-        authority_scope_schema_id=claim.authority_scope.payload["schema_id"],
-        authority_scope_digest=claim.authority_scope.digest,
-        delegation_id=claim.delegation.delegation_id,
-        delegation_scope_digest=claim.delegation.delegation_scope_digest,
-        delegation_revision_at_admission=claim.delegation.revision,
-        model_authority_scope_schema_id=model_scope.schema_id,
-        model_authority_scope_digest=model_scope.digest,
-        worker_generation_id=worker.worker_generation_id,
-        **{
-            key: bound[key]
-            for key in (
-                "execution_profile",
-                "agent_provider_id",
-                "agent_provider_plugin_id",
-                "model_provider_id",
-                "model_provider_plugin_id",
-                "model_id",
-                "memory_mode",
-            )
-        },
-    )
-
-
 def _semantic(
-    prepared, claim, computer_plan, request, custody, session_id, *, acquisition_available=False
+    prepared, claim, computer_plan, request, custody, session_id, *, acquisition_available=False, app_definitions=()
 ):
     definitions = [item.definition.payload for item in custody.worker_definitions()]
+    definitions.extend(app_definitions)
     bindings = prepared.profile.record.document.function_tool_bindings
     return AgentRunSequentialWorkerSemanticInput(
         request=to_json_compatible(request.payload),

@@ -19,6 +19,7 @@ from branespace.app.services.agents.runs.function_tools.execution.rejections imp
     FunctionToolProposalRejections,
 )
 from branespace.app.services.agents.runs.sequential.callbacks.model.contracts import (
+    SequentialAgentModelCallbackIdentity,
     SequentialAgentModelCallbackUnavailable,
     validate_layout_for_identity,
 )
@@ -83,6 +84,41 @@ _UNCERTAIN = (
     FunctionToolOperationApprovalOutcomeUnknown,
     TransactionOutcomeUnknownError,
 )
+
+
+def model_callback_identity(claim, profile, worker):
+    metadata, bound, model_scope = (
+        claim.job.payload,
+        claim.binding.payload,
+        profile.agent.model.authority_scope,
+    )
+    return SequentialAgentModelCallbackIdentity(
+        invocation_id=metadata["invocation_id"],
+        job_id=claim.job.id,
+        run_id=claim.run.id,
+        initiator=metadata["initiator"],
+        binding_digest=claim.binding.digest,
+        authority_scope_schema_id=claim.authority_scope.payload["schema_id"],
+        authority_scope_digest=claim.authority_scope.digest,
+        delegation_id=claim.delegation.delegation_id,
+        delegation_scope_digest=claim.delegation.delegation_scope_digest,
+        delegation_revision_at_admission=claim.delegation.revision,
+        model_authority_scope_schema_id=model_scope.schema_id,
+        model_authority_scope_digest=model_scope.digest,
+        worker_generation_id=worker.worker_generation_id,
+        **{
+            key: bound[key]
+            for key in (
+                "execution_profile",
+                "agent_provider_id",
+                "agent_provider_plugin_id",
+                "model_provider_id",
+                "model_provider_plugin_id",
+                "model_id",
+                "memory_mode",
+            )
+        },
+    )
 
 
 class FunctionToolWorkerCallbackUnavailable(RuntimeError):
@@ -151,6 +187,7 @@ class FunctionToolWorkerCallbacks:
             ),
             unified=bound.identity.execution_profile == UNIFIED_FUNCTION_TOOLS_PROFILE,
         )
+        self._app = None
         self._unified = None
         self._thread, self._closed, self._busy = current_thread(), Event(), False
         self._last_operation = 0
@@ -160,6 +197,16 @@ class FunctionToolWorkerCallbacks:
         self._pending: ValidatedToolProposal | None = None
         self._failure_kind: str | None = None
         custody._worker_callbacks_attached = True
+
+    def attach_document(self, grant, prepared, turn, claim):
+        from .app_document import AppDocumentRun
+        app = AppDocumentRun(grant, self, prepared, turn, claim)
+        self._app = app
+        self._model._bound.app_run = app
+        self._protocol = FunctionToolProtocolState(
+            [item.definition.payload for item in self._definitions] + app.definitions,
+            maximum_model_rounds=self._custody._maximum_model_rounds, unified=True,
+        )
 
     def invoke_model(self, *, operation_ordinal, payload, resolved_layout):
         """Immediate adapter path; a live host must use its final delivery window."""
@@ -256,7 +303,14 @@ class FunctionToolWorkerCallbacks:
             if type(response) is ModelUnifiedToolProposal:
                 if self._unified is None:
                     raise ValueError("unified_tool_custody_unavailable")
-                if self._unified.contains(response.tool_alias):
+                if self._app is not None and response.tool_alias in self._app.tools:
+                    if self._app.tools[response.tool_alias].accepts_arguments(response.arguments_json):
+                        frame = self._app.admit(response, result.move.id, self._protocol.proposals + 1)
+                        frame = validate_worker_tool_model_response(frame, self._protocol.definitions)
+                        self._protocol.observe(operation, frame)
+                        return frame
+                    response = ModelMalformedProposal("proposal_malformed")
+                elif self._unified.contains(response.tool_alias):
                     try:
                         frame = self._unified.admit(
                             proposal=response,
@@ -435,6 +489,11 @@ class FunctionToolWorkerCallbacks:
         try:
             value = bounded_json_value(payload, maximum_bytes=524_288)
             self._protocol.admit("tool_use", value)
+            if self._app is not None and self._app.pending:
+                frame = validate_worker_tool_response(self._app.invoke(value))
+                self._protocol.observe("tool_use", frame)
+                self._check()
+                return frame
             proposal = self._pending
             if proposal is None:
                 raise ValueError
@@ -558,6 +617,8 @@ class FunctionToolWorkerCallbacks:
         self._closed.set()
         if current_thread() is self._thread and self._unified is not None:
             self._unified.close()
+        if self._app is not None:
+            self._app.close()
         self._rejections.close()
         self._presenter.close()
         self._executor.close()

@@ -186,12 +186,19 @@ def _invoke_agent_run_from_local_http_with_id(
     _preparation=None,
 ) -> AgentRunInvocationResult:
     if _preparation is not None and current_http_preparation(_preparation):
-        if (_preparation.runtime_loading_result is not runtime_loading_result or _preparation._storage_provider is not storage_provider
-                or _preparation.decision.origin != LOCAL_HTTP_COMMAND_ORIGIN or _preparation.app_home != home
-                or _preparation.request.payload != request_payload or _preparation.requested_agent_provider_id != agent_provider_id
-                or _preparation.requested_model_provider_id != model_provider_id or _preparation.selected_model_id != model_id
-                or _preparation.execution_profile != execution_profile or _preparation.vault is not vault
-                or _preparation.source_roots != tuple(plugin_source_roots)):
+        if (
+            _preparation.runtime_loading_result is not runtime_loading_result
+            or _preparation._storage_provider is not storage_provider
+            or _preparation.decision.origin != LOCAL_HTTP_COMMAND_ORIGIN
+            or _preparation.app_home != home
+            or _preparation.request.payload != request_payload
+            or _preparation.requested_agent_provider_id != agent_provider_id
+            or _preparation.requested_model_provider_id != model_provider_id
+            or _preparation.selected_model_id != model_id
+            or _preparation.execution_profile != execution_profile
+            or _preparation.vault is not vault
+            or _preparation.source_roots != tuple(plugin_source_roots)
+        ):
             raise ValueError("Reserved Agent Run differs from its prepared request.")
         return _invoke_prepared_agent_run(_preparation, agent_run_invocation_id=agent_run_invocation_id,
             activity_sink=activity_sink, conversation_history_source=conversation_history_source, reserved=True)
@@ -520,6 +527,7 @@ def _invoke_prepared_agent_run(
             except AgentRunModelAuthorityRejected:
                 raise AgentRunConversationHistoryAuthorityDenied from None
 
+        revalidate_history_materialization.model_scope = prepared.model_authority_scope
         history_materialization_authority_revalidator = revalidate_history_materialization
         history_authority_revalidator = revalidate_history_before_model_custody
 

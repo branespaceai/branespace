@@ -1,0 +1,295 @@
+"""A signed window review feeds the ordinary Web Agent and its canonical conversation."""
+
+import base64
+import hmac
+import json
+import shutil
+import unittest
+from contextlib import ExitStack
+from threading import Event, Thread
+from unittest.mock import patch
+from uuid import uuid4
+
+from branespace.app.runtime.storage.selection import select_core_storage
+from branespace.app.server.features.agents.agent_sessions.function_tools import (
+    AppFunctionToolWebEndpoint,
+)
+from branespace.app.server.features.extensions.plugin_views.composition import AppPluginViewEndpoint
+from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
+    execute_function_tool_web_turn,
+)
+from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
+from branespace.kernel.domain.tools.agent.authority.scopes import UNIFIED_FUNCTION_TOOLS_PROFILE
+from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
+    FunctionToolWebEndpointUnavailable,
+)
+from tests.contract.extensions.catalogs.manifests.test_plugin_view_types_manifest import (
+    BOARD_FIXTURE,
+)
+from tests.integration.agents.function_tool_approval.worker import test_remote_worker as worker
+from tests.integration.agents.function_tool_preparation.coordinators import (
+    test_coordinator as coordinator,
+)
+from tests.integration.agents.function_tool_preparation.profiles import test_preparation as profile
+from tests.integration.agents.function_tool_preparation.submissions import (
+    test_submission as submission,
+)
+from tests.integration.extensions.plugin_views.test_plugin_view_catalog import _activate
+
+WORKER = worker.WORKER_SOURCE.replace(
+    "transcript = None",
+    """instructions = context.seal_transient_blocks(({'type':'text','text':
+        'Use app.describe first and app.propose to stage the requested change. '
+        'Use validation feedback to correct a rejected preview. Leave Apply and Save to the person.'},))
+    transcript = None""",
+).replace(
+    "context.invoke_bound_tool_model_inference(",
+    "context.invoke_bound_instruction_tool_model_inference(instructions=instructions, ",
+)
+
+
+def reviewed_window(case, fixture, roles, app, registry):
+    """Install the real manifest and accept exactly what the trusted presenter renders."""
+    h = fixture.f.harness
+    spec = json.loads((app / "plugin.json").read_text())
+    apps = h.root
+
+    provider = case.enterContext(select_core_storage(h.home)).conversation_storage()
+    selectors = fixture.f.role_selectors()
+    endpoint = AppFunctionToolWebEndpoint(
+        app_home=h.home,
+        plugin_source_roots=selectors["plugin_source_roots"],
+        mounted_runtime=selectors["mounted_runtime"],
+        remote_catalog=selectors["remote_catalog"],
+        presenter_registry=registry,
+        shell_origin=fixture.web_session.shell_origin,
+        computer_process_gates=None,
+        storage_provider=provider,
+    )
+    case.addCleanup(endpoint.close)
+    catalog = AppPluginViewEndpoint(
+        app_home=h.home, plugin_source_roots=(apps,), storage_provider=provider
+    )
+    (view,) = (
+        v
+        for v in catalog.list_view_types().view_types
+        if v["declaring_plugin_id"] == spec["id"] and v["bridge_version"] == 6
+    )
+    coordinate = {
+        k: view[k]
+        for k in (
+            "declaring_plugin_id",
+            "plugin_version",
+            "view_type_id",
+            "declaration_digest",
+            "manifest_digest",
+            "activation_lifecycle_revision",
+            "runtime_artifact_revision",
+        )
+    }
+    surface = dict(
+        session_id=fixture.session_id,
+        presenter_session_id=fixture.web_session.presenter_session_id,
+        shell_origin=fixture.web_session.shell_origin,
+        authority_scope=f"app_home:{h.home}",
+    )
+    choice = {
+        k: selectors[k]
+        for k in (
+            "preset_id",
+            "expected_revision",
+            "delegation_lifetime_seconds",
+            "computer_allowance",
+        )
+    }
+    document = dict(label=spec["name"], mount=str(uuid4()), epoch=1, coordinate=coordinate)
+
+    def action(name, **data):
+        return endpoint.workspace_document(action=name, data=data, **surface)
+
+    packet = action("review", document=document, **choice)
+    case.assertEqual(packet["review"]["recipients"], packet["review"]["new_recipients"])
+    key = base64.urlsafe_b64decode(fixture.web_session.presenter_session_key + "=")
+    signed = dict(
+        review_id=packet["review"]["review_id"],
+        signature=hmac.digest(
+            key,
+            b"core.workspace.app_recipient_review.v1\0" + packet["fingerprint"].encode(),
+            "sha256",
+        ).hex(),
+    )
+    with case.assertRaises(FunctionToolWebEndpointUnavailable):
+        action("accept", review_id=signed["review_id"], signature="0" * 64)
+    grant_id = action("accept", **signed)["grant"]
+    with case.assertRaises(FunctionToolWebEndpointUnavailable):
+        action("accept", **signed)
+    case.assertEqual(action("review", document=None, **choice), {"review": None})
+    identity = (
+        fixture.session_id,
+        surface["presenter_session_id"],
+        surface["authority_scope"],
+        surface["shell_origin"],
+    )
+    return endpoint._documents.get(grant_id, identity), action
+
+
+class WorkspaceAgentTurnTests(unittest.TestCase):
+    def test_reviewed_document_reaches_model_as_tool_data_and_only_stages_a_preview(self):
+        self.exercise()
+
+    def test_rejected_model_call_after_a_preview_can_replan_and_finish(self):
+        self.exercise(reject_after_preview=True)
+
+    def exercise(
+        self,
+        *,
+        app=BOARD_FIXTURE,
+        deliver=None,
+        setup=None,
+        reject_after_preview=False,
+        goal="Inspect the board and preview a card.",
+    ):
+        fixture = coordinator.FunctionToolWebCoordinatorTests()
+        self.addCleanup(fixture.doCleanups)
+        case = profile.FunctionToolProfilePreparationTests
+        FunctionToolSubmissionTests = submission.FunctionToolSubmissionTests
+        original_harness = case.harness
+        install = case.install_native
+
+        def install_before_mount(owner, harness):
+            spec = json.loads((app / "plugin.json").read_text())
+            shutil.copytree(
+                app,
+                harness.root / app.name,
+                ignore=shutil.ignore_patterns("node_modules", "ui", ".git", "scripts"),
+            )
+            self.assertTrue(_activate(harness.home, harness.root, plugin_id=spec["id"]).activated)
+            return install(owner, harness)
+
+        submit = FunctionToolSubmissionTests.submit_web
+        roles_factory = FunctionToolSubmissionTests.web_roles
+        attached = {}
+
+        def web_roles(owner):
+            roles, registry = roles_factory(owner)
+            attached["registry"] = registry
+            return roles, registry
+
+        def prepare(owner, roles):
+            grant, action = reviewed_window(self, owner, roles, app, attached["registry"])
+            attached.update(grant=grant, action=action)
+            return submit(owner, roles, text_blocks=(goal,))
+
+        with ExitStack() as overrides:
+            if setup:
+                setup(overrides)
+            overrides.enter_context(
+                patch.object(
+                    case,
+                    "harness",
+                    lambda obj, **kw: original_harness(
+                        obj, **(kw | {"profile": UNIFIED_FUNCTION_TOOLS_PROFILE, "native": True})
+                    ),
+                )
+            )
+            overrides.enter_context(patch.object(case, "install_native", install_before_mount))
+            overrides.enter_context(
+                patch.object(FunctionToolSubmissionTests, "web_roles", web_roles)
+            )
+            overrides.enter_context(
+                patch.object(FunctionToolSubmissionTests, "submit_web", prepare)
+            )
+            overrides.enter_context(patch.object(worker, "WORKER_SOURCE", WORKER))
+            fixture.setUp()
+        grant, action = attached["grant"], attached["action"]
+        if deliver is None:
+            first_app = 1 + len(
+                fixture.f.prepared.profile.record.document.function_tool_bindings.bindings
+            )
+            fixture.h.set_response(
+                [
+                    {
+                        "schema_version": 2,
+                        "response_kind": "tool_proposal",
+                        "proposal": {
+                            "tool_alias": f"tool_{first_app:04}",
+                            "arguments_json": '{"page":"selection"}',
+                        },
+                    },
+                    {
+                        "schema_version": 2,
+                        "response_kind": "tool_proposal",
+                        "proposal": {
+                            "tool_alias": f"tool_{first_app + 1:04}",
+                            "arguments_json": '{"change":"Amber"}',
+                        },
+                    },
+                    *(
+                        [
+                            {
+                                "schema_version": 2,
+                                "response_kind": "malformed_proposal",
+                                "malformed_reason": "proposal_mixed_output",
+                            }
+                        ]
+                        if reject_after_preview
+                        else []
+                    ),
+                    dict(worker.FINAL, schema_version=2),
+                ]
+            )
+        replies = []
+        errors = []
+        stopped = Event()
+
+        def pump():
+            try:
+                while not stopped.is_set():
+                    call = action("poll", grant=grant.id)["call"]
+                    if call is None:
+                        continue
+                    if deliver:
+                        response = deliver(call)
+                    elif call["operation"] == "describe":
+                        response = dict(
+                            status="described",
+                            revision="one",
+                            preview_id=None,
+                            payload='{"cards":["private unsaved card"]}',
+                        )
+                    else:
+                        response = dict(status="previewed", revision="one", preview_id=call["id"])
+                    replies.append(response["status"])
+                    action("reply", grant=grant.id, call_id=call["id"], reply=response)
+            except Exception as exc:
+                if not stopped.is_set():
+                    errors.append(type(exc).__name__)
+
+        browser = Thread(target=pump, daemon=True)
+        browser.start()
+        try:
+            result = execute_function_tool_web_turn(
+                fixture.initialized.custody, presenter_ready=lambda **_: None, app_document=grant
+            )
+        finally:
+            stopped.set()
+            grant.close()
+            browser.join(10)
+        self.assertFalse(errors, errors)
+        self.assertIs(
+            result.state,
+            AgentSessionTurnState.COMPLETED,
+            (
+                str(result.state),
+                result.reason_code if hasattr(result, "reason_code") else "",
+                replies,
+            ),
+        )
+        self.assertIn("described", replies)
+        self.assertIn("previewed", replies)
+        self.assertFalse(fixture.h.computer_calls.exists())
+        if deliver is None:
+            self.assertIn(
+                "private unsaved card", json.dumps(fixture.h.requests()[1]["tool_exchange"])
+            )
+            self.assertNotIn("private unsaved card", repr(fixture.h.events.list_events()))

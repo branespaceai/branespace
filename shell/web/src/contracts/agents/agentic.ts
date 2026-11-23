@@ -770,6 +770,7 @@ export interface AgenticViewOperations {
 }
 
 export interface AgenticHostOperations {
+  setWorkspaceDocument?(session?:string, document?:import("../plugins/workspaceDocument").WorkspaceDocument):void;
   readonly sessionWorkspace: AgentSessionWorkspaceOperations;
   bindAgenticView(attribution: AgenticViewAttribution): AgenticViewOperations;
 }

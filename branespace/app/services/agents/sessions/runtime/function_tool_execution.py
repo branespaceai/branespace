@@ -204,6 +204,7 @@ def execute_function_tool_web_turn(
     live_control_ready=None,
     answer_snapshot_publisher=None,
     model_input_capture=None,
+    app_document=None,
 ):
     """Use the Web presenter while preserving the same canonical output boundary."""
     options = (
@@ -214,6 +215,8 @@ def execute_function_tool_web_turn(
             "computer_presenter_factory": computer_presenter_factory,
         }
     )
+    if app_document is not None:
+        options["app_document"] = app_document
     if live_control_ready is not None:
         options["live_control_ready"] = live_control_ready
     return _execute_turn(

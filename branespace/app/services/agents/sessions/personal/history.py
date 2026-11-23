@@ -2,6 +2,10 @@
 
 from dataclasses import replace
 
+from branespace.app.services.agents.sessions.context.app_history import (
+    from_model_scope,
+    require_shared,
+)
 from branespace.app.services.agents.sessions.context.history import (
     _materialize_bounded_conversation_history,
     complete_history_before,
@@ -84,6 +88,11 @@ def read_bounded_conversation_history(
         # Runtime publication and both exact grants are checked by the
         # trusted invocation owner in this very writer before object access.
         authority_revalidator(context.session, context.scope)
+        require_shared(
+            context.session,
+            claimed.conversation_id,
+            lambda: (from_model_scope(context.session, authority_revalidator.model_scope.payload),),
+        )
         records = complete_history_before(
             context.turns,
             conversation_id=claimed.conversation_id,

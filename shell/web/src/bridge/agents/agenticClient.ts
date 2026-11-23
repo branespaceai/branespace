@@ -232,6 +232,7 @@ export function createAgenticHostOperations(
 
   const operations: AgenticHostOperations = Object.freeze({
     sessionWorkspace,
+    setWorkspaceDocument: functionTools?.setWorkspaceDocument,
     bindAgenticView(attribution: AgenticViewAttribution, receipts: AgenticViewReceiptCustody = {}): AgenticViewOperations {
       const exactAttribution = validateAttribution(attribution);
       const routed = functionTools?.bindRoutingView?.(exactAttribution);
@@ -325,6 +326,7 @@ export function createAgenticHostOperations(
           return getAgentSessionArtifactContent(client, options);
         },
         submitAgentSessionTurn(options) {
+          functionTools?.requireStandaloneChat?.(options.sessionId);
           if (!active) throw new Error("Agent session turn submission is unavailable.");
           let presenterSessionId: string | undefined;
           if (options.sequentialPresetId !== undefined) {

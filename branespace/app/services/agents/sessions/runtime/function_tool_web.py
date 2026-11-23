@@ -179,12 +179,7 @@ class _InitialDecision:
 
 
 class FunctionToolWebTurn:
-    """One submitted turn, one owner thread and one queued initial decision.
-
-    Construction validates the bounded request but starts no thread or effect.
-    The composition host bounds the number of these owners. Repeated submit
-    reads this same owner's acknowledgement; it never starts another worker.
-    """
+    """One bounded turn owner retains the queued decision and acknowledges duplicate submissions."""
 
     def __init__(
         self,
@@ -213,6 +208,7 @@ class FunctionToolWebTurn:
         model_input_capture=None,
         _routing_attempt_id=None,
         _routing_parent_key=None,
+        app_document=None,
     ):
         self._home = resolve_home(home)
         self._roots, self._mounted = tuple(plugin_source_roots), mounted_runtime
@@ -221,6 +217,7 @@ class FunctionToolWebTurn:
         self._model_input_capture = model_input_capture
         self._routing_attempt_id = _routing_attempt_id
         self._routing_parent_key = _routing_parent_key
+        self._app_document = app_document
         self._computer_presenter = None
         self._artifact_presenter = None
         self._live_control = None
@@ -631,6 +628,7 @@ class FunctionToolWebTurn:
                     )
                     terminal = execute_function_tool_web_turn(
                         custody,
+                        **({"app_document": self._app_document} if self._app_document else {}),
                         accepted_submission=submitted,
                         presenter_ready=self._presenter_ready,
                         artifact_presenter_ready=self._artifact_presenter_ready,
