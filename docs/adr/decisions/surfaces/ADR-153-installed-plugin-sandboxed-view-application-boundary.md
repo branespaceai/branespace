@@ -6,6 +6,20 @@ Date: 2026-08-29
 
 Accepted
 
+Amended in place on 2026-11-23 with ADR-159 for a general opt-in workspace
+app Agent SDK. The view declares two bounded, same-manifest capability
+contracts, `describe` and `propose`. Their schemas and domain meaning belong
+to the app. A trusted Shell presenter connects one verified mount and open
+document to an ordinary conversation after the person reviews its actual model
+recipients. The frame may answer correlated requests and stage a preview.
+Applying the preview and saving are separate human actions. Code running inside
+the frame is trusted to implement its own document semantics. It receives no
+Profile, transcript, provider connection, bearer or general capability invoker.
+Document replacement, close, revocation, release drift or recipient change
+invalidate the binding. Window loss after delivery preserves uncertain outcomes.
+Workspace-v5 file and worker rules apply to the opt-in version. Ordinary v5
+mounts keep their original closed protocol and public API.
+
 Amended in place on the owner's 2026-10-25 instruction, coordinated with
 ADR-118: an opt-in v5 workspace app may present human-directed physical-file
 actions, read verified packaged resources and use dedicated browser workers.
@@ -94,6 +108,17 @@ opaque-origin frames, and remote web apps have materially different tradeoffs,
 and the existing ADRs intentionally defer this choice.
 
 ## Decision
+
+### Live documents in installed workspace apps (v6)
+
+The optional `branespace.sandbox_view.bridge.v6` workspace view retains the
+v5 file and worker boundary. Its `agent_access` names the app's same-manifest
+`describe` and `propose` contracts. One private port connects the trusted
+presenter to one exact-release mount. Replacing the open document retires its
+callbacks and outstanding previews. The editor owns its draft, revision,
+validation, human Apply and Discard, and separate trusted Save. The presenter
+owns the conversation and recipient review under ADR-159. No conversation
+token, transcript or model connection is handed to the installed view.
 
 ### Interactive Workspace Apps (v5, 2026-10-25)
 

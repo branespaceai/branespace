@@ -16,6 +16,7 @@ import type {
   AgenticViewOperations,
 } from "../../../contracts/agents/agentic";
 import type { PluginViewOperations } from "../../../contracts/plugins/pluginViews";
+import { SandboxedPluginViewController } from "../../pluginViews/sandboxedPluginView";
 import { ShellCompositionWorkspace, WorkspaceViewPane } from "./ShellCompositionWorkspace";
 import {
   activeDisposers,
@@ -149,6 +150,8 @@ describe("Shell contribution workspace", () => {
     });
 
     await waitFor(() => document.body.querySelectorAll(".agentic-workspace").length === 1);
+    expect(pluginViews.listPluginViewTypes).not.toHaveBeenCalled();
+    expect(pluginViews.readPluginViewAsset).not.toHaveBeenCalled();
     const picker = viewMenuTrigger(host);
     expect(picker).not.toBeNull();
     expect(picker?.getAttribute("aria-expanded")).toBe("false");
@@ -198,6 +201,40 @@ describe("Shell contribution workspace", () => {
     await waitFor(() => document.body.querySelectorAll("[role='tab']").length === 1);
     expect(sessionWorkspace.archiveAgentSession).not.toHaveBeenCalled();
     expect(pluginViews.readPluginViewAsset).not.toHaveBeenCalled();
+  });
+
+  test("an opted-in app opens and hides the same conversation beside its mounted document", async () => {
+    const view = {
+      ...installedViewDescriptor(), bridgeVersion: 6 as const, placement: "workspace" as const,
+      recordAccess: [], agentAccess: { describe: "board.inspect.v1", propose: "board.preview.v1" },
+    };
+    const pluginViews = {
+      listPluginViewTypes: vi.fn(async () => ({ schemaVersion: 1 as const, viewTypes: [view] })),
+      readPluginViewAsset: vi.fn<PluginViewOperations["readPluginViewAsset"]>(),
+    };
+    const mount = vi.spyOn(SandboxedPluginViewController.prototype, "mount").mockResolvedValue();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const dispose = render(() => <ShellCompositionWorkspace
+      agenticHost={agenticHost()} domainRecords={emptyDomainRecordOperations()} pluginViews={pluginViews}
+    />, host);
+    try {
+      const conversation = await waitForElement<HTMLElement>(host, ".agentic-workspace");
+      const menu = openViewMenu(host);
+      await waitFor(() => Array.from(menu.querySelectorAll('[role="menuitem"] strong'))
+        .some(choice => choice.textContent === view.title));
+      chooseViewType(host, view.title);
+      queryButton(host, "Authorize exact release and open")!.click();
+      await waitFor(() => !!queryButton(host, "Open conversation"));
+      queryButton(host, "Open conversation")!.click();
+      const panes = () => host.querySelectorAll(".workspace-pane:not([hidden])").length;
+      await waitFor(() => panes() === 2);
+      expect(host.querySelector(".agentic-workspace")).toBe(conversation);
+      expect(sessionWorkspace.createAgentSession).not.toHaveBeenCalled();
+      queryButton(host, "Hide conversation")!.click();
+      expect(panes()).toBe(1);
+      expect(mount).toHaveBeenCalledOnce();
+    } finally { dispose(); host.remove(); mount.mockRestore(); }
   });
 
   test("restores tab summaries without mounting unvisited sessions and retains visited drafts", async () => {

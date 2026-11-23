@@ -2,6 +2,7 @@ import { scheduledModuleDescriptor } from "../../../modules/scheduled/descriptor
 import { Button } from "@brane-uikit";
 import { createWorkspaceAlerts } from "../../notifications/workspaceAlerts";
 import type { ShellCompositionWorkspaceProps, WorkspaceAuthorityState } from "./workspaceContracts";
+import { createConversationDock } from "../appAgent/conversationDock";
 import {
   For,
   Show,
@@ -272,6 +273,16 @@ export function ShellCompositionWorkspace(
     activateWorkspaceView,
     scheduleTabScrollStateUpdate,
   } = navigation;
+  const appChat = createConversationDock({
+    activeApp: activePluginViewId,
+    appAvailable: id => pluginViewInstances().get(id)?.state === "mounted" && currentAuthorityState() === "active" && !safeMode(),
+    conversationView: () => {
+      const id = views.activeViewId;
+      return id && sessionIdForView(viewSnapshots().get(id)) ? id : undefined;
+    },
+    openConversation: () => openAgenticView(false),
+    showApp: id => activateWorkspaceView(id, false),
+  });
   const archiveDialog = createArchivedSessionDialog({
     archivedSessionSummaries,
     sessionChanging,
@@ -892,7 +903,7 @@ export function ShellCompositionWorkspace(
           </div>
         }
       >
-        <div class="workspace-deck">
+        <div class="workspace-deck" classList={{ "workspace-deck--app-conversation": !!appChat.visible() }}>
           <For each={workspaceViewIds()}>
             {(viewId) => {
               const pluginInstance = () => pluginViewInstances().get(viewId);
@@ -905,8 +916,8 @@ export function ShellCompositionWorkspace(
                       interactive={currentAuthorityState() === "active"}
                       snapshot={viewSnapshots().get(viewId)}
                       active={
-                        activePluginViewId() === undefined &&
-                        viewSnapshots().get(viewId)?.active === true
+                        appChat.visible() === viewId || (activePluginViewId() === undefined &&
+                        viewSnapshots().get(viewId)?.active === true)
                       }
                       views={views}
                     />
@@ -915,6 +926,8 @@ export function ShellCompositionWorkspace(
                   {(instance) => (
                     <PluginWorkspaceViewPane
                       instance={instance()}
+                      onToggleConversation={props.agenticHost?.sessionWorkspace ? () => void appChat.toggle(viewId) : undefined}
+                      conversationOpen={activePluginViewId() === viewId && !!appChat.visible()}
                       active={activePluginViewId() === viewId}
                       onAuthorize={() => void installedViews.authorize(viewId)}
                       pending={installedViews.pending(instance().view)}

@@ -24,6 +24,17 @@ def _decision() -> str:
 
 
 class AcceptedSandboxedPluginViewAdrTests(unittest.TestCase):
+    def test_live_app_sdk_and_run_decisions_share_one_explicit_boundary(self) -> None:
+        view = _decision()
+        records = {number: contents for number, _, contents in adr_records()}
+        agent = " ".join(markdown_section(records["159"], "Decision").split())
+        self.assertIn("branespace.sandbox_view.bridge.v6", view)
+        self.assertIn("same-manifest `describe` and `propose` contracts", view)
+        self.assertIn("Replacing the open document retires its callbacks", view)
+        self.assertIn("approved recipients, Profile, exact app release and live document", agent)
+        self.assertIn("Only a human action can commit it to the document", agent)
+        self.assertIn("Unattached Runs perform no app discovery or polling", agent)
+
     def test_adr_is_accepted_with_exact_reciprocal_amendments(self) -> None:
         adr = ADR_FILE.read_text(encoding="utf-8")
         records = {number: contents for number, _, contents in adr_records()}

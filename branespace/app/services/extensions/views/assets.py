@@ -67,7 +67,7 @@ def validate_plugin_view_artifact_snapshot(
             path=declaration.script_path,
             maximum_bytes=(
                 MAX_PLUGIN_VIEW_APPLICATION_SCRIPT_BYTES
-                if declaration.bridge_version == 5
+                if declaration.bridge_version in (5, 6)
                 else MAX_PLUGIN_VIEW_SCRIPT_BYTES
             ),
             artifact=script_artifact,

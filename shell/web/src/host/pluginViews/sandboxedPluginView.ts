@@ -1,10 +1,12 @@
+import { isWorkspaceAppVersion } from "../../contracts/plugins/pluginViews";
 import {
-  SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3, SANDBOX_VIEW_PROTOCOL_V4, SANDBOX_VIEW_PROTOCOL_V5,
+  SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3, SANDBOX_VIEW_PROTOCOL_V4, SANDBOX_VIEW_PROTOCOL_V5, SANDBOX_VIEW_PROTOCOL_V6,
   SANDBOX_VIEW_HOST_PROTOCOL, parseRequest, safeRequestAddress, isReadyMessage,
   messageWithinBound, hostMessage, acceptV5RequestSequence, type ParsedRequest, type SandboxViewMethod,
 } from "./sandboxViewProtocol";
-export { SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3, SANDBOX_VIEW_PROTOCOL_V4, SANDBOX_VIEW_PROTOCOL_V5, SANDBOX_VIEW_HOST_PROTOCOL } from "./sandboxViewProtocol";
+export { SANDBOX_VIEW_PROTOCOL, SANDBOX_VIEW_PROTOCOL_V2, SANDBOX_VIEW_PROTOCOL_V3, SANDBOX_VIEW_PROTOCOL_V4, SANDBOX_VIEW_PROTOCOL_V5, SANDBOX_VIEW_PROTOCOL_V6, SANDBOX_VIEW_HOST_PROTOCOL } from "./sandboxViewProtocol";
 import { PluginFileHost } from "./pluginFileHost";
+import { LiveAppDocument } from "../workspace/appAgent/liveAppDocument";
 import type { Disposable } from "../../composition/contracts";
 import type {
   DomainRecord,
@@ -99,6 +101,7 @@ export interface SandboxedPluginViewOptions {
     read(signal: AbortSignal): Promise<Readonly<Record<string, JsonValue>>>;
   };
   readonly onTerminated?: (message: string) => void;
+  readonly onAgentDocument?: (document: LiveAppDocument | undefined) => void;
   /** Test seam retained inside the trusted host; never exposed to a plugin. */
   readonly postHostChallenge?: (
     target: Window,
@@ -133,6 +136,8 @@ export class SandboxedPluginViewController implements Disposable {
   #inFlight = 0;
   #lastSequence = 0;
   #fileHost: PluginFileHost | undefined;
+  #agentDocument: LiveAppDocument | undefined;
+  #documentEpoch = 0;
   #handshakeTimer: number | undefined;
   #mountResolve: (() => void) | undefined;
   #mountReject: ((reason?: unknown) => void) | undefined;
@@ -141,7 +146,8 @@ export class SandboxedPluginViewController implements Disposable {
   constructor(readonly options: SandboxedPluginViewOptions) {}
 
   private get protocol(): string {
-    return this.options.view.bridgeVersion === 5 ? SANDBOX_VIEW_PROTOCOL_V5 :
+    return this.options.view.bridgeVersion === 6 ? SANDBOX_VIEW_PROTOCOL_V6 :
+      this.options.view.bridgeVersion === 5 ? SANDBOX_VIEW_PROTOCOL_V5 :
       this.options.view.bridgeVersion === 4 ? SANDBOX_VIEW_PROTOCOL_V4 :
       this.options.view.bridgeVersion === 3 ? SANDBOX_VIEW_PROTOCOL_V3 :
       this.options.view.bridgeVersion === 2 ? SANDBOX_VIEW_PROTOCOL_V2 : SANDBOX_VIEW_PROTOCOL;
@@ -187,7 +193,7 @@ export class SandboxedPluginViewController implements Disposable {
     iframe.setAttribute("sandbox", "allow-scripts");
     iframe.referrerPolicy = "no-referrer";
     iframe.src = exactPluginViewHostUrl(window.location, this.options.view);
-    if (this.options.view.bridgeVersion === 5) this.#fileHost = new PluginFileHost({
+    if (isWorkspaceAppVersion(this.options.view.bridgeVersion)) this.#fileHost = new PluginFileHost({
       view: this.options.view, signal: this.#abort.signal,
       isCurrent: async () => {
         if (this.#disposed) return false;
@@ -220,6 +226,9 @@ export class SandboxedPluginViewController implements Disposable {
     if (this.#disposed) return;
     this.#disposed = true;
     this.#abort.abort();
+    this.#agentDocument?.close();
+    if (this.#agentDocument) this.options.onAgentDocument?.(undefined);
+    this.#agentDocument = undefined;
     this.#fileHost?.dispose();
     this.#fileHost = undefined;
     this.#appearanceSubscription?.dispose();
@@ -328,7 +337,7 @@ export class SandboxedPluginViewController implements Disposable {
       mount_nonce: this.#mountNonce,
       view_type_id: this.options.view.viewTypeId,
       script_bytes_base64: scriptBytesBase64,
-      ...(this.options.view.bridgeVersion === 5 ? { file_access: this.options.view.fileAccess ?? [], worker_access: this.options.view.workerAccess ?? false } : {}),
+      ...(isWorkspaceAppVersion(this.options.view.bridgeVersion) ? { file_access: this.options.view.fileAccess ?? [], worker_access: this.options.view.workerAccess ?? false } : {}),
       ...(this.options.view.bridgeVersion === undefined ? {} : { application_protocol: this.protocol }),
       ...(this.#styleBytesBase64 === undefined
         ? {}
@@ -338,8 +347,13 @@ export class SandboxedPluginViewController implements Disposable {
 
   private onMessage(value: unknown): void {
     if (this.#disposed) return;
-    if (this.#ready && this.options.view.bridgeVersion === 5) {
+    if (this.#ready && isWorkspaceAppVersion(this.options.view.bridgeVersion)) {
       const envelope = value as Record<string, unknown> | null;
+      if (this.protocol === SANDBOX_VIEW_PROTOCOL_V6 && envelope?.protocol === this.protocol &&
+          envelope.mount_nonce === this.#mountNonce && envelope.kind === "agent_document") {
+        this.observeAgentDocument(envelope);
+        return;
+      }
       if (envelope && envelope.protocol === this.protocol && envelope.mount_nonce === this.#mountNonce &&
           envelope.kind === "terminate" && Object.keys(envelope).length === 3) {
         this.fail("The installed plugin app closed its connection.");
@@ -386,7 +400,7 @@ export class SandboxedPluginViewController implements Disposable {
       this.postError(safelyAddressed, "invalid_request", "The view request is invalid.");
       return;
     }
-    if (this.options.view.bridgeVersion !== 5) {
+    if (!isWorkspaceAppVersion(this.options.view.bridgeVersion)) {
       if (this.#seenRequestIds.has(request.requestId)) {
         this.postError(request.requestId, "invalid_request", "The request identity was already used.");
         return;
@@ -405,6 +419,25 @@ export class SandboxedPluginViewController implements Disposable {
     void this.executeRequest(request).finally(() => {
       this.#inFlight -= 1;
     });
+  }
+
+  private observeAgentDocument(message: Record<string, unknown>): void {
+    const { label, epoch } = message;
+    if (!this.#port || !this.options.view.agentAccess || Object.keys(message).length !== 5 ||
+        typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch <= this.#documentEpoch ||
+        (label !== null && (typeof label !== "string" || !label.trim() || label.length > 128 ||
+          /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/u.test(label))) ||
+        !this.acceptRate()) {
+      this.fail("The app reported an invalid document change.");
+      return;
+    }
+    this.#documentEpoch = epoch;
+    this.#agentDocument?.close();
+    this.#agentDocument = label === null ? undefined : new LiveAppDocument(
+      this.options.view, label, epoch, this.#mountNonce, this.#port,
+      (signal) => this.revalidateCurrent(signal),
+    );
+    this.options.onAgentDocument?.(this.#agentDocument);
   }
 
   private async executeRequest(request: ParsedRequest): Promise<void> {
@@ -438,7 +471,7 @@ export class SandboxedPluginViewController implements Disposable {
       }
       if (request.method === "files.open" || request.method === "files.save" || request.method === "files.export" || request.method === "files.release") {
         const permission = request.method === "files.release" ? "save" : request.method.slice("files.".length) as "open" | "save" | "export";
-        if (this.options.view.bridgeVersion !== 5 || !this.options.view.fileAccess?.includes(permission) || !this.#fileHost)
+        if (!isWorkspaceAppVersion(this.options.view.bridgeVersion) || !this.options.view.fileAccess?.includes(permission) || !this.#fileHost)
           throw new NotFoundError();
         const result = await this.#fileHost.invoke(request, controller.signal);
         if (this.#disposed) return;
@@ -455,7 +488,7 @@ export class SandboxedPluginViewController implements Disposable {
       }
       if (request.method === "assets.read") {
         const asset = this.options.view.assets.find(item => item.resourceId === request.resourceId && (item.role === "worker" || item.role === "data"));
-        if (this.options.view.bridgeVersion !== 5 || !asset || (asset.role === "worker" && !this.options.view.workerAccess)) throw new NotFoundError();
+        if (!isWorkspaceAppVersion(this.options.view.bridgeVersion) || !asset || (asset.role === "worker" && !this.options.view.workerAccess)) throw new NotFoundError();
         const response = await this.options.pluginViews.readPluginViewAsset({ view: this.options.view, asset, signal: controller.signal });
         const bytes = await verifyAssetBytes(response.bytesBase64, asset.sizeBytes, asset.contentDigest);
         if (asset.role === "worker") new TextDecoder("utf-8", { fatal: true }).decode(bytes);
@@ -825,7 +858,7 @@ function readBridgeResult(record: DomainRecord): unknown {
 }
 
 export function exactPluginViewHostUrl(location: Location = window.location, view?: PluginViewTypeDescriptor): string {
-  const path = view?.bridgeVersion === 5 ? (view.workerAccess ? "/plugin-worker-app-host.html" : "/plugin-app-host.html") : SANDBOX_VIEW_HOST_PATH;
+  const path = view && isWorkspaceAppVersion(view.bridgeVersion) ? (view.workerAccess ? "/plugin-worker-app-host.html" : "/plugin-app-host.html") : SANDBOX_VIEW_HOST_PATH;
   const url = new URL(path, location.href);
   if (
     url.origin !== location.origin ||

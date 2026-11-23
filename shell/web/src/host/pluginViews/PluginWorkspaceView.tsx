@@ -1,9 +1,11 @@
+import { isWorkspaceAppVersion } from "../../contracts/plugins/pluginViews";
 import { Button } from "@brane-uikit";
 import { For, Show, onCleanup } from "solid-js";
 
 import type { PluginViewTypeDescriptor } from "../../contracts/plugins/pluginViews";
 import { UiLoadingIndicator } from "../ui/UiPrimitives";
 import type { PendingMemoryForget } from "./pluginOperationHost";
+import type { LiveAppDocument } from "../workspace/appAgent/liveAppDocument";
 
 export type PluginWorkspaceViewState =
   | "consent"
@@ -16,6 +18,7 @@ export interface PluginWorkspaceViewInstance {
   readonly view: PluginViewTypeDescriptor;
   readonly state: PluginWorkspaceViewState;
   readonly error?: string;
+  readonly document?: LiveAppDocument;
 }
 
 interface PluginWorkspaceViewPaneProps {
@@ -26,6 +29,8 @@ interface PluginWorkspaceViewPaneProps {
   readonly onAuthorize: () => void;
   readonly onClose: () => void;
   readonly onMountTarget: (target: HTMLDivElement | undefined) => void;
+  readonly onToggleConversation?: () => void;
+  readonly conversationOpen?: boolean;
 }
 
 /**
@@ -49,6 +54,14 @@ export function PluginWorkspaceViewPane(props: PluginWorkspaceViewPaneProps) {
       hidden={!props.active}
       aria-busy={props.instance.state === "loading"}
     >
+      <Show when={props.instance.state === "mounted" && props.instance.view.agentAccess && props.onToggleConversation}>
+        <div class="workspace-plugin-pane__agent">
+          <Button variant="secondary" type="button" aria-expanded={props.conversationOpen === true}
+            onClick={() => props.onToggleConversation?.()}>
+            {props.conversationOpen ? "Hide conversation" : "Open conversation"}
+          </Button>
+        </div>
+      </Show>
       <Show when={props.instance.state === "mounted" && (props.pending?.length ?? 0) > 0}>
         <aside class="workspace-plugin-pane__status" aria-label="Uncertain forget requests">
           <p>An earlier forget request may have completed. Reconciliation uses its original identity.</p>
@@ -206,7 +219,7 @@ function PluginViewCoordinate(props: {
             </For>
           </ul>
         </section>
-        <Show when={props.view.bridgeVersion === 5}>
+        <Show when={isWorkspaceAppVersion(props.view.bridgeVersion)}>
           <section>
             <h4>Files on your computer</h4>
             <Show when={(props.view.fileAccess?.length ?? 0) > 0} fallback={<p>This view cannot request file actions.</p>}>
@@ -219,7 +232,7 @@ function PluginViewCoordinate(props: {
             </Show>
           </section>
         </Show>
-        <Show when={props.view.bridgeVersion === 2 || props.view.bridgeVersion === 5}>
+        <Show when={props.view.bridgeVersion === 2 || isWorkspaceAppVersion(props.view.bridgeVersion)}>
           <section><h4>Declared plugin operations</h4><ul>
             <For each={props.view.operationAccess}>{(operation) => <li>
               <strong>{operation.operationId}</strong><code>{operation.capabilityName}</code>

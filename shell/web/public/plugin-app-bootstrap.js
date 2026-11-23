@@ -4,6 +4,7 @@
 
   var HOST_PROTOCOL = "branespace.sandbox_view.host.v1";
   var APPLICATION_PROTOCOL = "branespace.sandbox_view.bridge.v5";
+  var AGENT_PROTOCOL = "branespace.sandbox_view.bridge.v6";
   var MAX_SCRIPT_BYTES = 16 * 1024 * 1024;
   var MAX_STYLE_BYTES = 1024 * 1024;
   var MAX_PENDING = 16;
@@ -61,9 +62,12 @@
   }
 
   function createApi(port, configuration) {
+    var protocol = configuration.protocol;
     var post = port.postMessage.bind(port);
     var close = port.close.bind(port);
     var pending = new Map();
+    var agentDocument = null;
+    var documentEpoch = 0;
     var workers = new Set();
     var urls = new Set();
     var appearanceListeners = new Set();
@@ -84,7 +88,7 @@
       if (retired) return;
       retired = true;
       if (notifyHost) {
-        try { post({ protocol: APPLICATION_PROTOCOL, kind: "terminate", mount_nonce: configuration.mount_nonce }); }
+        try { post({ protocol: protocol, kind: "terminate", mount_nonce: configuration.mount_nonce }); }
         catch (_error) { /* No effect is retried when transport is lost. */ }
       }
       close();
@@ -97,12 +101,119 @@
       urls.forEach(function (url) { revokeObjectURL(url); });
       urls.clear();
       appearanceListeners.clear();
+      retireDocument();
+    }
+    function discard(doc, id) {
+      if (id) {
+        try { doc.handlers.discardPreview(id); } catch (_error) { /* The app owns its preview. */ }
+      }
+    }
+    function retireDocument() {
+      var doc = agentDocument;
+      if (!doc) return;
+      agentDocument = null;
+      if (doc.active) doc.active.abort();
+      discard(doc, doc.preview);
+    }
+    function announceDocument() {
+      var epoch = documentEpoch;
+      ready.then(function () {
+        if (!retired && epoch === documentEpoch) post({ protocol: protocol, kind: "agent_document", mount_nonce: configuration.mount_nonce,
+          epoch: epoch, label: agentDocument ? agentDocument.label : null });
+      }).catch(function () {});
+    }
+    function openDocument(handlers) {
+      if (retired || !handlers || typeof handlers.label !== "string" || !handlers.label.trim() ||
+          handlers.label.length > 128 || /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(handlers.label) ||
+          ["revision", "describe", "propose", "discardPreview"].some(function (name) { return typeof handlers[name] !== "function"; })) {
+        throw new TypeError("A named live document and complete Agent handlers are required.");
+      }
+      retireDocument();
+      var doc = { handlers: handlers, label: handlers.label, active: null, preview: null };
+      agentDocument = doc;
+      documentEpoch++;
+      announceDocument();
+      return Object.freeze({
+        finishPreview: function (id) { if (agentDocument === doc && doc.preview === id) doc.preview = null; },
+        close: function () {
+          if (agentDocument !== doc) return;
+          retireDocument();
+          documentEpoch++;
+          announceDocument();
+        },
+      });
+    }
+    async function answerAgent(value, reply) {
+      var doc = agentDocument;
+      var controller = new AbortController();
+      var result = { status: "unavailable" };
+      var proposing = value.operation === "propose";
+      var invoked = false;
+      try {
+        if (!doc || value.epoch !== documentEpoch || doc.active || (!proposing && value.operation !== "describe")) return;
+        var revision = doc.handlers.revision();
+        if (typeof revision !== "string" || !revision.length || revision.length > 128) return;
+        if ((value.revision !== null && value.revision !== revision) ||
+            (proposing && (!value.revision || (value.replaces || null) !== doc.preview))) {
+          result = { status: "stale" };
+          return;
+        }
+        doc.active = controller;
+        reply.onmessage = function () { controller.abort(); };
+        reply.start();
+        var call = Object.freeze({ revision: revision, signal: controller.signal,
+          ...(proposing ? { previewId: value.call_id } : {}), ...(value.replaces ? { replacesPreviewId: value.replaces } : {}) });
+        invoked = true;
+        var response = await doc.handlers[value.operation](JSON.parse(value.payload), call);
+        if (controller.signal.aborted || agentDocument !== doc) {
+          if (proposing) discard(doc, value.call_id);
+          result = { status: proposing ? "outcome_unknown" : "unavailable" };
+          return;
+        }
+        if (doc.handlers.revision() !== revision) {
+          if (proposing) discard(doc, value.call_id);
+          result = { status: "stale" };
+          return;
+        }
+        if (!proposing) {
+          if (!response || typeof response !== "object" || Array.isArray(response)) return;
+          var encoded = JSON.stringify(response);
+          if (typeof encoded !== "string" || encoded.length > 65536 || new TextEncoder().encode(encoded).byteLength > 65536) return;
+          result = { status: "described", revision: revision, payload: encoded, preview_id: doc.preview };
+        } else if (response && response.status === "invalid" && typeof response.reason === "string" &&
+                   response.reason.length && response.reason.length <= 512 && new TextEncoder().encode(response.reason).byteLength <= 512) {
+          discard(doc, value.call_id);
+          result = { status: "invalid", reason: response.reason };
+        } else if (response && response.status === "previewed") {
+          discard(doc, doc.preview);
+          doc.preview = value.call_id;
+          result = { status: "previewed", revision: revision, preview_id: doc.preview };
+        } else {
+          discard(doc, value.call_id);
+          result = { status: "outcome_unknown" };
+        }
+      } catch (_error) {
+        if (invoked && proposing) { discard(doc, value.call_id); result = { status: "outcome_unknown" }; }
+      } finally {
+        if (doc && doc.active === controller) doc.active = null;
+        try { reply.postMessage(result); } finally { reply.close(); }
+      }
     }
     window.addEventListener("pagehide", function () { retire(false); }, { once: true });
     port.onmessageerror = function () { retire(true); };
     port.onmessage = function (event) {
       var value = event.data;
-      if (retired || !value || value.protocol !== APPLICATION_PROTOCOL || value.mount_nonce !== configuration.mount_nonce) return;
+      if (retired || !value || value.protocol !== protocol || value.mount_nonce !== configuration.mount_nonce) return;
+      if (protocol === AGENT_PROTOCOL && value.kind === "agent_call" && event.ports && event.ports.length === 1) {
+        void answerAgent(value, event.ports[0]);
+        return;
+      }
+      if (protocol === AGENT_PROTOCOL && value.kind === "agent_detach" && agentDocument && value.epoch === documentEpoch) {
+        if (agentDocument.active) agentDocument.active.abort();
+        discard(agentDocument, agentDocument.preview);
+        agentDocument.preview = null;
+        return;
+      }
       if (value.kind === "host_appearance_changed") {
         appearanceListeners.forEach(function (listener) { listener(value.appearance); });
         return;
@@ -136,7 +247,7 @@
       }
       var requestId = String(++sequence);
       var envelope = Object.assign({}, values, {
-        protocol: APPLICATION_PROTOCOL, kind: "request", mount_nonce: configuration.mount_nonce,
+        protocol: protocol, kind: "request", mount_nonce: configuration.mount_nonce,
         request_id: requestId, method: method,
       });
       return new Promise(function (resolve, reject) {
@@ -187,6 +298,7 @@
       }
     }
     var api = Object.freeze({
+      ...(protocol === AGENT_PROTOCOL ? { agent: Object.freeze({ openDocument: openDocument }) } : {}),
       ready: ready,
       viewTypeId: configuration.view_type_id,
       fileAccess: Object.freeze(configuration.file_access.slice()),
@@ -216,7 +328,7 @@
       api: api, retire: retire,
       start: function () {
         if (retired) throw error("view_closed", "The application closed during installation.");
-        post({ protocol: APPLICATION_PROTOCOL, kind: "ready", mount_nonce: configuration.mount_nonce });
+        post({ protocol: protocol, kind: "ready", mount_nonce: configuration.mount_nonce });
         resolveReady();
       },
     };
@@ -227,7 +339,7 @@
     if (installed || event.ports.length !== 1 ||
       !exactObject(value, ["protocol", "kind", "challenge", "mount_nonce", "view_type_id", "script_bytes_base64", "application_protocol", "file_access", "worker_access"], ["style_bytes_base64"]) ||
       value.protocol !== HOST_PROTOCOL || value.kind !== "install" || value.challenge !== challenge ||
-      value.application_protocol !== APPLICATION_PROTOCOL || !NONCE.test(value.mount_nonce) || !VIEW_TYPE.test(value.view_type_id) ||
+      (value.application_protocol !== APPLICATION_PROTOCOL && value.application_protocol !== AGENT_PROTOCOL) || !NONCE.test(value.mount_nonce) || !VIEW_TYPE.test(value.view_type_id) ||
       value.worker_access !== workerDocument || !Array.isArray(value.file_access) || value.file_access.length > 3 ||
       value.file_access.some(function (action, index, actions) { return ["open", "save", "export"].indexOf(action) === -1 || actions.indexOf(action) !== index; })) return;
     installed = true;
@@ -236,7 +348,7 @@
       var source = decodeUtf8(value.script_bytes_base64, MAX_SCRIPT_BYTES);
       var style = value.style_bytes_base64 === undefined ? null : decodeUtf8(value.style_bytes_base64, MAX_STYLE_BYTES);
       runtime = createApi(event.ports[0], {
-        mount_nonce: value.mount_nonce, view_type_id: value.view_type_id,
+        protocol: value.application_protocol, mount_nonce: value.mount_nonce, view_type_id: value.view_type_id,
         file_access: value.file_access.slice(), worker_access: value.worker_access,
       });
       Object.defineProperty(window, "braneView", { value: runtime.api, configurable: false, writable: false });

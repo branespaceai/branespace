@@ -1,3 +1,4 @@
+import { isWorkspaceAppVersion } from "../../contracts/plugins/pluginViews";
 import type {
   PluginViewAssetBytes,
   PluginViewAssetDescriptor,
@@ -95,7 +96,7 @@ export function createPluginViewOperations(
     },
     async invokePluginViewOperation(options): Promise<PluginViewOperationResult> {
       const view = requireCurrentView(options.view, currentViews);
-      if ((view.bridgeVersion !== 2 && view.bridgeVersion !== 3 && view.bridgeVersion !== 5) || !view.operationAccess?.some((item) => item.operationId === options.operationId)) {
+      if ((view.bridgeVersion !== 2 && view.bridgeVersion !== 3 && !isWorkspaceAppVersion(view.bridgeVersion)) || !view.operationAccess?.some((item) => item.operationId === options.operationId)) {
         return { outcome: "refused" };
       }
       const response = requireRecord(await client.post("/api/v1/plugin-view-operations/invoke", {
@@ -153,7 +154,7 @@ export function createPluginViewOperations(
           content_digest: asset.contentDigest,
         },
         signal: options.signal,
-        maxResponseBytes: view.bridgeVersion === 5 ? Math.ceil(asset.sizeBytes / 3) * 4 + 16_384 : MAX_RESPONSE_BYTES,
+        maxResponseBytes: isWorkspaceAppVersion(view.bridgeVersion) ? Math.ceil(asset.sizeBytes / 3) * 4 + 16_384 : MAX_RESPONSE_BYTES,
       });
       return parseAssetResponse(response, view, asset);
     },
@@ -182,10 +183,11 @@ function parseCatalog(value: unknown): PluginViewTypeCatalog {
 function parseViewType(value: unknown): PluginViewTypeDescriptor {
   const record = requireRecord(value, "Plugin view type");
   requireKeys(record, [
-    ...(record.bridge_version === 2 || record.bridge_version === 3 || record.bridge_version === 4 || record.bridge_version === 5 ? ["bridge_version", "placement", "operation_access"] : []),
+    ...(record.bridge_version === 2 || record.bridge_version === 3 || record.bridge_version === 4 || isWorkspaceAppVersion(record.bridge_version) ? ["bridge_version", "placement", "operation_access"] : []),
     ...(record.bridge_version === 3 ? ["subject_access"] : []),
+    ...(record.bridge_version === 6 ? ["agent_access"] : []),
     ...(record.bridge_version === 4 ? ["tool_result_access"] : []),
-    ...(record.bridge_version === 5 ? ["file_access", "worker_access"] : []),
+    ...(isWorkspaceAppVersion(record.bridge_version) ? ["file_access", "worker_access"] : []),
     "declaring_plugin_id",
     "plugin_name",
     "plugin_version",
@@ -199,13 +201,13 @@ function parseViewType(value: unknown): PluginViewTypeDescriptor {
     "assets",
     "record_access",
   ]);
-  const assets = requireArray(record.assets, record.bridge_version === 5 ? 34 : MAX_ASSETS, "Plugin view assets")
-    .map(value => parseAssetDescriptor(value, record.bridge_version === 5));
+  const assets = requireArray(record.assets, isWorkspaceAppVersion(record.bridge_version) ? 34 : MAX_ASSETS, "Plugin view assets")
+    .map(value => parseAssetDescriptor(value, isWorkspaceAppVersion(record.bridge_version)));
   requireUnique(
     assets.map((asset) => asset.resourceId === undefined ? asset.role : `resource:${asset.resourceId}`),
     "Plugin view contains duplicate asset roles.",
   );
-  if (record.bridge_version === 5) requireUnique(assets.map(asset => asset.path), "Duplicate asset path.");
+  if (isWorkspaceAppVersion(record.bridge_version)) requireUnique(assets.map(asset => asset.path), "Duplicate asset path.");
   if (assets.filter(asset => asset.resourceId !== undefined).length > 32) throw new TypeError("Too many packaged resources.");
   if (assets.filter((asset) => asset.role === "script").length !== 1) {
     throw new TypeError("Plugin view must contain exactly one script asset.");
@@ -230,9 +232,10 @@ function parseViewType(value: unknown): PluginViewTypeDescriptor {
     throw new TypeError("Record proposals require a declared contextual subject.");
   }
   return {
-    ...(record.bridge_version === 2 || record.bridge_version === 3 || record.bridge_version === 4 || record.bridge_version === 5 ? parseOperationAccess(record) : {}),
-    ...(record.bridge_version === 5 ? parseAppAccess(record, assets) : {}),
+    ...(record.bridge_version === 2 || record.bridge_version === 3 || record.bridge_version === 4 || isWorkspaceAppVersion(record.bridge_version) ? parseOperationAccess(record) : {}),
+    ...(isWorkspaceAppVersion(record.bridge_version) ? parseAppAccess(record, assets) : {}),
     ...(subjectAccess === undefined ? {} : { subjectAccess }),
+    ...(record.bridge_version === 6 ? { agentAccess: parseAgentAccess(record.agent_access) } : {}),
     ...(record.bridge_version === 4 ? { toolResultAccess: parseToolResultAccess(record) } : {}),
     declaringPluginId: requireRouteId(
       record.declaring_plugin_id,
@@ -277,8 +280,20 @@ function parseViewType(value: unknown): PluginViewTypeDescriptor {
   };
 }
 
+function parseAgentAccess(value: unknown): NonNullable<PluginViewTypeDescriptor["agentAccess"]> {
+  const item = requireRecord(value, "App Agent contracts");
+  requireKeys(item, ["describe", "propose"]);
+  const describe = requireMatchingText(item.describe, VIEW_TYPE_ID, "Inspection contract");
+  const propose = requireMatchingText(item.propose, VIEW_TYPE_ID, "Preview contract");
+  if ([describe, propose].some(id => Number(id.slice(id.lastIndexOf(".v") + 2)) > 2_147_483_647)) {
+    throw new TypeError("App Agent contract version is out of range.");
+  }
+  if (describe === propose) throw new TypeError("App Agent contracts must be distinct.");
+  return { describe, propose };
+}
+
 function parseOperationAccess(record: Record<string, unknown>): Pick<PluginViewTypeDescriptor, "bridgeVersion" | "placement" | "operationAccess"> {
-  if (record.bridge_version === 5 && record.placement !== "workspace") throw new TypeError("App views require workspace placement.");
+  if (isWorkspaceAppVersion(record.bridge_version) && record.placement !== "workspace") throw new TypeError("App views require workspace placement.");
   if ((record.bridge_version === 3 || record.bridge_version === 4) && record.placement !== "contextual") throw new TypeError("Invalid contextual view placement.");
   if (record.placement !== "workspace" && record.placement !== "system.module" &&
       !((record.bridge_version === 3 || record.bridge_version === 4) && record.placement === "contextual")) throw new TypeError("Invalid view placement.");
@@ -299,7 +314,7 @@ function parseOperationAccess(record: Record<string, unknown>): Pick<PluginViewT
     };
   });
   requireUnique(operations.map((item) => item.operationId), "Duplicate view operation.");
-  return { bridgeVersion: record.bridge_version as 2 | 3 | 4 | 5, placement: record.placement as PluginViewTypeDescriptor["placement"], operationAccess: operations };
+  return { bridgeVersion: record.bridge_version as 2 | 3 | 4 | 5 | 6, placement: record.placement as PluginViewTypeDescriptor["placement"], operationAccess: operations };
 }
 
 function parseSubjectAccess(record: Record<string, unknown>, recordAccess: readonly PluginViewRecordAccess[]): readonly PluginViewSubjectAccess[] {
@@ -450,6 +465,8 @@ function sameViewCoordinate(
 ): boolean {
   return (
     left.bridgeVersion === right.bridgeVersion &&
+    left.agentAccess?.describe === right.agentAccess?.describe &&
+    left.agentAccess?.propose === right.agentAccess?.propose &&
     left.placement === right.placement &&
     left.workerAccess === right.workerAccess &&
     JSON.stringify(left.fileAccess) === JSON.stringify(right.fileAccess) &&

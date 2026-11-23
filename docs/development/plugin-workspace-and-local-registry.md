@@ -729,6 +729,68 @@ contracts; adopting v5 requires a new declaration and the v5 helper. Rebuild
 and reactivate the exact plugin release, restart Core/load the matching Shell
 when updating host code, then reopen the app and review its declared access.
 
+## Registering a live document with the Agent SDK
+
+A bridge v6 workspace can offer the current draft to a trusted Agent presenter.
+The [example board](../../tests/fixtures/workspace_apps/board) is an installable JavaScript
+plugin with a complete manifest and working Apply, Discard and Undo controls.
+The same API serves a board, a scene or a timeline. Add two capability packages
+under `capabilities.contracts` with your app's request and response schemas.
+Reference them in the workspace view. A JavaScript-only app may leave
+`entrypoints` empty. Its runtime artifacts must contain its declared view assets.
+
+```json
+{
+  "view_type_id": "board.workspace.v6",
+  "title": "Board",
+  "description": "Edit cards on a board.",
+  "script_path": "board.js",
+  "bridge_version": 6,
+  "placement": "workspace",
+  "record_access": [],
+  "agent_access": { "describe": "board.inspect.v1", "propose": "board.preview.v1" }
+}
+```
+
+Register handlers when the editor opens a document. Here, `board` stands for
+your editor, and its revision changes whenever the draft or selection used by
+a proposal changes.
+
+```js
+const live = window.braneView.agent?.openDocument({
+  label: board.title,
+  revision: () => String(board.revision),
+  describe: query => board.describePage(query),
+  propose(change, call) {
+    const issue = board.validate(change);
+    if (issue) return { status: "invalid", reason: issue };
+    board.stagePreview(call.previewId, change, call.revision);
+    return { status: "previewed" };
+  },
+  discardPreview: id => board.removePreview(id),
+});
+```
+
+The package's semantic profile supplies the tool description, up to 2,048
+UTF-8 bytes. Core can prepare both as regular model function definitions from the
+verified release. Return bounded objects that match the two packages. Use a page
+cursor for large documents. The portable schema requires bounded strings and
+arrays. Fixed-point integers or decimal strings can represent fractional
+coordinates. A successful proposal returns `{"status":"previewed"}`. Its
+validation error can give the Agent a correction of up to 512 UTF-8 bytes.
+The transport limit is 64 KiB per JSON payload.
+
+Keep previews separate from edits. The editor's Apply action checks the base
+revision, commits one undo step and calls `live.finishPreview(id)`. Discard
+removes just that preview and calls the same method. Async handlers receive an
+`AbortSignal` in `call.signal`. Call `live.close()` when the document closes.
+Registering another document also retires the old handlers.
+
+The R&D branch implements registration, the sandbox transport and opening the
+ordinary conversation beside the app. Automatic tool dispatch from a Run and
+the corresponding recipient review are still under development. The SDK
+types specify the complete app-facing methods. [SDK types](../../shell/web/public/plugin-app-api.d.ts)
+
 ## Developing contextual plugin views
 
 The source development contract is [ADR-153 bridge v3](../adr/decisions/surfaces/ADR-153-installed-plugin-sandboxed-view-application-boundary.md).

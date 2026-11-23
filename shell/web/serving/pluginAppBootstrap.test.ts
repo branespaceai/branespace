@@ -3,6 +3,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { JSDOM } from "jsdom";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { LiveAppDocument, type AppToolCall } from "../src/host/workspace/appAgent/liveAppDocument";
+import type { PluginViewTypeDescriptor } from "../src/contracts/plugins/pluginViews";
 
 const HOST = "branespace.sandbox_view.host.v1";
 const BRIDGE = "branespace.sandbox_view.bridge.v5";
@@ -23,7 +25,7 @@ class Port {
   receive(data: any, ports: Port[] = []) { this.onmessage?.({ data, ports }); }
 }
 
-function fixture(options: { workers?: boolean; files?: string[]; script?: string; install?: boolean } = {}) {
+function fixture(options: { workers?: boolean; files?: string[]; script?: string; install?: boolean; agent?: boolean } = {}) {
   const workerPage = options.workers === true;
   const dom = new JSDOM("<div id='branespace-plugin-root'></div>", {
     url: `http://127.0.0.1:5173/${workerPage ? "plugin-worker-app-host.html" : "plugin-app-host.html"}`,
@@ -39,6 +41,7 @@ function fixture(options: { workers?: boolean; files?: string[]; script?: string
   }
   Object.defineProperty(window, "Blob", { value: Blob });
   Object.defineProperty(window, "TextDecoder", { value: TextDecoder });
+  Object.defineProperty(window, "TextEncoder", { value: TextEncoder });
   Object.defineProperty(window, "Worker", { value: WorkerStub });
   const createObjectURL = vi.fn(() => "blob:fixture-worker");
   const revokeObjectURL = vi.fn();
@@ -49,7 +52,7 @@ function fixture(options: { workers?: boolean; files?: string[]; script?: string
   const application = new Port();
   const config = {
     protocol: HOST, kind: "install", challenge: CHALLENGE, mount_nonce: NONCE,
-    view_type_id: "fixture.editor.v1", application_protocol: BRIDGE,
+    view_type_id: "fixture.editor.v1", application_protocol: options.agent ? "branespace.sandbox_view.bridge.v6" : BRIDGE,
     script_bytes_base64: Buffer.from(options.script ?? "window.apiWasPresent = !!window.braneView;").toString("base64"),
     file_access: options.files ?? [], worker_access: workerPage,
   };
@@ -66,6 +69,134 @@ function fixture(options: { workers?: boolean; files?: string[]; script?: string
   }
   return { window, control, application, config, api, respond, workers, createObjectURL, revokeObjectURL };
 }
+
+describe("live document SDK and private Shell transport", () => {
+  function transport(app: ReturnType<typeof fixture>, label: string) {
+    const view = { bridgeVersion: 6, agentAccess: { describe: "board.inspect.v1", propose: "board.preview.v1" } } as PluginViewTypeDescriptor;
+    const port = { postMessage: (message: unknown, ports: MessagePort[] = []) =>
+      app.application.receive(message, ports as unknown as Port[]) } as MessagePort;
+    const revalidate = vi.fn(async () => {});
+    const document = new LiveAppDocument(view, label, 1, NONCE, port, revalidate);
+    const authority = new AbortController();
+    function call(operation: AppToolCall["operation"], payload: unknown, base: string | null = null, replaces: string | null = null) {
+      const id = crypto.randomUUID();
+      return { id, reply: document.deliver({ id, operation, payload: JSON.stringify(payload), revision: base, replaces }, authority.signal) };
+    }
+    return { document, authority, revalidate, call };
+  }
+
+  function board() {
+    const fixtureApp = fixture({ agent: true });
+    const cards = ["Write release notes"];
+    let revision = 1;
+    const previews = new Map<string, string>();
+    let pending: (() => void) | undefined;
+    const handlers = {
+      label: "Work board", revision: () => String(revision),
+      describe: vi.fn(() => ({ cards: [...cards] })),
+      propose: vi.fn(async (change: { title?: string }, call: { previewId: string }) => {
+        if (!change.title?.trim()) return { status: "invalid", reason: "Give the card a title." };
+        if (change.title === "Wait") await new Promise<void>(resolve => { pending = resolve; });
+        previews.set(call.previewId, change.title);
+        return { status: "previewed" };
+      }),
+      discardPreview: (id: string) => previews.delete(id),
+    };
+    const handle = fixtureApp.api().agent.openDocument(handlers);
+    return { ...fixtureApp, ...transport(fixtureApp, handlers.label), handlers, handle, previews, cards,
+      edit: () => { revision++; }, complete: () => pending?.() };
+  }
+
+  test("the published board example can discard, apply and undo a proposed card", async () => {
+    const app = fixture({ agent: true });
+    app.window.eval(readFileSync("../../tests/fixtures/workspace_apps/board/board.js", "utf8"));
+    const { call } = transport(app, "Work board");
+    const { document } = app.window;
+    const [apply, discard, undo] = document.querySelectorAll("button");
+    const cards = () => [...document.querySelectorAll("li")].map(item => item.textContent);
+    const read = () => call("describe", { page: "selection" }).reply;
+
+    await call("propose", { change: "Ask the editors" }, "1").reply;
+    discard.click();
+    expect(await read()).toMatchObject({ status: "described", revision: "1", preview_id: null });
+    const first = call("propose", { change: "Review" }, "1");
+    await first.reply;
+    expect(await call("propose", { change: "Write release notes" }, "1", first.id).reply).toMatchObject({ status: "invalid" });
+    expect(document.querySelector("p")?.textContent).toBe("Review");
+    await call("propose", { change: "Review SDK" }, "1", first.id).reply;
+    expect(cards()).toEqual(["Write release notes"]);
+    apply.click();
+    expect(cards()).toEqual(["Write release notes", "Review SDK"]);
+    expect(await read()).toMatchObject({ status: "described", revision: "2", preview_id: null });
+    undo.click();
+    expect(cards()).toEqual(["Write release notes"]);
+    expect(await read()).toMatchObject({ status: "described", revision: "3" });
+  });
+
+  test("a board describes, corrects and refines a preview without changing the board", async () => {
+    expect(fixture().api().agent).toBeUndefined();
+    const b = board();
+    await Promise.resolve();
+    expect(b.application.sent.at(-1)).toEqual({
+      kind: "agent_document", protocol: "branespace.sandbox_view.bridge.v6", mount_nonce: NONCE, epoch: 1, label: "Work board",
+    });
+    expect(b.handlers.describe).not.toHaveBeenCalled();
+    expect(await b.call("describe", {}).reply).toMatchObject({ status: "described", revision: "1", payload: JSON.stringify({ cards: b.cards }) });
+    expect(await b.call("propose", {}, "1").reply).toEqual({ status: "invalid", reason: "Give the card a title." });
+    const first = b.call("propose", { title: "Review" }, "1");
+    expect(await first.reply).toEqual({ status: "previewed", revision: "1", preview_id: first.id });
+    expect(await b.call("propose", {}, "1", first.id).reply).toMatchObject({ status: "invalid" });
+    expect(b.previews.get(first.id)).toBe("Review");
+    expect(await b.call("propose", { title: "Overwrite" }, "1").reply).toEqual({ status: "stale" });
+    const next = b.call("propose", { title: "Review copy" }, "1", first.id);
+    expect(await next.reply).toMatchObject({ status: "previewed", preview_id: next.id });
+    expect([...b.previews.values()]).toEqual(["Review copy"]);
+    expect(b.cards).toEqual(["Write release notes"]);
+    b.edit();
+    expect(await b.call("propose", { title: "Old" }, "1", next.id).reply).toEqual({ status: "stale" });
+    b.document.detach();
+    expect(b.previews.size).toBe(0);
+  });
+
+  test("losing a dispatched preview reports uncertainty and cannot deliver a late response", async () => {
+    const b = board();
+    const pending = b.call("propose", { title: "Wait" }, "1");
+    await vi.waitFor(() => expect(b.handlers.propose).toHaveBeenCalledOnce());
+    b.handle.close();
+    b.document.close();
+    expect(await pending.reply).toEqual({ status: "outcome_unknown" });
+    b.complete();
+    await vi.waitFor(() => expect(b.previews.size).toBe(0));
+    expect(await b.call("describe", {}).reply).toEqual({ status: "unavailable" });
+    expect(b.handlers.describe).not.toHaveBeenCalled();
+  });
+
+  test("refuses unauthorized or oversize calls and withholds replies after release drift", async () => {
+    const b = board();
+    expect(await b.call("describe", { q: "é".repeat(33_000) }).reply).toEqual({ status: "unavailable" });
+    b.revalidate.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("release changed"));
+    expect(await b.call("describe", {}).reply).toEqual({ status: "unavailable" });
+    b.authority.abort();
+    expect(await b.call("describe", {}).reply).toEqual({ status: "unavailable" });
+    expect(b.handlers.describe).toHaveBeenCalledOnce();
+  });
+
+  test("a release change after staging retires the preview and reports an unknown outcome", async () => {
+    const b = board();
+    b.revalidate.mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("release changed"));
+    expect(await b.call("propose", { title: "Review" }, "1").reply).toEqual({ status: "outcome_unknown" });
+    expect(b.previews.size).toBe(0);
+    expect(b.cards).toEqual(["Write release notes"]);
+  });
+
+  test("closing the trusted document discards a staged preview and retires its transport", async () => {
+    const b = board();
+    expect(await b.call("propose", { title: "Draft" }, "1").reply).toMatchObject({ status: "previewed" });
+    b.document.close();
+    expect(b.previews.size).toBe(0);
+    expect(await b.call("describe", {}).reply).toEqual({ status: "unavailable" });
+  });
+});
 
 describe("installed v5 application bootstrap", () => {
   test("exposes the SDK before plugin evaluation and readies the application only afterward", async () => {

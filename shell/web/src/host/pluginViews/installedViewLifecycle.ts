@@ -218,6 +218,9 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
       domainRecords,
       presentations: pluginPresentations,
       operations: operationHost.forView(instance.view),
+      onAgentDocument: (document) => {
+        if (pluginViewControllers.get(instanceId) === controller) updatePluginViewInstance(instanceId, { document });
+      },
       onTerminated: (message) => failPluginView(instanceId, message),
     });
     pluginViewControllers.set(instanceId, controller);
@@ -248,7 +251,7 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
 
   function updatePluginViewInstance(
     instanceId: string,
-    update: Pick<PluginWorkspaceViewInstance, "state" | "error">,
+    update: Partial<Pick<PluginWorkspaceViewInstance, "state" | "error" | "document">>,
   ): void {
     setPluginViewInstances((current) => {
       const instance = current.get(instanceId);
@@ -267,7 +270,7 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
     const controller = pluginViewControllers.get(instanceId);
     pluginViewControllers.delete(instanceId);
     controller?.dispose();
-    updatePluginViewInstance(instanceId, { state: "failed", error: message });
+    updatePluginViewInstance(instanceId, { state: "failed", error: message, document: undefined });
   }
 
   function close(instanceId: string): InstalledViewClosed | undefined {
@@ -312,6 +315,7 @@ export function createInstalledViewLifecycle(options: InstalledViewLifecycleOpti
         next.set(instanceId, {
           ...instance,
           state: "consent",
+          document: undefined,
           error: undefined,
         });
       }

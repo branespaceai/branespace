@@ -50,12 +50,17 @@ export interface PluginViewSubjectAccess {
   readonly declarationDigest: string;
 }
 
+export function isWorkspaceAppVersion(version: unknown): version is 5 | 6 {
+  return version === 5 || version === 6;
+}
+
 /**
  * One exact activated installed-plugin view coordinate. This descriptor is
  * catalog data only; it carries neither executable bytes nor browser authority.
  */
 export interface PluginViewTypeDescriptor {
-  readonly bridgeVersion?: 2 | 3 | 4 | 5;
+  readonly bridgeVersion?: 2 | 3 | 4 | 5 | 6;
+  readonly agentAccess?: { readonly describe: string; readonly propose: string };
   readonly fileAccess?: readonly PluginViewFileAccess[];
   readonly workerAccess?: boolean;
   readonly placement?: "workspace" | "system.module" | "contextual";

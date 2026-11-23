@@ -26,6 +26,7 @@ from branespace.kernel.domain.extensions.domain_records import (
 from branespace.kernel.domain.extensions.plugin_views import (
     MAX_ACTIVATED_PLUGIN_VIEW_TYPES,
     MAX_PLUGIN_VIEW_TYPE_CATALOG_BYTES,
+    PluginViewAgentAccess,
     PluginViewOperationDeclaration,
     PluginViewToolResultAccessDeclaration,
     PluginViewTypeDeclaration,
@@ -105,6 +106,7 @@ class ActivatedPluginViewType:
     tool_result_access: PluginViewToolResultAccessDeclaration | None = None
     file_access: tuple[str, ...] = ()
     worker_access: bool = False
+    agent_access: PluginViewAgentAccess | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -373,6 +375,7 @@ def _activated_view(
         tool_result_access=declaration.tool_result_access,
         file_access=declaration.file_access,
         worker_access=declaration.worker_access,
+        agent_access=declaration.agent_access,
         subject_access=tuple(
             PluginViewSubjectAccessCoordinate(
                 kind=access.kind,
@@ -402,7 +405,7 @@ def activated_plugin_view_type_value(view: ActivatedPluginViewType) -> dict[str,
     return {
         **(
             {"file_access": list(view.file_access), "worker_access": view.worker_access}
-            if view.bridge_version == 5
+            if view.bridge_version in (5, 6)
             else {}
         ),
         **(
@@ -435,6 +438,7 @@ def activated_plugin_view_type_value(view: ActivatedPluginViewType) -> dict[str,
             if view.bridge_version == 3
             else {}
         ),
+        **({"agent_access": view.agent_access.manifest_value()} if view.agent_access else {}),
         "declaring_plugin_id": view.declaring_plugin_id,
         "plugin_name": view.plugin_name,
         "plugin_version": view.plugin_version,

@@ -15,6 +15,27 @@ facts and grants are neither migrated nor transferred to those selections.
 
 ## Contract rules
 
+### Live workspace app tools (2026-11-23)
+
+An opt-in workspace view binds the names `describe` and `propose` to two
+distinct contracts declared in its own plugin manifest. Their identities,
+schemas and semantics participate in release verification. There is no default
+app or model. Before a Run can expose either operation, trusted presentation
+and current capability policy must admit the exact app release, mount, document,
+conversation, Profile, recipients and scopes. A Run rejoins these facts on every
+dispatch and result disclosure. Model-controlled fields cannot select the
+mount, conversation, Run, capability, destination or document.
+
+A request has one live correlation and deadline. A description may page data
+using an opaque document revision. A proposal includes the revision it read and
+may replace only the identified current preview. Rejected proposals are bounded
+observations for the next model round. Accepted proposals are transient app
+previews. Applying and saving are independent human actions. An edit or change
+of document invalidates stale work. Losing a window settles undispatched calls
+without effect and keeps an unacknowledged dispatch uncertain. Reopening an app
+does not resume it. All checked values fit the existing tool argument and result
+budgets. Unattached chats retain their original request and catalogue.
+
 ### Editable guidance and temporary debugger capture (amended 2026-09-30)
 
 Engine guidance is ordinary plugin-declared settings, with optional planning and

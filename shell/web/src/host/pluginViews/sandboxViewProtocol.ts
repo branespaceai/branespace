@@ -7,6 +7,10 @@ export const SANDBOX_VIEW_PROTOCOL_V2 = "branespace.sandbox_view.bridge.v2";
 export const SANDBOX_VIEW_PROTOCOL_V4 = "branespace.sandbox_view.bridge.v4";
 export const SANDBOX_VIEW_PROTOCOL_V3 = "branespace.sandbox_view.bridge.v3";
 export const SANDBOX_VIEW_PROTOCOL_V5 = "branespace.sandbox_view.bridge.v5";
+export const SANDBOX_VIEW_PROTOCOL_V6 = "branespace.sandbox_view.bridge.v6";
+function isAppProtocol(protocol: unknown): boolean {
+  return protocol === SANDBOX_VIEW_PROTOCOL_V5 || protocol === SANDBOX_VIEW_PROTOCOL_V6;
+}
 export const SANDBOX_VIEW_HOST_PROTOCOL = "branespace.sandbox_view.host.v1";
 const MAX_MESSAGE_BYTES = 1_048_576;
 const MAX_REQUEST_ID_LENGTH = 128;
@@ -109,14 +113,14 @@ interface RecordRequest {
 
 export function parseRequest(value: unknown, mountNonce: string, protocol = SANDBOX_VIEW_PROTOCOL): ParsedRequest {
   const record = requireObject(value);
-  if (protocol === SANDBOX_VIEW_PROTOCOL_V5) acceptV5RequestSequence(record.request_id, 0);
+  if (isAppProtocol(protocol)) acceptV5RequestSequence(record.request_id, 0);
   const method = requireEnum(record.method, METHODS);
   if (method === "files.open" || method === "files.save" || method === "files.export" || method === "files.release" || method === "assets.read") {
     const common = ["protocol", "kind", "mount_nonce", "request_id", "method"];
     requireExactKeys(record, [...common,
       ...(method === "assets.read" ? ["resource_id"] : method === "files.release" ? ["target"] : method === "files.open" ? [] : ["name", "media_type", "blob"])],
     method === "files.save" ? ["target"] : []);
-    if (protocol !== SANDBOX_VIEW_PROTOCOL_V5 || record.protocol !== protocol || record.kind !== "request" ||
+    if (!isAppProtocol(protocol) || record.protocol !== protocol || record.kind !== "request" ||
         record.mount_nonce !== mountNonce || !messageWithinBound(record)) throw new TypeError();
     const requestId = requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH);
     if (method === "files.open") return { method, requestId };
@@ -150,7 +154,7 @@ export function parseRequest(value: unknown, mountNonce: string, protocol = SAND
   }
   if (method === "plugin.operation") {
     requireExactKeys(record, ["protocol", "kind", "mount_nonce", "request_id", "method", "operation_id", "payload"]);
-    if ((protocol !== SANDBOX_VIEW_PROTOCOL_V2 && protocol !== SANDBOX_VIEW_PROTOCOL_V3 && protocol !== SANDBOX_VIEW_PROTOCOL_V5) || record.protocol !== protocol || record.kind !== "request" || record.mount_nonce !== mountNonce) throw new TypeError();
+    if ((protocol !== SANDBOX_VIEW_PROTOCOL_V2 && protocol !== SANDBOX_VIEW_PROTOCOL_V3 && !isAppProtocol(protocol)) || record.protocol !== protocol || record.kind !== "request" || record.mount_nonce !== mountNonce) throw new TypeError();
     const payload = requireObject(record.payload);
     if (canonicalJsonV1Bytes(payload as CanonicalJsonValue).byteLength > 65_536) throw new TypeError();
     return { method, requestId: requireText(record.request_id, 1, MAX_REQUEST_ID_LENGTH),
@@ -269,7 +273,7 @@ function blobMetadata(value: unknown): Readonly<Record<string, unknown>> {
 function blobMessageMetadata(value: unknown): unknown {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return value;
   const record = value as Record<string, unknown>;
-  if (record.protocol !== SANDBOX_VIEW_PROTOCOL_V5) return value;
+  if (!isAppProtocol(record.protocol)) return value;
   if (record.kind === "request" && (record.method === "files.save" || record.method === "files.export")) {
     requirePlainDataObject(record);
     return { ...record, blob: blobMetadata(record.blob) };

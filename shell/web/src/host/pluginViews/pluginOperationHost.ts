@@ -1,3 +1,4 @@
+import { isWorkspaceAppVersion } from "../../contracts/plugins/pluginViews";
 import type { JsonValue } from "../../contracts/plugins/pluginSettings";
 import type { PluginViewOperation, PluginViewOperationResult, PluginViewOperations, PluginViewTypeDescriptor } from "../../contracts/plugins/pluginViews";
 import { samePluginViewCoordinate } from "../../bridge/plugins/pluginViewClient";
@@ -103,7 +104,7 @@ export class PluginOperationHost {
   private async invoke(view: PluginViewTypeDescriptor, operationId: string, payload: Readonly<Record<string, JsonValue>>, signal: AbortSignal, isCurrent?: () => Promise<boolean>): Promise<PluginViewOperationResult> {
     const authority = this.options.authority();
     const operation = view.operationAccess?.find((item) => item.operationId === operationId);
-    if ((view.bridgeVersion !== 2 && view.bridgeVersion !== 3 && view.bridgeVersion !== 5) || !authority?.invokePluginViewOperation || !operation || signal.aborted) return { outcome: "refused" };
+    if ((view.bridgeVersion !== 2 && view.bridgeVersion !== 3 && !isWorkspaceAppVersion(view.bridgeVersion)) || !authority?.invokePluginViewOperation || !operation || signal.aborted) return { outcome: "refused" };
     if (view.bridgeVersion === 3 && !await currentContext(isCurrent)) return { outcome: "refused" };
     const memoryQuery = memoryContract(operation, "memory.items.query.v1");
     const memoryForget = memoryContract(operation, "memory.item.forget.v1");

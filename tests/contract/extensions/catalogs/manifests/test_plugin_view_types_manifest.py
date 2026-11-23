@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import unittest
+from pathlib import Path
 
 from branespace.kernel.domain.extensions.plugin_views import ViewRecordOperation
 from branespace.kernel.domain.extensions.plugins import (
@@ -14,6 +16,61 @@ from branespace.kernel.services.extensions.plugins.activation import (
 
 
 class PluginViewTypesManifestTests(unittest.TestCase):
+    def test_app_contracts_have_portable_object_schemas_and_can_acknowledge_a_preview(self):
+        view = valid_view_type() | {
+            "bridge_version": 6,
+            "agent_access": {"describe": "board.inspect.v1", "propose": "board.preview.v1"},
+        }
+        changes = (
+            (0, "request_schema", {"type": "integer"}),
+            (0, "response_schema", {"type": "array", "items": {"type": "string"}}),
+            (
+                1,
+                "response_schema",
+                {
+                    "type": "object",
+                    "properties": {"status": {"type": "string", "const": "saved"}},
+                    "required": ["status"],
+                    "additionalProperties": False,
+                },
+            ),
+        )
+        for target, field, schema in changes:
+            data = manifest_data(view_types=[view])
+            data["capabilities"]["contracts"] = board_contracts()
+            data["capabilities"]["contracts"][target][field]["schema"] = schema
+            with self.subTest(field=field), self.assertRaises(PluginManifestValidationError):
+                PluginManifest.from_source_mapping(data)
+
+    def test_agent_access_requires_two_distinct_same_manifest_contracts_on_v6(self):
+        view = valid_view_type() | {
+            "bridge_version": 6,
+            "agent_access": {"describe": "board.inspect.v1", "propose": "board.preview.v1"},
+        }
+
+        def parse(candidate):
+            data = manifest_data(view_types=[candidate])
+            data["capabilities"]["contracts"] = board_contracts()
+            return PluginManifest.from_source_mapping(data)
+
+        manifest = parse(view)
+        self.assertEqual(
+            manifest_contract_payload(manifest)["view_types"][0]["agent_access"],
+            view["agent_access"],
+        )
+        for change in (
+            {"bridge_version": 5},
+            {"placement": "contextual"},
+            {"agent_access": None},
+            {"agent_access": {"describe": "board.inspect.v1"}},
+            {"agent_access": {**view["agent_access"], "apply": "board.preview.v1"}},
+            {"agent_access": {**view["agent_access"], "describe": "board.preview.v1"}},
+            {"agent_access": {**view["agent_access"], "describe": "other.inspect.v1"}},
+            {"agent_access": {**view["agent_access"], "describe": "bad/id"}},
+        ):
+            with self.subTest(change=change), self.assertRaises(PluginManifestValidationError):
+                parse(view | change)
+
     def test_v5_resources_and_file_rights_are_normalized_and_digest_bound(self):
         declaration = valid_application_view()
         paths = ["web/entries.js", "web/mesh.bin", "web/compute.js"]
@@ -437,6 +494,13 @@ class PluginViewTypesManifestTests(unittest.TestCase):
                     ],
                 )
             )
+
+
+BOARD_FIXTURE = Path(__file__).resolve().parents[4] / "fixtures/workspace_apps/board"
+
+
+def board_contracts():
+    return json.loads((BOARD_FIXTURE / "plugin.json").read_text())["capabilities"]["contracts"]
 
 
 def valid_application_view():

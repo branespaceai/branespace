@@ -330,6 +330,18 @@
   display: none;
 }
 
+.workspace-deck--app-conversation {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(20rem, 2fr);
+  grid-template-rows: minmax(0, 1fr);
+}
+.workspace-deck--app-conversation > .workspace-pane { min-width: 0; }
+.workspace-deck--app-conversation > .workspace-plugin-pane { order: -1; border-inline-end: 1px solid var(--br-border); }
+.workspace-plugin-pane__agent { display: flex; justify-content: flex-end; padding: .25rem .5rem; }
+@media (max-width: 760px) {
+  .workspace-deck--app-conversation { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(0, 1fr); }
+}
+
 .workspace-pane {
   position: relative;
 }

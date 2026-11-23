@@ -8,6 +8,7 @@ from enum import StrEnum
 from typing import Any
 
 from branespace.kernel.domain.capabilities.contract_declarations import (
+    CapabilityContractPackage,
     CapabilityContractReference,
     parse_capability_contract_references,
 )
@@ -74,6 +75,7 @@ PLUGIN_VIEW_TYPE_FIELDS = PLUGIN_VIEW_TYPE_REQUIRED_FIELDS | frozenset(
         "file_access",
         "worker_access",
         "resources",
+        "agent_access",
     }
 )
 PLUGIN_VIEW_RECORD_ACCESS_FIELDS = frozenset({"record_type_id", "operations"})
@@ -215,6 +217,53 @@ def tool_result_access_manifest_value(access):
 
 
 @dataclass(frozen=True, slots=True)
+class PluginViewAgentAccess:
+    """Names of the two app-owned capability contracts in this exact manifest."""
+
+    describe: str
+    propose: str
+
+    def __post_init__(self) -> None:
+        try:
+            for value in (self.describe, self.propose):
+                _validate_versioned_identifier("app Agent contract", value)
+        except CapabilityContractDeclarationValidationError as exc:
+            raise ViewTypeValidationError(str(exc)) from exc
+        if self.describe == self.propose:
+            raise ViewTypeValidationError("Inspection and preview require distinct contracts.")
+
+    def manifest_value(self) -> dict[str, str]:
+        return {"describe": self.describe, "propose": self.propose}
+
+    def validate_contracts(self, packages: Sequence[CapabilityContractPackage]) -> None:
+        # Only an opt-in workspace needs the model's portable, bounded schema language.
+        from branespace.kernel.domain.tools.agent.declarations.arguments import (
+            AgentToolArgumentsSchema,
+        )
+        from branespace.kernel.domain.tools.agent.values.json_values import bounded_text
+        from branespace.kernel.domain.tools.agent.values.primitives import (
+            AgentToolContractValidationError,
+        )
+
+        owned = {package.contract_id: package for package in packages}
+        if self.describe not in owned or self.propose not in owned:
+            raise ViewTypeValidationError("App Agent access requires same-manifest contracts.")
+        try:
+            for identity in (self.describe, self.propose):
+                package = owned[identity]
+                bounded_text(package.semantic_profile.document, 2048, minimum=1)
+                AgentToolArgumentsSchema(package.request_schema.schema)
+                response = AgentToolArgumentsSchema(package.response_schema.schema)
+                if identity == self.propose:
+                    response.validate_arguments({"status": "previewed"})
+        except AgentToolContractValidationError as exc:
+            raise ViewTypeValidationError(
+                "App Agent contracts require bounded object schemas, a tool description of at most "
+                "2048 UTF-8 bytes and a preview acknowledgement."
+            ) from exc
+
+
+@dataclass(frozen=True, slots=True)
 class PluginViewTypeDeclaration:
     view_type_id: str
     title: str
@@ -230,16 +279,22 @@ class PluginViewTypeDeclaration:
     file_access: tuple[str, ...] = ()
     worker_access: bool = False
     resources: tuple[PluginViewResourceDeclaration, ...] = ()
+    agent_access: PluginViewAgentAccess | None = None
 
     def __post_init__(self) -> None:
-        if type(self.bridge_version) is not int or self.bridge_version not in (1, 2, 3, 4, 5):
+        if type(self.bridge_version) is not int or self.bridge_version not in (1, 2, 3, 4, 5, 6):
             raise ViewTypeValidationError("view_types.bridge_version is unsupported.")
         if self.placement not in ("workspace", "system.module", "contextual"):
             raise ViewTypeValidationError("view_types.placement is unsupported.")
         if (self.bridge_version in (3, 4)) != (self.placement == "contextual"):
             raise ViewTypeValidationError("v3 views require contextual placement exclusively.")
-        if self.bridge_version == 5 and self.placement != "workspace":
-            raise ViewTypeValidationError("v5 views require workspace placement exclusively.")
+        if self.bridge_version in (5, 6) and self.placement != "workspace":
+            raise ViewTypeValidationError("Application views require workspace placement.")
+        if self.bridge_version == 6:
+            if type(self.agent_access) is not PluginViewAgentAccess:
+                raise ViewTypeValidationError("v6 requires two declared app Agent contracts.")
+        elif self.agent_access is not None:
+            raise ViewTypeValidationError("App Agent access requires v6.")
         files = _bounded_sequence("view_types.file_access", self.file_access, maximum_items=3)
         if any(type(item) is not str or item not in ("open", "save", "export") for item in files):
             raise ViewTypeValidationError("view_types.file_access is unsupported.")
@@ -252,7 +307,7 @@ class PluginViewTypeDeclaration:
         if not all(type(item) is PluginViewResourceDeclaration for item in resources):
             raise ViewTypeValidationError("view_types.resources is invalid.")
         _reject_duplicates("view resource ids", tuple(item.resource_id for item in resources))
-        if self.bridge_version != 5 and (files or self.worker_access or resources):
+        if self.bridge_version not in (5, 6) and (files or self.worker_access or resources):
             raise ViewTypeValidationError("file_access, worker_access and resources require v5.")
         if not self.worker_access and any(item.kind == "worker" for item in resources):
             raise ViewTypeValidationError("worker resources require worker_access.")
@@ -407,6 +462,7 @@ def parse_view_type_declarations(
     runtime_artifacts: Sequence[str],
     plugin_id: str | None = None,
     provided_contracts: Mapping[str, tuple[CapabilityContractReference, ...]] | None = None,
+    owned_contracts: Sequence[CapabilityContractPackage] = (),
 ) -> tuple[PluginViewTypeDeclaration, ...]:
     items = _bounded_sequence(
         "view_types",
@@ -430,6 +486,8 @@ def parse_view_type_declarations(
         raise ViewTypeValidationError(str(exc)) from exc
 
     for declaration in declarations:
+        if declaration.agent_access is not None:
+            declaration.agent_access.validate_contracts(owned_contracts)
         if declaration.tool_result_access is not None:
             access = declaration.tool_result_access
             if (
@@ -516,7 +574,9 @@ def view_type_declaration_manifest_value(
             {"kind": access.kind, "record_type_id": access.record_type_id}
             for access in declaration.subject_access
         ]
-    if declaration.bridge_version == 5:
+    if declaration.agent_access is not None:
+        value["agent_access"] = declaration.agent_access.manifest_value()
+    if declaration.bridge_version in (5, 6):
         value.update(
             file_access=list(declaration.file_access),
             worker_access=declaration.worker_access,
@@ -609,7 +669,9 @@ def _parse_view_type_declaration(value: Any) -> PluginViewTypeDeclaration:
         raise ViewTypeValidationError("view_types.style_path must be omitted rather than null.")
     if "subject_access" in mapping and mapping.get("bridge_version", 1) != 3:
         raise ViewTypeValidationError("subject_access requires the v3 contextual profile.")
-    if mapping.get("bridge_version", 1) != 5 and any(
+    if "agent_access" in mapping and mapping.get("bridge_version") != 6:
+        raise ViewTypeValidationError("App Agent access requires v6.")
+    if mapping.get("bridge_version", 1) not in (5, 6) and any(
         key in mapping for key in ("file_access", "worker_access", "resources")
     ):
         raise ViewTypeValidationError("file_access, worker_access and resources require v5.")
@@ -625,6 +687,18 @@ def _parse_view_type_declaration(value: Any) -> PluginViewTypeDeclaration:
         style_path=mapping.get("style_path"),
         bridge_version=mapping.get("bridge_version", 1),
         placement=mapping.get("placement", "workspace"),
+        agent_access=(
+            PluginViewAgentAccess(
+                **_closed_mapping(
+                    "view_types.agent_access",
+                    mapping["agent_access"],
+                    required={"describe", "propose"},
+                    allowed={"describe", "propose"},
+                )
+            )
+            if "agent_access" in mapping
+            else None
+        ),
         file_access=tuple(
             _bounded_sequence(
                 "view_types.file_access", mapping.get("file_access", ()), maximum_items=3

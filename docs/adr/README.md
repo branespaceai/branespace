@@ -145,6 +145,13 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+On 2026-11-23 the owner approved a general installed-app Agent SDK under
+ADR-153 and ADR-159. A workspace view declares two exact same-release contracts
+for inspection and preview. One trusted conversation may bind one live document
+and reviewed recipients. ADR-153 owns the app port and document lifetime.
+ADR-159 owns Run capability admission, tool results and settlement. Existing
+Profile grants and model disclosure stay in force. No ADR identity retires.
+
 ADR-175/159/160's owner-approved 2026-11-18 native visit amendment replaces
 repeated checks inside fixed adapter reads with native checks at visit entry/exit,
 after indivisible owned write commands and around outside-adapter callbacks.

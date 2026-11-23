@@ -259,9 +259,17 @@ def is_sandboxed_view_application_manifest(value: Mapping[str, Any]) -> bool:
     ):
         return False
     selected_view_assets: set[str] = set()
+    agent_contracts: set[str] = set()
     for declaration in view_types:
         if not isinstance(declaration, Mapping):
             return False
+        if declaration.get("bridge_version") == 6:
+            access = declaration.get("agent_access")
+            if not isinstance(access, Mapping) or set(access) != {"describe", "propose"}:
+                return False
+            if not all(isinstance(contract, str) for contract in access.values()):
+                return False
+            agent_contracts.update(access.values())
         script_path = declaration.get("script_path")
         style_path = declaration.get("style_path")
         if type(script_path) is not str:
@@ -279,11 +287,21 @@ def is_sandboxed_view_application_manifest(value: Mapping[str, Any]) -> bool:
                 return False
             selected_view_assets.add(resource["path"])
 
+    packages = capabilities.get("contracts", ())
+    if (
+        not isinstance(packages, Sequence)
+        or isinstance(packages, str | bytes | bytearray)
+        or not all(
+            isinstance(item, Mapping) and isinstance(item.get("contract_id"), str)
+            for item in packages
+        )
+    ):
+        return False
     return (
         bool(view_types)
         and bool(runtime_artifacts)
         and selected_view_assets == set(runtime_artifacts)
-        and not capabilities.get("contracts", ())
+        and {item["contract_id"] for item in packages} == agent_contracts
         and not capabilities.get("provides", ())
         and not capabilities.get("requires", ())
         and not capabilities.get("contract_requirements", ())

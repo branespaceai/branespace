@@ -1,4 +1,4 @@
-/** Author types for the host-supplied ADR-153 v5 API. No runtime import needed. */
+/** Author types for the host-supplied workspace app API. No runtime import needed. */
 export type FileActionOutcome =
   | { readonly outcome: "opened"; readonly name: string; readonly mediaType: string; readonly blob: Blob; readonly target?: string }
   | { readonly outcome: "saved"; readonly name: string; readonly target?: string }
@@ -17,7 +17,38 @@ export interface AppResource {
   readonly blob: Blob;
 }
 
+/** The trusted host supplies the revision and preview identity. Apps own their data schemas. */
+export interface AppAgentCall {
+  readonly revision: string;
+  readonly signal: AbortSignal;
+}
+
+export interface AppAgentPreviewCall extends AppAgentCall {
+  readonly previewId: string;
+  readonly replacesPreviewId?: string;
+}
+
+export interface AppAgentDocument<Query, Description, Change> {
+  readonly label: string;
+  revision(): string;
+  describe(query: Query, call: AppAgentCall): Description | Promise<Description>;
+  /** Stage only. Return a bounded correction if the app cannot stage the change. */
+  propose(change: Change, call: AppAgentPreviewCall):
+    { readonly status: "previewed" } | { readonly status: "invalid"; readonly reason: string }
+    | Promise<{ readonly status: "previewed" } | { readonly status: "invalid"; readonly reason: string }>;
+  /** Remove only this pending preview. An already applied document edit survives disconnect. */
+  discardPreview(previewId: string): void;
+}
+
 export interface BraneView {
+  /** Available in a v6 workspace declaring both app-owned capability contracts. */
+  readonly agent?: {
+    openDocument<Query, Description, Change>(document: AppAgentDocument<Query, Description, Change>): {
+      /** Call after the person applies or discards the named preview. */
+      finishPreview(previewId: string): void;
+      close(): void;
+    };
+  };
   readonly ready: Promise<void>;
   readonly viewTypeId: string;
   readonly fileAccess: readonly ("open" | "save" | "export")[];

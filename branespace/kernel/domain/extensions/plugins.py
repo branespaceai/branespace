@@ -645,6 +645,7 @@ class PluginManifest:
                 provided_contracts={
                     item.name: item.contract_references for item in capabilities.provides
                 },
+                owned_contracts=capabilities.contracts,
             )
             domain_record_authority = parse_domain_record_authority_declaration(
                 value.get("domain_record_authority"),

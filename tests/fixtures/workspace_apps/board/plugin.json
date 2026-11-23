@@ -1,0 +1,76 @@
+{
+  "id": "ai.example.board",
+  "name": "Example Board",
+  "version": "0.1.0",
+  "type": "feature",
+  "entrypoints": {},
+  "capabilities": {
+    "provides": [],
+    "requires": [],
+    "contracts": [
+      {
+        "capability_name": "board.inspect",
+        "contract_id": "board.inspect.v1",
+        "semantic_profile": {
+          "profile_id": "board.inspect.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "Read card titles from the open board. Use the selection page."
+        },
+        "request_schema": {
+          "schema_id": "board.inspect.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object", "additionalProperties": false, "required": ["page"],
+            "properties": { "page": { "type": "string", "const": "selection", "maxLength": 16 } }
+          }
+        },
+        "response_schema": {
+          "schema_id": "board.inspect.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object", "additionalProperties": false, "required": ["cards"],
+            "properties": { "cards": { "type": "array", "maxItems": 24, "items": { "type": "string", "maxLength": 120 } } }
+          }
+        }
+      },
+      {
+        "capability_name": "board.preview",
+        "contract_id": "board.preview.v1",
+        "semantic_profile": {
+          "profile_id": "board.preview.semantics.v1",
+          "media_type": "text/markdown;charset=utf-8",
+          "document": "Propose adding one card. Supply its title in change. The person can apply the preview in the board."
+        },
+        "request_schema": {
+          "schema_id": "board.preview.request.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object", "additionalProperties": false, "required": ["change"],
+            "properties": { "change": { "type": "string", "maxLength": 120 } }
+          }
+        },
+        "response_schema": {
+          "schema_id": "board.preview.response.v1",
+          "schema_language": "branespace.closed_json_schema.v1",
+          "schema": {
+            "type": "object", "additionalProperties": false, "required": ["status"],
+            "properties": { "status": { "type": "string", "const": "previewed", "maxLength": 16 } }
+          }
+        }
+      }
+    ]
+  },
+  "runtime_artifacts": ["board.js"],
+  "view_types": [{
+    "view_type_id": "board.workspace.v6",
+    "bridge_version": 6,
+    "placement": "workspace",
+    "title": "Board",
+    "description": "Review suggested cards before adding them to this board.",
+    "script_path": "board.js",
+    "record_access": [],
+    "agent_access": { "describe": "board.inspect.v1", "propose": "board.preview.v1" }
+  }],
+  "brane_types": [], "relation_types": [], "event_types": [],
+  "projections": [], "streams": [], "migrations": [], "settings_schema": {}
+}

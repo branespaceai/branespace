@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import shutil
 import tempfile
 import unittest
 from contextlib import ExitStack
@@ -14,8 +15,10 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     enable_plugin,
     install_plugin,
 )
+from branespace.app.services.extensions.views.agent_tools import prepare_app_document_tools
 from branespace.app.services.extensions.views.catalog import (
     PluginViewAssetNotFound,
+    PluginViewCatalogUnavailable,
     activated_plugin_view_type_value,
     list_activated_plugin_view_types,
     read_activated_plugin_view_asset,
@@ -23,7 +26,11 @@ from branespace.app.services.extensions.views.catalog import (
 from branespace.kernel.domain.extensions.domain_records import domain_record_declaration_digest
 from branespace.kernel.domain.extensions.plugins import PluginManifest
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
+from branespace.kernel.domain.models.model_inference_tools import validate_unified_tool_definitions
+from branespace.kernel.domain.tools.agent.values.primitives import AgentToolContractValidationError
 from tests.contract.extensions.catalogs.manifests.test_plugin_view_types_manifest import (
+    BOARD_FIXTURE,
+    board_contracts,
     contextual_view_type,
     manifest_data,
 )
@@ -33,6 +40,85 @@ PLUGIN_ID = "ai.example.board"
 
 
 class PluginViewCatalogTests(unittest.TestCase):
+    def test_view_only_entrypoint_exception_excludes_unrelated_capability_packages(self):
+        from branespace.kernel.domain.extensions.plugins import PluginManifestValidationError
+
+        with tempfile.TemporaryDirectory() as temporary:
+            sources = Path(temporary)
+            _write_plugin(sources, script="window.board = true;")
+            data = json.loads((sources / "board/plugin.json").read_text())
+            data["view_types"][0].update(
+                bridge_version=6,
+                agent_access={"describe": "board.inspect.v1", "propose": "board.preview.v1"},
+            )
+            extra = json.loads(
+                json.dumps(board_contracts()[0]).replace("board.inspect", "board.extra")
+            )
+            data["capabilities"]["contracts"] = [*board_contracts(), extra]
+            with self.assertRaisesRegex(PluginManifestValidationError, "entrypoints"):
+                PluginManifest.from_mapping(data)
+
+    def test_frontend_only_board_advertises_its_own_agent_contracts(self):
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
+            root = Path(temporary)
+            home, sources = initialized_home(root), root / "plugins"
+            shutil.copytree(BOARD_FIXTURE, sources / "board")
+            access = {"describe": "board.inspect.v1", "propose": "board.preview.v1"}
+            activation = _activate(home, sources)
+            self.assertTrue(activation.activated, activation.failure_detail)
+            storage = resources.enter_context(select_core_storage(home)).conversation_storage()
+            (admitted,) = list_activated_plugin_view_types(
+                app_home=home,
+                plugin_source_roots=(sources,),
+                storage_provider=storage,
+            )
+            value = activated_plugin_view_type_value(admitted)
+            self.assertEqual((value["bridge_version"], value["agent_access"]), (6, access))
+            coordinate = {
+                field: value[field]
+                for field in (
+                    "declaring_plugin_id",
+                    "plugin_version",
+                    "view_type_id",
+                    "declaration_digest",
+                    "manifest_digest",
+                    "activation_lifecycle_revision",
+                    "runtime_artifact_revision",
+                )
+            }
+
+            def prepare(selected):
+                return prepare_app_document_tools(
+                    app_home=home,
+                    plugin_source_roots=(sources,),
+                    storage_provider=storage,
+                    coordinate=selected,
+                )
+
+            inspect, preview = prepare(coordinate)
+            definitions = validate_unified_tool_definitions(
+                [
+                    inspect.model_definition("tool_0002").payload,
+                    preview.model_definition("tool_0003").payload,
+                ]
+            )
+            self.assertEqual(
+                [tool["public_name"] for tool in definitions], ["app.describe", "app.propose"]
+            )
+            self.assertNotEqual(inspect.contract_digest, preview.contract_digest)
+            self.assertEqual(
+                inspect.request.parse_arguments('{"page":"selection"}')["page"], "selection"
+            )
+            self.assertEqual(
+                preview.response.parse_arguments('{"status":"previewed"}')["status"], "previewed"
+            )
+            with self.assertRaises(AgentToolContractValidationError):
+                preview.request.parse_arguments('{"change":"x","save":true}')
+            with self.assertRaises(AgentToolContractValidationError):
+                inspect.response.parse_arguments('{"cards":[],"cards":["two"]}')
+            with self.assertRaises(PluginViewCatalogUnavailable):
+                prepare(coordinate | {"activation_lifecycle_revision": 0})
+
     def test_v5_catalog_and_named_binary_resources_retain_exact_release_custody(self):
         with tempfile.TemporaryDirectory() as temporary, ExitStack() as resources:
             root = Path(temporary)

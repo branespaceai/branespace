@@ -5,6 +5,8 @@ Date: 2026-09-06
 ## Status
 Accepted
 
+Amended in place with ADR-153 on 2026-11-23 for explicitly attached workspace documents.
+
 Owner-approved in-place amendment, 2026-11-16, coordinated with ADR-175/160: the former 2026-11-12
 ten-second, host-only and model-request-claim limits are replaced by ADR-175's prompt-owned change proof.
 Profile, roles, consent, saved-binding, catalog and resource-input derivations may be reused only with
@@ -76,6 +78,9 @@ and finite deferred local presentation. Execution, browser and per-effect author
 Typed integrations and custom MCP catalogs need model-native function proposals; existing text/image/Web callbacks cannot supply them without new contracts. An Engine registry creates ambient authority; remote descriptions cannot decide risk or effects. Known failures must remain usable evidence. Uncertain effects cannot be replayed; a new profile preserves those outcomes without reinterpreting Moves. The choice changes contracts, plugin communication, model egress, Run binding and worker state. Fixed callbacks, ambient invocation, a finite broker and deferral have distinct tradeoffs.
 
 ## Decision
+
+Under ADR-153 a Run may add a live app's two registered tools after binding the conversation, approved recipients, Profile, exact app release and live document.
+Core retains policy and settlement. An app acknowledges staging. Only a human action can commit it to the document. Unattached Runs perform no app discovery or polling.
 
 ### Unified model-facing callable catalogue
 
