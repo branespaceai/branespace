@@ -1,9 +1,10 @@
 """Actual lifecycle producers retain selected storage and callback lifetime."""
 
 import os
+import sqlite3
 import time
 import unittest
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
@@ -22,6 +23,7 @@ from branespace.app.services.governance.notifications.publication import (
     create_lifecycle_notification_publisher,
 )
 from branespace.app.services.governance.notifications.storage import notification_session
+from branespace.data_layer.sqlite.database.manager import database_path
 from tests.integration.substrate.status import test_notification_publication as callbacks
 from tests.integration.substrate.status import test_selected_notifications as inbox
 from tests.support.extensions.runtime_artifacts import PLUGIN_ID, write_plugin_release
@@ -141,27 +143,32 @@ class SelectedLifecycleContract:
             self.assertEqual(len(storage.operational_failures.history(failure.failure_id)), 2)
 
     async def test_writer_and_opening_table_contention_decline_without_waiting(self):
-        statements = (
-            (
-                ("BEGIN", "SELECT singleton FROM core_write_serialization FOR UPDATE"),
-                ("BEGIN", "LOCK TABLE events IN ACCESS EXCLUSIVE MODE"),
-            )
-            if hasattr(self, "destination")
-            else (("BEGIN IMMEDIATE",), ("BEGIN EXCLUSIVE",))
-        )
+        @contextmanager
+        def competing_writer():
+            if hasattr(self, "destination"):
+                with self.reopen().session() as held:
+                    yield held._connection, (
+                        ("BEGIN", "SELECT singleton FROM core_write_serialization FOR UPDATE"),
+                        ("BEGIN", "LOCK TABLE events IN ACCESS EXCLUSIVE MODE"),
+                    )
+            else:
+                # A separate connection holds the lock. Core owns transaction
+                # control on its selected SQLite sessions.
+                with closing(sqlite3.connect(database_path(self.home))) as connection:
+                    yield connection, (("BEGIN IMMEDIATE",), ("BEGIN EXCLUSIVE",))
 
         async def hook(context):
-            with self.reopen().session() as held:
+            with competing_writer() as (connection, statements):
                 for commands in statements:
                     for command in commands:
-                        held._connection.execute(command)
+                        connection.execute(command)
                     try:
                         started = time.monotonic()
                         with self.assertRaises(NotificationPublicationError):
                             context.publish_notification(**callbacks.NOTICE)
                         self.assertLess(time.monotonic() - started, 0.5)
                     finally:
-                        held._connection.execute("ROLLBACK")
+                        connection.execute("ROLLBACK")
 
         self.assertEqual((await self.deliver(hook)).delivered_count, 1)
         self.assertEqual(self.notices(), ())

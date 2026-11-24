@@ -64,16 +64,17 @@ describe("Agentic workspace interaction boundary", () => {
           return { dispose() {} };
         },
       });
-      const message = host.querySelector<HTMLElement>(".agentic-provider-message")!;
+      const notice = host.querySelector<HTMLElement>(".agentic-profile-issue")!;
       const details = host.querySelector<HTMLDetailsElement>(".agentic-run-details")!;
-      expect(message.textContent).toBe(unavailable.availabilityReason);
-      expect(message.hidden).toBe(false);
-      expect(details.hidden).toBe(false);
+      expect(notice.textContent).toContain("Profile unavailable");
+      expect(notice.querySelector("a")?.textContent).toBe("Settings → Profiles");
+      expect(details.hidden).toBe(true);
       expect(profileMenuItems(host)[0]?.textContent).toBe(unavailable.displayName);
       expect(tools.inspectFunctionToolGrants).not.toHaveBeenCalled();
       const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
       goal.value = "Keep this unsent draft.";
       goal.dispatchEvent(new Event("input", { bubbles: true }));
+      expect(queryButton(host, "Send")?.disabled).toBe(true);
 
       if (recovery === "refresh") {
         profiles = [CONVERSATION_TOOL_PROFILE];
@@ -83,8 +84,7 @@ describe("Agentic workspace interaction boundary", () => {
       }
       await waitForToolPermissionRead(tools);
       await waitFor(() => !host.querySelector(".agentic-form")?.hasAttribute("aria-busy"));
-      expect(message.textContent).toBe("");
-      expect(message.hidden).toBe(true);
+      expect(host.querySelector(".agentic-profile-issue")).toBeNull();
       expect(details.hidden).toBe(true);
       expect(goal.value).toBe("Keep this unsent draft.");
       expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.value).toBe(CONVERSATION_TOOL_PROFILE.presetId);
@@ -369,6 +369,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(profileMenuItems(host)[0]?.textContent).toBe(
       "local qwen3.8 27b mxfp8",
     );
+    queryButton(host, "Details")!.click();
     expect(host.textContent).toContain(
       "no unambiguous conversation-authority Agent companion",
     );
@@ -424,6 +425,7 @@ describe("Agentic workspace interaction boundary", () => {
     );
     expect(profile.value).toBe(qwenProfile.presetId);
     expect(profileMenuItems(host)[0]?.textContent).toBe(qwenProfile.displayName);
+    queryButton(host, "Details")!.click();
     expect(host.textContent).toContain(
       "no unambiguous conversation-authority Agent companion",
     );
@@ -452,9 +454,8 @@ describe("Agentic workspace interaction boundary", () => {
     );
     expect(profile.value).toBe(retained.presetId);
     expect(profileMenuItems(host)[0]?.textContent).toBe(retained.displayName);
-    expect(host.textContent).toContain(
-      "historical autonomous profile can be inspected",
-    );
+    queryButton(host, "Details")!.click();
+    expect(host.textContent).toContain("Edit and save this older profile");
     expect(inspectModelOnlyRunAuthority).not.toHaveBeenCalled();
     expect(queryButton(host, "Send")?.disabled).toBe(true);
   });
@@ -503,36 +504,47 @@ describe("Agentic workspace interaction boundary", () => {
       availability,
       availabilityReason: "Configured model is not currently advertised.",
     } as const;
-    const { host } = await renderAgentic({
+    const openProfiles = vi.fn();
+    const { host, operations } = await renderAgentic({
       sequentialCatalog: {
         defaultPresetId: SEQUENTIAL_PRESET_ID,
         presets: [unavailable],
       },
       inspectModelOnlyRunAuthority: inspect,
+      onOpenProfiles: openProfiles,
     });
 
-    await waitFor(() =>
-      host.textContent?.includes("Configured model is not currently advertised."),
+    const notice = await waitForElement<HTMLElement>(host, ".agentic-profile-issue");
+    expect(host.querySelectorAll(".agentic-profile-issue")).toHaveLength(1);
+    expect(notice.querySelector("strong")?.textContent).toBe(
+      availability === "indeterminate" ? "Couldn’t check this profile" : "Profile unavailable",
     );
-    expect(
-      host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.value,
-    ).toBe(SEQUENTIAL_PRESET_ID);
-    expect(host.querySelector(".agentic-field--model")).toBeNull();
+    const details = queryButton(notice, "Details")!;
+    expect(details.getAttribute("aria-expanded")).toBe("false");
+    expect(host.textContent).not.toContain(unavailable.availabilityReason);
+    details.click();
+    expect(details.getAttribute("aria-expanded")).toBe("true");
+    expect(host.textContent?.split(unavailable.availabilityReason)).toHaveLength(2);
+    expect(host.querySelector<HTMLElement>(".agentic-provider-message")?.hidden).toBe(true);
+    expect(host.querySelector<HTMLElement>(".agentic-run-details")?.hidden).toBe(true);
+
+    const draft = host.querySelector<HTMLTextAreaElement>("textarea")!;
+    draft.value = "Keep my draft.";
+    draft.dispatchEvent(new Event("input", { bubbles: true }));
+    const link = notice.querySelector<HTMLAnchorElement>("a")!;
+    expect(link.textContent).toBe("Settings → Profiles");
+    expect(new URL(link.href).searchParams.get("settings")).toBe("profiles");
+    link.click();
+    expect(openProfiles).toHaveBeenCalledExactlyOnceWith(link);
+    expect(draft.value).toBe("Keep my draft.");
+    expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.value).toBe(SEQUENTIAL_PRESET_ID);
     expect(queryButton(host, "Send")?.disabled).toBe(true);
     expect(inspect).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("Profile unavailable");
-    expect(host.textContent).toContain("Run profile unavailable");
-    expect(host.querySelector<HTMLElement>(".agentic-provider-message")?.hidden).toBe(false);
-    expect(host.textContent).toContain(
-      "This is a profile-binding problem, not an authorization decision.",
-    );
-    expect(host.textContent).not.toContain(
-      "Core requires an explicit decision for this exact profile",
-    );
-    expect(queryButton(host, "Authorize this profile")?.hidden).toBe(true);
+    expect(operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
   });
 
-  test("routes a rejected exact authority inspection to onboarding profile repair", async () => {
+  test("routes a rejected authority inspection to profile settings", async () => {
     const privateFailureText = "private-profile-binding-detail-must-not-render";
     const inspectModelOnlyRunAuthority = vi
       .fn<AgenticViewOperations["inspectModelOnlyRunAuthority"]>()
@@ -544,8 +556,9 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => host.textContent?.includes("Run profile needs repair"));
 
     expect(inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(1);
-    expect(host.textContent).toContain("System → Profiles");
-    expect(host.textContent).toContain("choose the intended current bindings");
+    expect(host.querySelector(".agentic-profile-issue a")?.textContent).toBe("Settings → Profiles");
+    queryButton(host, "Details")!.click();
+    expect(host.textContent).toContain("Check the agent, model and tools");
     expect(host.textContent).not.toContain(
       "The Core projection is unavailable or invalid",
     );
@@ -557,7 +570,7 @@ describe("Agentic workspace interaction boundary", () => {
     const send = queryButton(host, "Send");
     expect(send?.disabled).toBe(true);
     expect(send?.dataset.uiTooltip).toBe(
-      "Review this run profile in System → Profiles",
+      "Review this run profile in Settings → Profiles",
     );
   });
 

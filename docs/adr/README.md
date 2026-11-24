@@ -145,6 +145,10 @@ otherwise it merely builds on the prior decision.
 
 ## Current Decision Spine
 
+ADR-071 and ADR-159 were amended on 2026-11-22. Provider connections supply
+reasoning defaults, saved profiles may override them, and providers own the
+model-specific translation and stateless representation of settled tool results.
+
 On 2026-11-23 the owner approved a general installed-app Agent SDK under
 ADR-153 and ADR-159. A workspace view declares two exact same-release contracts
 for inspection and preview. One trusted conversation may bind one live document
@@ -899,6 +903,10 @@ live destination owner, within the original deadline and without resubmission.
 Its same-day bounded callback amendment permits an optional positive output-token
 limit; omission uses the shared model-aware router context budget while fixed result bounds and
 single-attempt semantics remain unchanged.
+The 2026-11-23 ADR-071/136/159/171 amendment distinguishes profile input authority
+from provider vision support. An image-only reduction at handoff is recorded. A
+definitive model modality rejection permits one measured reduction on the same
+model. Permission failures and uncertain outcomes retain their ordinary handling.
 Its 2026-10-15 initial-classifier amendment permits trusted setup to save one
 validated choice when settings are absent: plugin-authored defaults precede the
 exact saved Basic Inference default. ADR-064/097/127 are amended only for this
@@ -1081,6 +1089,8 @@ Its 2026-10-04 in-place amendment admits opt-in browser-local desktop alerts
 with fixed private-content-free wording and navigation-only clicks while the
 Shell is running, including uncertain outcomes; no remote push or delivery
 guarantee is introduced.
+The 2026-11-23 amendment keeps successful Agent replies in their conversations
+and omits both inbox notices and desktop alerts for those replies.
 
 ADR-016/118's 2026-09-25 clarification permits private loaded-release Python
 module namespaces for concurrent verified in-process callbacks. Snapshot bytes,
@@ -1192,6 +1202,8 @@ scoped facts; the shared algorithm applies identity/revision checks and lifecycl
 Normal owner workflows publish available recovery proof automatically. Concrete
 plugin IDs may identify provenance or labels, never choose lifecycle behavior;
 missing contract integration cannot be patched with plugin-specific clearing.
+ADR-148/167's 2026-11-23 clarification keeps definite candidate rejections in the Profile editor.
+The check owner can clear historical setup warnings from their exact terminal receipts during startup.
 
 ```text
 global operational envelope and owner-specific recovery
@@ -1876,6 +1888,12 @@ pinned public TLS roots explicit at application entry and clean-exec child launc
 Missing prepared trust fails closed, and connection-specific CA configuration
 retains precedence. This neither grants network effects nor changes managed trust.
 
+ADR-008 and ADR-040's 2026-11-22 uninstall amendment admits exact, authenticated
+removal of one installation under the existing activity and reconciliation
+rules in ADR-164. Under ADR-121 as amended by ADR-175, Memory stays in the
+selected instance database. Removal ends that installation's activation history
+for current-state reconstruction. Configured catalog sources and user documents survive.
+
 ADR-164 admits one supervisor-owned controlled runtime-generation rollover
 under ADR-040's 2026-09-24 admission amendment: HTTP plugin lifecycle commands
 are refused before effects while this Core has admitted or durable pending
@@ -2452,7 +2470,7 @@ usable default connection and presence of every declared required credential,
 checked without reading secret values or returning refs. Onboarding omits an
 unconfigured optional role and may add it later only through ADR-146's managed
 identity reconciliation; a credential loss makes a bound preset unavailable
-without silently rewriting it. Selection grants no effect.
+without silently rewriting it. Selection grants no effect. Definite editor check rejections stay with the candidate.
 The 2026-09-29 amendment admits one-use, explicitly consented local-operator
 compatibility checks through the registered image/search contracts. Canonical
 metadata receipts survive restart for unchanged model, connection and release;

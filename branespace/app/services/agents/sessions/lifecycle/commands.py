@@ -382,7 +382,10 @@ class AgentSessionService:
             actor_id=actor_id,
             origin=origin,
         )
-        publish_agent_turn_completion(turn_id, storage_provider=self._execution.provider, conversation_id=session_id)
+        publish_agent_turn_completion(
+            turn_id, storage_provider=self._execution.provider, conversation_id=session_id,
+            observed_state=result.turn.state,
+        )
         return result
 
     def list_sessions(
@@ -600,8 +603,10 @@ class AgentSessionService:
                     owner.offer_terminal_turn(record.conversation_id, record.turn_id, settled=queued_answer.settled)
                 else:
                     self.terminal_turn_listener(record.conversation_id, record.turn_id)
-        publish_agent_turn_completion(record.turn_id, storage_provider=self._execution.provider,
-                                      expected_history=expected_history, conversation_id=record.conversation_id)
+        publish_agent_turn_completion(
+            record.turn_id, storage_provider=self._execution.provider, expected_history=expected_history,
+            conversation_id=record.conversation_id, observed_state=record.state,
+        )
 
     def claim_next_turn(self, *, generation_id: str, _work_observed=False, _return_backlog=False):
         from branespace.app.services.agents.sessions.personal.operations import claim_next_turn

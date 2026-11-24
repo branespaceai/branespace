@@ -244,6 +244,7 @@ class PluginSettingsEndpoint(Protocol):
         *,
         plugin_id: str,
         expected_revision: str | None,
+        expected_manifest_digest: str | None = None,
         settings: Mapping[str, Any],
     ) -> PluginSettingsProjection: ...
 
@@ -441,7 +442,7 @@ class PluginLifecycleChangeProjection:
     plugin_id: str
     name: str
     version: str
-    state: str
+    state: str | None
     enabled: bool
     changed: bool
 
@@ -493,6 +494,16 @@ class PluginLifecycleCommand(Protocol):
     ) -> PluginLifecycleChangeProjection: ...
 
     def disable(
+        self,
+        *,
+        plugin_id: str,
+        expected_source_version: str | None,
+        expected_source_manifest_digest: str | None,
+        expected_lifecycle_version: str | None,
+        expected_lifecycle_state: str | None,
+    ) -> PluginLifecycleChangeProjection: ...
+
+    def uninstall(
         self,
         *,
         plugin_id: str,

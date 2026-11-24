@@ -59,6 +59,24 @@ export function managedRuntimeSubjectVerified(
   const plugin = inventory.entries.find(
     (entry) => entry.pluginId === requestedPlugin.pluginId,
   );
+  if (requestedPlugin.operation === "uninstall") {
+    if (
+      !submittedSourceIdentityIsEligible(requestedPlugin) || requestedPlugin.installed !== true ||
+      requestedPlugin.lifecycleVersion === null ||
+      (result && (result.operation !== "uninstall" || result.pluginId !== requestedPlugin.pluginId ||
+        result.version !== requestedPlugin.lifecycleVersion || result.state !== null)) ||
+      inventory.activatedRuntimeIdentityOmittedCount !== 0 ||
+      inventory.activatedRuntimeIdentities.some(identity => identity.pluginId === requestedPlugin.pluginId) ||
+      inventory.entries.filter(entry => entry.installed === true).length !== inventory.lifecycleRecordCount ||
+      inventory.entries.filter(entry => entry.sourceDiscovered).length !== inventory.sourceDiscoveredCount
+    ) return false;
+    if (!requestedPlugin.sourceDiscovered) return plugin === undefined;
+    return plugin?.installed === false && plugin.lifecycleState === null && plugin.lifecycleVersion === null &&
+      plugin.sourceDiscovered && plugin.sourceVersion === requestedPlugin.sourceVersion &&
+      plugin.sourceManifestDigest === requestedPlugin.sourceManifestDigest &&
+      plugin.enabled === false && !plugin.activated && !plugin.runtimeLoaded &&
+      (plugin.runtimeState === null || plugin.runtimeState === "skipped_not_activated");
+  }
   if (
     plugin?.installed !== true ||
     !submittedSourceIdentityIsEligible(requestedPlugin) ||
@@ -155,7 +173,7 @@ function submittedSourceIdentityIsEligible(
     );
   }
   return (
-    (subject.operation === "enable" || subject.operation === "disable") &&
+    (subject.operation === "enable" || subject.operation === "disable" || subject.operation === "uninstall") &&
     subject.installed === true &&
     subject.sourceVersion === null &&
     subject.sourceManifestDigest === null

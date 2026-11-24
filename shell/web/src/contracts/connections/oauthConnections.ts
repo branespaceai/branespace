@@ -37,6 +37,7 @@ export interface OAuthConnectionOperations {
     readonly optionId: string;
     readonly allowRefresh: boolean;
     readonly clientSetupInput?: OAuthClientSetupInput;
+    readonly expectedClientSetupId?: string;
   }): Promise<OAuthSetupView>;
   decideOAuthSetup(options: OAuthTarget & {
     readonly requestId: string;

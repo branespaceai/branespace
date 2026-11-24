@@ -6,6 +6,8 @@ Date: 2026-08-29
 
 Accepted
 
+Clarified with ADR-167 on 2026-11-23 for completed model checks in the Profile editor.
+
 Owner-requested in-place clarification, 2026-10-25: Gemini, Azure, Bedrock, Vertex and Cloudflare may
 contribute their own distinct `image.generate.v2` providers. Native protocol selection and bounded local
 image-format conversion remain adapter implementation details. A plugin may publish explicitly configured
@@ -84,6 +86,10 @@ unchanged receipts across restart. They prove observed compatibility, not curren
 authorization: aliases may change, and normal invocation validation/failure rules remain. Transient
 failure neither proves unsupported status nor revokes older compatible evidence. Explicit `unavailable`
 provider metadata always wins.
+
+A definite provider rejection of the synthetic request is feedback for that candidate in the Profile editor.
+The check receipt preserves the negative result. Uncertain external effects and real Run failures retain
+their ordinary operational reporting. Choosing another model requires no repeat of the rejected check.
 
 Catalogs remain transient. Local receipt inspection repeats no network discovery or paid probes during
 preparation/invocation. Source/connection changes invalidate old evidence without deleting grants or

@@ -213,7 +213,7 @@ export function SchemaFields(props: {
         <Select ref={selectRoot} class="br-field" options={options()} optionValue="value" optionTextValue="label"
           value={options().find(option => option.value === String(props.values[name] ?? "")) ?? null}
           onChange={option => change(name, (field.enum as JsonValue[]).find(item => String(item) === option?.value))}
-          disabled={props.disabled} required={required()} placeholder="Choose…" validationState={invalid() ? "invalid" : "valid"}
+          disabled={props.disabled} required={required()} placeholder={!required() && defaultHint() ? "Use default" : "Choose…"} validationState={invalid() ? "invalid" : "valid"}
           placement="bottom-start" sameWidth disallowEmptySelection
           itemComponent={item => <Select.Item item={item.item} class="br-menu-item" data-value={item.item.rawValue.value}>
             <Select.ItemLabel>{item.item.rawValue.label}</Select.ItemLabel>

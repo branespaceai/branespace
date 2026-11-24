@@ -6,6 +6,7 @@ Date: 2026-09-17
 
 Accepted
 
+Clarified with ADR-148 on 2026-11-23 for historical warnings from completed Profile editor checks.
 Owner-approved in-place amendment with ADR-161, 2026-11-16: exact abandonment proof also admits its bounded automatic local recovery instead of requiring operator action for every interrupted index; uncertain effect history and generic status ownership remain unchanged.
 Amended with owner approval 2026-11-10: a verified current projection remains
 readable alongside incomplete historical reporting. Explicit audited acceptance
@@ -265,13 +266,12 @@ identity supplies no recovery proof.
 
 ### Status And User Choices
 
-**Normal** means no unresolved observed operational failures, with a complete
-current projection. It is not a certification of every installed plugin or an
-assertion of proactive health testing. **Alternate** means at least one such
-failure remains active. A failed current-status read shows **Status unavailable**,
-never Normal. Unacknowledged historical coverage loss shows **Report incomplete**
-alongside the verified current list. Ordinary queued work or deliberately unconfigured
-optional functionality is not by itself an operational failure.
+**Normal** means a complete current projection with no unresolved observed operational failures. It describes observed work.
+**Alternate** means at least one such failure remains active. A failed current-status read shows **Status unavailable**.
+Unacknowledged historical coverage loss shows **Report incomplete** alongside the verified current list.
+Ordinary queued work, unconfigured optional functions, and definite ADR-148 candidate rejections require no operational recovery.
+At startup the check owner may clear a misclassified warning using exact terminal negative receipts for every observation and the captured revision.
+The original rejection stays in history. Missing receipts, real Run failures and uncertain effects supply no clearance proof.
 
 Surfaces show safe host-authored explanations and specific admitted actions.
 **Continue** returns to unaffected work and changes no failure state. **Disable

@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from branespace.kernel.domain.models.reasoning import ReasoningEffort
+
 from .contracts import (
     AgentRunCompositionPresetDefaultMutationProjection,
     AgentRunCompositionPresetDefaultProjection,
@@ -14,6 +16,16 @@ from .contracts import (
 
 _PRESET_ID_PATTERN = r"^preset_[0-9a-f]{32}$"
 _REVISION_PATTERN = r"^rev_[0-9a-f]{32}$"
+
+
+class ProfileReasoningPreference(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    effort: ReasoningEffort | None
+
+
+class ProfileReasoningChange(ProfileReasoningPreference):
+    expected_effort: ReasoningEffort | None
+    expected_revision: str = Field(pattern=r"^rev_[0-9a-f]{32}$")
 
 
 class AgentRunCompositionPresetDocumentRequest(BaseModel):

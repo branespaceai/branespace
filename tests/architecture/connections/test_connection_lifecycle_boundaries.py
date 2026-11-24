@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -278,21 +279,28 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
         self,
     ) -> None:
         offenders = []
+        catalog = PACKAGE_ROOT / "app/services/governance/connections/catalog"
 
         for path in self._connection_lifecycle_and_cli_paths():
             forbidden_prefixes = ADR_075_PROVIDER_RUNTIME_FORBIDDEN_PREFIXES
-            # ADR-159/160: this exact catalog comparison owner may load and
-            # revalidate the registered runtime. SDKs and dynamic loaders stay
-            # forbidden here, and inert connection CRUD retains the full guard.
-            if path == (
-                PACKAGE_ROOT / "app/services/governance/connections/catalog/runtime_observation.py"
-            ):
+            allowed_from_imports = ()
+            if path == catalog / "runtime_observation.py":
                 forbidden_prefixes = tuple(
                     prefix
                     for prefix in forbidden_prefixes
                     if prefix != "branespace.app.services.extensions.runtime"
                 )
-            for reference in import_references_with_package_context(path, PACKAGE_ROOT):
+            elif path == catalog / "participants.py":
+                # Extracted from catalog authority: compare the registered caller and
+                # check the mounted client before reading credentials (ADR-159/160).
+                runtime = "branespace.app.services.extensions.runtime"
+                allowed_from_imports = (
+                    f"{runtime}.load_plugin_runtime_providers",
+                    f"{runtime}.mounted.mounted_currentness._require_mounted_runtime_current",
+                )
+            for reference in import_references_with_package_context(
+                path, PACKAGE_ROOT, allowed_from_imports=allowed_from_imports
+            ):
                 if imports_forbidden_prefix(
                     reference.module_name,
                     forbidden_prefixes,
@@ -318,6 +326,31 @@ class ConnectionLifecycleArchitectureTests(unittest.TestCase):
                 self.assertRaises(AssertionError),
             ):
                 self.test_connection_lifecycle_paths_remain_provider_runtime_loader_and_sdk_inert()
+
+    def test_catalog_participant_runtime_imports_are_scoped_to_exact_members_and_owner(self):
+        runtime = "branespace.app.services.extensions.runtime"
+        caller = f"from {runtime} import load_plugin_runtime_providers"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "branespace"
+            catalog = root / "app/services/governance/connections/catalog"
+            catalog.mkdir(parents=True)
+            for filename, source in (
+                ("participants.py", f"import {runtime}"),
+                ("participants.py", f"from {runtime} import *"),
+                ("participants.py", f"{caller}, mount_plugin_runtime"),
+                ("participants.py", "import openai"),
+                ("participants.py", "__import__('provider_runtime')"),
+                ("other.py", caller),
+            ):
+                path = catalog / filename
+                path.write_text(source, encoding="utf-8")
+                with (
+                    self.subTest(filename=filename, source=source),
+                    patch(__name__ + ".PACKAGE_ROOT", root),
+                    patch.object(self, "_connection_lifecycle_and_cli_paths", return_value=(path,)),
+                    self.assertRaisesRegex(AssertionError, re.escape(filename)),
+                ):
+                    self.test_connection_lifecycle_paths_remain_provider_runtime_loader_and_sdk_inert()
 
     def test_connection_lifecycle_does_not_add_mutating_http_connection_routes(
         self,

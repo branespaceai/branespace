@@ -31,6 +31,7 @@ from branespace.app.services.models.embedding.bound_types import _scope_from_bin
 from branespace.app.services.models.embedding.multimodal_binding import (
     MultimodalEmbeddingTargetBinding,
 )
+from branespace.app.services.models.provider_options.dtos import ModelProviderConnectionReviewNeeded
 from branespace.app.services.relevance.persistence.authorization import (
     create_query_authorization_ceremony,
 )
@@ -77,6 +78,7 @@ from ..maintenance.authorization_ceremony import (
     RelevanceMaintenanceAuthorizationCeremony,
 )
 from ..maintenance.contracts import (
+    RelevanceConnectionReviewNeeded,
     RelevanceHostProjectionEmbeddingPreplan,
     RelevanceHostProjectionMaintenanceUnavailable,
     RelevanceHostProjectionProviderPlan,
@@ -432,7 +434,10 @@ class _ProductionRelevanceResolver:
             self._embedding_bindings.prepare_resolution(configuration)
         selection = self._invoke_planner(facts.planner, request)
         target = selection.selected_embedding_target
-        resolution = self._embedding_bindings.resolve(resolver=self, facts=facts, target=target)
+        try:
+            resolution = self._embedding_bindings.resolve(resolver=self, facts=facts, target=target)
+        except ModelProviderConnectionReviewNeeded as exc:
+            raise RelevanceConnectionReviewNeeded(exc.review) from None
         binding = self._require_binding_matches_target(
             resolution,
             target=target,

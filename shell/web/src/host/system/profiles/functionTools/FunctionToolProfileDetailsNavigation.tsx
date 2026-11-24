@@ -23,7 +23,7 @@ export function FunctionToolProfileDetailsNavigation(props: {
   readonly operations: FunctionToolProfileOperations | undefined;
   readonly grants: FunctionToolGrantOperations | undefined;
   readonly services?: FunctionToolProfileServices;
-  readonly nativeToolOperations?: Pick<OnboardingOperations, "listNativeToolOptions" | "checkNativeToolCompatibility">;
+  readonly nativeToolOperations?: Pick<OnboardingOperations, "listNativeToolOptions" | "checkNativeToolCompatibility" | "profileReasoning">;
   readonly providers?: AgenticProviderCatalog;
   readonly memoryManagement?: ProfileMemoryManagement;
   readonly onSaved?: (profile: FunctionToolProfile) => void;
@@ -206,6 +206,7 @@ export function FunctionToolProfileDetailsNavigation(props: {
                     preset: current(),
                     isDefault: props.defaultPresetId === current().presetId,
                   }}
+                  profileReasoning={props.nativeToolOperations?.profileReasoning}
                   defaultKnown={props.defaultPresetId !== undefined}
                   functionTools={props.operations}
                   grants={props.grants}

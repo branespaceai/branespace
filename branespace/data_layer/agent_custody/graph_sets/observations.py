@@ -105,6 +105,7 @@ def read_canonical_inventory(store, key, read, *, dialect, participant, implemen
     # explicit prompt discard must force acquisition even if its phase survives.
     return detached(observation.read_in_session(
         session, ("canonical_inventory", fact_key), acquire, dependency=None,
+        allow_snapshot_result=phase.scope is None,
         retain=lambda value: type(value) is tuple and len(value) <= 4096))
 
 

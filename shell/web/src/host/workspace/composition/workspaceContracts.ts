@@ -52,6 +52,7 @@ export interface ShellCompositionWorkspaceProps {
   sourceName?: (pluginId: string) => string | undefined;
   onOpenRelevancePermissions?: (category: "query" | "maintenance") => void;
   onOpenFunctionToolProfileDetails?: OpenFunctionToolProfileDetails;
+  onOpenProfiles?: (origin: HTMLAnchorElement) => void;
   onOpenRoutingProfileDetails?: OpenRoutingProfileDetails;
   onOpenRunControls?: () => void;
   runControls?: RunRequestControlsSource;

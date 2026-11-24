@@ -25,6 +25,7 @@ import type { PluginInventory } from "../../contracts/plugins/pluginSystem";
 import type { RelevanceIndex } from "../../contracts/relevance/reindex";
 import type { OperationalFailureOperations, OperationalStatusSnapshot } from "../../bridge/operational/types";
 import { ProductSurfaceHost } from "./SurfaceHost";
+import { createProfileLoadNotice } from "../../modules/agentic/profiles/ProfileLoadNotice";
 
 const captured = vi.hoisted(() => ({
   onboardingProps: undefined as Record<string, unknown> | undefined,
@@ -632,6 +633,46 @@ describe("Shell application surface composition", () => {
       expect(document.querySelector(".system-modal")).toBeNull();
       await new Promise((resolve) => window.setTimeout(resolve, 0));
       expect(document.activeElement).toBe(systemSummary);
+    }
+  });
+
+  test("the composer recovery link opens Run profiles in place and receives focus when Settings closes", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+    const workspace = host.querySelector<HTMLElement>("[data-workspace-surface]")!;
+    const draft = document.createElement("textarea");
+    draft.value = "Finish writing this later";
+    const notice = createProfileLoadNotice(vi.fn(), captured.workspaceProps!.onOpenProfiles as (origin: HTMLAnchorElement) => void);
+    activeDisposers.push(notice.dispose);
+    workspace.append(draft, notice.element);
+    notice.showProfileIssue("Profile unavailable");
+    const link = notice.element.querySelector("a")!;
+    expect(notice.element.querySelector(".br-collapsible")).toBeNull();
+    link.focus();
+    link.click();
+    expect(captured.systemProps?.sectionRequest).toMatchObject({ section: "profiles", profileCategory: "run" });
+    expect(document.querySelector(".system-modal")).not.toBeNull();
+    button(document.body, "Close settings").click();
+    await new Promise(resolve => window.setTimeout(resolve, 0));
+    expect(document.activeElement).toBe(link);
+    expect(draft.isConnected).toBe(true);
+    expect(draft.value).toBe("Finish writing this later");
+  });
+
+  test("opening the Profiles link as a URL consumes only the settings request", () => {
+    const original = window.location.href;
+    const state = window.history.state;
+    try {
+      window.history.replaceState({ test: "draft" }, "", "?session=existing&settings=profiles");
+      const host = document.createElement("div");
+      document.body.append(host);
+      activeDisposers.push(render(() => ProductSurfaceHost(emptyOperations), host));
+      expect(captured.systemProps?.sectionRequest).toMatchObject({ section: "profiles", profileCategory: "run" });
+      expect(window.location.search).toBe("?session=existing");
+      expect(window.history.state).toEqual({ test: "draft" });
+    } finally {
+      window.history.replaceState(state, "", original);
     }
   });
 

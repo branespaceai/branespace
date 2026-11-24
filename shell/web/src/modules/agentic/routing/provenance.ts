@@ -49,6 +49,9 @@ export class RoutingProvenance {
       dialog.body.textContent = receipt?.selectedTarget
         ? `Routed to “${receipt.selectedTarget.alias}”. The response shows the Profile and model that executed this turn.`
         : "This turn was submitted directly.";
+      if (receipt?.reasonCode === "routing_images_omitted") {
+        dialog.body.append(" The profile received your text. Images stayed in this conversation.");
+      }
       if (receipt && this.options.openDetails) {
         const review = document.createElement("button"); review.type = "button";
         review.className = "br-button br-button--small"; review.textContent = "Open routing Profile";

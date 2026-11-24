@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { createRoot } from "solid-js";
 import type { AgenticHostOperations } from "../../../../contracts/agents/agentic";
 import type { OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
+import { ApiClientError } from "../../../../bridge/transport/apiClient";
 import { profileOptions, profileValue } from "../configuration/profileTestControls";
 import { createFunctionToolProfilesController } from "../functionTools/functionToolProfilesController";
 import { createRoutingProfilesController } from "../routing/routingProfilesController";
@@ -113,6 +114,31 @@ describe("Settings profile read deadlines", () => {
     expect(context.operations.replaceSequentialCompositionPreset).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(60_000);
     expect(context.listProviderAccountModels).toHaveBeenCalledOnce();
+  });
+
+  test.each([
+    ["providers", "couldn’t load the installed providers"],
+    ["profiles", "couldn’t load the saved profiles"],
+  ])("a 503 refreshing %s identifies the failed read and keeps the saved row", async (source, message) => {
+    const preset = sequentialCompositionPreset();
+    const list = vi.fn().mockResolvedValue({ defaultPresetId: preset.presetId, presets: [preset] });
+    const { host } = renderSystem(undefined, undefined, onboardingOperations({
+      listSequentialCompositionPresets: list,
+      listEmbeddingTargetPresets: vi.fn().mockResolvedValue({ defaultPresetId: null, presets: [] }),
+    }));
+    clickButton(host, "Profiles");
+    await waitFor(() => host.textContent?.includes(preset.displayName));
+    if (source === "providers") {
+      fetchMock.mockImplementation(async input => String(input).endsWith("/api/v1/plugins/runtime")
+        ? new Response(null, { status: 503 })
+        : jsonResponse(readProjection(String(input))));
+    } else {
+      list.mockRejectedValueOnce(new ApiClientError("The local branespace node returned HTTP 503.", "http", 503));
+    }
+    await waitFor(() => !buttonByLabel(host, "Refresh profiles").disabled);
+    clickButton(host, "Refresh profiles");
+    await waitFor(() => host.textContent?.includes(message));
+    expect(host.textContent).toContain(preset.displayName);
   });
 
   test("expired Settings reads report a timeout and keep the saved rows", async () => {

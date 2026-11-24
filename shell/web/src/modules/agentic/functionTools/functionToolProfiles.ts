@@ -134,7 +134,7 @@ export class FunctionToolProfileControls {
   private get limitSelection(): FunctionToolRunSelection | undefined {
     const profile = this.#profile;
     const controls = this.runControls;
-    if (!profile || !controls) return undefined;
+    if (!profile || profile.availability === "unavailable" || !controls) return undefined;
     return {
       presetId: profile.presetId,
       presetRevision: profile.revision,
@@ -161,8 +161,8 @@ export class FunctionToolProfileControls {
 
   /** Only an actionable problem or per-Run input editor belongs in the composer. */
   get requiresAttention(): boolean {
-    return !this.#disposed && this.#profile !== undefined &&
-      (!this.runControls || this.#profile.availability === "unavailable" || this.#failure !== undefined ||
+    return !this.#disposed && this.#profile !== undefined && this.#profile.availability !== "unavailable" &&
+      (!this.runControls || this.#failure !== undefined ||
         this.hasCurrentMissingPermissions || !this.#reads.root.hidden);
   }
 
@@ -178,7 +178,7 @@ export class FunctionToolProfileControls {
     }
     this.#profile = profile;
     this.elements.runDetails.classList.remove("agentic-run-details--tool-ready");
-    this.root.hidden = profile === undefined;
+    this.root.hidden = profile === undefined || profile.availability === "unavailable";
     this.elements.authorityHeading.parentElement!.hidden = profile !== undefined;
     this.elements.authorityGuidance.hidden = profile !== undefined;
     if (!profile) {
@@ -191,9 +191,6 @@ export class FunctionToolProfileControls {
     e.authorityStatus.textContent = "";
     e.authorityGuidance.textContent = "";
     this.presentAttention();
-    e.modelMessage.textContent = "";
-    delete e.modelMessage.dataset.visible;
-    e.modelMessage.hidden = true;
     await this.refresh(false);
   }
 
@@ -247,9 +244,6 @@ export class FunctionToolProfileControls {
     this.changed();
     if (!selection) {
       this.#review.disabled = this.#refresh.disabled = true;
-      return;
-    }
-    if (this.#profile.availability === "unavailable") {
       return;
     }
     const request = new AbortController();
@@ -337,27 +331,30 @@ export class FunctionToolProfileControls {
 
   private presentAttention(): void {
     if (!this.#profile || this.#disposed) return;
+    if (this.#profile.availability === "unavailable") {
+      this.elements.runDetails.hidden = true;
+      this.elements.runDetails.open = false;
+      this.#status.textContent = "";
+      return;
+    }
     const settingsUnavailable = !this.runControls;
-    const profileUnavailable = this.#profile.availability === "unavailable";
-    const failure = !settingsUnavailable && !profileUnavailable ? this.#failure : undefined;
-    const missing = !settingsUnavailable && !profileUnavailable && !failure && this.hasCurrentMissingPermissions;
-    const inputsOnly = !settingsUnavailable && !profileUnavailable && !failure && !missing && !this.#reads.root.hidden;
+    const failure = !settingsUnavailable ? this.#failure : undefined;
+    const missing = !settingsUnavailable && !failure && this.hasCurrentMissingPermissions;
+    const inputsOnly = !settingsUnavailable && !failure && !missing && !this.#reads.root.hidden;
     const missingInputs = inputsOnly && this.#reads.value === undefined;
     this.elements.runDetails.hidden = !this.requiresAttention;
     this.elements.runDetails.classList.toggle("agentic-run-details--tool-ready", inputsOnly && !missingInputs);
     this.#settings.hidden = !settingsUnavailable || !this.options.onOpenRunControls;
-    this.#review.hidden = !this.options.onOpenProfileDetails || settingsUnavailable || !(profileUnavailable || missing || failure);
+    this.#review.hidden = !this.options.onOpenProfileDetails || settingsUnavailable || !(missing || failure);
     this.#review.textContent = failure?.toolsChanged ? "Review profile tools" : failure?.catalogTarget ? "Open connection setup" : "Review permissions";
     this.#refresh.hidden = !failure || (!!failure.toolsChanged && !failure.unknown);
     this.#refresh.textContent = failure?.unknown ? "Check saved state" : "Try again";
     this.elements.runDetailsSummary.textContent = settingsUnavailable ? "Run controls unavailable"
-      : profileUnavailable ? "Profile unavailable"
       : failure?.toolsChanged ? "Profile needs review"
       : failure ? "Tool access needs attention"
       : missing ? "Tool permissions need review"
       : missingInputs ? "Tool inputs needed" : inputsOnly ? "Tool inputs" : "";
     this.#status.textContent = settingsUnavailable ? "Run controls are unavailable. Open Run controls to check them."
-      : profileUnavailable ? this.#profile.availabilityReason ?? "This profile is unavailable. Review its current settings."
       : failure ? failure.message
       : missing ? `${this.#missingCount} permission${this.#missingCount === 1 ? " needs" : "s need"} review.`
       : missingInputs ? "Enter the required tool inputs before sending." : "";

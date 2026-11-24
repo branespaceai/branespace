@@ -21,12 +21,14 @@ export interface PluginSettingsList {
 }
 
 export interface PluginSettingsOperations {
+  getPluginSettings?(options: { pluginId: string; signal?: AbortSignal }): Promise<PluginSettingsSnapshot>;
   listPluginSettings(options?: {
     signal?: AbortSignal;
   }): Promise<PluginSettingsList>;
   replacePluginSettings(options: {
     pluginId: string;
     expectedRevision: string | null;
+    expectedManifestDigest?: string;
     settings: Readonly<Record<string, JsonValue>>;
     signal?: AbortSignal;
   }): Promise<PluginSettingsSnapshot>;

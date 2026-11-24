@@ -189,7 +189,10 @@ from branespace.kernel.ports.substrate.notifications import (
 )
 from branespace.kernel.ports.substrate.objects import StructuredContentStore
 from branespace.kernel.ports.substrate.relations import RelationStore
-from branespace.kernel.ports.substrate.settings import ResponseConstructionSelectionStore
+from branespace.kernel.ports.substrate.settings import (
+    ResponseConstructionSelectionStore,
+    SettingsStore,
+)
 from branespace.kernel.ports.substrate.status import OperationalFailureStore
 from branespace.kernel.ports.substrate.storage import CoreHistoryReader
 from branespace.kernel.ports.substrate.transactions import (
@@ -417,6 +420,7 @@ class ConversationStorageSession(
     plugin_activity: PluginLifecycleActivityReader
     lifecycle: PluginLifecycleStore
     settings: PluginConfigurationSettings
+    settings_registry: SettingsStore
     turns: DirectConversationTurnStore
     function_tool_turns: FunctionToolTurnStore
     personal_turns: PersonalTurnStore

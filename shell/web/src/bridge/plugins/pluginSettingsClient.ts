@@ -17,6 +17,12 @@ export function createPluginSettingsOperations(
   client: TrustedRouteClient,
 ): PluginSettingsOperations {
   return Object.freeze({
+    async getPluginSettings(options: { pluginId: string; signal?: AbortSignal }) {
+      if (!PLUGIN_ID.test(options.pluginId)) throw new TypeError("Plugin settings identity is invalid.");
+      const result = parsePluginSettingsSnapshot(await client.get(`/api/v1/plugin-settings/${encodeURIComponent(options.pluginId)}`, { signal: options.signal }));
+      if (result.pluginId !== options.pluginId) throw new TypeError("Plugin settings owner changed.");
+      return result;
+    },
     async listPluginSettings(options: { signal?: AbortSignal } = {}) {
       const responseJson = await client.get(
         `/api/v1/plugin-settings?limit=${SETTINGS_LIST_LIMIT}`,
@@ -28,6 +34,7 @@ export function createPluginSettingsOperations(
     async replacePluginSettings(options: {
       pluginId: string;
       expectedRevision: string | null;
+      expectedManifestDigest?: string;
       settings: Readonly<Record<string, JsonValue>>;
       signal?: AbortSignal;
     }) {
@@ -40,6 +47,9 @@ export function createPluginSettingsOperations(
       ) {
         throw new TypeError("Plugin settings revision is invalid.");
       }
+      if (options.expectedManifestDigest !== undefined && !DIGEST.test(options.expectedManifestDigest)) {
+        throw new TypeError("Reviewed plugin release is invalid.");
+      }
       const settings = validateJsonObject(options.settings);
       const responseJson = await client.put(
         `/api/v1/plugin-settings/${encodeURIComponent(options.pluginId)}`,
@@ -47,6 +57,7 @@ export function createPluginSettingsOperations(
           signal: options.signal,
           body: {
             expected_revision: options.expectedRevision,
+            ...(options.expectedManifestDigest !== undefined ? { expected_manifest_digest: options.expectedManifestDigest } : {}),
             settings,
           },
         },

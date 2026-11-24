@@ -663,6 +663,51 @@ class OracleResourceOwnershipTests(ResourceOwnershipEvidenceContract, OracleRest
 
 
 class OracleNotificationProjectionTests(OracleRestoreFixture):
+    def test_mark_read_receipt_matches_reopened_inbox_and_records_one_event(self):
+        from branespace.app.server.features.substrate_inspection.notifications import (
+            AppNotificationCenterEndpoint,
+        )
+        from branespace.app.services.governance.identity.local import (
+            initialize_local_identity_in_session,
+        )
+        from branespace.app.services.governance.notifications.publication import (
+            publish_core_notification,
+        )
+        from branespace.kernel.domain.substrate.notifications import READ
+
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        provider = self.provider()
+        with provider.session() as storage, storage.transaction() as scope:
+            initialize_local_identity_in_session(storage, scope=scope)
+            history = storage.history.current()
+        notice = publish_core_notification(
+            "test.owner", "failed-turn", "Agent turn failed", "Inspect the turn.", "error",
+            storage_provider=provider, expected_history=history,
+        )
+
+        def open_inbox():
+            return AppNotificationCenterEndpoint(
+                app_home=home, storage_provider=self.provider(history), expected_history=history,
+            )
+
+        inbox = open_inbox()
+        self.assertEqual(inbox.notifications()["unread_count"], 1)
+        saved = inbox.attention(notification_id=notice.notification_id, action="read")
+        self.assertIsNotNone(saved["read_at"])
+        self.assertIsNone(saved["dismissed_at"])
+        reopened = open_inbox()
+        page = reopened.notifications()
+        self.assertEqual(page["items"], [saved])
+        self.assertEqual(page["unread_count"], 0)
+        self.assertEqual(
+            reopened.attention(notification_id=notice.notification_id, action="read"), saved
+        )
+        with provider.session(readonly=True) as storage, storage.read_snapshot():
+            events = storage.events.list_events_by_type(event_types=(READ,))
+            self.assertEqual(
+                [event.payload["notification_id"] for event in events], [notice.notification_id]
+            )
+
     @staticmethod
     def draft(key):
         from branespace.kernel.domain.substrate.notifications import NotificationDraft

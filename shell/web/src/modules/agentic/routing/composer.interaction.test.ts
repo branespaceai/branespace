@@ -284,6 +284,57 @@ describe("routing in the existing Composer", () => {
     expect(host.querySelector(".agentic-profile-trigger")?.textContent).toContain("Choose for me");
   });
 
+  test("sends the carried image with the table request in one action", async () => {
+    const operations = routing();
+    const artifact = completedArtifactImport(new File(["fixture image"], "forecast.png", { type: "image/png" })).artifact!;
+    const completed = completedSessionTurn(["Generate a forecast"], completedSubmission());
+    const turn = { ...completed, outputArtifacts: [{ ...artifact, position: 1, sessionId: SESSION_ID, turnId: completed.turnId }] };
+    const { host } = await renderAgentic({ routing: operations, durableSession: sessionWithTurn(emptySession(), turn) });
+    await selectRouter(host);
+    const goal = writeGoal(host);
+    goal.value = "Put the data points in a table";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    const banner = host.querySelector<HTMLElement>(".agentic-routed-context")!;
+    await waitFor(() => !banner.hidden && banner.textContent?.includes("forecast.png"));
+    expect(queryButton(host, "Use text only")).toBeUndefined();
+    expect(goal.value).toBe("Put the data points in a table");
+    expect(operations.submit).not.toHaveBeenCalled();
+    queryButton(host, "Send")!.click();
+    await waitFor(() => operations.submit.mock.calls.length === 1);
+    expect(operations.submit.mock.calls[0][0]).toMatchObject({ attachments: [{ mediaType: "image/png" }], attachmentEgressConfirmed: true,
+      goalTextBlocks: ["Put the data points in a table"] });
+  });
+
+  test.each([
+    ["routing_target_files_unsupported", "the selected profile accepts text only"],
+    ["routing_target_file_required", "The selected profile requires a file"],
+  ] as const)("keeps a draft and offers recovery for %s", async (reasonCode, message) => {
+    const operations = routing();
+    operations.submit.mockResolvedValue({ ...receipt("failed"), reasonCode });
+    const file = new File(["table"], "forecast.txt", { type: "text/plain" });
+    const { host } = await renderAgentic({ routing: operations, importLocalArtifact: async () => completedArtifactImport(file) });
+    await selectRouter(host);
+    if (reasonCode === "routing_target_files_unsupported") {
+      const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
+      Object.defineProperty(input, "files", { configurable: true, value: [file] });
+      input.dispatchEvent(new Event("change", { bubbles: true }));
+      await waitFor(() => host.textContent?.includes("1 file was stored locally"));
+    }
+    const goal = writeGoal(host);
+    queryButton(host, "Send")!.click();
+    await waitFor(() => host.textContent?.includes(message));
+    const result = host.querySelector<HTMLElement>(".agentic-result")!;
+    expect(queryButton(result, "Review routing Profile")).toBeDefined();
+    if (reasonCode === "routing_target_files_unsupported") {
+      queryButton(result, "Exclude files from next prompt")!.click();
+      expect(host.querySelector(".agentic-attachment-item")).toBeNull();
+      expect(queryButton(result, "Exclude files from next prompt")).toBeUndefined();
+    }
+    expect(goal.value).toBe("Please help");
+    expect(operations.submit).toHaveBeenCalledOnce();
+    expect(operations.recover).not.toHaveBeenCalled();
+  });
+
   test("keeps the ordinary nonempty conversation message requirement with attached files", async () => {
     const operations = routing(); const file = new File(["image fixture"], "drawing.png", { type: "image/png" });
     const objectUrls = mockObjectUrls(); disposers.push(objectUrls.disposable);
@@ -330,6 +381,41 @@ describe("routing in the existing Composer", () => {
     await vi.advanceTimersByTimeAsync(3_000);
     expect(goal.value).toBe(""); expect(operations.submit).toHaveBeenCalledOnce();
     expect(host.querySelector(".agentic-profile-trigger")?.textContent).toContain("Choose for me");
+  });
+
+  test("a missing receipt pauses automatic checks and lets the user recheck the original message", async () => {
+    vi.useFakeTimers();
+    const operations = routing();
+    operations.submit.mockRejectedValue(new ApiClientError("Unavailable", "http", 503));
+    operations.recover.mockRejectedValue(new ApiClientError("Missing", "http", 404));
+    const mounted = renderAgentic({ routing: operations });
+    await vi.advanceTimersByTimeAsync(250);
+    const { host } = await mounted;
+    selectComposerProfile(host, routingSelectionValue(profile.profileId));
+    await vi.advanceTimersByTimeAsync(0);
+    const goal = writeGoal(host);
+    queryButton(host, "Send")!.click();
+    await vi.advanceTimersByTimeAsync(30_000);
+    const recheck = queryButton(host, "Check again");
+    expect(recheck).toBeDefined();
+    expect(operations.recover).toHaveBeenCalledTimes(3);
+    expect(goal.value).toBe("Please help");
+    expect(goal.disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(operations.recover).toHaveBeenCalledTimes(3);
+
+    recheck!.click();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(operations.recover).toHaveBeenCalledTimes(4);
+    operations.recover.mockResolvedValue(receipt("classifying"));
+    queryButton(host, "Check again")!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(host.textContent).toContain("Choosing a destination Profile");
+    operations.recover.mockResolvedValue(receipt("submitted"));
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(goal.value).toBe("");
+    expect(operations.submit).toHaveBeenCalledOnce();
+    expect(operations.cancel).not.toHaveBeenCalled();
   });
 
   test("cancels a classified attempt once and keeps its draft", async () => {

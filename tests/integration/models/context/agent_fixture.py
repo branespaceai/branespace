@@ -28,7 +28,9 @@ def with_context_install(install, *, expand_tool_result=True, context_limit=4000
                 "def handle(request, context):",
                 "def handle(request, context):\n"
                 "    if context.model_request_prepared:\n"
-                "        context.consume_prepared_model_request(request.payload)\n"
+                "        native = context.consume_prepared_model_request(request.payload)\n"
+                "        if native.get('fixture_effort') != context.model_reasoning_effort:\n"
+                "            raise ValueError('Reasoning preference changed after measurement')\n"
                 f"    if request.caller_plugin_id == {COMPACTOR!r}:\n"
                 "        return {'schema_version': 1, 'stop_reason': 'complete', "
                 "'output': [{'type': 'text', 'text': 'Facts.'}]}\n",
@@ -39,13 +41,23 @@ def with_context_install(install, *, expand_tool_result=True, context_limit=4000
                 "        return value[len(destination.with_suffix('.calls').read_text().splitlines()) - 1]\n"
                 "    return value\n",
             )
+            source = source.replace(
+                "    value = json.loads(destination.read_text())",
+                "    if context.model_reasoning_effort is not None:\n"
+                "        with destination.with_suffix('.effort').open('a') as observations:\n"
+                "            print(context.model_reasoning_effort, file=observations)\n"
+                "    value = json.loads(destination.read_text())",
+            )
             source += """
 from branespace.plugin_api.model_context import ModelContextFacts, native_request_bytes, prepared_native_model_request
 
 def prepare(request, context):
+    native = dict(request.payload)
+    if context.model_reasoning_effort is not None:
+        native["fixture_effort"] = context.model_reasoning_effort
     return prepared_native_model_request(
-        core_request=request.payload, native_request=request.payload,
-        facts=ModelContextFacts('fixture', 4000), input_tokens=len(native_request_bytes(request.payload)),
+        core_request=request.payload, native_request=native,
+        facts=ModelContextFacts('fixture', 4000), input_tokens=len(native_request_bytes(native)),
         kind='measured', method='fixture-native-request',
     )
 """.replace("ModelContextFacts('fixture', 4000)", f"ModelContextFacts('fixture', {context_limit})")

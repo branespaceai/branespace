@@ -1,4 +1,4 @@
-import { Button, DropdownMenu, Icon } from "@brane-uikit";
+import { Button, DialogMenuTrigger, DropdownMenu, Icon } from "@brane-uikit";
 import { For, Show, createSignal, createUniqueId, type JSX } from "solid-js";
 
 import type { PluginLifecycleOperation } from "../../../../contracts/plugins/pluginLifecycle";
@@ -10,7 +10,7 @@ import { pluginRuntimeReconciliationVerified } from "./pluginRuntimeReconciliati
 export interface PluginCardAction {
   readonly label: string;
   readonly disabled: boolean;
-  readonly onSelect: () => void;
+  readonly onSelect: (origin: HTMLButtonElement) => void;
 }
 
 /** Shared inventory/catalog presentation. Artwork remains a host-owned rendering slot. */
@@ -35,6 +35,7 @@ export function PluginCard(props: {
   const [owner, setOwner] = createSignal<HTMLElement>();
   const [menuOpen, setMenuOpen] = createSignal(false);
   let detailsButton!: HTMLButtonElement;
+  let menuTrigger!: HTMLButtonElement;
   let openingDetails = false;
   // The menu portals into the enclosing dialog; Settings can reopen this card in a new window, so look it up on open.
   function changeMenuOpen(open: boolean) {
@@ -59,8 +60,8 @@ export function PluginCard(props: {
       <Show when={props.actions !== undefined}>
         <div class="plugin-card__tools">
           <DropdownMenu open={menuOpen()} onOpenChange={changeMenuOpen} modal={false} placement="bottom-end" gutter={6} fitViewport>
-            <DropdownMenu.Trigger as={Button} variant="quiet" size="small" class="br-icon-button"
-              aria-label={`Actions and details for ${props.name}`}><Icon name="more" /></DropdownMenu.Trigger>
+            <DialogMenuTrigger ref={menuTrigger} variant="quiet" size="small" class="br-icon-button"
+              aria-label={`Actions and details for ${props.name}`}><Icon name="more" /></DialogMenuTrigger>
             <DropdownMenu.Portal mount={owner()}>
               <DropdownMenu.Content class="br-popup br-menu plugin-card-menu__panel" aria-label={`Actions for ${props.name}`}
                 onCloseAutoFocus={(event) => { if (openingDetails) { event.preventDefault(); openingDetails = false; } }}>
@@ -70,7 +71,7 @@ export function PluginCard(props: {
                   <DropdownMenu.Group aria-label="Lifecycle actions">
                     <For each={props.actions}>{(action) =>
                       <DropdownMenu.Item class="br-menu-item" disabled={action.disabled}
-                        onSelect={action.onSelect}>{action.label}</DropdownMenu.Item>
+                        onSelect={() => action.onSelect(menuTrigger)}>{action.label}</DropdownMenu.Item>
                     }</For>
                   </DropdownMenu.Group>
                   <Show when={props.actionNote}><p class="plugin-menu-note">{props.actionNote}</p></Show>
@@ -334,24 +335,24 @@ export function pluginLifecycleSummary(plugin: PluginLifecycleProjection, invent
 export function pluginLifecycleActions(
   plugin: PluginLifecycleProjection,
 ): readonly PluginLifecycleOperation[] {
-  if (plugin.sourceOnly) return plugin.installed === true && plugin.enabled === true ? ["disable"] : [];
-  if (plugin.sourceDiscovered && plugin.installed === false) return ["install"];
-  if (plugin.installed !== true) return [];
-  if (hasLocalPluginReleaseDifference(plugin)) {
-    return ["install"];
+  if (plugin.installed !== true) {
+    return !plugin.sourceOnly && plugin.sourceDiscovered && plugin.installed === false ? ["install"] : [];
   }
-  if (plugin.enabled === false) return ["enable"];
+  if (plugin.sourceOnly) return plugin.enabled ? ["disable", "uninstall"] : ["uninstall"];
+  if (hasLocalPluginReleaseDifference(plugin)) return ["install", "uninstall"];
+  if (plugin.enabled === false) return ["enable", "uninstall"];
   if (plugin.enabled === true) {
-    if (!plugin.activated) return ["activate", "disable"];
-    return plugin.runtimeReconciliationRequired === true ? ["activate", "disable"] : ["disable"];
+    return !plugin.activated || plugin.runtimeReconciliationRequired === true
+      ? ["activate", "disable", "uninstall"] : ["disable", "uninstall"];
   }
-  return [];
+  return ["uninstall"];
 }
 
 export function pluginLifecycleOperationAvailable(
   plugin: PluginLifecycleProjection,
   operation: PluginLifecycleOperation,
 ): boolean {
+  if (operation === "uninstall") return plugin.installed === true;
   if (plugin.sourceOnly) return operation === "disable" && plugin.installed === true && plugin.enabled === true;
   return operation !== "activate" || plugin.preflightState === "eligible";
 }

@@ -105,6 +105,8 @@ class NativeToolOptionProjection:
 class NativeToolCandidateProjection(NativeToolOptionProjection):
     compatibility: str
     check_scope_digest: str | None
+    evidence: str = "declared"
+    catalog_provider_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,7 +146,7 @@ class OnboardingReader(Protocol):
     def list_native_tool_options(self) -> tuple[NativeToolOptionProjection, ...]: ...
 
     def query_native_tool_options(
-        self, *, cursor: str | None = None
+        self, *, cursor: str | None = None, include_evidence: bool = False, selections: tuple[dict, ...] = ()
     ) -> NativeToolCandidatePageProjection: ...
 
     def check_native_tool_compatibility(

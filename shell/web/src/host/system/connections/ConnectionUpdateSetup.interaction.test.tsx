@@ -16,7 +16,8 @@ const declaration: ActivatedSettingsCatalog = { activatedPluginCount: 1, setting
   lifecycleError: null, activationError: null, schemas: [], connectionTypes: [{
   connectionTypeId: account.connectionTypeId, pluginId: account.declaringPluginId, displayName: "Model service", aliases: [],
   settingsSchema: { type: "object", additionalProperties: false, required: [],
-    properties: { budget: { type: "integer", minimum: 1, maximum: 32, default: 8, title: "Search action budget" } } },
+    properties: { budget: { type: "integer", minimum: 1, maximum: 32, default: 8, title: "Search action budget" },
+      reasoning_effort: { type: "string", enum: ["default", "high"], default: "default", title: "Reasoning effort" } } },
   secretRequirements: [{ name: "api_key", kind: "api_key", required: true, displayName: "API key" }],
   advertisedRoles: [], defaultRecommended: true, digest: `sha256:${"b".repeat(64)}`,
 }] };
@@ -45,7 +46,19 @@ function button(label: string): HTMLButtonElement {
   expect(value, label).toBeTruthy(); return value!;
 }
 async function editor() { await vi.waitFor(() => expect(document.querySelector(".connection-editor")).not.toBeNull()); }
-function save() { button("Next: Review").click(); button("Save changes").click(); }
+function save() { button("Save and continue").click(); }
+
+test("reviews and saves a new plugin choice in one step", async () => {
+  const { operations, onReviewClose } = fixture(); await editor();
+  expect(document.querySelector('[aria-label="Reasoning effort"]')?.textContent).toContain("Use default");
+  expect(document.body.textContent).not.toContain("Next: Review");
+  await chooseConnectionOption(document.body, "Reasoning effort", "high");
+  expect(operations.updateConnection).not.toHaveBeenCalled();
+  save(); await vi.waitFor(() => expect(onReviewClose).toHaveBeenCalledOnce());
+  expect(operations.updateConnection).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    connectionId: account.connectionId, settings: { reasoning_effort: "high" }, secretRefs: account.secretRefs,
+  }));
+});
 
 test("updated connection opens its existing editor and returns only after an explicit save", async () => {
   const { operations, onReviewClose, setRevision } = fixture(); await editor();
@@ -140,7 +153,7 @@ test("an uncertain save stays in the existing recovery flow without returning or
   operations.updateConnection.mockRejectedValueOnce(new ConnectionMutationError("outcome_unknown", "fixture"));
   save(); await vi.waitFor(() => expect(document.body.textContent).toContain("The save result is unknown"));
   expect(onReviewClose).not.toHaveBeenCalled();
-  expect(button("Save changes").disabled).toBe(true);
+  expect(button("Save and continue").disabled).toBe(true);
   expect(operations.updateConnection).toHaveBeenCalledOnce();
 });
 

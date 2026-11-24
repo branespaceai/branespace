@@ -3,7 +3,7 @@ import { Button, DialogWindow } from "@brane-uikit";
 import { For, Show, batch, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { ConnectionRecord } from "../../../../contracts/connections/connections";
 import type { OAuthAuthorizationStatus } from "../../../../contracts/connections/oauthConnections";
-import { RemoteCatalogLoadError, type RemoteCatalogOperation, type RemoteSource } from "../../../../contracts/connections/remoteTools";
+import { RemoteCatalogLoadError, type RemoteCatalogOperation, type RemoteSource, type RemoteTarget } from "../../../../contracts/connections/remoteTools";
 import type { FunctionToolProfileServices } from "./functionToolProfilesController";
 import { RemoteToolSetup } from "../../connections/RemoteToolSetup";
 import { UiAlert, UiAsyncButton } from "../../../ui/UiPrimitives";
@@ -32,6 +32,7 @@ export function FunctionToolCatalogPicker(props: {
   readonly services: FunctionToolProfileServices | undefined;
   readonly selected: readonly SelectedFunctionCatalog[];
   readonly savedConnections?: readonly { sourceId: string; connectionId: string | null }[];
+  readonly initialConnection?: RemoteTarget;
   readonly selectedTools?: readonly { sourceId: string; connectionId: string | null }[];
   readonly disabled: boolean;
   readonly onChange: (selected: readonly SelectedFunctionCatalog[]) => void;
@@ -70,6 +71,12 @@ export function FunctionToolCatalogPicker(props: {
   const state = (row: ConnectionRow) => observations()[row.key];
   const current = (value: RemoteCatalogOperation | null | undefined) => value?.status === "observed" &&
     value.dispatchStatus !== "unknown" && value.catalogAvailable && (value.expiresAtEpochMs ?? 0) > Math.max(now(), Date.now());
+  const selectedToolCount = (row: ConnectionRow) => props.selectedTools?.filter(tool => samePair(tool, row)).length ?? 0;
+  const connectionsWithoutTools = createMemo(() => selectedRows().filter(row => {
+    const catalog = state(row)?.operation;
+    return current(catalog) && catalog?.acceptedCount !== 0 &&
+      props.selected.some(item => samePair(item, row)) && selectedToolCount(row) === 0;
+  }).map(row => row.label).join(", "));
   createEffect(() => props.onBusyChange?.(reading() || loading() || setupBusy()));
   createEffect(() => props.onConnectionLabelsChange?.(rows().map(({ sourceId, connectionId, label }) => ({ sourceId, connectionId, label }))));
   createEffect(() => {
@@ -110,9 +117,11 @@ export function FunctionToolCatalogPicker(props: {
       observe(row, { ...state(row), reading: false, error: new RemoteCatalogLoadError("unavailable") });
       return;
     }
-    const operation = catalog.status === "fulfilled" ? catalog.value.operation : undefined;
+    const latest = catalog.status === "fulfilled" ? catalog.value.operation : undefined;
+    const wrongAccount = latest != null && !samePair(latest, row);
+    const operation = wrongAccount ? undefined : latest;
     observe(row, { operation, oauth: oauth.status === "fulfilled" ? oauth.value : undefined,
-      error: catalog.status === "rejected" || oauth.status === "rejected" ? new RemoteCatalogLoadError("unavailable") : undefined });
+      error: wrongAccount || catalog.status === "rejected" || oauth.status === "rejected" ? new RemoteCatalogLoadError("unavailable") : undefined });
   }
 
   async function refreshConnections(append = false) {
@@ -127,10 +136,17 @@ export function FunctionToolCatalogPicker(props: {
         remote.listRemoteSources({ limit: 50, afterSourceId: append ? after() ?? undefined : undefined, signal: active.signal }),
         local.listConnections({ signal: active.signal }),
       ]);
+      const target = props.initialConnection;
+      let pageSources = page.sources;
+      if (!append && target && !pageSources.some(source => source.sourceId === target.sourceId)) {
+        const source = await remote.inspectRemoteSource({ sourceId: target.sourceId, signal: active.signal });
+        if (source.sourceId !== target.sourceId) throw new Error();
+        pageSources = [...pageSources, source];
+      }
       if (expected !== generation) return;
       if (active.signal.aborted) throw new Error();
       batch(() => {
-        setSources(previous => append ? [...previous, ...page.sources] : page.sources);
+        setSources(previous => append ? [...previous, ...pageSources.filter(source => !previous.some(item => item.sourceId === source.sourceId))] : pageSources);
         setConnections(accounts.connections); setAfter(page.nextAfterSourceId);
       });
       // Restore exact saved accounts. A legacy source without an account is
@@ -139,6 +155,13 @@ export function FunctionToolCatalogPicker(props: {
         !seenRows.has(row.key) && props.savedConnections?.some(saved => saved.sourceId === row.sourceId &&
           (saved.connectionId === row.connectionId || saved.connectionId === null && rows().filter(other => other.sourceId === row.sourceId).length === 1)))
         .slice(0, 16).map(row => row.key));
+      if (target && !append) {
+        const row = rows().find(item => samePair(target, item));
+        if (row && !seenRows.has(row.key) && !chosen().includes(row.key)) {
+          if (chosen().length < 16) setChosen(previous => [...previous, row.key]);
+          else setError("This profile already includes 16 connections. Deselect one to add this connection.");
+        } else if (!row) setError("This connection is no longer available. Review the saved connection before adding tools.");
+      }
       rows().forEach(row => seenRows.add(row.key));
       const inspect = [...rows()];
       // Bound concurrent local reads without truncating the connection list.
@@ -295,7 +318,7 @@ export function FunctionToolCatalogPicker(props: {
             <tbody><For each={visible()}>{row => <tr data-source-id={row.sourceId} data-connection-id={row.connectionId}>
               <td><ProfileCheckbox label={`Load tools from ${row.label}`} hideLabel checked={chosen().includes(row.key)}
                 disabled={locked() || !chosen().includes(row.key) && chosen().length >= 16} onChange={value => choose(row, value)} /></td>
-              <td><strong>{row.label}</strong><small>{props.selectedTools?.filter(item => samePair(item, row)).length ?? 0} selected tools</small></td>
+              <td><strong>{row.label}</strong><small>{selectedToolCount(row)} {selectedToolCount(row) === 1 ? "tool" : "tools"} in this profile</small></td>
               <td>{signIn(row)}</td>
               <td><span role={state(row)?.loading ? "status" : undefined}>{toolStatus(row)}</span>
                 <Show when={state(row)?.error}>{failure => <small class="function-tool-connection-error">{failure().message}</small>}</Show></td>
@@ -312,7 +335,9 @@ export function FunctionToolCatalogPicker(props: {
           </table>
         </div>
         <Show when={visible().length === 0}><p class="system-muted">No connections match your search.</p></Show>
-        <p class="system-muted">{chosen().length} selected connections · Load tools reuses existing sign-ins and permissions. Select individual tools below.</p>
+        <Show when={connectionsWithoutTools()}>{labels =>
+          <p class="system-muted">Choose individual tools below to use {labels()} in this profile.</p>
+        }</Show>
       </Show>
       <Show when={!reading() && !error() && rows().length === 0}>
         <p class="system-muted">No active MCP connections. Add one in Settings → Connections, or browse installed tools below.</p>

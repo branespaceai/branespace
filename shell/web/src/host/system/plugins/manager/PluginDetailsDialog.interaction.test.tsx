@@ -142,6 +142,35 @@ describe("plugin details page", () => {
     expect(details.textContent).toContain("v1.0.0");
   });
 
+  test("keeps a verified activation with no runtime out of Needs attention and explains it in details", async () => {
+    const root = host();
+    const target = named(healthyPlugin(1, {
+      runtimeLoaded: false, runtimeState: "skipped_no_runtime_entrypoint", runtimeDetail: null,
+    }), "Conversation contracts");
+    const failed = named(healthyPlugin(2, {
+      runtimeLoaded: false, runtimeState: "failed_import",
+    }), "Failed provider");
+    const onAction = vi.fn();
+    renderPanel(root, { ...inventory([target, failed]), activatedRuntimeIdentities: [{
+      pluginId: target.pluginId, manifestDigest: target.sourceManifestDigest!, runtimeArtifactRevision: null,
+    }] }, onAction);
+    const attention = root.querySelector('[aria-label="Needs attention (1)"]');
+    expect(attention?.textContent).toContain("Failed to load");
+    expect(attention?.textContent).not.toContain(target.name);
+    const card = buttonByAriaLabel(root, `Open details for ${target.name}`).closest(".plugin-card");
+    expect(card?.querySelector(".plugin-status")).toBeNull();
+
+    const details = await openDetails(root, target.name);
+    expect(chip(details)).toEqual(["Active", "success"]);
+    expect(steps(details)).toEqual(["Installed done", "Enabled done", "Activated done", "No runtime needed done"]);
+    expect(note(details)).toBeUndefined();
+    button(details, "Technical details").click();
+    await settle();
+    const runtimeRow = [...details.querySelectorAll("tr")].find((row) => row.querySelector("th")?.textContent === "Runtime");
+    expect(runtimeRow?.querySelector("td")?.textContent).toBe("No runtime needed");
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
   test.each([
     ["a failed runtime load", healthyPlugin(1, { runtimeLoaded: false, runtimeState: "failed_import", runtimeDetail: "Import failed." }),
       ["Failed to load", "danger"], ["Installed done", "Enabled done", "Activated done", "Failed to load problem"], ["!"],

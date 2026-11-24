@@ -10,6 +10,7 @@ from .contracts import SequentialAgentRunCompositionPresetProjection
 
 if TYPE_CHECKING:
     from .function_tool_grant_contracts import (
+        FunctionToolAccessStatusProjection,
         FunctionToolGrantMutationProjection,
         FunctionToolGrantReviewProjection,
     )
@@ -64,6 +65,7 @@ class FunctionToolOptionProjection:
     connection_id: str | None
     selection_key: str
     review_digest: str
+    tool_scope_digest: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +75,7 @@ class FunctionToolOptionsProjection:
     model_provider_id: str
     model_id: str
     model_contract_id: str
+    model_scope_digest: str
     preset_id: str | None
     preset_revision: str | None
     options: tuple[FunctionToolOptionProjection, ...]
@@ -143,6 +146,8 @@ class FunctionToolLeafDependentsProjection:
 
 
 class FunctionToolPresetEndpoint(Protocol):
+    def inspect_access_status(self, **query) -> FunctionToolAccessStatusProjection: ...
+
     def inspect_grant_requirements(self, **query) -> FunctionToolGrantReviewProjection: ...
 
     def authorize_grant_requirements(self, **command) -> FunctionToolGrantMutationProjection: ...
@@ -172,6 +177,7 @@ class FunctionToolPresetEndpoint(Protocol):
         preset_id: str | None,
         preset_revision: str | None,
         remote_catalog_operation_ids: list[str],
+        purpose: str = "selection",
     ) -> FunctionToolOptionsProjection: ...
 
     def list_presets(

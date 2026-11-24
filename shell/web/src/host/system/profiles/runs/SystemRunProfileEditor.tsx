@@ -9,8 +9,9 @@ import {
 import type { RunFamily } from "./SystemRunProfilesPanel";
 import type { FunctionToolProfileServices } from "../functionTools/functionToolProfilesController";
 import type { OnboardingOperations, SequentialCompositionPreset } from "../../../../contracts/onboarding/onboarding";
-import { NativeToolFields, nativeToolBindings, nativeToolLabel, type NativeToolBindings } from "../configuration/NativeToolFields";
+import { NativeToolFields, nativeToolBindings, nativeToolLabel, type NativeToolBindings } from "../nativeTools/NativeToolFields";
 import type { AgentToolSelection } from "../../../../contracts/functionTools/functionTools";
+import { ProfileToolRow } from "../configuration/ProfileToolRow";
 import { AgentToolsFields, type AgentToolsDraft } from "../configuration/AgentToolsFields";
 import { ProfileCheckbox, ProfileFetchButton, ProfileModelCombobox, ProfileSelect } from "../configuration/ProfileControls";
 import {
@@ -46,6 +47,8 @@ export function SystemRunProfileEditor(props: {
   const [tools, setTools] = createSignal<AgentToolsDraft>({ names: [] });
   const [toolsBusy, setToolsBusy] = createSignal(false);
   const [toolsVisited, setToolsVisited] = createSignal(false);
+  const [toolsOpen, setToolsOpen] = createSignal(false);
+  const [nativeWorking, setNativeWorking] = createSignal(false);
   const [nativeTools, setNativeTools] = createSignal(nativeToolBindings(props.preset));
   const [nativeBusy, setNativeBusy] = createSignal(false);
   const disabled = () =>
@@ -61,7 +64,11 @@ export function SystemRunProfileEditor(props: {
     if (!modelReady()) return "Choose an agent engine and an inference model.";
     if (!controller.agenticProviders()?.compactionProviders?.some(item => item.providerId === controller.compactionProviderId()))
       return "Choose a context compaction provider. Install and activate one in System → Modules if none is available.";
-    if (props.family === "sequential" && !controller.sequentialOptions()?.modelOptions.some(
+    if (props.family !== "sequential") return undefined;
+    const options = controller.sequentialOptions();
+    if (!options)
+      return "Check the available models in Agent & model before continuing.";
+    if (!options.modelOptions.some(
       item => item.modelProviderId === controller.modelProviderId() && item.modelId === controller.modelId(),
     )) return "The selected inference model is not in the current compatible choices. Fetch models to check this exact selection or explicitly choose another model. Your selection has been kept.";
     return undefined;
@@ -88,6 +95,11 @@ export function SystemRunProfileEditor(props: {
       ?.computerOptions.find(
         (item) => item.computerSelectionId === controller.computerSelectionId(),
       );
+  const compatibilityError = () => props.family === "sequential" ? controller.sequentialOptionsError() : undefined;
+  const retryCompatibility = {
+    label: "Retry compatibility check",
+    onClick: () => void controller.discoverSequentialOptions(controller.memoryMode() === "bound", props.createMode),
+  };
   const steps = () => [
     {
       id: "basics",
@@ -103,7 +115,8 @@ export function SystemRunProfileEditor(props: {
       title: "Agent & model",
       description:
         "The engine organizes the work. The model supplies the intelligence.",
-      issue: modelIssue(),
+      issue: compatibilityError() ?? modelIssue(),
+      issueAction: compatibilityError() ? retryCompatibility : undefined,
     },
     ...(props.family === "sequential"
       ? [
@@ -121,16 +134,17 @@ export function SystemRunProfileEditor(props: {
             title: "Computer",
             description:
               "Choose the computer the agent can work on. Access still follows your permissions.",
-            issue:
+            issue: compatibilityError() ?? (
               !computer() || !memoryValidated()
                 ? "Load compatible capabilities, then choose a computer."
-                : undefined,
+                : undefined),
+            issueAction: compatibilityError() ? retryCompatibility : undefined,
           },
           {
             id: "tools",
             title: "Tools & connections",
-            description: "Load tools from a connection or installed integration, then select the ones this agent may use. You can also continue without tools.",
-            issue: tools().issue,
+            description: "Add tools to this profile, or continue with them off.",
+            issue: tools().issue ?? (nativeBusy() && !nativeWorking() ? "Apply your model choice or cancel to continue." : undefined),
           },
         ]
       : []),
@@ -144,7 +158,6 @@ export function SystemRunProfileEditor(props: {
   ];
   function changeStep(id: string) {
     setStep(id);
-    if (id === "tools") setToolsVisited(true);
     if (
       id === "computer" &&
       (!controller.sequentialOptions() || !memoryValidated()) &&
@@ -166,7 +179,7 @@ export function SystemRunProfileEditor(props: {
       onStep={changeStep}
       editing={!props.createMode}
       busy={
-        toolsBusy() || nativeBusy() || controller.busyPresetId() !== undefined ||
+        toolsBusy() || nativeWorking() || controller.busyPresetId() !== undefined ||
         controller.providersLoading() ||
         controller.presetsLoading()
       }
@@ -180,7 +193,6 @@ export function SystemRunProfileEditor(props: {
           props.family === "sequential" ? nativeTools() : undefined);
       })()}
       onCancel={props.onCancel}
-
     >
       <section hidden={step() !== "basics"}>
         <ProfileBasicsFields
@@ -269,7 +281,11 @@ export function SystemRunProfileEditor(props: {
         </section>
         <section hidden={step() !== "tools"}>
           <NativeToolFields operations={props.nativeToolOperations} value={nativeTools()} disabled={disabled() || toolsBusy()}
-            onChange={setNativeTools} onBusy={busy => { setNativeBusy(busy); props.onBusyChange?.(busy || toolsBusy()); }} />
+            chatModel={{ providerId: controller.modelProviderId(), modelId: controller.modelId() }}
+            onChange={setNativeTools} onBusy={setNativeBusy} onWorking={busy => { setNativeWorking(busy); props.onBusyChange?.(busy || toolsBusy()); }} />
+          <ProfileToolRow title="Tools from apps & connections" icon="link" summary={tools().names.join(", ") || "None selected"}
+            expanded={toolsOpen()} action={toolsOpen() ? "Close tools" : "Browse tools"} disabled={disabled() || nativeWorking() || toolsBusy()}
+            onToggle={() => { setToolsVisited(true); setToolsOpen(!toolsOpen()); }}>
           <Show when={toolsVisited()}>
             <AgentToolsFields
               services={props.functionTools}
@@ -278,14 +294,15 @@ export function SystemRunProfileEditor(props: {
               modelId={controller.modelId()}
               presetId={props.preset?.presetId}
               presetRevision={props.preset?.revision}
-              disabled={disabled() || nativeBusy()}
-              onChange={setTools}
+              disabled={disabled() || nativeWorking()}
+              onChooseModel={() => changeStep("model")} onChange={setTools}
               onBusyChange={(busy) => {
                 setToolsBusy(busy);
-                props.onBusyChange?.(busy || nativeBusy());
+                props.onBusyChange?.(busy || nativeWorking());
               }}
             />
           </Show>
+          </ProfileToolRow>
         </section>
       </Show>
       <section hidden={step() !== "review"}>

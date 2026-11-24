@@ -8,6 +8,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_EVENT_SOURCE,
     PLUGIN_INSTALLED_EVENT_TYPE,
     PLUGIN_RELEASE_REPLACED_EVENT_TYPE,
+    PLUGIN_UNINSTALLED_EVENT_TYPE,
     PluginLifecycleRecord,
     PluginLifecycleState,
     PluginLifecycleValidationError,
@@ -139,6 +140,23 @@ class PluginLifecycleService:
             actor_id=actor_id,
         )
 
+    def uninstall_plugin(self, *, plugin_id: str, actor_id: str | None) -> PluginLifecycleRecord:
+        plugin_id = validate_lifecycle_identifier("plugin_id", plugin_id)
+        with self._transactions.transaction():
+            current = self._required_record(plugin_id)
+            if current.state is PluginLifecycleState.ENABLED:
+                self._change_state(
+                    current, PluginLifecycleState.DISABLED, PLUGIN_DISABLED_EVENT_TYPE, actor_id
+                )
+            self._lifecycle.remove(plugin_id)
+            self._events.append(
+                event_type=PLUGIN_UNINSTALLED_EVENT_TYPE,
+                actor_id=actor_id,
+                source=PLUGIN_EVENT_SOURCE,
+                payload=release_event_snapshot(current),
+            )
+            return current
+
     def _transition_to_enabled_or_disabled(
         self,
         *,
@@ -159,21 +177,30 @@ class PluginLifecycleService:
             ):
                 return current
 
-            updated = self._lifecycle.update_state(
-                plugin_id=normalized_plugin_id,
-                state=next_state,
-            )
-            self._events.append(
-                event_type=event_type,
-                actor_id=actor_id,
-                source=PLUGIN_EVENT_SOURCE,
-                payload={
-                    "plugin_id": updated.plugin_id,
-                    "from_state": current.state.value,
-                    "to_state": updated.state.value,
-                },
-            )
-            return updated
+            return self._change_state(current, next_state, event_type, actor_id)
+
+    def _change_state(
+        self,
+        current: PluginLifecycleRecord,
+        next_state: PluginLifecycleState,
+        event_type: str,
+        actor_id: str | None,
+    ) -> PluginLifecycleRecord:
+        updated = self._lifecycle.update_state(
+            plugin_id=current.plugin_id,
+            state=next_state,
+        )
+        self._events.append(
+            event_type=event_type,
+            actor_id=actor_id,
+            source=PLUGIN_EVENT_SOURCE,
+            payload={
+                "plugin_id": updated.plugin_id,
+                "from_state": current.state.value,
+                "to_state": updated.state.value,
+            },
+        )
+        return updated
 
     def _required_record(self, plugin_id: str) -> PluginLifecycleRecord:
         record = self._lifecycle.get(plugin_id)

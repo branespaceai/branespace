@@ -244,7 +244,10 @@ def import_references(path: Path) -> tuple[ImportReference, ...]:
 def import_references_with_package_context(
     path: Path,
     package_root: Path,
+    *,
+    allowed_from_imports: tuple[str, ...] = (),
 ) -> tuple[ImportReference, ...]:
+    """A reviewed from-import is omitted only when every imported member is named."""
     tree = ast.parse(path.read_text(encoding="utf-8"))
     references = []
     for node in ast.walk(tree):
@@ -262,6 +265,10 @@ def import_references_with_package_context(
             package_root=package_root,
         )
         if module_name is None:
+            continue
+        if allowed_from_imports and all(
+            f"{module_name}.{alias.name}" in allowed_from_imports for alias in node.names
+        ):
             continue
         references.append(ImportReference(module_name=module_name, lineno=node.lineno))
         references.extend(

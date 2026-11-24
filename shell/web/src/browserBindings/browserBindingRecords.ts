@@ -632,7 +632,7 @@ function requireManagedRuntimeVerificationSubject(
   const activated = value.activated;
   const operationIsValid =
     typeof operation === "string" &&
-    ["install", "enable", "disable", "activate"].includes(operation);
+    ["install", "enable", "disable", "activate", "uninstall"].includes(operation);
   const installedLifecycleIsCoherent =
     installed === true &&
     isBoundedText(lifecycleVersion) &&
@@ -651,7 +651,7 @@ function requireManagedRuntimeVerificationSubject(
     activated === false;
   const operationIsEligible =
     operation === "install" ||
-    ((operation === "enable" || operation === "disable") &&
+    ((operation === "enable" || operation === "disable" || operation === "uninstall") &&
       installed === true) ||
     (operation === "activate" &&
       installed === true &&
@@ -667,7 +667,7 @@ function requireManagedRuntimeVerificationSubject(
     sourceVersion === null &&
     sourceManifestDigest === null &&
     installed === true &&
-    (operation === "enable" || operation === "disable");
+    (operation === "enable" || operation === "disable" || operation === "uninstall");
   if (
     !operationIsValid ||
     !isBoundedText(pluginId) ||

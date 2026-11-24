@@ -48,7 +48,7 @@ export function SystemProfilesPanel(
     readonly onProfileDetailsClose?: () => void;
     readonly runControls?: RunRequestControlsSource;
     readonly runControlOperations?: RunControlsOperations;
-    readonly capabilityContractsRequest?: number;
+    readonly categoryRequest?: { readonly category: "run" | "contracts" };
     readonly onOpenRunControls?: () => void;
     readonly onOpenConnectionTools?: (target: NonNullable<FunctionToolCatalogReadinessError["target"]>) => void;
     readonly refreshRevision?: number;
@@ -60,7 +60,13 @@ export function SystemProfilesPanel(
   createEffect(() => {
     if (props.profileDetailsRequest || props.setupProfileRequest) controller.setAgenda("run");
   });
-  createEffect(() => { if (props.capabilityContractsRequest !== undefined) controller.setAgenda("contracts"); });
+  createEffect(() => {
+    const request = props.categoryRequest;
+    if (request) {
+      controller.setAgenda(request.category);
+      if (request.category === "run") setQuery("");
+    }
+  });
   const functionProfiles = createFunctionToolProfilesController({
     get operations() {
       return props.functionTools?.profiles;
@@ -78,6 +84,7 @@ export function SystemProfilesPanel(
   createEffect(on(routingRequest, () => setDestinationRequest(undefined)));
   let routingRequestId = 0;
   const routing = createRoutingProfiles({
+    get profileReasoning() { return props.operations?.profileReasoning; },
     get operations() { return props.routingProfiles; }, get query() { return query(); },
     get request() { return routingRequest(); },
     get requestMode() { return props.setupProfileRequest?.family === "profile.routing.preset.v1" ? props.setupProfileRequest.mode : undefined; },
@@ -273,6 +280,7 @@ export function SystemProfilesPanel(
           onCreateRouter={name => routing.create(name)} createRequest={routingCreateRequest()} detailsRequest={destinationRequest()}
           onDetailsClose={changed => { setDestinationRequest(undefined); routing.destinationReturned(changed); }}
           functionProfiles={functionProfiles}
+          externalReviewOpen={!!props.profileDetailsRequest && inspectingSavedRequest() !== props.profileDetailsRequest.id}
           runProfiles={runProfiles()}
           query={query()}
           toolbarActionMount={toolbarActionMount}

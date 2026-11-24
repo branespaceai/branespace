@@ -349,6 +349,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
             "_prepared_model_request",
             "requested_model_context_tokens",
             "model_response_streaming",
+            "model_reasoning_effort",
         )
         slots = None
         public_methods = []
@@ -376,6 +377,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 "compaction",
                 "model_request_prepared",
                 "consume_prepared_model_request",
+                "consume_prepared_image_fallback",
                 "channel_receive",
                 "activity_available",
                 "require_default_connection",
@@ -444,6 +446,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 "native_model_request",
                 "requested_model_context_tokens",
                 "model_response_streaming",
+                "model_reasoning_effort",
             ),
         )
         self.assertEqual(
@@ -470,6 +473,7 @@ class ModelInferenceDownstreamBindingArchitectureTests(unittest.TestCase):
                 None,
                 None,
                 False,
+                None,
             ),
         )
         self.assertIsNone(init_method.args.vararg)

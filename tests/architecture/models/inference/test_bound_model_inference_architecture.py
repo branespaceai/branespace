@@ -297,6 +297,7 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
                 "expected_command_origin",
                 "expected_authority_scope",
                 "native_model_request",
+                "model_reasoning_effort",
                 "operation_authority_guard",
                 "connection_record_validator",
             ),
@@ -307,6 +308,7 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
             {keyword.arg: ast.unparse(keyword.value) for keyword in sink_calls[0].keywords[2:]},
             {
                 "native_model_request": "None if native is None else native.native_request",
+                "model_reasoning_effort": "None if native is None else native.reasoning_effort",
                 "operation_authority_guard": "native_current if native is not None else None",
                 "connection_record_validator": (
                     "validate_connection if native is None else "
@@ -329,6 +331,7 @@ class BoundModelInferenceArchitectureTests(unittest.TestCase):
                 "expected_authority_scope",
                 "before_provider_dispatch",
                 "native_model_request",
+                "model_reasoning_effort",
                 "operation_authority_guard",
                 "connection_record_validator",
             ),

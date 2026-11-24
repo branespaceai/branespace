@@ -5,6 +5,7 @@ import { createIndexingController, type IndexingController } from "./controller"
 import { IndexingDialog } from "./IndexingDialog";
 import type { RelevanceIndex } from "../../contracts/relevance/reindex";
 import { ApiClientError } from "../../bridge/transport/apiClient";
+import { reviewRebuilds, startReviewedRebuild } from "../system/updateSetup/rebuildReview";
 
 const D = (value: string) => `sha256:${value.repeat(64)}`;
 const ready: RelevanceIndex = { sourcePluginId: "example.conversations", ownerPluginId: "example.relevance",
@@ -48,7 +49,7 @@ test("mixed frozen and eligible indexes name the rebuild subset and preserve unc
   state.controller.openRelevance();
   expect(button("Reindex now")).toBeUndefined();
   expect(button("Reindex 1 eligible index")).toBeDefined();
-  expect(document.body.textContent).toContain("The reindex action applies only to: example.records");
+  expect(document.body.textContent).toContain("This action rebuilds example.records");
   expect(document.body.textContent).toContain("An earlier indexing attempt remains unconfirmed");
   expect(document.body.textContent).not.toContain("Resolve it before rebuilding");
   expect(document.querySelector('[role="progressbar"]')).toBeNull();
@@ -84,7 +85,8 @@ test("saved target changes offer reindex; Later remains visible without starting
 test("module action uses the same confirmation and genuine progress; completion stays visible", async () => {
   const state = await mount();
   state.controller.open("example.relevance");
-  button("Reindex now").click();
+  expect(button("Reindex now")).toBeUndefined();
+  button("Rebuild this index again").click();
   await vi.waitFor(() => expect(state.ops.startRelevanceReindex).toHaveBeenCalledOnce());
   expect(state.ops.startRelevanceReindex).toHaveBeenCalledWith({ sourcePluginId: ready.sourcePluginId,
     confirmationDigest: ready.confirmationDigest, confirmed: true });
@@ -112,6 +114,21 @@ test("permission and frozen outcomes link to their owners and never offer a rebu
   await state.controller.refresh();
   expect(button("Reindex now")).toBeUndefined();
   button("Operational status").click(); expect(state.recovery).toHaveBeenCalledOnce();
+});
+
+test("a completed source beside a blocked source offers no bulk restart", async () => {
+  const state = await mount();
+  state.ops.inspectRelevanceIndexes.mockResolvedValue([ready, { ...changed, sourcePluginId: "erp", state: "permission_needed", canReindex: false }]);
+  await state.controller.refresh();
+  expect(state.controller.opened()).toBe(false);
+  state.controller.openRelevance();
+  expect(document.body.textContent).toContain("Complete");
+  expect(document.body.textContent).toContain("Authorization required");
+  expect(button("Reindex now")).toBeUndefined();
+  expect(button("Reindex 1 eligible index")).toBeUndefined();
+  expect(button("Rebuild this index again")).toBeUndefined();
+  expect(button("Close")).toBeDefined();
+  expect(state.ops.startRelevanceReindex).not.toHaveBeenCalled();
 });
 
 test("conversation review includes blocked sources even when no reindex flag or owner is available", async () => {
@@ -233,6 +250,30 @@ test("refresh after authorization discards an older pending permission read", as
   await vi.waitFor(() => expect(fresh).toBeTypeOf("function"));
   fresh([ready]);
   await afterGrant;
+  expect(state.ops.startRelevanceReindex).not.toHaveBeenCalled();
+});
+
+test("consent inspection waits for the latest result if another refresh supersedes it", async () => {
+  const state = await mount(ready);
+  let release!: (rows: RelevanceIndex[]) => void, publish!: (rows: RelevanceIndex[]) => void;
+  state.ops.inspectRelevanceIndexes
+    .mockImplementationOnce(() => new Promise(resolve => { release = resolve; }))
+    .mockImplementationOnce(() => new Promise(resolve => { publish = resolve; }));
+  const observed = state.controller.refreshForReview().then(() => state.controller.entries()[0]!.state);
+  const replacement = state.controller.refresh();
+  release([ready]);
+  await vi.waitFor(() => expect(publish).toBeTypeOf("function"));
+  publish([changed]);
+  expect(await observed).toBe("needs_reindex");
+  await replacement;
+});
+
+test("a replacement index authority requires fresh consent even for an identical visible target", async () => {
+  const state = await mount(changed);
+  const [reviewed] = reviewRebuilds(state.controller, [], ["example.relevance"]);
+  state.setEnabled(false);
+  state.setEnabled(true);
+  expect(await startReviewedRebuild(state.controller, reviewed!, () => true)).toBe("changed");
   expect(state.ops.startRelevanceReindex).not.toHaveBeenCalled();
 });
 

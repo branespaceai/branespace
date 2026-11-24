@@ -262,8 +262,28 @@ class ReindexTests(unittest.TestCase):
         current = self.inspect()
         self.assertEqual(current["state"], "ready")
         self.assertFalse(current["needs_reindex"])
+        self.assertIsNone(current["total_revisions"])
         self.assertEqual(current["job_id"], promoted.job_id)
         self.assertEqual(self._record(promoted.job_id), promoted)
+
+    def test_required_rebuild_can_be_reviewed_with_its_permission_and_started_once(self):
+        promoted = self._promote()
+        self.scope = replace(self.scope, embedding_target_digest="sha256:" + "e" * 64)
+        before = self.inspect()
+        self.assertEqual(before["state"], "permission_needed")
+        self.assertTrue(before["needs_reindex"])
+        self.assertIsNone(before["total_revisions"])
+        self.assertFalse(before["can_reindex"])
+        request = self.request(before)
+        self.grant()
+        after = self.inspect()
+        self.assertEqual(after["confirmation_digest"], before["confirmation_digest"])
+        self.assertEqual(after["total_revisions"], self.current_revision)
+        self.assertIsNone(after["completed_revisions"])
+        started = self.client.post(ROOT + "/reindex", headers=AUTHORIZATION, json=request)
+        self.assertEqual(started.status_code, 200, started.text)
+        self.assertNotEqual(started.json()["job_id"], promoted.job_id)
+        self.assertEqual(self.client.post(ROOT + "/reindex", headers=AUTHORIZATION, json=request).status_code, 409)
 
     def test_compatible_upgrade_skips_unchanged_corpus_and_seeds_only_new_work(self):
         promoted = self._promote()

@@ -430,7 +430,7 @@ class ConnectionCommandTests(unittest.TestCase):
             )
 
     def test_connection_settings_reject_unsupported_schema_keywords(self) -> None:
-        schema = closed_object_schema({"mode": {"type": "string", "enum": ["safe"]}})
+        schema = closed_object_schema({"mode": {"type": "string", "const": "safe"}})
 
         with self.assertRaisesRegex(
             ConnectionContractResolutionError, "unsupported schema keyword"
@@ -443,7 +443,7 @@ class ConnectionCommandTests(unittest.TestCase):
     def test_connection_settings_reject_unsupported_keywords_for_omitted_optional_properties(
         self,
     ) -> None:
-        schema = closed_object_schema({"mode": {"type": "string", "enum": ["safe"]}})
+        schema = closed_object_schema({"mode": {"type": "string", "const": "safe"}})
 
         with self.assertRaisesRegex(
             ConnectionContractResolutionError, "unsupported schema keyword"

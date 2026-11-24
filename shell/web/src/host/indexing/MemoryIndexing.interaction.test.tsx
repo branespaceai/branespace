@@ -4,6 +4,8 @@ import type { MemoryRebuildPreview } from "../../contracts/memory/memoryRebuild"
 import type { SequentialCompositionPresetV1 } from "../../contracts/onboarding/onboarding";
 import { createIndexingController, type IndexingController } from "./controller";
 import { IndexingDialog } from "./IndexingDialog";
+import { indexCheckFailed, reviewRebuilds, startReviewedRebuild } from "../system/updateSetup/rebuildReview";
+import type { AgenticProvider } from "../../contracts/agents/agentic";
 
 const digest = `sha256:${"a".repeat(64)}`;
 const profile: SequentialCompositionPresetV1 = {
@@ -27,9 +29,9 @@ async function setup() {
   let preview = compatible, revision = "settings-1";
   const memory = {
     previewMemoryRebuild: vi.fn(async (_request: { memoryScopeId: string }) => preview),
-    startMemoryRebuild: vi.fn(async () => {
-      preview = { ...preview, resultState: "in_progress", jobId: "memory-job", jobState: "running" };
-      return preview;
+    startMemoryRebuild: vi.fn(async (): Promise<MemoryRebuildPreview> => {
+      preview = { ...preview, latestJobId: "memory-job" };
+      return { ...preview, resultState: "queued", jobId: "memory-job", jobState: "queued" };
     }),
     memoryRebuildStatus: vi.fn(async () => ({ jobId: "memory-job", jobState: "running", authorizationState: "active" })),
     cancelMemoryRebuild: vi.fn(async () => {}),
@@ -40,8 +42,10 @@ async function setup() {
     snapshots: [{ pluginId: "example.memory", pluginVersion: "1", manifestDigest: digest, revision,
       createdAt: "now", updatedAt: "now", settings: { opaque_plugin_owned_value: "not interpreted" } }] })) };
   const relevance = { inspectRelevanceIndexes: vi.fn(async () => []), startRelevanceReindex: vi.fn() };
-  const providers = vi.fn(async () => [{ providerId: "example.revectorize", providerPluginId: "example.memory",
-    capabilityName: "memory.revectorize" as const, riskClass: "local_mutation" as const }]);
+  const providers = vi.fn(async (): Promise<readonly AgenticProvider[]> => [
+    { providerId: "example.revectorize", providerPluginId: "example.memory", capabilityName: "memory.revectorize", riskClass: "local_mutation" },
+    { providerId: "example.embed", providerPluginId: "example.embedding", capabilityName: "model.embed", riskClass: "high" },
+  ]);
   let controller!: IndexingController;
   const container = document.createElement("div"); document.body.append(container);
   dispose = render(() => {
@@ -96,6 +100,26 @@ test("idle reconciliation reads the full inventory every thirty seconds, not eve
   expect(state.profiles.listSequentialCompositionPresets).toHaveBeenCalledTimes(2);
   expect(state.controller.needed()).toHaveLength(1);
   expect(state.memory.startMemoryRebuild).not.toHaveBeenCalled();
+});
+
+test("update approval binds a shared Memory collection to its registered embedding plugin and saved revision", async () => {
+  const state = await setup();
+  const changed = { ...compatible, resultState: "ready", targetModelId: "different-vector-space" };
+  state.saved(changed, "revision-1");
+  await state.controller.refresh();
+  expect(reviewRebuilds(state.controller, [], ["example.models"])).toEqual([]);
+  const rows = reviewRebuilds(state.controller, [], ["example.embedding"]);
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({ selectable: true, entry: { source: "Memory · personal", external: true, total: null } });
+  state.saved(changed, "revision-2");
+  expect(await startReviewedRebuild(state.controller, rows[0]!, () => true)).toBe("changed");
+  expect(state.memory.startMemoryRebuild).not.toHaveBeenCalled();
+  const [fresh] = reviewRebuilds(state.controller, [], ["example.embedding"]);
+  expect(await startReviewedRebuild(state.controller, fresh!, () => true)).toBe("started");
+  expect(state.memory.startMemoryRebuild).toHaveBeenCalledExactlyOnceWith({
+    memoryProviderId: "example.revectorize", memoryScopeId: "personal", expectedSettingsRevision: "revision-2",
+    approvalDigest: digest, actionId: expect.any(String),
+  });
 });
 
 test("running Memory jobs use status reads, then refresh the complete inventory on completion", async () => {
@@ -211,6 +235,9 @@ test("an unavailable collection remains identifiable on its first inspection", a
   expect(entry.source).toBe("Memory · new-collection");
   expect(entry.state).toBe("unavailable");
   expect(entry.canStart).toBe(false);
+  expect(indexCheckFailed(state.controller, [], ["example.embedding"])).toBe(true);
+  expect(indexCheckFailed(state.controller, [], ["example.models"])).toBe(false);
+  expect(reviewRebuilds(state.controller, [], ["example.embedding"])).toEqual([]);
 });
 
 test("a definite Memory settings conflict asks for fresh review instead of an uncertain retry", async () => {
@@ -223,4 +250,61 @@ test("a definite Memory settings conflict asks for fresh review instead of an un
   expect(state.controller.uncertain()).toEqual([]);
   expect(state.controller.error()).toContain("Review the current details");
   expect(state.memory.startMemoryRebuild).toHaveBeenCalledOnce();
+});
+
+test.each([
+  ["outcome_unknown", "tentative-job", "queued", "unknown"],
+  ["authority_denied", null, null, "changed"],
+  ["no_generation", null, null, "current"],
+  ["duplicate_completed", "saved-job", "queued", "started"],
+  ["duplicate_completed", "saved-job", "completed", "current"],
+] as const)("Memory start reports %s with job state %s/%s as %s", async (resultState, jobId, jobState, outcome) => {
+  const state = await setup();
+  state.saved({ ...compatible, resultState: "ready", targetModelId: "embed-b" });
+  await state.controller.refresh();
+  const [row] = reviewRebuilds(state.controller, [], ["example.embedding"]);
+  state.memory.startMemoryRebuild.mockResolvedValueOnce({ ...compatible, resultState, jobId, jobState });
+  expect(await startReviewedRebuild(state.controller, row!, () => true)).toBe(outcome);
+  expect(state.controller.uncertain()).toEqual(outcome === "unknown" ? [row!.entry.id] : []);
+  expect(state.memory.startMemoryRebuild).toHaveBeenCalledOnce();
+});
+
+test("a provisional Memory job is reconciled only by its own saved job", async () => {
+  const state = await setup();
+  const changed = { ...compatible, resultState: "ready", targetModelId: "embed-b" };
+  state.saved(changed);
+  await state.controller.refresh();
+  const [row] = reviewRebuilds(state.controller, [], ["example.embedding"]);
+  state.memory.startMemoryRebuild.mockResolvedValueOnce({ ...changed, resultState: "outcome_unknown", jobId: "possible", jobState: "queued" });
+  expect(await startReviewedRebuild(state.controller, row!, () => true)).toBe("unknown");
+  state.saved({ ...changed, latestJobId: "another" });
+  await state.controller.refresh();
+  expect(state.controller.uncertain()).toContain(row!.entry.id);
+  state.saved({ ...changed, latestJobId: "possible" });
+  await state.controller.refresh();
+  expect(state.controller.uncertain()).toEqual([]);
+  expect(state.memory.startMemoryRebuild).toHaveBeenCalledOnce();
+});
+
+test("a Memory owner returning unavailable keeps its last embedding destination in scope", async () => {
+  const state = await setup();
+  state.saved({ ...compatible, resultState: "unavailable", approvalDigest: null, targetProviderId: null, targetModelId: null });
+  await state.controller.refresh();
+  expect(indexCheckFailed(state.controller, [], ["example.embedding"])).toBe(true);
+  expect(indexCheckFailed(state.controller, [], ["example.models"])).toBe(false);
+  expect(state.controller.entries()[0]?.canStart).toBe(false);
+  state.saved(compatible);
+  await state.controller.refresh();
+  expect(indexCheckFailed(state.controller, [], ["example.embedding"])).toBe(false);
+  expect(state.memory.startMemoryRebuild).not.toHaveBeenCalled();
+});
+
+test("an empty collection on the final check needs no rebuild", async () => {
+  const state = await setup();
+  state.saved({ ...compatible, resultState: "ready", targetModelId: "embed-b" });
+  await state.controller.refresh();
+  const [row] = reviewRebuilds(state.controller, [], ["example.embedding"]);
+  state.saved({ ...compatible, resultState: "no_generation", approvalDigest: null, targetProviderId: null, targetModelId: null });
+  expect(await startReviewedRebuild(state.controller, row!, () => true)).toBe("current");
+  expect(state.memory.startMemoryRebuild).not.toHaveBeenCalled();
 });

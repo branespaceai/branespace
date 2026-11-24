@@ -432,10 +432,29 @@
   }
 }
 
-.product-shell .agentic-model-message[data-visible="true"] {
-  margin: 8px 4px;
-  color: var(--br-danger);
-  font-size: 0.8rem;
+.agentic-profile-issue.ui-alert {
+  margin: 0;
+}
+
+.agentic-profile-issue a {
+  display: inline-block;
+  max-inline-size: 100%;
+  color: var(--br-text);
+  text-decoration: underline;
+  text-underline-offset: .16em;
+}
+
+.agentic-profile-issue a:focus-visible {
+  outline: 2px solid var(--br-focus);
+  outline-offset: 2px;
+}
+
+.agentic-profile-issue .br-collapsible__trigger {
+  padding-inline-start: 0;
+}
+
+.agentic-profile-issue .br-collapsible__content {
+  color: var(--br-text-muted);
 }
 
 }

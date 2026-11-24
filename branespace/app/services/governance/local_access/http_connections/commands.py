@@ -13,6 +13,7 @@ from branespace.app.services.governance.connections import (
     CONNECTION_DISABLE_COMMAND,
     CONNECTION_UPDATE_COMMAND,
     ConnectionCommandError,
+    ConnectionCommandOutcomeUnknown,
     ConnectionCommandResult,
     ConnectionDefaultResult,
     create_connection,
@@ -57,6 +58,10 @@ from .dtos import LocalHttpConnectionCommandResult
 
 CONNECTION_COMMAND_FAILURE_CATEGORY = "connection_command"
 CONNECTION_COMMAND_FAILURE_REASON = "command_failed"
+
+
+class LocalHttpConnectionOutcomeUnknown(RuntimeError):
+    """The reserved operation may have committed, so it cannot be recorded as refused."""
 
 
 def create_connection_from_local_http(
@@ -113,6 +118,7 @@ def update_connection_from_local_http(
     display_name: str,
     settings: Mapping[str, Any],
     secret_refs: Mapping[str, str],
+    definition_review: Mapping[str, str] | None = None,
     actor_id: str | None = None,
     clock: Callable[[], datetime] = utc_now,
 ) -> LocalHttpConnectionCommandResult:
@@ -124,6 +130,8 @@ def update_connection_from_local_http(
         "settings": settings_payload,
         "secret_refs": secret_refs_payload,
     }
+    if definition_review is not None:
+        payload["definition_review"] = dict(definition_review)
     return _run_connection_command(
         storage_provider=storage_provider,
         authority_scope=authority_scope,
@@ -138,6 +146,7 @@ def update_connection_from_local_http(
             display_name=display_name,
             settings=settings_payload,
             secret_refs=secret_refs_payload,
+            definition_review=definition_review,
             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             actor_id=actor_id,
         ),
@@ -290,6 +299,8 @@ def _run_connection_command(
 
     try:
         operation_result = operation()
+    except ConnectionCommandOutcomeUnknown:
+        raise LocalHttpConnectionOutcomeUnknown("Connection outcome is unknown.") from None
     except ConnectionCommandError as exc:
         with suppress(CommandIdempotencyCommandError):
             fail_command_idempotency(

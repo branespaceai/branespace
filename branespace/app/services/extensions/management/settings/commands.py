@@ -256,6 +256,7 @@ def replace_plugin_settings(
     plugin_id: str,
     settings: Mapping[str, Any],
     expected_revision: str | None,
+    expected_manifest_digest: str | None = None,
     command_origin: str | None,
     actor_id: str | None = None,
     runtime_snapshot: PluginRuntimeLoadingResult | None = None,
@@ -273,6 +274,7 @@ def replace_plugin_settings(
         plugin_id=plugin_id,
         settings=settings,
         expected_revision=expected_revision,
+        expected_manifest_digest=expected_manifest_digest,
         command_origin=command_origin,
         actor_id=actor_id,
         runtime_snapshot=runtime_snapshot,
@@ -331,6 +333,7 @@ def prepare_plugin_settings_replacement(
     plugin_id: str,
     settings: Mapping[str, Any],
     expected_revision: str | None,
+    expected_manifest_digest: str | None = None,
     command_origin: str | None,
     actor_id: str | None = None,
     runtime_snapshot: PluginRuntimeLoadingResult | None = None,
@@ -367,6 +370,8 @@ def prepare_plugin_settings_replacement(
         )
     except PluginSettingsContractResolutionError as exc:
         raise PluginSettingsUnavailableError(PLUGIN_SETTINGS_COMMAND_UNAVAILABLE_REASON) from exc
+    if expected_manifest_digest is not None and schema_artifact.manifest_digest != expected_manifest_digest:
+        raise PluginSettingsRevisionConflictError("The reviewed plugin release changed.")
     try:
         document = validate_plugin_settings_document(settings, schema_artifact.schema)
     except PluginSettingsValidationError as exc:

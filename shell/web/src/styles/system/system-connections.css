@@ -86,7 +86,7 @@
 .connection-wizard__footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .connection-wizard__footer > span { display: flex; align-items: baseline; gap: .45rem; color: var(--br-text-muted); font-size: .68rem; font-weight: 550; }
 .connection-wizard__footer small { color: var(--br-text); font-size: inherit; }
-.connection-wizard__footer > div { display: flex; gap: .5rem; }
+.connection-wizard__footer > div { display: flex; gap: .5rem; margin-inline-start: auto; }
 .connection-wizard__footer button { min-width: 82px; }
 @media (max-width: 700px) {
   .connection-wizard__footer { flex-wrap: wrap; }

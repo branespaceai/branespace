@@ -60,6 +60,16 @@ class SettledContextHandles:
             raise ValueError("Tool results cannot become model instructions.")
         return replace(layout, settled_results=selected)
 
+    def transient_blocks(self, value, start):
+        if set(value) == {"settled_result", "handle_ordinals"}:
+            _require_handle_ordinals(value["handle_ordinals"], count=1, start=start)
+            return (self.select(value["settled_result"], start),)
+        if set(value) != {"blocks", "handle_ordinals"}:
+            raise ValueError
+        texts = _text_blocks(value["blocks"])
+        _require_handle_ordinals(value["handle_ordinals"], count=len(texts), start=start)
+        return texts
+
     def clear(self):
         self.results.clear()
         self.handles.clear()
@@ -70,22 +80,18 @@ def seal_blocks(host, operation, ordinal, payload):
     try:
         value = _json_object(payload)
         with host._lock:
-            base = operation == "seal_base"
-            start = 0 if base else len(host._transient_text)
-            if not base and set(value) == {"settled_result", "handle_ordinals"}:
-                _require_handle_ordinals(value["handle_ordinals"], count=1, start=start)
-                texts = (host._settled_context.select(value["settled_result"], start),)
-            else:
+            if operation == "seal_base":
                 if set(value) != {"blocks", "handle_ordinals"}:
                     raise ValueError
                 texts = _text_blocks(value["blocks"])
-                _require_handle_ordinals(value["handle_ordinals"], count=len(texts), start=start)
-            if base:
+                _require_handle_ordinals(value["handle_ordinals"], count=len(texts), start=0)
                 if host._base_text is not None or texts != host._original_input:
                     raise ValueError
                 host._base_text = texts
             else:
-                host._transient_text.extend(texts)
+                host._transient_text.extend(
+                    host._settled_context.transient_blocks(value, len(host._transient_text))
+                )
         return host._callback_protocol.finish_success(
             operation=operation,
             semantic_ordinal=ordinal,

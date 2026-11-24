@@ -148,8 +148,8 @@ export function ProfileIconAction(props: {
   }</UiTooltip>;
 }
 
-export function ProfileFetchButton(props: { label?: string; busy?: boolean; disabled?: boolean; onClick: () => void }) {
-  return <Button type="button" variant="secondary" class="system-action ui-async-button"
+export function ProfileFetchButton(props: { label?: string; variant?: "primary" | "secondary"; busy?: boolean; disabled?: boolean; onClick: () => void }) {
+  return <Button type="button" variant={props.variant ?? "secondary"} class="system-action ui-async-button"
     disabled={props.disabled || props.busy} aria-busy={props.busy} onClick={props.onClick}>
     {props.label ?? "Fetch models"}<span class="ui-async-button__spinner" aria-hidden="true" hidden={!props.busy} />
   </Button>;

@@ -27,6 +27,7 @@ from branespace.app.services.agents.runs.sequential.inspection.option_values imp
     SequentialRunComputerCompositionOption,
     SequentialRunModelCompositionOption,
 )
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.models.provider_options import MODEL_PROVIDER_OPTION_UNAVAILABLE
 from branespace.kernel.domain.computer.resources.resource_selections import (
     ComputerSelectionId,
@@ -60,6 +61,7 @@ from tests.support.agents.sequential.runtime import (
 from tests.support.computer.resources.descriptors import _descriptor
 from tests.support.http.fakes import StaticStatusService
 from tests.support.memory.operations.operation_plan_dependencies import MODEL_INFER_PROVIDER_ID
+from tests.support.memory.operations.operation_plans import PROVIDER_TWO_PLUGIN_ID
 from tests.support.substrate.home import sqlite_storage_provider
 
 PATH = "/api/v1/agent-runs/sequential/composition-options"
@@ -95,9 +97,10 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
             ),
         ):
             agent_provider_id = FIXTURE_AGENT_PROVIDER_ID
+            storage_provider = sqlite_storage_provider(fixture.app_home)
             endpoint = AppSequentialAgentRunsHttpEndpoint(
                 app_home=fixture.app_home,
-                storage_provider=sqlite_storage_provider(fixture.app_home),
+                storage_provider=storage_provider,
                 plugin_source_roots=(fixture.source_root,),
                 mounted_runtime=fixture.mounted_runtime,
                 authority_scope="app_home:/test",
@@ -123,7 +126,19 @@ class SequentialHttpCompositionOptionsTests(unittest.TestCase):
                 return_value=replace(listed, model_id=exact_model_id),
             ) as resolve:
                 response = client.get(query, headers={"Authorization": AUTHORIZATION})
+                # This profile uses no Memory. Changing a Memory plugin on the same
+                # mounted node must preserve its exact model and computer choices.
+                disabled = disable_plugin(
+                    home=fixture.app_home,
+                    plugin_id=PROVIDER_TWO_PLUGIN_ID,
+                    command_origin="local.cli",
+                    storage_provider=storage_provider,
+                )
+                self.assertTrue(disabled.changed)
+                after_change = client.get(query, headers={"Authorization": AUTHORIZATION})
             self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(after_change.status_code, 200, after_change.text)
+            self.assertEqual(after_change.json(), response.json())
             self.assert_no_store(response)
             self.assertIn(
                 (MODEL_INFER_PROVIDER_ID, exact_model_id),

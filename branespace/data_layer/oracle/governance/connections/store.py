@@ -45,9 +45,8 @@ _SNAPSHOT_FIELDS = (
 _EVENT_FIELDS = ("sequence", "id", "event_type", "actor_id", "source", "payload_json", "created_at")
 _LATEST_EVENT = (
     "SELECT * FROM events WHERE source=:source AND event_type IN (:created, :updated, "
-    ':disabled, :deleted) AND JSON_EXISTS(payload_json, \'$?(@.connection_id.type() == "string" '
-    '&& @.connection_id == $value)\' PASSING :connection_id AS "value") ORDER BY sequence DESC '
-    "FETCH FIRST 1 ROW ONLY"
+    ":disabled, :deleted) AND JSON_VALUE(payload_json, '$.connection_id.stringOnly()' "
+    "RETURNING VARCHAR2(4000)) = :connection_id ORDER BY sequence DESC FETCH FIRST 1 ROW ONLY"
 )
 
 

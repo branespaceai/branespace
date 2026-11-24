@@ -7,6 +7,7 @@ export type PluginLifecycleOperation =
   | "install"
   | "enable"
   | "disable"
+  | "uninstall"
   | "activate";
 
 export type RuntimeReconciliation =
@@ -88,6 +89,9 @@ export interface PluginLifecycleOperations {
     options: PluginLifecycleMutationOptions,
   ): Promise<PluginLifecycleMutationResult>;
   disablePlugin(
+    options: PluginLifecycleMutationOptions,
+  ): Promise<PluginLifecycleMutationResult>;
+  uninstallPlugin(
     options: PluginLifecycleMutationOptions,
   ): Promise<PluginLifecycleMutationResult>;
   activatePlugin(

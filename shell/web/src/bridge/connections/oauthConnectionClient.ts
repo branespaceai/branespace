@@ -1,6 +1,7 @@
 import type { OAuthAuthorizationStatus, OAuthClientSetupView, OAuthConnectionOperations, OAuthReview, OAuthTarget } from "../../contracts/connections/oauthConnections";
 import type { WebShellPresenterSessionMetadata } from "../../contracts/governance/authority/shellAuthority";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
+import { ApiClientError } from "../transport/apiClient";
 import { parseOAuthSetup } from "./oauthSetupResponses";
 import {
   invalidRemoteResponse, remoteBoolean, remoteConnectionIdentity, remoteIdentity,
@@ -110,10 +111,19 @@ export function createOAuthConnectionOperations(client: TrustedRouteClient, pres
       });
     },
     selectOAuthSetup(options: Options<"selectOAuthSetup">) {
-      return setup("select", options, {
-        presenter: identity(), request_id: remoteIdentity(options.requestId),
+      const owner = identity();
+      const selection = setup("select", options, {
+        presenter: owner, request_id: remoteIdentity(options.requestId),
         option_id: remoteIdentity(options.optionId), allow_refresh: remoteBoolean(options.allowRefresh),
         ...(options.clientSetupInput === undefined ? {} : { client_setup_input: options.clientSetupInput }),
+        ...(options.expectedClientSetupId === undefined ? {} : { expected_client_setup_id: remoteIdentity(options.expectedClientSetupId) }),
+      });
+      if (options.expectedClientSetupId === undefined) return selection;
+      return selection.catch(error => {
+        // Older Cores reject the extra precondition before command admission.
+        // Inspect the current choice so the operator can select it explicitly.
+        if (!(error instanceof ApiClientError) || error.status !== 422) throw error;
+        return setup("inspect", options, { presenter: owner });
       });
     },
     async decideOAuthSetup(options: Options<"decideOAuthSetup">) {

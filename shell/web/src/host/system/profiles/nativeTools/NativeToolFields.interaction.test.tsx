@@ -2,7 +2,7 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, expect, test, vi } from "vitest";
 import { NativeToolFields, nativeToolBindings, type NativeToolBindings } from "./NativeToolFields";
-import { chooseProfileOption, profileButton, profileControl, profileOptions, profileValue } from "./profileTestControls";
+import { nativeModelRow, openNativeModels, chooseProfileOption, profileButton, profileControl, profileOptions, profileValue } from "../configuration/profileTestControls";
 import type { NativeToolOption, NativeToolOptionsPage, OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
 
 let dispose: (() => void) | undefined;
@@ -26,8 +26,8 @@ test.each([
     return <NativeToolFields operations={{ listNativeToolOptions, checkNativeToolCompatibility }} value={value()} disabled={false}
       onChange={next => { setValue(next); selected(next); }} />;
   }, document.body);
-  profileButton(document, "Fetch image and Web tools").click();
-  await vi.waitFor(() => expect(profileButton(document, "Fetch image and Web tools").disabled).toBe(false));
+  openNativeModels(document, role.label);
+  await vi.waitFor(() => expect(profileButton(document, "Refresh models").disabled).toBe(false));
   const input = profileControl(document, role.label) as HTMLInputElement;
   expect(input.tagName).toBe("INPUT");
   expect(input.getAttribute("aria-required")).not.toBe("true");
@@ -52,10 +52,13 @@ test.each([
   expect(selected).not.toHaveBeenCalled();
   expect(await search("LOCAL")).toEqual([identity(options[2]!)]);
   chooseProfileOption(input, identity(options[2]!));
+  profileButton(nativeModelRow(document, role.label), "Use model").click();
+  openNativeModels(document, role.label);
   expect(selected).toHaveBeenLastCalledWith({ ...saved, [role.provider]: options[2]!.providerId,
     [role.plugin]: options[2]!.providerPluginId, [role.model]: options[2]!.modelId });
-  chooseProfileOption(input, "");
-  input.blur();
+  const reopened = profileControl(document, role.label) as HTMLInputElement;
+  chooseProfileOption(reopened, "");
+  reopened.blur();
   expect(selected).toHaveBeenLastCalledWith(nativeToolBindings());
   expect(input.getAttribute("aria-invalid")).not.toBe("true");
   expect(document.body.textContent).not.toContain(`${role.label} is required.`);
@@ -75,12 +78,16 @@ test("fetching ready tools does not enable them; explicit selection keeps indepe
     return <NativeToolFields operations={{ listNativeToolOptions }} value={value()} disabled={false}
       onChange={next => { setValue(next); selected(next); }} />;
   }, document.body);
-  profileButton(document, "Fetch image and Web tools").click();
-  await vi.waitFor(() => expect(profileButton(document, "Fetch image and Web tools").disabled).toBe(false));
+  openNativeModels(document);
+  await vi.waitFor(() => expect(profileButton(document, "Refresh models").disabled).toBe(false));
   expect(selected).not.toHaveBeenCalled();
   expect(profileValue(profileControl(document, "Image generation"))).toBe("");
   chooseProfileOption(profileControl(document, "Image generation"), JSON.stringify(["image-provider", "image-plugin", "image-target"]));
+  profileButton(nativeModelRow(document), "Use model").click();
+  openNativeModels(document, "Web search");
   chooseProfileOption(profileControl(document, "Web search"), JSON.stringify(["search-provider", "search-plugin", "search-target"]));
+  profileButton(nativeModelRow(document, "Web search"), "Use model").click();
+  openNativeModels(document, "Web search");
   expect(selected).toHaveBeenLastCalledWith({
     imageGenerationProviderId: "image-provider", imageGenerationProviderPluginId: "image-plugin", imageGenerationModelId: "image-target",
     webSearchProviderId: "search-provider", webSearchProviderPluginId: "search-plugin", webSearchModelId: "search-target",
@@ -96,12 +103,12 @@ test("an unavailable catalog retains the saved selection and late responses cann
   const value = { ...nativeToolBindings(), imageGenerationProviderId: "saved-provider", imageGenerationProviderPluginId: "saved-plugin", imageGenerationModelId: "saved-model" };
   const listNativeToolOptions = vi.fn().mockRejectedValue(new Error("fixture unavailable"));
   dispose = render(() => <NativeToolFields operations={{ listNativeToolOptions }} value={value} disabled={false} onChange={selected} />, document.body);
-  profileButton(document, "Fetch image and Web tools").click();
-  await vi.waitFor(() => expect(document.body.textContent).toContain("Your selected image and Web providers have been kept"));
+  openNativeModels(document);
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Your selections are saved"));
   expect(profileValue(profileControl(document, "Image generation"))).toBe(JSON.stringify(["saved-provider", "saved-plugin", "saved-model"]));
   let resolve!: (options: NativeToolOptionsPage) => void;
   listNativeToolOptions.mockImplementation(() => new Promise(done => { resolve = done; }));
-  profileButton(document, "Fetch image and Web tools").click();
+  openNativeModels(document);
   const signal = listNativeToolOptions.mock.calls.at(-1)![0].signal as AbortSignal;
   dispose(); dispose = undefined;
   expect(signal.aborted).toBe(true);
@@ -123,12 +130,13 @@ test("a current provider owned by a different plugin stays distinct from the sav
     return <NativeToolFields operations={{ listNativeToolOptions }} value={value()} disabled={false}
       onChange={next => { setValue(next); selected(next); }} />;
   }, document.body);
-  profileButton(document, "Fetch image and Web tools").click();
-  await vi.waitFor(() => expect(profileButton(document, "Fetch image and Web tools").disabled).toBe(false));
+  openNativeModels(document);
+  await vi.waitFor(() => expect(profileButton(document, "Refresh models").disabled).toBe(false));
   const control = profileControl(document, "Image generation");
   expect((control as HTMLInputElement).value).toContain("saved selection");
   expect(selected).not.toHaveBeenCalled();
   chooseProfileOption(control, JSON.stringify(["shared-provider", "current-plugin", "shared-model"]));
+  profileButton(nativeModelRow(document), "Use model").click();
   expect(selected).toHaveBeenLastCalledWith(expect.objectContaining({
     imageGenerationProviderId: "shared-provider", imageGenerationProviderPluginId: "current-plugin",
     imageGenerationModelId: "shared-model",
@@ -150,20 +158,20 @@ function unverifiedFixture() {
   }, document.body);
   return { candidate, selected, busy, listNativeToolOptions, checkNativeToolCompatibility, external,
     async choose() {
-      profileButton(document, "Fetch image and Web tools").click();
-      await vi.waitFor(() => expect(profileButton(document, "Fetch image and Web tools").disabled).toBe(false));
+      openNativeModels(document);
+      await vi.waitFor(() => expect(profileButton(document, "Refresh models").disabled).toBe(false));
       chooseProfileOption(profileControl(document, "Image generation"), JSON.stringify([candidate.providerId, candidate.providerPluginId, candidate.modelId]));
     } };
 }
 
 test("unverified choices require an explicit billable check before binding and preserve save blocking", async () => {
   const f = unverifiedFixture(); await f.choose();
-  expect(document.body.textContent).toContain("Compatibility not checked");
-  expect(document.body.textContent).toContain("one real, potentially billable request with synthetic content");
-  expect(document.body.textContent).toContain("does not send your profile or conversation content");
+  expect(document.body.textContent).toContain("This model needs a compatibility check on this connection");
+  expect(document.body.textContent).toContain("Charges may apply");
+  expect(document.body.textContent).toContain("small blue circle on a white background");
   expect(f.selected).not.toHaveBeenCalled(); expect(f.checkNativeToolCompatibility).not.toHaveBeenCalled();
   expect(f.busy).toHaveBeenLastCalledWith(true);
-  profileButton(document, "Check compatibility").click(); profileButton(document, "Check compatibility").click();
+  profileButton(document, "Check and use model").click(); profileButton(document, "Check and use model").click();
   await vi.waitFor(() => expect(f.selected).toHaveBeenCalledOnce());
   expect(f.checkNativeToolCompatibility).toHaveBeenCalledOnce();
   expect(f.checkNativeToolCompatibility).toHaveBeenCalledWith(expect.objectContaining({ capabilityName: "image.generate",
@@ -176,22 +184,41 @@ test("unverified choices require an explicit billable check before binding and p
 test.each(["not_confirmed", "unavailable", "access_denied", "outcome_unknown"] as const)("%s never saves an unverified binding or repeats a check", async state => {
   const f = unverifiedFixture();
   f.checkNativeToolCompatibility.mockImplementation(async input => ({ operationId: input.operationId, state }));
-  await f.choose(); profileButton(document, "Check compatibility").click();
+  await f.choose(); profileButton(document, "Check and use model").click();
   await vi.waitFor(() => expect(document.querySelector('[role="status"]')).not.toBeNull());
   expect(f.selected).not.toHaveBeenCalled(); expect(f.checkNativeToolCompatibility).toHaveBeenCalledOnce();
   if (state === "outcome_unknown") {
-    expect(profileButton(document, "Check compatibility").disabled).toBe(true);
-    profileButton(document, "Check compatibility").click();
+    expect(profileButton(document, "Check and use model").disabled).toBe(true);
+    profileButton(document, "Check and use model").click();
     expect(f.checkNativeToolCompatibility).toHaveBeenCalledOnce();
   }
-  profileButton(document, "Keep current selection").click();
+  profileButton(document, "Keep off").click();
   expect(f.selected).not.toHaveBeenCalled(); expect(f.busy).toHaveBeenLastCalledWith(false);
+});
+
+test("choosing another model drops the previous candidate’s feedback without checking again", async () => {
+  const f = unverifiedFixture();
+  const alternative: NativeToolOption = { ...f.candidate, modelId: "another-candidate", compatibility: "supported", evidence: "declared" };
+  f.listNativeToolOptions.mockResolvedValue({ options: [f.candidate, alternative], catalogDigest: `sha256:${"c".repeat(64)}`, nextCursor: null });
+  f.checkNativeToolCompatibility.mockImplementation(async input => ({ operationId: input.operationId, state: "not_confirmed" }));
+
+  await f.choose();
+  const row = nativeModelRow(document);
+  profileButton(row, "Check and use model").click();
+  await vi.waitFor(() => expect(row.querySelector('[role="status"]')?.textContent).toContain("did not confirm"));
+  expect(f.selected).not.toHaveBeenCalled();
+
+  chooseProfileOption(profileControl(row, "Image generation"), JSON.stringify([alternative.providerId, alternative.providerPluginId, alternative.modelId]));
+  expect(row.textContent).not.toContain("did not confirm");
+  profileButton(row, "Use model").click();
+  expect(f.selected).toHaveBeenLastCalledWith(expect.objectContaining({ imageGenerationModelId: alternative.modelId }));
+  expect(f.checkNativeToolCompatibility).toHaveBeenCalledOnce();
 });
 
 test.each(["dispose", "changed selection"])("late support evidence cannot bind after %s", async change => {
   const f = unverifiedFixture(); let resolve!: (result: { operationId: string; state: "supported" }) => void;
   f.checkNativeToolCompatibility.mockImplementation(() => new Promise(done => { resolve = done; }));
-  await f.choose(); profileButton(document, "Check compatibility").click();
+  await f.choose(); profileButton(document, "Check and use model").click();
   const input = f.checkNativeToolCompatibility.mock.calls[0]![0];
   if (change === "dispose") { dispose!(); dispose = undefined; expect(input.signal?.aborted).toBe(true); }
   else f.external({ ...nativeToolBindings(), webSearchProviderId: "other", webSearchProviderPluginId: "other-plugin", webSearchModelId: "other-model" });
@@ -204,21 +231,22 @@ test("an unverified choice without an exact current scope cannot start a billabl
   const f = unverifiedFixture();
   f.listNativeToolOptions.mockResolvedValue({ options: [{ ...f.candidate, checkScopeDigest: null }], catalogDigest: `sha256:${"c".repeat(64)}`, nextCursor: null });
   await f.choose();
-  expect(document.body.textContent).toContain("A current provider scope is unavailable");
-  expect(profileButton(document, "Check compatibility").disabled).toBe(true);
-  profileButton(document, "Check compatibility").click();
+  expect(document.body.textContent).toContain("Refresh models to get a current compatibility check");
+  expect(profileButton(document, "Check and use model").disabled).toBe(true);
+  profileButton(document, "Check and use model").click();
   expect(f.checkNativeToolCompatibility).not.toHaveBeenCalled(); expect(f.selected).not.toHaveBeenCalled();
 });
 
 test("a lost billable-check receipt stays unknown and is not resubmitted by reselecting the same scoped model", async () => {
   const f = unverifiedFixture();
   f.checkNativeToolCompatibility.mockRejectedValue(new Error("lost response"));
-  await f.choose(); profileButton(document, "Check compatibility").click();
-  await vi.waitFor(() => expect(document.body.textContent).toContain("The check's outcome is unknown"));
-  expect(profileButton(document, "Check compatibility").disabled).toBe(true);
-  profileButton(document, "Keep current selection").click();
+  await f.choose(); profileButton(document, "Check and use model").click();
+  await vi.waitFor(() => expect(document.body.textContent).toContain("The check has no confirmed result"));
+  expect(profileButton(document, "Check and use model").disabled).toBe(true);
+  profileButton(document, "Keep off").click();
+  openNativeModels(document);
   chooseProfileOption(profileControl(document, "Image generation"), JSON.stringify([f.candidate.providerId, f.candidate.providerPluginId, f.candidate.modelId]));
-  expect(profileButton(document, "Check compatibility").disabled).toBe(true);
+  expect(profileButton(document, "Check and use model").disabled).toBe(true);
   expect(f.checkNativeToolCompatibility).toHaveBeenCalledOnce(); expect(f.selected).not.toHaveBeenCalled();
 });
 
@@ -227,15 +255,15 @@ test("fetching a saved unverified binding offers its exact check without changin
   const saved = { ...nativeToolBindings(), imageGenerationProviderId: f.candidate.providerId,
     imageGenerationProviderPluginId: f.candidate.providerPluginId, imageGenerationModelId: f.candidate.modelId };
   f.external(saved);
-  profileButton(document, "Fetch image and Web tools").click();
-  await vi.waitFor(() => expect(profileButton(document, "Fetch image and Web tools").disabled).toBe(false));
+  openNativeModels(document);
+  await vi.waitFor(() => expect(profileButton(document, "Refresh models").disabled).toBe(false));
   expect(f.selected).not.toHaveBeenCalled(); expect(f.checkNativeToolCompatibility).not.toHaveBeenCalled();
   expect(f.busy).toHaveBeenLastCalledWith(true);
-  expect(profileButton(document, "Check compatibility").disabled).toBe(false);
-  expect(profileButton(document, "Turn this tool off").disabled).toBe(false);
+  expect(profileButton(document, "Check and use model").disabled).toBe(false);
+  expect(profileButton(document, "Turn off").disabled).toBe(false);
   chooseProfileOption(profileControl(document, "Image generation"), JSON.stringify([f.candidate.providerId, f.candidate.providerPluginId, f.candidate.modelId]));
   expect(f.busy).toHaveBeenLastCalledWith(true);
-  profileButton(document, "Check compatibility").click();
+  profileButton(document, "Check and use model").click();
   await vi.waitFor(() => expect(f.selected).toHaveBeenCalledOnce());
   expect(f.selected).toHaveBeenLastCalledWith(saved);
   expect(f.checkNativeToolCompatibility).toHaveBeenCalledOnce(); expect(f.busy).toHaveBeenLastCalledWith(false);
@@ -245,15 +273,15 @@ test("a saved unverified tool can explicitly be turned off without running a che
   const f = unverifiedFixture();
   f.external({ ...nativeToolBindings(), imageGenerationProviderId: f.candidate.providerId,
     imageGenerationProviderPluginId: f.candidate.providerPluginId, imageGenerationModelId: f.candidate.modelId });
-  profileButton(document, "Fetch image and Web tools").click();
-  await vi.waitFor(() => expect(profileButton(document, "Fetch image and Web tools").disabled).toBe(false));
+  openNativeModels(document);
+  await vi.waitFor(() => expect(profileButton(document, "Refresh models").disabled).toBe(false));
   expect(f.busy).toHaveBeenLastCalledWith(true);
-  profileButton(document, "Turn this tool off").click();
+  profileButton(document, "Turn off").click();
   expect(f.selected).toHaveBeenLastCalledWith(nativeToolBindings());
   expect(f.busy).toHaveBeenLastCalledWith(false); expect(f.checkNativeToolCompatibility).not.toHaveBeenCalled();
 });
 
-test("recovery requires an explicit current fetch without reporting idle review as working", async () => {
+test("recovery resolves a saved model locally and opens provider browsing only on request", async () => {
   const busy = vi.fn(), working = vi.fn(), selected = vi.fn();
   const candidate: NativeToolOption = { capabilityName: "image.generate", providerId: "saved-provider", providerPluginId: "saved-plugin", modelId: "saved-model", compatibility: "supported" };
   const listNativeToolOptions = vi.fn().mockResolvedValue({ options: [candidate], catalogDigest: `sha256:${"c".repeat(64)}`, nextCursor: null });
@@ -263,17 +291,18 @@ test("recovery requires an explicit current fetch without reporting idle review 
     return <NativeToolFields operations={{ listNativeToolOptions }} value={value()} disabled={false} requireCurrentOptions
       onBusy={busy} onWorking={working} onChange={next => { setValue(next); selected(next); }} />;
   }, document.body);
-  expect(listNativeToolOptions).not.toHaveBeenCalled();
-  expect(busy).toHaveBeenLastCalledWith(true); expect(working).toHaveBeenLastCalledWith(false);
-  profileButton(document, "Fetch image and Web tools").click();
+  expect(listNativeToolOptions).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    selections: [{ capabilityName: candidate.capabilityName, providerId: candidate.providerId, providerPluginId: candidate.providerPluginId, modelId: candidate.modelId }],
+  }));
   await vi.waitFor(() => expect(busy).toHaveBeenLastCalledWith(false));
+  expect(working).toHaveBeenLastCalledWith(false);
   expect(selected).not.toHaveBeenCalled();
   listNativeToolOptions.mockRejectedValueOnce(new Error("discovery unavailable"));
-  profileButton(document, "Fetch image and Web tools").click();
-  await vi.waitFor(() => expect(document.body.textContent).toContain("Tool choices could not be fetched"));
+  openNativeModels(document);
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Models could not be loaded"));
   expect(busy).toHaveBeenLastCalledWith(true); expect(working).toHaveBeenLastCalledWith(false);
   expect(selected).not.toHaveBeenCalled();
-  chooseProfileOption(profileControl(document, "Image generation"), "");
+  profileButton(nativeModelRow(document), "Turn off").click();
   expect(busy).toHaveBeenLastCalledWith(false);
 });
 
@@ -286,11 +315,12 @@ test("a saved recovery target absent from current choices stays selected and unc
     return <NativeToolFields operations={{ listNativeToolOptions }} value={value()} disabled={false} requireCurrentOptions
       onBusy={busy} onChange={next => { setValue(next); selected(next); }} />;
   }, document.body);
-  profileButton(document, "Fetch image and Web tools").click();
-  await vi.waitFor(() => expect(profileButton(document, "Fetch image and Web tools").disabled).toBe(false));
-  expect(document.body.textContent).toContain("The saved selection is not in the current choices. Compatibility cannot be confirmed.");
+  await vi.waitFor(() => expect(nativeModelRow(document).querySelector<HTMLButtonElement>("header button")!.disabled).toBe(false));
+  openNativeModels(document);
+  expect(profileButton(document, "Browse provider models").disabled).toBe(false);
+  expect(document.body.textContent).toContain("The saved selection is absent from the current choices.");
   expect(selected).not.toHaveBeenCalled(); expect(busy).toHaveBeenLastCalledWith(true);
-  chooseProfileOption(profileControl(document, "Image generation"), "");
+  profileButton(nativeModelRow(document), "Turn off").click();
   expect(busy).toHaveBeenLastCalledWith(false);
 });
 
@@ -304,14 +334,10 @@ test("a late recovery fetch cannot confirm support after its operations are repl
   dispose = render(() => <NativeToolFields operations={operations()} value={{ ...nativeToolBindings(),
     imageGenerationProviderId: candidate.providerId, imageGenerationProviderPluginId: candidate.providerPluginId,
     imageGenerationModelId: candidate.modelId }} disabled={false} requireCurrentOptions onBusy={busy} onChange={vi.fn()} />, document.body);
-  profileButton(document, "Fetch image and Web tools").click();
   setOperations(newOperations);
-  resolve({ options: [candidate], catalogDigest: `sha256:${"c".repeat(64)}`, nextCursor: null });
-  await vi.waitFor(() => expect(profileButton(document, "Fetch image and Web tools").disabled).toBe(false));
-  expect(busy).toHaveBeenLastCalledWith(true);
-  expect(newOperations.listNativeToolOptions).not.toHaveBeenCalled();
-  profileButton(document, "Fetch image and Web tools").click();
+  resolve({ options: [], catalogDigest: `sha256:${"c".repeat(64)}`, nextCursor: null });
   await vi.waitFor(() => expect(busy).toHaveBeenLastCalledWith(false));
+  expect(newOperations.listNativeToolOptions).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ selections: [expect.objectContaining({ modelId: candidate.modelId })] }));
 });
 
 const pageDigest = `sha256:${"c".repeat(64)}`;
@@ -326,7 +352,7 @@ function firstPage(): NativeToolOptionsPage {
 function paginationFixture() {
   const selected = vi.fn(), busy = vi.fn();
   const listNativeToolOptions = vi.fn<NonNullable<OnboardingOperations["listNativeToolOptions"]>>()
-    .mockResolvedValueOnce(firstPage()).mockResolvedValue({ options: [laterCandidate], catalogDigest: pageDigest, nextCursor: null });
+    .mockResolvedValueOnce({ options: [], catalogDigest: pageDigest, nextCursor: null }).mockResolvedValueOnce(firstPage()).mockResolvedValue({ options: [laterCandidate], catalogDigest: pageDigest, nextCursor: null });
   const operations = { listNativeToolOptions, checkNativeToolCompatibility: vi.fn() };
   const [currentOperations, setOperations] = createSignal<Pick<OnboardingOperations, "listNativeToolOptions" | "checkNativeToolCompatibility">>(operations);
   dispose = render(() => <NativeToolFields operations={currentOperations()} value={{ ...nativeToolBindings(),
@@ -337,15 +363,17 @@ function paginationFixture() {
 
 test("explicit Load more reaches a later provider after 256 choices without enabling tools or checking compatibility", async () => {
   const f = paginationFixture();
-  profileButton(document, "Fetch image and Web tools").click();
-  await vi.waitFor(() => expect(profileButton(document, "Fetch image and Web tools").disabled).toBe(false));
-  expect(f.listNativeToolOptions).toHaveBeenCalledOnce();
+  await vi.waitFor(() => expect(nativeModelRow(document).querySelector<HTMLButtonElement>("header button")!.disabled).toBe(false));
+  openNativeModels(document);
+  profileButton(document, "Browse provider models").click();
+  await vi.waitFor(() => expect(profileButton(document, "Refresh models").disabled).toBe(false));
+  expect(f.listNativeToolOptions).toHaveBeenCalledTimes(2);
   expect(f.busy).toHaveBeenLastCalledWith(true);
-  expect(document.body.textContent).toContain("The saved selection has not been loaded yet. Load more");
-  profileButton(document, "Load more image and Web tools").click();
+  expect(document.body.textContent).toContain("Load more models to find the saved selection");
+  profileButton(document, "Load more models").click();
   await vi.waitFor(() => expect(f.busy).toHaveBeenLastCalledWith(false));
   expect(f.listNativeToolOptions).toHaveBeenLastCalledWith(expect.objectContaining({ cursor: pageCursor }));
-  expect(f.listNativeToolOptions).toHaveBeenCalledTimes(2);
+  expect(f.listNativeToolOptions).toHaveBeenCalledTimes(3);
   expect(profileValue(profileControl(document, "Image generation"))).toBe(JSON.stringify([laterCandidate.providerId, laterCandidate.providerPluginId, laterCandidate.modelId]));
   expect(f.selected).not.toHaveBeenCalled();
   expect(f.operations.checkNativeToolCompatibility).not.toHaveBeenCalled();
@@ -357,40 +385,43 @@ test.each(["changed digest", "duplicate identity", "failed read"])("%s on contin
   if (failure === "failed read") f.listNativeToolOptions.mockRejectedValue(new Error("catalog changed"));
   else f.listNativeToolOptions.mockResolvedValue({ options: failure === "duplicate identity" ? [firstPage().options[0]!] : [laterCandidate],
     catalogDigest: failure === "changed digest" ? `sha256:${"d".repeat(64)}` : pageDigest, nextCursor: null });
-  profileButton(document, "Fetch image and Web tools").click();
-  await vi.waitFor(() => expect(profileButton(document, "Fetch image and Web tools").disabled).toBe(false));
-  profileButton(document, "Load more image and Web tools").click();
-  await vi.waitFor(() => expect(document.body.textContent).toContain("Fetch image and Web tools again to refresh the choices"));
+  await vi.waitFor(() => expect(nativeModelRow(document).querySelector<HTMLButtonElement>("header button")!.disabled).toBe(false));
+  openNativeModels(document);
+  profileButton(document, "Browse provider models").click();
+  await vi.waitFor(() => expect(profileButton(document, "Refresh models").disabled).toBe(false));
+  profileButton(document, "Load more models").click();
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Refresh models to try again"));
   expect(f.busy).toHaveBeenLastCalledWith(true); expect(f.selected).not.toHaveBeenCalled();
-  expect(f.listNativeToolOptions).toHaveBeenCalledTimes(2); expect(f.operations.checkNativeToolCompatibility).not.toHaveBeenCalled();
-  expect(document.body.textContent).not.toContain("Load more image and Web tools");
+  expect(f.listNativeToolOptions).toHaveBeenCalledTimes(3); expect(f.operations.checkNativeToolCompatibility).not.toHaveBeenCalled();
+  expect(document.body.textContent).not.toContain("Load more models");
 });
 
 test("a late continuation cannot overwrite choices after operations replacement", async () => {
   const f = paginationFixture();
   let resolve!: (page: NativeToolOptionsPage) => void;
   f.listNativeToolOptions.mockImplementation(() => new Promise(done => { resolve = done; }));
-  profileButton(document, "Fetch image and Web tools").click();
-  await vi.waitFor(() => expect(profileButton(document, "Fetch image and Web tools").disabled).toBe(false));
-  profileButton(document, "Load more image and Web tools").click();
+  await vi.waitFor(() => expect(nativeModelRow(document).querySelector<HTMLButtonElement>("header button")!.disabled).toBe(false));
+  openNativeModels(document);
+  profileButton(document, "Browse provider models").click();
+  await vi.waitFor(() => expect(profileButton(document, "Refresh models").disabled).toBe(false));
+  profileButton(document, "Load more models").click();
   const newList = vi.fn().mockResolvedValue({ options: [], catalogDigest: `sha256:${"d".repeat(64)}`, nextCursor: null });
   f.setOperations({ listNativeToolOptions: newList });
   resolve({ options: [laterCandidate], catalogDigest: pageDigest, nextCursor: null });
-  await vi.waitFor(() => expect(profileButton(document, "Fetch image and Web tools").disabled).toBe(false));
+  await vi.waitFor(() => expect(profileButton(document, "Browse provider models").disabled).toBe(false));
   expect(f.busy).toHaveBeenLastCalledWith(true); expect(f.selected).not.toHaveBeenCalled();
   expect((profileControl(document, "Image generation") as HTMLInputElement).value).toContain("saved selection");
-  profileButton(document, "Fetch image and Web tools").click();
-  await vi.waitFor(() => expect(newList).toHaveBeenCalledOnce());
+  expect(newList).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ selections: [expect.objectContaining({ modelId: laterCandidate.modelId })] }));
 });
 
 test("a successful compatibility check retires the old continuation without repeating the billable call", async () => {
   const f = unverifiedFixture();
   f.listNativeToolOptions.mockResolvedValue({ options: [f.candidate], catalogDigest: pageDigest, nextCursor: pageCursor });
   await f.choose();
-  profileButton(document, "Check compatibility").click();
+  profileButton(document, "Check and use model").click();
   await vi.waitFor(() => expect(f.selected).toHaveBeenCalledOnce());
-  expect(document.body.textContent).toContain("Fetch image and Web tools again to load the remaining choices");
-  expect(document.body.textContent).not.toContain("Load more image and Web tools");
+  expect(document.body.textContent).toContain("Refresh models to load the remaining choices");
+  expect(document.body.textContent).not.toContain("Load more models");
   expect(f.listNativeToolOptions).toHaveBeenCalledOnce(); expect(f.checkNativeToolCompatibility).toHaveBeenCalledOnce();
 });
 
@@ -402,11 +433,59 @@ test("Load more preserves an explicitly pending alternative to a saved unverifie
   f.listNativeToolOptions.mockResolvedValueOnce({ options: [saved, f.candidate], catalogDigest: pageDigest, nextCursor: pageCursor })
     .mockResolvedValue({ options: [laterCandidate], catalogDigest: pageDigest, nextCursor: null });
   await f.choose();
-  profileButton(document, "Load more image and Web tools").click();
-  await vi.waitFor(() => expect(profileButton(document, "Fetch image and Web tools").disabled).toBe(false));
+  profileButton(document, "Load more models").click();
+  await vi.waitFor(() => expect(profileButton(document, "Refresh models").disabled).toBe(false));
   expect(profileValue(profileControl(document, "Image generation"))).toBe(JSON.stringify([f.candidate.providerId, f.candidate.providerPluginId, f.candidate.modelId]));
   expect(f.selected).not.toHaveBeenCalled(); expect(f.checkNativeToolCompatibility).not.toHaveBeenCalled();
-  profileButton(document, "Check compatibility").click();
+  profileButton(document, "Check and use model").click();
   await vi.waitFor(() => expect(f.checkNativeToolCompatibility).toHaveBeenCalledOnce());
   expect(f.checkNativeToolCompatibility).toHaveBeenCalledWith(expect.objectContaining({ modelId: f.candidate.modelId }));
+});
+
+test("opening two pickers shares discovery, ranks evidence, and animates only the explicitly checked tool", async () => {
+  const scope = "sha256:" + "1".repeat(64);
+  const options: NativeToolOption[] = [];
+  for (const capabilityName of ["image.generate", "web.search"] as const) {
+    for (const [modelId, evidence] of [["a-other", "account"], ["z-chat", "suggested"], ["checked", "checked"]] as const) {
+      options.push({ capabilityName, providerId: capabilityName + "-provider", providerPluginId: "owner",
+        modelId, catalogProviderId: "chat-account", evidence,
+        compatibility: evidence === "checked" ? "supported" : "unverified", checkScopeDigest: scope });
+    }
+  }
+  const listNativeToolOptions = vi.fn().mockResolvedValue({ options, catalogDigest: pageDigest, nextCursor: null });
+  let settle!: () => void;
+  const checkNativeToolCompatibility = vi.fn<NonNullable<OnboardingOperations["checkNativeToolCompatibility"]>>(
+    input => new Promise(resolve => { settle = () => resolve({ operationId: input.operationId, state: "not_confirmed" }); }));
+  const changed = vi.fn();
+  dispose = render(() => <NativeToolFields operations={{ listNativeToolOptions, checkNativeToolCompatibility }}
+    value={nativeToolBindings()} chatModel={{ providerId: "chat-account", modelId: "z-chat" }} disabled={false} onChange={changed} />, document.body);
+  expect(listNativeToolOptions).not.toHaveBeenCalled();
+  openNativeModels(document);
+  await vi.waitFor(() => expect(profileButton(document, "Refresh models").disabled).toBe(false));
+  openNativeModels(document, "Web search");
+  for (const [label, capability] of [["Image generation", "image.generate"], ["Web search", "web.search"]] as const) {
+    const input = profileControl(document, label);
+    const items = profileOptions(input);
+    expect(profileValue(input)).toBe(JSON.stringify([capability + "-provider", "owner", "checked"]));
+    expect(items.map(item => item.textContent)).toEqual(["Off", expect.stringContaining("Previously checked"),
+      expect.stringContaining("Provider lists this tool · your chat model"), expect.stringContaining("Account model")]);
+    chooseProfileOption(input, JSON.stringify([capability + "-provider", "owner", "z-chat"]));
+  }
+  expect(listNativeToolOptions).toHaveBeenCalledOnce();
+  expect(changed).not.toHaveBeenCalled();
+  expect(checkNativeToolCompatibility).not.toHaveBeenCalled();
+  const image = profileButton(nativeModelRow(document), "Check and use model");
+  const web = profileButton(nativeModelRow(document, "Web search"), "Check and use model");
+  web.click();
+  expect(web.getAttribute("aria-busy")).toBe("true");
+  expect(web.querySelector<HTMLElement>(".ui-async-button__spinner")!.hidden).toBe(false);
+  expect(image.querySelector<HTMLElement>(".ui-async-button__spinner")!.hidden).toBe(true);
+  image.click(); web.click();
+  expect(checkNativeToolCompatibility).toHaveBeenCalledOnce();
+  expect(checkNativeToolCompatibility.mock.calls[0]![0].capabilityName).toBe("web.search");
+  settle();
+  await vi.waitFor(() => expect(nativeModelRow(document, "Web search").textContent).toContain("did not confirm"));
+  expect(nativeModelRow(document, "Web search").textContent).not.toContain("before using it");
+  expect(nativeModelRow(document).textContent).not.toContain("did not confirm");
+  expect(changed).not.toHaveBeenCalled();
 });

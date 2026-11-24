@@ -27,7 +27,9 @@ export function createWorkspaceAlerts(options: {
       if (previous?.activeTurnId && next.latestTurnId === previous.activeTurnId && next.activeTurnId === null &&
         (next.latestTurnState === "completed" || next.latestTurnState === "failed" || next.latestTurnState === "cancelled" || next.latestTurnState === "outcome_unknown")) {
         approvals.delete(viewId); options.desktop()?.close(`${viewId}:approval`);
-        options.desktop()?.show(`${viewId}:terminal`, next.latestTurnState, () => options.open(viewId));
+        if (next.latestTurnState !== "completed") {
+          options.desktop()?.show(`${viewId}:terminal`, next.latestTurnState, () => options.open(viewId));
+        }
       }
     },
     approval(viewId: string, pending: boolean) {

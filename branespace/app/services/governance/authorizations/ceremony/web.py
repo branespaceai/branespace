@@ -43,6 +43,7 @@ class _ReviewHandle:
     timer: object = None
     selection: object = None
     registration_option_id: str | None = None
+    registration_setup_id: str | None = None
     lock: object = field(default_factory=threading.RLock)
 
 
@@ -289,8 +290,11 @@ class OAuthWebSetup:
         presenter,
         shell_origin,
         client_setup_input=None,
+        expected_client_setup_id=None,
     ):
         if type(allow_refresh) is not bool:
+            raise OAuthDiscoveryUnavailable
+        if expected_client_setup_id is not None and (allow_refresh or client_setup_input is not None):
             raise OAuthDiscoveryUnavailable
         if client_setup_input is not None:
             binding = self._binding(presenter, shell_origin)
@@ -307,12 +311,21 @@ class OAuthWebSetup:
         with handle.lock:
             self._require_handle(handle, binding)
             if handle.registration_option_id == option_id:
-                if allow_refresh:
+                if allow_refresh or (
+                    expected_client_setup_id is not None
+                    and expected_client_setup_id != handle.registration_setup_id
+                ):
                     raise OAuthDiscoveryUnavailable
                 return self._view(handle)
             if handle.selection is not None:
                 if allow_refresh:
                     raise OAuthDiscoveryUnavailable
+                if expected_client_setup_id is not None:
+                    # The combined save-and-use action names the publication the
+                    # operator just reviewed. A replacement requires a new choice.
+                    origin = handle.selection.registration.payload["origin"]
+                    if origin.get("command_operation_id") != expected_client_setup_id:
+                        return self._view(handle)
                 try:
                     handle.selection.owner.select_prepared(
                         handle.selection,
@@ -320,6 +333,7 @@ class OAuthWebSetup:
                         runtime_scope=handle.attempt._runtime_scope,
                     )
                     handle.registration_option_id = option_id
+                    handle.registration_setup_id = expected_client_setup_id
                     handle.selection = None
                     handle.attempt.prepare_options(
                         presenter_session_id=binding.presenter_session_id
@@ -329,6 +343,8 @@ class OAuthWebSetup:
                 except Exception:
                     self._release(handle)
                     raise
+            if expected_client_setup_id is not None:
+                raise OAuthDiscoveryUnavailable
             if handle.review is not None:
                 # A transport retry retrieves only the same selected review.
                 if (

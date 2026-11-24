@@ -3,6 +3,8 @@
 import subprocess
 import sys
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import asdict, replace
 from unittest.mock import patch
 
@@ -130,6 +132,35 @@ class SQLitePromptProofTests(fixture.ProfileFixture, unittest.TestCase):
         self.assertFalse(self.observed._prompt_answers)
         self.assertFalse(self.source.requests())
 
+    def test_background_commit_during_quarantine_read_allows_initial_consumption(self):
+        import sqlite3
+
+        # Allow a real concurrent commit while the fixture holds its read snapshot.
+        with closing(sqlite3.connect(database_path(self.home))) as connection:
+            self.assertEqual(connection.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        consume_during_background_commit(self, self.warm_consent)
+
+    def test_explicit_discard_during_quarantine_read_still_stops_preparation(self):
+        from branespace.data_layer.agent_custody.graph_sets import observations as inventories
+
+        self.warm_consent()
+        test_consent.ConsentContract.approve(self)
+        self.observed.discard_prompt_facts()
+        original = inventories._quarantine_present
+
+        def discard_during_read(connection, dialect):
+            present = original(connection, dialect)
+            self.observed.discard_prompt_facts()
+            return present
+
+        with (
+            patch.object(inventories, "_quarantine_present", discard_during_read),
+            self.assertRaises(FunctionToolInitialConsentUnavailable),
+        ):
+            capture_function_tool_initial_authority(self.consent)
+        self.assertFalse(self.observed._prompt_answers)
+        self.assertFalse(self.source.requests())
+
     def test_closed_optional_owner_still_refuses_local_content_drift(self):
         self.corrupt_content(external=False, close_observation=True)
 
@@ -212,6 +243,37 @@ class SQLitePromptProofTests(fixture.ProfileFixture, unittest.TestCase):
         with self.assertRaises(FunctionToolInitialConsentUnavailable):
             capture_function_tool_initial_authority(self.consent)
         self.assertFalse(self.source.requests())
+
+
+def consume_during_background_commit(case, warm):
+    from branespace.data_layer.agent_custody.graph_sets import observations as inventories
+
+    warm()
+    test_consent.ConsentContract.approve(case)
+    case.observed.discard_prompt_facts()
+    original = inventories._quarantine_present
+    visits = []
+
+    def commit():
+        with case.observed.provider.session() as writer, writer.transaction():
+            writer.events.append(event_type="fixture.background.completed", source="fixture.background",
+                                 actor_id=None, payload={"completed": True})
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        def overlapping_commit(connection, dialect):
+            present = original(connection, dialect)
+            if not visits:
+                worker.submit(commit).result(timeout=20)
+            visits.append(present)
+            return present
+
+        with patch.object(inventories, "_quarantine_present", overlapping_commit):
+            captured = capture_function_tool_initial_authority(case.consent)
+    case.assertTrue(visits)
+    case.assertFalse(any(key[0] == "canonical_inventory" for key in case.observed._prompt_answers))
+    initialized = test_consent.ConsentContract.consume(case, captured)
+    case.assertEqual(initialized.state, "initialized", initialized.reason)
+    case.assertFalse(case.source.requests())
 
 
 def consume_with_prompt_history(case, warm):

@@ -5,6 +5,13 @@ import { UpdatePermissionAuthorizationError, type UpdatePermissionEntry, type Up
   type UpdatePermissionReview, type UpdateSetupItem } from "../../../contracts/plugins/updateSetup";
 import { createUpdateSetupController, type UpdateSetupController } from "./controller";
 import { FinishUpdateSetup } from "./FinishUpdateSetup";
+import { CHOICES, DIGEST, OPTIONS, TOOL_OPTIONS, fixtureProfile } from "../../../../test-support/functionTools";
+import type { ProfileRenewalServices } from "./profileRenewal";
+import type { FunctionToolProfileOperations } from "../../../contracts/functionTools/functionTools";
+import type { NativeToolOption } from "../../../contracts/onboarding/onboarding";
+import type { RemoteCatalogAccess, RemoteCatalogOperation } from "../../../contracts/connections/remoteTools";
+import type { SettingsRenewalServices } from "./settingsRenewal";
+import type { ConnectionRenewalServices } from "./connectionRenewal";
 
 const disposers: (() => void)[] = [];
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
@@ -18,7 +25,7 @@ function entry(id: string, state: UpdatePermissionEntry["state"] = "eligible", r
       disclosures: ["Keep private summaries in the conversation database. Separate model calls may incur usage charges."],
       grantStatus: state === "ready" ? "active" : revoked ? "revoked" : "missing" }] };
 }
-function mount(entries: readonly UpdatePermissionEntry[], authorize = vi.fn<UpdatePermissionOperations["authorize"]>(async options => ({ ownerKey: options.ownerKey, state: "authorized" }))) {
+function mount(entries: readonly UpdatePermissionEntry[], authorize = vi.fn<UpdatePermissionOperations["authorize"]>(async options => ({ ownerKey: options.ownerKey, state: "authorized" })), services?: ProfileRenewalServices, settings?: SettingsRenewalServices, connections?: ConnectionRenewalServices) {
   const review = vi.fn<UpdatePermissionOperations["review"]>(async () => ({ reviewId: "review", expiresInSeconds: 300, entries }));
   const items: UpdateSetupItem[] = entries.map(row => ({ ownerKind: row.ownerKind, ownerId: row.target.profileId ?? row.target.connectionId ?? row.target.sourcePluginId!,
     displayName: row.displayName, state: row.state === "ready" ? "ready" : row.state === "needs_attention" ? "connection_review" : "permissions",
@@ -30,7 +37,7 @@ function mount(entries: readonly UpdatePermissionEntry[], authorize = vi.fn<Upda
   const host = document.createElement("div"); document.body.append(host);
   disposers.push(render(() => {
     controller = createUpdateSetupController({ operations: () => operations, controls: () => undefined,
-      enabled, focus: () => undefined, onOpen });
+      enabled, renewalServices: () => services, settingsServices: () => settings, connectionServices: () => connections, focus: () => undefined, onOpen });
     return <FinishUpdateSetup controller={controller} />;
   }, host));
   controller.open(["updated"]);
@@ -41,29 +48,210 @@ function button(label: string) {
   expect(result, label).toBeTruthy(); return result!;
 }
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
-async function openReview() { await tick(); button("Review permissions together").click(); await tick(); }
+async function openReview() { await vi.waitFor(() => expect(document.querySelector('table[aria-label="Reviewed permissions"]')).toBeTruthy()); }
+
+function savedProfileReview(remote?: ProfileRenewalServices["remote"]) {
+  const option = { ...TOOL_OPTIONS[remote ? 1 : 0]!, toolScopeDigest: DIGEST };
+  const saved = fixtureProfile({ webSearchProviderId: "search", webSearchProviderPluginId: "search.plugin", webSearchModelId: "saved-search",
+    functionToolBindings: [{ ...option, ordinal: 1, reviewDigest: "previous-model-release" }] });
+  const profile = { ...entry(saved.displayName, "needs_attention"), ownerKind: "agent_profile" as const, ownerKey: "profile:affected",
+    target: { ...entry("x").target, kind: "agent_profile" as const, family: saved.family, profileRevision: saved.revision, profileId: saved.presetId },
+    reasonCode: remote ? "profile_catalog_expired" : "profile_binding_changed", requirements: [] };
+  const newOptions = { ...OPTIONS, presetId: saved.presetId, presetRevision: saved.revision, modelScopeDigest: DIGEST, options: [option] };
+  const profiles = {
+    inspectFunctionToolProfile: vi.fn().mockResolvedValue(saved),
+    listFunctionToolCompositionOptions: vi.fn().mockResolvedValue(CHOICES),
+    listFunctionToolOptions: vi.fn<FunctionToolProfileOperations["listFunctionToolOptions"]>().mockResolvedValue(newOptions),
+    listFunctionToolLeafDependents: vi.fn(), deleteFunctionToolProfile: vi.fn(), createFunctionToolProfile: vi.fn(), listFunctionToolProfiles: vi.fn(),
+    replaceFunctionToolProfile: vi.fn().mockResolvedValue({ changed: true, preset: { ...saved, revision: "new-revision", functionToolBindings: [{ ...option, ordinal: 1 }] } }),
+  };
+  let compatibility: NativeToolOption["compatibility"] = "unverified";
+  const native = {
+    listNativeToolOptions: vi.fn(async () => ({ catalogDigest: DIGEST, nextCursor: null, options: [{
+      capabilityName: "web.search" as const, providerId: "search", providerPluginId: "search.plugin", modelId: "saved-search",
+      checkScopeDigest: DIGEST, compatibility,
+    }] })),
+    checkNativeToolCompatibility: vi.fn(async ({ operationId }: { operationId: string }) => {
+      compatibility = "supported";
+      return { operationId, state: "supported" as const };
+    }),
+  };
+  const state = mount([profile, entry("Other profile")], undefined, { profiles, native, remote });
+  return { ...state, profile, profiles, native, option, saved, newOptions };
+}
 
 describe("combined update permission consent", () => {
+  test("renews compatible connections together and sends connections missing a required credential to their editor", async () => {
+    const saved = { connectionId: "account", connectionTypeId: "service.account", declaringPluginId: "service",
+      displayName: "My account", connectionTypeDigest: "old", status: "active" as const, settings: { budget: 2 },
+      secretRefs: { key: "connection:private-reference" }, createdAt: "", updatedAt: "original", disabledAt: null, deletedAt: null };
+    const missing = { ...saved, connectionId: "missing", displayName: "New credential needed", secretRefs: {} };
+    const setup = (account: typeof saved | typeof missing): UpdatePermissionEntry => ({
+      ...entry(account.displayName, "needs_attention"), ownerKind: "connection", ownerKey: account.connectionId,
+      target: { ...entry("").target, kind: "connection", profileId: null, profileRevision: null, family: null, pluginId: "service",
+        connectionId: account.connectionId, connectionTypeId: account.connectionTypeId },
+      reasonCode: "connection_definition_changed", requirements: [],
+    });
+    const definition = { pluginId: "service", connectionTypeId: saved.connectionTypeId, displayName: "Model service", aliases: [],
+      digest: DIGEST, settingsSchema: { type: "object", additionalProperties: false, properties: { budget: { type: "integer" } } },
+      advertisedRoles: [], defaultRecommended: false, secretRequirements: [{ name: "key", displayName: "API key", required: true, kind: "api_key" }] };
+    const services = {
+      connections: { listConnections: vi.fn().mockResolvedValue({ connections: [saved, missing] }),
+        updateConnection: vi.fn().mockResolvedValue({ ...saved, connectionTypeDigest: DIGEST }) },
+      catalog: vi.fn().mockResolvedValue({ connectionTypes: [definition] }),
+    };
+    const state = mount([setup(saved), setup(missing)], undefined, undefined, undefined, services);
+    await openReview();
+    expect(state.controller.permissions.selected()).toEqual([saved.connectionId]);
+    expect(document.querySelector("table")?.textContent).toContain("Keep credential references for API key");
+    expect(document.body.textContent).not.toContain("private-reference");
+    expect(button("Open setup").closest("tbody")?.textContent).toContain(missing.displayName);
+    expect(services.connections.updateConnection).not.toHaveBeenCalled();
+    state.review.mockResolvedValueOnce({ reviewId: "next", entries: [setup(missing)], expiresInSeconds: 300 });
+    button("Approve selected changes").click();
+    await vi.waitFor(() => expect(state.controller.permissions.review()?.reviewId).toBe("next"));
+    expect(services.connections.updateConnection).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ connectionId: saved.connectionId,
+      settings: saved.settings, secretRefs: saved.secretRefs, definitionReview: { savedDigest: saved.connectionTypeDigest, currentDigest: DIGEST, updatedAt: saved.updatedAt } }));
+  });
+
+  test("renewing module settings keeps the exact saved values and selects newly available profiles for a fresh review", async () => {
+    const base = entry("Updated module", "needs_attention");
+    const module = { ...base, ownerKind: "plugin_settings" as const, ownerKey: "plugin_settings:updated",
+      target: { ...base.target, kind: "plugin_settings" as const, profileId: null, profileRevision: null, family: null, pluginId: "updated" },
+      requirements: [], reasonCode: "settings_release_changed" };
+    const waiting = { ...entry("Agent waiting for settings", "needs_attention"), reasonCode: "settings_review_required", requirements: [] };
+    const skipped = entry("Keep for later");
+    const saved = { pluginId: "updated", pluginVersion: "1.0", manifestDigest: "old", revision: "saved", settings: { mode: "private" },
+      createdAt: "", updatedAt: "" };
+    const services = { release: () => ({ version: "1.1", digest: DIGEST }), settings: { listPluginSettings: vi.fn(),
+      getPluginSettings: vi.fn().mockResolvedValue(saved), replacePluginSettings: vi.fn().mockResolvedValue({ ...saved, pluginVersion: "1.1", manifestDigest: DIGEST }) } };
+    const state = mount([module, waiting, skipped], undefined, undefined, services);
+    await openReview();
+    expect(document.querySelector("table")?.textContent).toContain("Version 1.0 → 1.1");
+    expect(document.querySelector("table")?.textContent).toContain("Waiting for settings");
+    expect(services.settings.listPluginSettings).not.toHaveBeenCalled();
+    expect(services.settings.replacePluginSettings).not.toHaveBeenCalled();
+    state.controller.permissions.select(skipped, false);
+    state.review.mockResolvedValueOnce({ reviewId: "current", entries: [entry(waiting.displayName)], expiresInSeconds: 300 });
+    button("Approve selected changes").click();
+    await vi.waitFor(() => expect(state.controller.permissions.review()?.reviewId).toBe("current"));
+    expect(state.controller.permissions.selected()).toEqual([waiting.ownerKey]);
+    expect(services.settings.replacePluginSettings).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      pluginId: "updated", settings: saved.settings, expectedRevision: saved.revision, expectedManifestDigest: DIGEST,
+    }));
+    expect(document.body.textContent).toContain("1 change completed");
+    expect(state.authorize).not.toHaveBeenCalled();
+    state.review.mockResolvedValueOnce({ reviewId: "current-again", entries: [entry(waiting.displayName), skipped], expiresInSeconds: 300 });
+    await state.controller.permissions.startReview();
+    expect(state.controller.permissions.selected()).toEqual([waiting.ownerKey]);
+  });
+
+  test.each(["same tool", "changed tool"])("an expired MCP list is checked before charging for a model or saving a profile (%s)", async catalogResult => {
+    const tool = TOOL_OPTIONS[1]!;
+    const target = { sourceId: tool.sourceId, connectionId: tool.connectionId! };
+    const access: RemoteCatalogAccess = { ...target, callerPluginId: "caller", capabilityName: "mcp.catalog.read", riskClass: "high",
+      authorityScopeDigest: DIGEST, requirementId: "review", clientId: "gateway", endpoint: "https://example.test/mcp",
+      authenticationClass: "oauth_bearer", selectionRevision: 1, grantRevision: 2, grantStatus: "active", providerId: "gateway",
+      providerPluginId: "gateway.plugin", networkPolicyClass: "public_only", dataEgressClass: "external_provider", expiresInSeconds: 60 };
+    let operation: RemoteCatalogOperation = { ...target, operationId: tool.catalogOperationId!, status: "observed", dispatchStatus: "started",
+      duplicate: false, catalogAvailable: true, diagnosticCode: null, expiresAtEpochMs: 1 };
+    const remote = { inspectLatestRemoteCatalog: vi.fn(async () => ({ ...target, operation })), reviewRemoteCatalogAccess: vi.fn(async () => access),
+      loadRemoteCatalog: vi.fn(async () => (operation = { ...operation, expiresAtEpochMs: Date.now() + 60_000 })) };
+    const f = savedProfileReview(remote);
+    await openReview();
+    expect(document.querySelector("table")?.textContent).toContain("Read the tool list with existing catalog access");
+    expect(remote.loadRemoteCatalog).not.toHaveBeenCalled();
+    if (catalogResult === "changed tool") {
+      f.profiles.listFunctionToolOptions.mockResolvedValue({ ...f.newOptions, options: [{ ...f.option, toolScopeDigest: "different-tool-scope" }] });
+    }
+    f.review.mockResolvedValueOnce({ reviewId: "next", expiresInSeconds: 300, entries: [] });
+    button("Approve selected changes").click();
+    if (catalogResult === "changed tool") {
+      await vi.waitFor(() => expect(f.controller.permissions.results()[f.profile.ownerKey]).toBe("rejected"));
+      expect(f.native.checkNativeToolCompatibility).not.toHaveBeenCalled();
+      expect(f.profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+      expect(button("Open setup").closest("tbody")?.textContent).toContain(f.saved.displayName);
+    } else {
+      await vi.waitFor(() => expect(f.profiles.replaceFunctionToolProfile).toHaveBeenCalledOnce());
+      expect(f.profiles.listFunctionToolOptions).toHaveBeenLastCalledWith(expect.objectContaining({
+        previewOnly: false, remoteCatalogOperationIds: [tool.catalogOperationId],
+      }));
+    }
+    expect(remote.loadRemoteCatalog).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ...target, expectedAccess: access }));
+  });
+  test("one confirmation runs the displayed owner grants, compatibility check and exact same-tool renewal", async () => {
+    const f = savedProfileReview();
+    await openReview();
+    expect(f.controller.permissions.selected()).toContain(f.profile.ownerKey);
+    expect(document.querySelector("table")!.textContent).toContain("saved-search");
+    expect(document.querySelector("table")!.textContent).toContain("World Wide Web Consortium");
+    expect(document.querySelector("table")!.textContent).toContain("Charges may apply");
+    expect(f.profiles.listFunctionToolOptions).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ previewOnly: true }));
+    expect(f.native.checkNativeToolCompatibility).not.toHaveBeenCalled();
+    expect(f.profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    expect(f.authorize).not.toHaveBeenCalled();
+    const next = { ...entry("Updated profile access"), ownerKey: f.profile.ownerKey };
+    f.review.mockResolvedValueOnce({ reviewId: "updated", entries: [next], expiresInSeconds: 300 });
+    button("Approve selected changes").click();
+    await vi.waitFor(() => expect(document.querySelector("table")?.textContent).toContain("Updated profile access"));
+    expect(f.native.checkNativeToolCompatibility).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      modelId: "saved-search", expectedScopeDigest: DIGEST, allowBillableCheck: true }));
+    expect(f.profiles.replaceFunctionToolProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      expectedRevision: f.saved.revision, presetId: f.saved.presetId, modelId: f.saved.modelId,
+      webSearchModelId: f.saved.webSearchModelId, bindingIds: [f.option.bindingId], snapshotId: OPTIONS.snapshotId }));
+    expect(f.authorize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ownerKey: "basic_profile:Other profile" }));
+    button("Approve selected changes").click();
+    await vi.waitFor(() => expect(f.authorize).toHaveBeenCalledTimes(2));
+    expect(f.authorize).toHaveBeenLastCalledWith(expect.objectContaining({ ownerKey: next.ownerKey, reviewId: "updated" }));
+  });
+  test("a tool or model scope that changes after review stops before a paid check or a profile write", async () => {
+    const f = savedProfileReview();
+    await openReview();
+    f.profiles.listFunctionToolOptions.mockResolvedValue({ ...f.newOptions, options: [{ ...f.option, toolScopeDigest: "changed-schema-or-account" }] });
+    button("Approve selected changes").click();
+    await vi.waitFor(() => expect(f.controller.permissions.results()[f.profile.ownerKey]).toBe("rejected"));
+    expect(f.native.checkNativeToolCompatibility).not.toHaveBeenCalled();
+    expect(f.profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    expect(f.controller.permissions.results()["basic_profile:Other profile"]).toBe("authorized");
+  });
+  test("grouped and individual reviews open from the named action without granting access", async () => {
+    const state = mount([entry("First profile"), entry("Second profile")]);
+    await tick();
+    expect(button("Approve selected changes").getAttribute("data-variant")).toBe("primary");
+    button("Review individually").click(); await tick();
+    const individual = button("Review individually (2)");
+    expect(individual.getAttribute("aria-expanded")).not.toBe("true");
+    individual.click(); await tick();
+    const row = [...document.querySelectorAll('[aria-label="Individual permission reviews"] li')]
+      .find(item => item.textContent?.includes("Second profile"));
+    expect(row).toBeDefined();
+    row!.querySelector("button")!.click(); await tick();
+    expect(state.onOpen).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ displayName: "Second profile" }));
+    expect(state.review).toHaveBeenCalledWith(expect.objectContaining({ updatedPluginIds: ["updated"] }));
+    expect(state.authorize).not.toHaveBeenCalled();
+  });
+
   test("shows exact access and separate repairs; skips current and previously revoked access until explicitly selected", async () => {
     const account = { ...entry("Repair sign-in", "needs_attention"), ownerKind: "connection" as const,
       target: { ...entry("x").target, kind: "connection" as const, connectionId: "account", connectionTypeId: "mcp", profileId: null, profileRevision: null, family: null } };
     const state = mount([entry("Basic"), entry("Current", "ready"), entry("Revoked", "eligible", true), account]);
-    await tick(); expect(state.review).not.toHaveBeenCalled(); expect(state.authorize).not.toHaveBeenCalled();
     await openReview();
     expect(document.body.textContent).toContain("Example provider · exact-model");
     expect(document.body.textContent).toContain("Model and conversation access");
-    expect(document.body.textContent).toContain("File access not listed here requires a separate review");
+    expect(document.querySelectorAll("table tbody")).toHaveLength(4);
     expect(document.body.textContent).toContain("Review window: up to 5 minutes");
     expect(document.body.textContent).toContain("1 already current");
     expect(document.body.textContent).toContain("Previously revoked");
     expect(document.body.textContent).toContain("critical risk");
     expect(document.body.textContent).toContain("Separate model calls may incur usage charges");
-    expect(document.body.textContent).toContain("Setup needs attention");
+    expect(button("Open setup").closest("tbody")?.textContent).toContain("Repair sign-in");
     expect(state.controller.permissions.selected()).toEqual(["basic_profile:Basic"]);
     expect(state.authorize).not.toHaveBeenCalled();
-    button("Allow reviewed permissions").click(); await tick();
+    button("Approve selected changes").click(); await tick();
     expect(state.authorize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ ownerKey: "basic_profile:Basic", reviewId: "review" }));
-    expect(document.body.textContent).toContain("Allowed");
+    const statusFor = (owner: string) => document.querySelector(`tbody[aria-label="${owner} · Basic profile"] .update-setup__permission-status`)?.textContent;
+    expect(statusFor("Basic")).toBe("Allowed");
+    expect(statusFor("Revoked")).toBe("Previously revoked");
   });
   test("groups owners in one labelled table without hiding consent or revoked access", async () => {
     const profile = entry("Profile");
@@ -114,29 +302,30 @@ describe("combined update permission consent", () => {
     expect(state.authorize).not.toHaveBeenCalled();
     expect(state.controller.permissions.selected()).toEqual(["basic_profile:Profile"]);
   });
-  test("an empty review keeps the no-access message and disables approval", async () => {
+  test("already-current owners remain visible without an approval action", async () => {
     const state = mount([entry("Current", "ready")]);
     await tick();
-    await state.controller.permissions.startReview();
-    expect(document.querySelector('table[aria-label="Reviewed permissions"]')).toBeNull();
-    expect(document.body.textContent).toContain("No additional access is available to approve");
-    expect(button("Allow reviewed permissions").disabled).toBe(true);
+    expect(document.querySelector("table tbody")?.textContent).toContain("Current");
+    expect(state.controller.permissions.canAllow()).toBe(false);
+    expect(button("Done")).toBeTruthy();
     expect(state.authorize).not.toHaveBeenCalled();
   });
   test("runs each selected owner sequentially and stops future commands on cancellation", async () => {
     const first = deferred<{ ownerKey: string; state: "authorized" }>();
     const authorize = vi.fn<UpdatePermissionOperations["authorize"]>(() => first.promise);
     const state = mount([entry("First"), entry("Second")], authorize); await openReview();
-    button("Allow reviewed permissions").click(); await tick();
+    button("Approve selected changes").click(); await tick();
     expect(authorize).toHaveBeenCalledTimes(1);
-    button("Stop after current request").click();
+    expect(document.querySelector('[role="progressbar"]')?.getAttribute("aria-valuemax")).toBe("2");
+    expect(document.querySelector(".br-progress")?.textContent).toContain("First · 0 of 2");
+    button("Stop after current item").click();
     expect(authorize.mock.calls[0]![0].signal!.aborted).toBe(false);
     first.resolve({ ownerKey: "basic_profile:First", state: "authorized" }); await tick();
     expect(authorize).toHaveBeenCalledTimes(1);
     expect(state.controller.permissions.results()).toEqual({ "basic_profile:First": "authorized", "basic_profile:Second": "pending" });
-    expect(document.body.textContent).toContain("remaining permissions were not changed");
+    expect(document.body.textContent).toContain("Completed changes are retained");
     button("Check current setup").click(); await tick();
-    expect(state.inspectUpdateSetup).toHaveBeenCalledTimes(2);
+    expect(state.inspectUpdateSetup).toHaveBeenCalledTimes(1);
     expect(authorize).toHaveBeenCalledTimes(1);
   });
   test.each(["rejected", "unknown"] as const)("retains partial results and stops on %s without replay or automatic resume", async disposition => {
@@ -144,13 +333,13 @@ describe("combined update permission consent", () => {
       .mockImplementationOnce(async options => ({ ownerKey: options.ownerKey, state: "already_active" }))
       .mockRejectedValueOnce(new UpdatePermissionAuthorizationError(disposition));
     const state = mount([entry("First"), entry("Second"), entry("Third")], authorize); await openReview();
-    button("Allow reviewed permissions").click(); await tick();
+    button("Approve selected changes").click(); await tick();
     expect(authorize).toHaveBeenCalledTimes(2);
     expect(state.controller.permissions.results()).toEqual({ "basic_profile:First": "already_active", "basic_profile:Second": disposition, "basic_profile:Third": "pending" });
     expect(state.controller.permissions.phase()).toBe("stopped");
     await state.controller.permissions.allow(); expect(authorize).toHaveBeenCalledTimes(2);
     state.controller.close(); state.controller.open(["updated"]); await tick();
-    expect(state.review).toHaveBeenCalledTimes(1); expect(authorize).toHaveBeenCalledTimes(2);
+    expect(state.review).toHaveBeenCalledTimes(2); expect(authorize).toHaveBeenCalledTimes(2);
   });
   test("authority replacement stops the review and never resumes after reconnection", async () => {
     const state = mount([entry("Basic")]); await openReview();
@@ -159,6 +348,36 @@ describe("combined update permission consent", () => {
     expect(state.controller.permissions.canAllow()).toBe(false);
     await state.controller.permissions.allow(); expect(state.authorize).not.toHaveBeenCalled();
     expect(document.body.textContent).toContain("no request will resume automatically");
+  });
+  test("reviewing again keeps an explicitly unchecked profile out of the batch", async () => {
+    const included = entry("Documentation");
+    const excluded = entry("Private workspace");
+    const state = mount([included, excluded]);
+    await openReview();
+    const checkbox = document.querySelector<HTMLInputElement>('tbody[aria-label^="Private workspace"] input[type="checkbox"]')!;
+    checkbox.click();
+    expect(state.controller.permissions.selected()).toEqual([included.ownerKey]);
+    state.authorize.mockRejectedValueOnce(new UpdatePermissionAuthorizationError("rejected"));
+    button("Approve selected changes").click();
+    await vi.waitFor(() => expect(state.controller.permissions.phase()).toBe("stopped"));
+    state.review.mockImplementationOnce(async () => {
+      await new Promise(resolve => setTimeout(resolve, 10));
+      return { reviewId: "arrived-after-expiry", expiresInSeconds: 0.001, entries: [included, excluded] };
+    });
+    await state.controller.permissions.startReview();
+    expect(state.controller.permissions.phase()).toBe("stopped");
+    expect(state.authorize).toHaveBeenCalledTimes(1);
+    button("Review again").click();
+    await openReview();
+    expect(state.controller.permissions.selected()).toEqual([included.ownerKey]);
+    button("Approve selected changes").click();
+    await vi.waitFor(() => expect(state.controller.permissions.phase()).toBe("complete"));
+    expect(state.authorize.mock.calls.map(([request]) => request.ownerKey)).toEqual([included.ownerKey, included.ownerKey]);
+
+    state.controller.close();
+    state.controller.open(["updated"]);
+    await openReview();
+    expect(state.controller.permissions.selected()).toEqual([included.ownerKey, excluded.ownerKey]);
   });
   test("a timed-out grant keeps its uncertain result even if a late success arrives", async () => {
     const pending = deferred<{ ownerKey: string; state: "authorized" }>();
@@ -177,7 +396,7 @@ describe("combined update permission consent", () => {
     await state.controller.permissions.allow();
     expect(authorize).toHaveBeenCalledTimes(1);
     expect(state.controller.permissions.results()["basic_profile:First"]).toBe("unknown");
-    expect(document.body.textContent).toContain("no request was repeated");
+    expect(document.body.textContent).toContain("unconfirmed result");
   });
   test("review lifetime is enforced locally before any command", async () => {
     const state = mount([entry("Basic")]); await tick();

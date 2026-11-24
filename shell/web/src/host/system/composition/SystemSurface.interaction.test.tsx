@@ -10,9 +10,7 @@ import {
 import { GRANT_PROFILE } from "../../../../test-support/functionToolGrants";
 import { defaultSequentialCatalog } from "../../../modules/agentic/interactionFixtures/profiles.test.fixture";
 import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
-import type { ConnectionOperations } from "../../../contracts/connections/connections";
 import type { ManagedContextOperations } from "../../../contracts/onboarding/managedContexts";
-import type { RemoteToolOperations } from "../../../contracts/connections/remoteTools";
 import type { FunctionToolGrantOperations } from "../../../contracts/functionTools/functionToolGrants";
 import type { FunctionToolProfileOperations } from "../../../contracts/functionTools/functionTools";
 import type { PluginLifecycleOperations } from "../../../contracts/plugins/pluginLifecycle";
@@ -77,6 +75,10 @@ describe("SystemSurface Core projection boundary", () => {
     setVisible(true);
     setRequest({ id: 3, section: "profiles" });
     expect(host.querySelector("#system-panel-profiles")!.firstElementChild).toBe(content);
+    selectProfileCategory(host, "contracts");
+    expect(profileCategoryTabs(host).querySelector('[aria-selected="true"]')?.textContent).toBe("Capability contracts");
+    setRequest({ id: 4, section: "profiles", profileCategory: "run" });
+    expect(profileCategoryTabs(host).querySelector('[aria-selected="true"]')?.textContent).toBe("Run profiles");
   });
 
   test("managed settings query only while visible and never start sign-in on navigation", async () => {
@@ -90,7 +92,8 @@ describe("SystemSurface Core projection boundary", () => {
     await Promise.resolve(); expect(list).not.toHaveBeenCalled();
     setVisible(true); await waitFor(() => list.mock.calls.length === 1);
     expect(document.getElementById("system-panel-managed-hosts")?.hidden).toBe(false);
-    expect(document.body.textContent).toContain("Personal uses your selected database");
+    expect(document.body.textContent).toContain("Connect workspace");
+    expect(document.querySelector('[aria-label="Configuration source"]')).toBeNull();
     expect(document.body.textContent).toContain("Active workspace");
     expect(selectorMount).toHaveBeenCalledOnce();
     expect(selectorMount.mock.calls[0]![0].closest("#system-panel-managed-hosts")).not.toBeNull();
@@ -383,51 +386,6 @@ describe("SystemSurface Core projection boundary", () => {
     expect(host.querySelector(".system-health__plugins")).toBeNull();
     expect(fetchMock.mock.calls.filter(([input]) => String(input) === "/api/v1/plugins/preflight"))
       .toHaveLength(previousPreflights + 1);
-  });
-
-  test("routes a catalog blocker into the exact connection setup once without reviewing or dispatching", async () => {
-    const sourceId = GRANT_PROFILE.functionToolBindings[0]!.sourceId;
-    const connectionId = `conn_${"a".repeat(32)}`;
-    const profiles = { inspectFunctionToolProfile: vi.fn().mockResolvedValue({ ...GRANT_PROFILE,
-      functionToolBindings: GRANT_PROFILE.functionToolBindings.map(tool => ({ ...tool, connectionId })) }),
-      listFunctionToolProfiles: vi.fn().mockResolvedValue({ presets: [], nextAfterPresetId: null }),
-    } as unknown as FunctionToolProfileOperations;
-    const connections = { listConnections: vi.fn().mockResolvedValue({ connections: [{ connectionId,
-      displayName: "Exact saved account", connectionTypeId: "fixture.mcp", status: "active", settings: {}, secretRefs: {},
-    }], defaults: [] }) } as unknown as ConnectionOperations;
-    const remote = {
-      listRemoteSources: vi.fn().mockResolvedValue({ sources: [{ sourceId, connectionId, connectionTypeId: "fixture.mcp",
-        state: "active", revision: 1, authenticationClass: "none", publicName: "Exact MCP source" }], nextAfterSourceId: null }),
-      inspectRemoteClientSelection: vi.fn().mockResolvedValue({ state: "unselected" }),
-      listRemoteClientOptions: vi.fn().mockResolvedValue({ options: [], expiresInSeconds: 60 }),
-      inspectLatestRemoteCatalog: vi.fn().mockResolvedValue({ operation: null }),
-      reviewRemoteCatalogAccess: vi.fn(), authorizeRemoteCatalog: vi.fn(), discoverRemoteCatalog: vi.fn(),
-    };
-    const grants = { refreshFunctionToolCatalogs: vi.fn(), inspectFunctionToolGrants: vi.fn(),
-      authorizeFunctionToolGrants: vi.fn(), revokeFunctionToolGrant: vi.fn(),
-      listRememberedToolConsents: vi.fn(), revokeRememberedToolConsent: vi.fn() } satisfies FunctionToolGrantOperations;
-    const host = document.createElement("div");
-    document.body.append(host);
-    activeDisposers.push(render(() => <SystemSurface pluginLifecycle={undefined} pluginSettings={undefined}
-      functionToolProfiles={profiles} functionToolGrants={grants} connections={connections}
-      remoteTools={remote as unknown as RemoteToolOperations} sectionRequest={{ id: 1, section: "profiles", profileDetails: {
-        presetId: GRANT_PROFILE.presetId, expectedRevision: GRANT_PROFILE.revision,
-        computerAllowance: 3, delegationLifetimeSeconds: 420, catalogTarget: { sourceId, connectionId },
-      } }} />, host));
-    await waitFor(() => document.body.querySelector('[aria-label="Close connection details"]') !== null);
-    expect(host.querySelector("#system-tab-connections")?.getAttribute("aria-selected")).toBe("true");
-    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain("Exact saved account");
-    expect(remote.inspectRemoteClientSelection).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sourceId, connectionId }));
-    clickButton(document.body, "Close connection details");
-    buttonByLabel(host, "Profiles").click();
-    await Promise.resolve();
-    expect(host.querySelector("#system-tab-profiles")?.getAttribute("aria-selected")).toBe("true");
-    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
-    expect(profiles.inspectFunctionToolProfile).toHaveBeenCalledOnce();
-    for (const method of Object.values(grants)) expect(method).not.toHaveBeenCalled();
-    expect(remote.reviewRemoteCatalogAccess).not.toHaveBeenCalled();
-    expect(remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
-    expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
   });
 
   test("routes a composer request through Profiles to exact Details without checking permissions", async () => {

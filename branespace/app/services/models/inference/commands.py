@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -11,6 +11,10 @@ from branespace.app.services.extensions.runtime import (
     PluginRuntimeLoadingResult,
     handler_ready_active_capabilities,
     load_plugin_runtime_providers,
+)
+from branespace.app.services.extensions.runtime.loading.lifetime import (
+    runtime_result_handoff,
+    runtime_result_scope,
 )
 from branespace.app.services.governance.capabilities.invocation_envelopes.queries import (
     request_envelope_from_preflight,
@@ -170,21 +174,26 @@ def invoke_model_inference_with_trace(
     storage_provider=None,
     native_stats_repository=None,
 ) -> CapabilityProviderTracedInvocationResult:
-    invocation_result = invoke_model_inference(
-        native_stats_repository=native_stats_repository,
-        storage_provider=storage_provider,
-        home=home,
-        caller_plugin_id=caller_plugin_id,
-        command_origin=command_origin,
-        payload=payload,
-        provider_id=provider_id,
-        downstream_provider_id=downstream_provider_id,
-        downstream_requirement_declarations=downstream_requirement_declarations,
-        plugin_source_roots=plugin_source_roots,
-        vault=vault,
-        runtime_loading_result=runtime_loading_result,
-    )
-    return trace_capability_provider_invocation_result(invocation_result)
+    with ExitStack() as owners:
+        invocation_result = invoke_model_inference(
+            _runtime_owners=owners,
+            native_stats_repository=native_stats_repository,
+            storage_provider=storage_provider,
+            home=home,
+            caller_plugin_id=caller_plugin_id,
+            command_origin=command_origin,
+            payload=payload,
+            provider_id=provider_id,
+            downstream_provider_id=downstream_provider_id,
+            downstream_requirement_declarations=downstream_requirement_declarations,
+            plugin_source_roots=plugin_source_roots,
+            vault=vault,
+            runtime_loading_result=runtime_loading_result,
+        )
+        traced = trace_capability_provider_invocation_result(invocation_result)
+        if traced.invocation_result._open_trace_storage is not None:
+            traced = replace(traced, invocation_result=replace(traced.invocation_result, _storage_provider=None))
+        return traced
 
 
 def invoke_model_inference(
@@ -203,23 +212,45 @@ def invoke_model_inference(
     runtime_loading_result: PluginRuntimeLoadingResult | None = None,
     storage_provider=None,
     native_stats_repository=None,
+    _runtime_owners: ExitStack | None = None,
 ) -> CapabilityProviderInvocationResult:
-    prepared = prepare_model_inference_provider_invocation(
-        native_stats_repository=native_stats_repository,
-        storage_provider=storage_provider,
-        home=home,
-        caller_plugin_id=caller_plugin_id,
-        command_origin=command_origin,
-        payload=payload,
-        provider_id=provider_id,
-        downstream_provider_id=downstream_provider_id,
-        downstream_requirement_declarations=downstream_requirement_declarations,
-        plugin_source_roots=plugin_source_roots,
-        vault=vault,
-        runtime_loading_result=runtime_loading_result,
-    )
+    with (ExitStack() if _runtime_owners is None else nullcontext(_runtime_owners)) as owners:
+        prepared = prepare_model_inference_provider_invocation(
+            native_stats_repository=native_stats_repository,
+            storage_provider=storage_provider,
+            home=home,
+            caller_plugin_id=caller_plugin_id,
+            command_origin=command_origin,
+            payload=payload,
+            provider_id=provider_id,
+            downstream_provider_id=downstream_provider_id,
+            downstream_requirement_declarations=downstream_requirement_declarations,
+            plugin_source_roots=plugin_source_roots,
+            vault=vault,
+            runtime_loading_result=runtime_loading_result,
+        )
 
-    return invoke_prepared_model_inference_provider(prepared)
+        runtime = prepared.runtime_loading_result
+        result = None
+        owners.enter_context(
+            runtime_result_scope(
+                runtime, owned=runtime_loading_result is None, preserve_result=lambda: result is not None,
+            )
+        )
+        result = invoke_prepared_model_inference_provider(prepared)
+        selection = runtime._owned_storage if runtime_loading_result is None and runtime is not None else None
+        if selection is not None:
+            # A separately requested trace can verify this exact binding and history later.
+            preparation = result.preparation
+            if preparation is not None and preparation.preflight is not None:
+                preparation = replace(
+                    preparation, preflight=replace(preparation.preflight, runtime_loading_result=None)
+                )
+            result = replace(
+                result, preparation=preparation, _open_trace_storage=selection.deferred_trace_storage(),
+                _storage_provider=result._storage_provider if _runtime_owners is not None else None,
+            )
+        return result
 
 
 def invoke_prepared_model_inference_provider(
@@ -419,47 +450,51 @@ def prepare_model_inference_provider_invocation(
     _storage_session=None, _transaction_scope=None, _admission_read=None,
 ) -> PreparedCapabilityProviderInvocation:
     prepared = None
-    try:
-        if _admission_read is not None and (
-            type(_admission_read) is not ModelAdmissionRead
-            or _storage_session is not None
-            or _transaction_scope is not None
-        ):
-            raise PermissionGrantReadError("Model preparation received conflicting read owners.")
-        with (nullcontext(_admission_read) if _admission_read is not None else ModelAdmissionRead(
-            storage_session=_storage_session, transaction_scope=_transaction_scope,
-            provider_id=provider_id,
-        )) as admission:
-            prepared = _prepare_untyped_capability_provider_invocation(
-                _permission_reader=admission.read_grants,
-                native_stats_repository=native_stats_repository,
-                home=home,
-                caller_plugin_id=caller_plugin_id,
-                capability_name=MODEL_INFER_CAPABILITY_NAME,
-                command_origin=command_origin,
-                payload=payload,
+    with ExitStack() as handoff:
+        try:
+            if _admission_read is not None and (
+                type(_admission_read) is not ModelAdmissionRead
+                or _storage_session is not None
+                or _transaction_scope is not None
+            ):
+                raise PermissionGrantReadError("Model preparation received conflicting read owners.")
+            with (nullcontext(_admission_read) if _admission_read is not None else ModelAdmissionRead(
+                storage_session=_storage_session, transaction_scope=_transaction_scope,
                 provider_id=provider_id,
-                plugin_source_roots=plugin_source_roots,
-                vault=vault,
-                runtime_loading_result=runtime_loading_result,
-                storage_provider=storage_provider,
-            )
+            )) as admission:
+                prepared = _prepare_untyped_capability_provider_invocation(
+                    _permission_reader=admission.read_grants,
+                    native_stats_repository=native_stats_repository,
+                    home=home,
+                    caller_plugin_id=caller_plugin_id,
+                    capability_name=MODEL_INFER_CAPABILITY_NAME,
+                    command_origin=command_origin,
+                    payload=payload,
+                    provider_id=provider_id,
+                    plugin_source_roots=plugin_source_roots,
+                    vault=vault,
+                    runtime_loading_result=runtime_loading_result,
+                    storage_provider=storage_provider,
+                )
 
-            return prepare_model_inference_provider_invocation_result(
-                storage_session=admission.session, transaction_scope=admission.scope,
-                admission_read=admission,
-                prepared=prepared,
-                original_payload=payload,
-                downstream_provider_id=downstream_provider_id,
-                downstream_requirement_declarations=downstream_requirement_declarations,
+                handoff.enter_context(runtime_result_handoff(
+                    prepared.runtime_loading_result, owned=runtime_loading_result is None,
+                ))
+                return prepare_model_inference_provider_invocation_result(
+                    storage_session=admission.session, transaction_scope=admission.scope,
+                    admission_read=admission,
+                    prepared=prepared,
+                    original_payload=payload,
+                    downstream_provider_id=downstream_provider_id,
+                    downstream_requirement_declarations=downstream_requirement_declarations,
+                )
+        except PermissionGrantReadError:
+            if prepared is None:
+                raise
+            return prepared_with_model_preparation_state(
+                prepared=prepared, state="unavailable",
+                reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON, request_envelope=None,
             )
-    except PermissionGrantReadError:
-        if prepared is None:
-            raise
-        return prepared_with_model_preparation_state(
-            prepared=prepared, state="unavailable",
-            reason=MODEL_AUTHORITY_SCOPE_UNAVAILABLE_REASON, request_envelope=None,
-        )
 
 
 def revalidate_prepared_model_inference_provider(

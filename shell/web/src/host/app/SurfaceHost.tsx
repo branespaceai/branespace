@@ -7,7 +7,7 @@ import type { SchedulerOperations } from "../../contracts/agents/scheduling";
 import type { RoutingProfileOperations } from "../../contracts/routing/routingProfiles";
 import type { OpenRoutingProfileDetails } from "../../contracts/routing/profileNavigation";
 import type { RelevanceIndexOperations } from "../../contracts/relevance/reindex";
-import { createIndexingController } from "../indexing/controller";
+import { createIndexingController, type IndexingController } from "../indexing/controller";
 import { IndexingDialog } from "../indexing/IndexingDialog";
 import type { NativeStatsOperations } from "../../contracts/statistics/tokenUsage";
 import type { AgentDebuggerOperations } from "../../contracts/agents/agentDebugger";
@@ -49,6 +49,7 @@ import type { PluginPreviewOperations } from "../../contracts/plugins/pluginSyst
 import type { PluginViewOperations } from "../../contracts/plugins/pluginViews";
 import type { ChannelSetupOperations } from "../../contracts/channels/channelSetup";
 import type { ConnectionOperations } from "../../contracts/connections/connections";
+import { fetchActivatedSettingsCatalog } from "../../bridge/plugins/pluginSystemClient";
 import type { RemoteToolOperations } from "../../contracts/connections/remoteTools";
 import type { FunctionToolProfileOperations } from "../../contracts/functionTools/functionTools";
 import type { FunctionToolGrantOperations } from "../../contracts/functionTools/functionToolGrants";
@@ -85,6 +86,8 @@ import type { NotificationOperations } from "../../contracts/operational/notific
 import { NotificationCenter } from "../notifications/NotificationCenter";
 import { createDesktopNotifications } from "../notifications/desktop";
 import type { NotificationUnreadState } from "../notifications/controller";
+
+type ModuleSettingsSource = "operational-status" | "settings" | "update-setup";
 
 interface SurfaceHostProps {
   restartRuntime?: (signal?: AbortSignal) => Promise<void>;
@@ -171,7 +174,8 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     });
   const [systemSectionRequest, setSystemSectionRequest] =
     createSignal<SystemSectionRequest>();
-  const [declaredModuleRequest, setDeclaredModuleRequest] = createSignal<DeclaredModuleOpenRequest>();
+  const [declaredModuleRequest, setDeclaredModuleRequest] =
+    createSignal<DeclaredModuleOpenRequest & { source: ModuleSettingsSource }>();
   const [moduleRequest] = createSignal<SystemModuleOpenRequest>();
   const [moduleNavigationUnavailable, setModuleNavigationUnavailable] = createSignal(false);
   const [onboardingRequest, setOnboardingRequest] = createSignal<number>();
@@ -187,9 +191,32 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
       loading: true,
     });
   let completeSetupStep: (() => void) | undefined;
+  const indexing: IndexingController = createIndexingController({
+    relevance: () => props.relevanceIndexes,
+    memory: () => props.memoryRebuilds,
+    settings: () => props.pluginSettings,
+    profiles: () => props.onboarding,
+    providers: async signal => {
+      const catalog = await agenticRuntimeOperations.listProviders({ signal });
+      return [...(catalog.memoryRevectorizeProviders ?? []), ...(catalog.embeddingProviders ?? [])];
+    },
+    enabled: () => props.relevanceIndexes !== undefined && props.workspaceAuthorityState !== "suspended" &&
+      props.workspaceAuthorityState !== "locked" && !workspaceState().safeMode,
+    reviewedWithUpdate: entry => updateSetup.coversIndexReview(entry),
+  });
   const updateSetup = createUpdateSetupController({
+    indexes: indexing,
     preferenceScope: () => props.updateSetupPreferenceScope,
     operations: () => props.updateSetup,
+    connectionServices: () => props.connections && ({ connections: props.connections, catalog: fetchActivatedSettingsCatalog }),
+    renewalServices: () => props.functionToolProfiles && ({ profiles: props.functionToolProfiles, remote: props.remoteTools, native: props.onboarding }),
+    settingsServices: () => props.pluginSettings && ({ settings: props.pluginSettings, release(pluginId) {
+      const inventory = moduleInventoryState().inventory;
+      const item = inventory?.entries.find(row => row.pluginId === pluginId && row.activated && row.installed && row.enabled);
+      if (item?.lifecycleVersion && item.lifecycleVersion === item.sourceVersion && item.sourceManifestDigest) {
+        return { version: item.lifecycleVersion, digest: item.sourceManifestDigest };
+      }
+    } }),
     controls: () => props.runControls,
     enabled: () => props.workspaceAuthorityState !== "locked" && props.workspaceAuthorityState !== "suspended" && !workspaceState().safeMode,
     focus: () => relevanceAuthorizationFocus(),
@@ -203,15 +230,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
       setSystemOpen(false); setSystemSectionRequest(undefined); finishSetupStep();
     }
   });
-  const indexing = createIndexingController({
-    relevance: () => props.relevanceIndexes,
-    memory: () => props.memoryRebuilds,
-    settings: () => props.pluginSettings,
-    profiles: () => props.onboarding,
-    providers: async signal => (await agenticRuntimeOperations.listProviders({ signal })).memoryRevectorizeProviders ?? [],
-    enabled: () => props.relevanceIndexes !== undefined && props.workspaceAuthorityState !== "suspended" &&
-      props.workspaceAuthorityState !== "locked" && !workspaceState().safeMode,
-  });
+  createEffect(() => { if (updateSetup.opened()) indexing.close(); });
   const indexingName = (id: string) => moduleInventoryState().inventory?.entries.find(item => item.pluginId === id)?.name ?? id;
   const localReleaseDifferenceCount = createMemo(
     () =>
@@ -249,6 +268,12 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
   };
 
   onMount(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("settings") === "profiles") {
+      openSystemSection("profiles", undefined, "run");
+      url.searchParams.delete("settings");
+      window.history.replaceState(window.history.state, "", url);
+    }
     if (shellRoot !== undefined) {
       removePopupMenuListeners = installPopupMenuBehavior(shellRoot);
     }
@@ -280,11 +305,15 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     closeSystemMenu();
   }
 
-  function openSystemSection(section: SystemSection, permissionCategory?: "query" | "maintenance"): void {
+  function openSystemSection(
+    section: SystemSection,
+    permissionCategory?: "query" | "maintenance",
+    profileCategory?: SystemSectionRequest["profileCategory"],
+  ): void {
     finishProfileDetails("cancelled");
     profileDetailsOrigin = undefined;
     systemSectionRequestId += 1;
-    setSystemSectionRequest({ id: systemSectionRequestId, section, permissionCategory });
+    setSystemSectionRequest({ id: systemSectionRequestId, section, permissionCategory, profileCategory });
     setSystemOpen(true);
     closeSystemMenu();
   }
@@ -337,14 +366,33 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     complete?.(outcome);
   }
 
-  function openDeclaredModuleSettings(pluginId: string, keepSettingsOpen = false): void {
-    declaredModuleSettingsOrigin = keepSettingsOpen && document.activeElement instanceof HTMLElement
+  function openPluginDetails(pluginId: string): void {
+    finishProfileDetails("cancelled");
+    const origin = document.activeElement;
+    profileDetailsOrigin = origin instanceof HTMLElement && origin !== document.body ? origin : undefined;
+    setModuleNavigationUnavailable(false);
+    setSystemSectionRequest({ id: ++systemSectionRequestId, section: "plugins", pluginId });
+    setSystemOpen(true);
+    closeSystemMenu();
+  }
+
+  function openDeclaredModuleSettings(pluginId: string, source: ModuleSettingsSource): void {
+    declaredModuleSettingsOrigin = source === "settings" && document.activeElement instanceof HTMLElement
       ? document.activeElement : undefined;
     // Settings owns profile drafts and navigation completion; a child dialog must retain both.
-    if (!keepSettingsOpen) closeSystemSettings(false, false);
+    if (source !== "settings") closeSystemSettings(false, false);
     closeSystemMenu();
     setModuleNavigationUnavailable(false);
-    setDeclaredModuleRequest({ id: ++moduleRequestId, pluginId });
+    setDeclaredModuleRequest({ id: ++moduleRequestId, pluginId, source });
+  }
+
+  function moduleSettingsUnavailable(pluginId: string): void {
+    if (declaredModuleRequest()?.source === "operational-status") {
+      openPluginDetails(pluginId);
+      return;
+    }
+    setModuleNavigationUnavailable(true);
+    returnFromDeclaredModuleSettings();
   }
 
   function returnFromDeclaredModuleSettings(): void {
@@ -385,7 +433,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     return new Promise<void>((resolve, reject) => {
       completeSetupStep = resolve;
       if (target.kind === "plugin_settings" && target.pluginId) {
-        openDeclaredModuleSettings(target.pluginId);
+        openDeclaredModuleSettings(target.pluginId, "update-setup");
       } else if (target.kind === "connection" && target.connectionId && target.connectionTypeId) {
         setSystemSectionRequest({ id: ++systemSectionRequestId, section: "connections", connectionReviewRequest: {
           id: systemSectionRequestId, connectionId: target.connectionId, connectionTypeId: target.connectionTypeId,
@@ -475,13 +523,10 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     >
       <OperationalStatus
         operations={props.operationalFailures}
+        onOpenProfiles={() => openSystemSection("profiles", undefined, "run")}
         onOpenPlugin={(pluginId, target) => {
-          if (target !== "plugin") {
-            openDeclaredModuleSettings(pluginId);
-            return;
-          }
-          openSystemSection("plugins");
-          setSystemSectionRequest({ id: ++systemSectionRequestId, section: "plugins", pluginId });
+          if (target === "settings") openDeclaredModuleSettings(pluginId, "operational-status");
+          else openPluginDetails(pluginId);
         }}
       >
       {(operationalStatus) => <>
@@ -517,7 +562,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             menuOpen={systemMenuOpen()}
             indexing={indexing}
             moduleRequest={declaredModuleRequest()}
-            onModuleRequestUnavailable={() => { setModuleNavigationUnavailable(true); returnFromDeclaredModuleSettings(); }}
+            onModuleRequestUnavailable={moduleSettingsUnavailable}
             inventory={moduleInventoryState().inventory}
             inventoryError={moduleInventoryState().error}
             inventoryLoading={moduleInventoryState().loading}
@@ -650,6 +695,10 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
               openSystemSection("permissions", category)
             }
             onOpenFunctionToolProfileDetails={openFunctionToolProfileDetails}
+            onOpenProfiles={origin => {
+              openSystemSection("profiles", undefined, "run");
+              profileDetailsOrigin = origin;
+            }}
             onOpenRoutingProfileDetails={openRoutingProfileDetails}
             onOpenRunControls={openRunControls}
             runControls={props.runControls}
@@ -677,12 +726,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
             setRelevanceAuthorizationRevision(revision => revision + 1);
           }}
           openRequest={onboardingRequest()}
-          onOpenPluginRepair={(pluginId) => {
-            finishProfileDetails("cancelled");
-            profileDetailsOrigin = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-            setSystemSectionRequest({ id: ++systemSectionRequestId, section: "plugins", pluginId });
-            setSystemOpen(true);
-          }}
+          onOpenPluginRepair={openPluginDetails}
           onConfigured={(result: OnboardingApplyResult) => {
             publishCoreConfigurationChange(result.inferencePresetId);
           }}
@@ -694,8 +738,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           onClose={() => { setRunControlsOpen(false); if (completeSetupStep) finishSetupStep(); else moduleSettingsOrigin?.focus(); }}
           onOpenCapabilityContracts={() => {
             setRunControlsOpen(false);
-            openSystemSection("profiles");
-            setSystemSectionRequest({ id: ++systemSectionRequestId, section: "profiles", profileCategory: "contracts" });
+            openSystemSection("profiles", undefined, "contracts");
           }} />
       </Show>
       <DialogWindow class="system-modal" open={systemOpen()} title="Branespace Settings"
@@ -713,7 +756,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
           runControls={props.runControls}
           runControlOperations={props.runControlOperations}
           onOpenRunControls={openRunControls}
-          onOpenModuleSettings={pluginId => openDeclaredModuleSettings(pluginId, true)}
+          onOpenModuleSettings={pluginId => openDeclaredModuleSettings(pluginId, "settings")}
           operationalIssueCount={operationalStatus.issueCount}
           operationalStatusUnavailable={operationalStatus.unavailable}
           onOpenOperationalStatus={() => {

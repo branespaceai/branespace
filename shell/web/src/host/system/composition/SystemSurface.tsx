@@ -94,7 +94,7 @@ export interface SystemSectionRequest {
   readonly profileDetails?: FunctionToolProfileDetailsRequest;
   readonly routingDetails?: RoutingProfileDetailsRequest;
   readonly pluginId?: string;
-  readonly profileCategory?: "contracts";
+  readonly profileCategory?: "run" | "contracts";
   readonly permissionCategory?: "query" | "maintenance";
   readonly setupProfileRequest?: SetupProfileRequest;
   readonly routeRequest?: RelevanceRouteNavigationRequest;
@@ -161,6 +161,7 @@ interface SystemSurfaceProps {
 export function SystemSurface(props: SystemSurfaceProps) {
   const [section, setSection] = createSignal<SystemSection>("overview");
   const [connectionSetupRequest, setConnectionSetupRequest] = createSignal<ConnectionToolsSetupRequest>();
+  const [connectionProfileRequest, setConnectionProfileRequest] = createSignal<SetupProfileRequest>();
   let connectionSetupRequestId = 0;
   const [consumedProfileDetailsRequest, setConsumedProfileDetailsRequest] = createSignal<number>();
   const [inventory, setInventory] = createSignal<PluginInventory>();
@@ -185,8 +186,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
   const [activationConfirmation, setActivationConfirmation] =
     createSignal<string>();
   const [pluginDetailsRequest, setPluginDetailsRequest] = createSignal<{ id: number; pluginId: string }>();
-  // One counter for every way into Profiles › Capability contracts, so neither request masks the other.
-  const [contractsRequest, setContractsRequest] = createSignal<number>();
+  const [profileCategoryRequest, setProfileCategoryRequest] = createSignal<{ category: "run" | "contracts" }>();
   const [skillsRequest, setSkillsRequest] = createSignal<number>();
   let systemSequence = 0;
   let queryController: AbortController | undefined;
@@ -196,7 +196,6 @@ export function SystemSurface(props: SystemSurfaceProps) {
   let lifecycleSequence = 0;
   let previousSectionRequest = 0;
   let pluginDetailsRequestId = 0;
-  let contractsRequestId = 0;
   let skillsRequestId = 0;
   let previousCoreConfigurationRevision =
     props.coreConfigurationRevision ?? 0;
@@ -231,10 +230,11 @@ export function SystemSurface(props: SystemSurfaceProps) {
     if (request !== undefined && request.id !== previousSectionRequest) {
       previousSectionRequest = request.id;
       setConnectionSetupRequest(undefined);
+      setConnectionProfileRequest(undefined);
       setSection(request.section);
       setPluginDetailsRequest(request.section === "plugins" && request.pluginId
         ? { id: ++pluginDetailsRequestId, pluginId: request.pluginId } : undefined);
-      if (request.profileCategory === "contracts") setContractsRequest(++contractsRequestId);
+      if (request.profileCategory) setProfileCategoryRequest({ category: request.profileCategory });
     }
   });
 
@@ -404,6 +404,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
     setManagedRuntimeRetryAvailable(false);
     let keepManagedHold = false;
     let sourceChangedDuringVerification = false;
+    const completionMessage = operation === "uninstall" ? `${plugin.name} was uninstalled.`
+      : `${lifecycleOperationLabel(operation, plugin)} completed for ${plugin.pluginId}.`;
     const sourceChangedMessage = "The plugin source changed during this update. Restart Branespace, then review this plugin's current release before making another change.";
     let verifiedInventory: PluginInventory | undefined;
     let verify: (
@@ -417,6 +419,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
         install: operations.installPlugin,
         enable: operations.enablePlugin,
         disable: operations.disablePlugin,
+        uninstall: operations.uninstallPlugin,
         activate: operations.activatePlugin,
       }[operation];
       const reconcile = props.reconcileManagedRuntime;
@@ -521,7 +524,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
       } else if (result.runtimeReconciliation === "managed_reconnect") {
         setLifecycleFeedbackPluginId(plugin.pluginId);
         setLifecycleStatus(
-          `${lifecycleOperationLabel(operation, plugin)} completed for ${plugin.pluginId}. Branespace reconnected with the verified runtime.`,
+          `${completionMessage} Branespace reconnected with the verified runtime.`,
         );
         await refreshSystem();
       } else {
@@ -532,13 +535,13 @@ export function SystemSurface(props: SystemSurfaceProps) {
             : "";
         setLifecycleFeedbackPluginId(plugin.pluginId);
         setLifecycleStatus(
-          `${lifecycleOperationLabel(operation, plugin)} completed for ${plugin.pluginId}.${restart}`,
+          `${completionMessage}${restart}`,
         );
       }
       if (runtimeResolution === "full_restart_recovered" || result?.runtimeReconciliation === "manual_development_restart") return;
       const current = verifiedInventory ?? inventory();
       if (current && pluginRuntimeInventoryMatchesCandidate(current, current.runtimeGenerationId, plugin, operation, result)) {
-        if (!reviewedBatch && operation !== "disable") {
+        if (!reviewedBatch && operation !== "disable" && operation !== "uninstall") {
           props.onPluginChangeVerified?.(plugin.pluginId);
           if (operation === "activate") props.onPluginChangesSettled?.([plugin.pluginId]);
         }
@@ -591,11 +594,11 @@ export function SystemSurface(props: SystemSurfaceProps) {
                 );
               } else {
                 setLifecycleStatus(
-                  `${lifecycleOperationLabel(operation, plugin)} completed for ${plugin.pluginId}. Branespace reconnected with the verified runtime.`,
+                  `${completionMessage} Branespace reconnected with the verified runtime.`,
                 );
               }
               await refreshSystem();
-              if (outcome.resolution === "verified" && verifiedInventory && !reviewedBatch && operation !== "disable") {
+              if (outcome.resolution === "verified" && verifiedInventory && !reviewedBatch && operation !== "disable" && operation !== "uninstall") {
                 props.onPluginChangeVerified?.(plugin.pluginId);
                 if (operation === "activate") props.onPluginChangesSettled?.([plugin.pluginId]);
               }
@@ -760,7 +763,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
             skillOperations={props.pluginLifecycle?.skills}
             onOpenModuleSettings={props.onOpenModuleSettings}
             onOpenConnections={() => openSection("connections")}
-            onOpenContracts={() => { setContractsRequest(++contractsRequestId); openSection("profiles"); }}
+            onOpenContracts={() => { setProfileCategoryRequest({ category: "contracts" }); openSection("profiles"); }}
             onOpenSkills={() => setSkillsRequest(++skillsRequestId)}
             inventory={inventory()}
             error={inventoryError()}
@@ -810,7 +813,16 @@ export function SystemSurface(props: SystemSurfaceProps) {
           setupRequest={section() === "connections" ? connectionSetupRequest() : undefined}
           reviewRequest={props.visible !== false && section() === "connections" ? props.sectionRequest?.connectionReviewRequest : undefined}
           onReviewClose={props.onClose}
-          onOpenProfiles={() => setSection("profiles")}
+          profileOperations={props.functionToolProfiles}
+          onOpenProfiles={destination => {
+            setConnectionProfileRequest(destination && {
+              id: crypto.randomUUID(), profileId: destination.profile.presetId,
+              expectedRevision: destination.profile.revision, family: destination.profile.family,
+              mode: "edit", toolConnection: destination.target,
+            });
+            setProfileCategoryRequest({ category: "run" });
+            openSection("profiles");
+          }}
           onOpenPlugins={() => setSection("plugins")}
         />
       </SystemPanel>
@@ -859,14 +871,22 @@ export function SystemSurface(props: SystemSurfaceProps) {
 
       <SystemPanel id="profiles" active={props.visible !== false && section() === "profiles"}>
         <SystemProfilesPanel
-          setupProfileRequest={props.visible !== false && section() === "profiles" ? props.sectionRequest?.setupProfileRequest : undefined}
-          onSetupProfileClose={props.onClose}
+          setupProfileRequest={props.visible !== false && section() === "profiles" ? connectionProfileRequest() ?? props.sectionRequest?.setupProfileRequest : undefined}
+          onSetupProfileClose={() => {
+            const target = connectionProfileRequest()?.toolConnection;
+            setConnectionProfileRequest(undefined);
+            if (target) {
+              setConnectionSetupRequest({ id: ++connectionSetupRequestId, ...target });
+              openSection("connections");
+            } else props.onClose?.();
+          }}
           refreshRevision={props.coreConfigurationRevision}
           runControls={props.runControls}
           runControlOperations={props.runControlOperations}
-          capabilityContractsRequest={contractsRequest()}
+          categoryRequest={profileCategoryRequest()}
           onOpenRunControls={props.onOpenRunControls}
           onOpenConnectionTools={target => {
+            setConnectionProfileRequest(undefined);
             setConsumedProfileDetailsRequest(props.sectionRequest?.id);
             setConnectionSetupRequest({ id: ++connectionSetupRequestId, ...target });
             setSection("connections");

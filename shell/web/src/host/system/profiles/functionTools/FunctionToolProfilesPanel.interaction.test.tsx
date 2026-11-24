@@ -23,13 +23,16 @@ import {
 } from "../../../../contracts/functionTools/functionTools";
 import type { OnboardingOperations, SequentialCompositionPresetV5 } from "../../../../contracts/onboarding/onboarding";
 import type { AgentDebuggerOperations } from "../../../../contracts/agents/agentDebugger";
+import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
 import { debuggerOverview } from "../debugger/agentDebugger.test.fixture";
 import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/functionTools/profileNavigation";
-import { FunctionToolProfileToolsChangedError } from "../../../../contracts/functionTools/functionToolGrants";
+import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
 import { SystemProfilesPanel } from "../catalog/SystemProfilesPanel";
 import { createFunctionToolProfilesController } from "./functionToolProfilesController";
 import { FunctionToolLeafDependents } from "./FunctionToolLeafDependents";
 import { createOnboardingOperations } from "../../../../bridge/onboarding/onboardingClient";
+import { createFunctionToolGrantOperations } from "../../../../bridge/functionTools/authority/functionToolGrantClient";
+import { fetchJson } from "../../../../bridge/transport/apiClient";
 import type { TrustedRouteClient } from "../../../../bridge/transport/trustedRouteClient";
 import { COMPACTION_PROVIDER, COMPACTION_SELECTION } from "./functionToolProfileEditor.test.fixture";
 import {
@@ -168,6 +171,7 @@ function fixture(initial: readonly FunctionToolProfile[] = [], initialAgents: re
       .mockResolvedValue({ ...OPTIONS, options: [] }),
   } satisfies FunctionToolProfileOperations;
   const grants = {
+    inspectFunctionToolAccessStatus: vi.fn<NonNullable<FunctionToolGrantOperations["inspectFunctionToolAccessStatus"]>>().mockResolvedValue(4),
     refreshFunctionToolCatalogs: vi.fn().mockResolvedValue(undefined),
     listRememberedToolConsents: vi.fn().mockResolvedValue({ approvals: [], nextCursor: null }),
     revokeRememberedToolConsent: vi.fn(),
@@ -179,8 +183,16 @@ function fixture(initial: readonly FunctionToolProfile[] = [], initialAgents: re
   const defaultsSnapshot = { revision: 1, policyRevision: 1, selectionRevision: 1, controls: {
     ...savedLimits, responseOperators: null,
   } };
-  const runControls = { getSnapshot: () => defaultsSnapshot,
-    refresh: vi.fn().mockResolvedValue(defaultsSnapshot), subscribe: () => ({ dispose() {} }) };
+  const listeners = new Set<() => void>();
+  const runControls = {
+    getSnapshot: vi.fn<RunRequestControlsSource["getSnapshot"]>(() => defaultsSnapshot),
+    refresh: vi.fn().mockResolvedValue(defaultsSnapshot),
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return { dispose() { listeners.delete(listener); } };
+    },
+    notify() { listeners.forEach(listener => listener()); },
+  };
   const openSettings = vi.fn();
   const closeDetails = vi.fn();
   const host = document.createElement("div");
@@ -310,14 +322,16 @@ describe("function-tool profiles in Settings", () => {
     current.old.listNativeToolOptions.mockResolvedValue({ options: [{ capabilityName: "image.generate", providerId: "image-provider",
       providerPluginId: "image-plugin", modelId: "image-model", compatibility: "supported" }], catalogDigest: `sha256:${"c".repeat(64)}`, nextCursor: null });
     await vi.waitFor(() => expect(current.profiles.listFunctionToolOptions).toHaveBeenCalledOnce());
-    expect(current.old.listNativeToolOptions).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(current.old.listNativeToolOptions).toHaveBeenCalledExactlyOnceWith({
+      selections: [{ capabilityName: "image.generate", providerId: "image-provider",
+        providerPluginId: "image-plugin", modelId: "image-model" }],
+      signal: expect.any(AbortSignal),
+    }));
     expect(button(current.host, "Cancel").disabled).toBe(false);
-    button(current.host, "Next").click();
     expect(current.host.querySelector('.profile-wizard__progress')?.textContent).toContain("Tools & connections");
-    expect(button(current.host, "Fetch image and Web tools").disabled).toBe(false);
-    button(current.host, "Fetch image and Web tools").click();
-    await vi.waitFor(() => expect(button(current.host, "Fetch image and Web tools").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(current.host, "Change model").disabled).toBe(false));
     button(current.host, "Next").click();
+    expect(current.host.querySelector('.profile-wizard__progress')?.textContent).toContain("Review");
     button(current.host, "Save and review permissions").click();
     await vi.waitFor(() => expect(current.profiles.replaceFunctionToolProfile).toHaveBeenCalledOnce());
     expect(current.old.listNativeToolOptions).toHaveBeenCalledOnce();
@@ -348,7 +362,7 @@ describe("function-tool profiles in Settings", () => {
   });
 
   test.each([
-    ["indeterminate", "function_tool_run_review_required", "Saved", "saved"],
+    ["indeterminate", "function_tool_run_review_required", "Needs permission", "needs_permission"],
     ["available", null, "Available", "available"],
     ["unavailable", "function_tool_runtime_unavailable", "Unavailable", "unavailable"],
     ["unavailable", "function_tool_run_review_required", "Unavailable", "unavailable"],
@@ -357,11 +371,11 @@ describe("function-tool profiles in Settings", () => {
     const { host: _host, grants } = fixture([fixtureProfile({ availability, availabilityReason })]);
     await vi.waitFor(() => expect(document.body.querySelector(`[data-profile-id="${PRESET_ID}"]`)).not.toBeNull());
     const badge = document.body.querySelector('.profile-availability')!;
-    expect(badge.textContent).toBe(label);
+    await vi.waitFor(() => expect(badge.textContent).toBe(label));
     expect(badge.getAttribute('data-status')).toBe(state);
     expect(badge.getAttribute('tabindex')).toBe('0');
     expect(badge.getAttribute('aria-describedby')).toBeTruthy();
-    if (state === 'available' || state === 'saved') {
+    if (state === 'available') {
       const explanation = badge.closest('[data-ui-tooltip]')?.getAttribute('data-ui-tooltip');
       expect(explanation).toContain('Open profile details');
       expect(explanation).toContain('permissions');
@@ -378,6 +392,161 @@ describe("function-tool profiles in Settings", () => {
     if (availabilityReason) expect(diagnostic.textContent).toContain(availabilityReason);
     expect(grants.inspectFunctionToolGrants).not.toHaveBeenCalled();
     expect(grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+  });
+
+  const checkedProfile = () => fixtureProfile({ ...GRANT_PROFILE, availability: "indeterminate", availabilityReason: "function_tool_run_review_required" });
+  test("identifies an open Shell session that predates automatic checks", async () => {
+    const { grants, host } = fixture([checkedProfile()]);
+    Reflect.deleteProperty(grants, "inspectFunctionToolAccessStatus");
+    await vi.waitFor(() => expect(host.querySelector("[data-profile-id]")?.textContent).toContain("Reload this page"));
+    expect(grants.inspectFunctionToolGrants).not.toHaveBeenCalled();
+    expect(grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+  });
+  test.each([true, false])("shows Available after a confirmed review and follows subsequent live checks (previously allowed: %s)", async alreadyAllowed => {
+    const { grants, host } = fixture([checkedProfile()]);
+    const allowed = { ...GRANT_REVIEW, requirements: GRANT_REVIEW.requirements.map(item => ({
+      ...item, grantStatus: "active", grantRevision: 1,
+    })) };
+    let livePending: number | undefined;
+    const client: Pick<TrustedRouteClient, "get" | "post"> = {
+      get: (path, options) => fetchJson(path, { ...options, fetchImpl: async () => {
+        if (path.includes("/grant-requirements?")) return Response.json(wire(alreadyAllowed ? allowed : GRANT_REVIEW));
+        return livePending !== undefined ? Response.json({ preset_id: PRESET_ID, preset_revision: REVISION,
+          presenter_session_id: allowed.presenterSessionId, computer_allowance: 16, delegation_lifetime_seconds: 1800,
+          pending_permissions: livePending }) : Response.json({ detail: "Not Found" }, { status: 404 });
+      } }),
+      post: vi.fn().mockResolvedValue({ preset_id: PRESET_ID, preset_revision: REVISION, operation: "authorize_all", duplicate: false }),
+    };
+    const operations = createFunctionToolGrantOperations(client as TrustedRouteClient, () => allowed.presenterSessionId);
+    grants.inspectFunctionToolAccessStatus.mockImplementation(operations.inspectFunctionToolAccessStatus!);
+    grants.inspectFunctionToolGrants.mockImplementation(operations.inspectFunctionToolGrants);
+    grants.authorizeFunctionToolGrants.mockImplementation(operations.authorizeFunctionToolGrants);
+    const row = () => host.querySelector(`[data-profile-id="${PRESET_ID}"]`)!;
+    await vi.waitFor(() => expect(row()?.textContent).toContain("Restart the updated Core"));
+    expect(grants.inspectFunctionToolGrants).not.toHaveBeenCalled();
+    button(row(), `Check permissions for ${DRAFT.displayName}`).click();
+    if (!alreadyAllowed) {
+      await vi.waitFor(() => expect(button(host, "Allow 4 permissions").disabled).toBe(false));
+      button(host, "Allow 4 permissions").click();
+    }
+    await vi.waitFor(() => expect(host.querySelector(".function-tool-grants__heading")?.textContent).toContain("Access allowed"));
+    button(host, "Done").click();
+    const badge = () => row().querySelector<HTMLElement>(".profile-availability")!;
+    await vi.waitFor(() => expect(badge().textContent).toBe("Available"));
+    expect(badge().dataset.status).toBe("available");
+    expect(badge().dataset.tone).toBe("success");
+    expect(badge().closest("td")?.textContent).toBe("Available");
+    button(row(), `View details for ${DRAFT.displayName}`).click();
+    const status = [...host.querySelectorAll(".profile-details th")].find(th => th.textContent === "Status");
+    expect(status?.nextElementSibling?.textContent).toBe("Available");
+    button(host, "Done").click();
+
+    livePending = 1;
+    button(host, "Refresh profiles").click();
+    await vi.waitFor(() => expect(row().textContent).toContain("Review 1 permission"));
+    expect(badge().dataset.tone).toBe("warning");
+    livePending = 0;
+    button(host, "Refresh profiles").click();
+    await vi.waitFor(() => expect(badge().closest("td")?.textContent).toBe("Available"));
+    expect(badge().dataset.tone).toBe("success");
+    expect(grants.inspectFunctionToolGrants).toHaveBeenCalledTimes(alreadyAllowed ? 1 : 2);
+    expect(client.post).toHaveBeenCalledTimes(alreadyAllowed ? 0 : 1);
+  });
+  test("shows the outstanding count, opens that review directly, and turns green only after confirmed access", async () => {
+    const { grants, host } = fixture([checkedProfile()]);
+    const row = () => host.querySelector(`[data-profile-id="${PRESET_ID}"]`)!;
+    await vi.waitFor(() => expect(row()?.textContent).toContain("Review 4 permissions"));
+    expect(grants.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+    expect(grants.inspectFunctionToolGrants).not.toHaveBeenCalled();
+    const openReview = () => button(row(), `Review 4 permissions for ${DRAFT.displayName}`).click();
+    openReview();
+    await vi.waitFor(() => expect(button(host, "Allow 4 permissions").disabled).toBe(false));
+    expect(grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+    button(host, "Done").click();
+    await vi.waitFor(() => expect(row().textContent).toContain("Review 4 permissions"));
+    openReview();
+    await vi.waitFor(() => expect(button(host, "Allow 4 permissions").disabled).toBe(false));
+    grants.authorizeFunctionToolGrants.mockImplementationOnce(async () => {
+      grants.inspectFunctionToolAccessStatus.mockResolvedValue(0);
+    });
+    button(host, "Allow 4 permissions").click();
+    await vi.waitFor(() => expect(host.querySelector(".function-tool-grants__heading")?.textContent).toContain("Access allowed"));
+    const status = [...host.querySelectorAll(".profile-details th")].find(th => th.textContent === "Status")!;
+    expect(status.nextElementSibling?.textContent).toBe("Available");
+    button(host, "Done").click();
+    await vi.waitFor(() => expect(row().querySelector(".profile-availability")?.getAttribute("data-tone")).toBe("success"));
+    expect(row().textContent).toContain("Available");
+    expect(document.activeElement).toBe(row().querySelector(".profile-availability"));
+    grants.inspectFunctionToolAccessStatus.mockResolvedValue(1);
+    button(host, "Refresh profiles").click();
+    await vi.waitFor(() => expect(row().textContent).toContain("Review 1 permission"));
+    expect(grants.authorizeFunctionToolGrants).toHaveBeenCalledOnce();
+  });
+
+  test("opens an already available profile without asking for another approval", async () => {
+    const { host, grants } = fixture([checkedProfile()]);
+    grants.inspectFunctionToolAccessStatus.mockResolvedValue(0);
+    await vi.waitFor(() => expect(host.querySelector(".profile-availability")?.textContent).toBe("Available"));
+    button(host, `View details for ${DRAFT.displayName}`).click();
+    expect(host.querySelector(".profile-details")?.textContent).toContain("All required permissions were allowed at the last check.");
+    expect(host.querySelector(".function-tool-grants__steps")).toBeNull();
+    expect(button(host, "View permissions")).toBeDefined();
+    expect(grants.inspectFunctionToolGrants).not.toHaveBeenCalled();
+    expect(grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+  });
+
+  test.each([
+    [new FunctionToolProfileToolsChangedError(), "Tools changed", "Review tools"],
+    [new FunctionToolCatalogReadinessError("expired"), "Tool list expired", "Check tools"],
+    [new Error("private diagnostic"), "Access unverified", "Check access"],
+  ] as const)("gives a visible next action for %s without starting tool discovery", async (error, label, action) => {
+    const { grants, host } = fixture([checkedProfile()]);
+    grants.inspectFunctionToolAccessStatus.mockRejectedValue(error);
+    await vi.waitFor(() => expect(host.querySelector(".profile-availability")?.textContent).toBe(label));
+    expect(button(host, `${action} for ${DRAFT.displayName}`).textContent).toBe(action);
+    expect(host.textContent).not.toContain("private diagnostic");
+    expect(grants.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
+    expect(grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+    if (action === "Review tools") {
+      button(host, `${action} for ${DRAFT.displayName}`).click();
+      await vi.waitFor(() => expect(host.textContent).toContain("Tools & connections"));
+    }
+  });
+
+  test("discards a late access result after the saved profile was replaced", async () => {
+    const first = checkedProfile();
+    const { grants, profiles, host } = fixture([first]);
+    let finish!: (count: number) => void;
+    grants.inspectFunctionToolAccessStatus.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await vi.waitFor(() => expect(finish).toBeDefined());
+    profiles.listFunctionToolProfiles.mockResolvedValue({ presets: [{ ...first, revision: `rev_${"7".repeat(32)}` }], nextAfterPresetId: null });
+    button(host, "Refresh profiles").click();
+    await vi.waitFor(() => expect(host.querySelector(".profile-availability")?.textContent).toBe("Needs permission"));
+    finish(0);
+    await Promise.resolve();
+    expect(host.querySelector(".profile-availability")?.textContent).toBe("Needs permission");
+  });
+
+  test("checks the saved run limits and drops an old approval when those limits change", async () => {
+    const { host, grants, runControls } = fixture([checkedProfile()]);
+    let finish!: (count: number) => void;
+    grants.inspectFunctionToolAccessStatus.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    await vi.waitFor(() => expect(grants.inspectFunctionToolAccessStatus).toHaveBeenCalledWith(expect.objectContaining({
+      presetId: PRESET_ID, expectedRevision: REVISION, computerAllowance: 16, delegationLifetimeSeconds: 1800,
+    })));
+    const saved = runControls.getSnapshot()!;
+    runControls.getSnapshot.mockReturnValue({ ...saved, revision: 2, controls: { ...saved.controls, computerAllowance: 8 } });
+    runControls.notify();
+    const badge = () => host.querySelector(".profile-availability")?.textContent;
+    await vi.waitFor(() => expect(badge()).toBe("Needs permission"));
+    expect(grants.inspectFunctionToolAccessStatus).toHaveBeenLastCalledWith(expect.objectContaining({ computerAllowance: 8 }));
+    finish(0);
+    await Promise.resolve();
+    expect(badge()).toBe("Needs permission");
+    runControls.getSnapshot.mockReturnValue(undefined);
+    runControls.notify();
+    expect(badge()).toBe("Access unverified");
+    expect(grants.inspectFunctionToolAccessStatus).toHaveBeenCalledTimes(2);
   });
 
   test("shows one Agent row and count when refreshes overlap an in-place tool upgrade", async () => {
@@ -652,7 +821,7 @@ describe("function-tool profiles in Settings", () => {
     change(host, "Context compaction", COMPACTION_PROVIDER.providerId);
     profileStep(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     if (withTools) {
-      button(document.body, "Browse installed tools").click();
+      button(document.body, "Browse tools").click();
       await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
       document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
     }
@@ -678,7 +847,7 @@ describe("function-tool profiles in Settings", () => {
     button(document.body, `Edit ${DRAFT.displayName}`).click();
     await vi.waitFor(() => expect(button(document.body, "Go to profile step").disabled).toBe(false));
     profileStep(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    button(document.body, "Browse installed tools").click();
+    button(document.body, "Browse tools").click();
     await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
     document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
     profileStep(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -715,7 +884,7 @@ describe("function-tool profiles in Settings", () => {
     button(document.body, `Edit ${DRAFT.displayName}`).click();
     await vi.waitFor(() => expect(button(document.body, "Go to profile step").disabled).toBe(false));
     profileStep(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    button(document.body, "Browse installed tools").click();
+    button(document.body, "Browse tools").click();
     await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
     document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
     profileStep(document.body, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -743,7 +912,7 @@ describe("function-tool profiles in Settings", () => {
     button(document.body, `Edit ${DRAFT.displayName}`).click();
     await vi.waitFor(() => expect(button(document.body, "Go to profile step").disabled).toBe(false));
     profileStep(document.body, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
-    button(document.body, "Browse installed tools").click();
+    button(document.body, "Browse tools").click();
     await vi.waitFor(() => expect(document.body.querySelector('[aria-label="Select tool Read notes"]')).not.toBeNull());
     document.body.querySelector<HTMLInputElement>('[aria-label="Select tool Read notes"]')!.click();
     change(host, "Conversation inputs for tools", OPTIONAL_CONTEXT_FUNCTION_TOOLS);

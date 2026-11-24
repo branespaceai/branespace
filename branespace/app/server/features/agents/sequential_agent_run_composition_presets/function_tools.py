@@ -119,6 +119,9 @@ class AppFunctionToolPresetEndpoint:
             shell_origin=shell_origin,
         )
 
+    def inspect_access_status(self, **query):
+        return self.grants.inspect_access_status(**query)
+
     def inspect_grant_requirements(self, **query):
         return self.grants.inspect_grant_requirements(**query)
 

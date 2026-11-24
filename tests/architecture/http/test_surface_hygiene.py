@@ -97,6 +97,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ): 1,
             (
                 "features/agents/agent_run_composition_presets/routes.py",
+                "/{preset_id}/reasoning-effort/{family}",
+                "put",
+            ): 1,
+            (
+                "features/agents/agent_run_composition_presets/routes.py",
                 "/default",
                 "put",
             ): 1,
@@ -253,6 +258,11 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             (
                 "features/extensions/plugin_management/routes.py",
                 "/plugins/{plugin_id}/disable",
+                "post",
+            ): 1,
+            (
+                "features/extensions/plugin_management/routes.py",
+                "/plugins/{plugin_id}/uninstall",
                 "post",
             ): 1,
             (
@@ -511,6 +521,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
                 ("features/agents/agent_sessions/function_tool_routes.py", path, method): 1
                 for path, method in (
                     ("/api/v1/agent-tools/remembered-approvals/{consent_id}/revoke", "post"),
+                    ("/api/v1/agent-sessions/{session_id}/workspace-document/{action}", "post"),
                     ("/api/v1/agent-sessions/{session_id}/function-tool-turns", "post"),
                     (
                         "/api/v1/agent-sessions/{session_id}/function-tool-turns/{turn_id}/initial-consent/{challenge_id}/{decision}",
@@ -812,8 +823,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             sum(
                 len(registered_http_route_path_methods(path)) for path in http_route_source_paths()
             ),
-            369,  # Closed setup, managed artifacts/queues, registry, attention/permission review
-            # the bound plugin preview read, and exact reporting-gap acknowledgement.
+            375,  # Includes profile access and availability, reasoning preferences, workspace documents, and uninstall.
         )
         self.assertEqual(
             tuple(
@@ -825,6 +835,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             ),
             (),
         )
+
+    def test_workspace_document_route_exposes_only_the_declared_actions(self) -> None:
+        from branespace.surfaces.http.features.agents.agent_sessions.app_document_schemas import (
+            ACTIONS,
+        )
+
+        self.assertEqual(set(ACTIONS), {"review", "accept", "poll", "reply", "close"})
 
     def test_http_routes_do_not_import_command_policy_internals(self) -> None:
         forbidden_prefixes = (

@@ -28,6 +28,7 @@ import {
 
 import { PluginUpdateFindingDetails, type PluginUpdateFinding } from "./PluginUpdateCheckPanel";
 import { pluginVersionLabel } from "./pluginReleasePresentation";
+import { pluginRuntimeReconciliationVerified } from "./pluginRuntimeReconciliation";
 
 export interface PluginCatalogDetail {
   readonly item: PluginRegistryCatalogItem;
@@ -416,7 +417,7 @@ function PluginDetailContent(props: {
               <tr><th scope="row">Enabled</th><td>{booleanLabel(plugin().enabled)}</td></tr>
               <tr><th scope="row">Activation</th><td>{plugin().sourceOnly ? "Not required"
                 : pluginActivationLabel(plugin(), props.inventory) ?? "Not installed"}</td></tr>
-              <tr><th scope="row">Runtime</th><td>{plugin().sourceOnly ? "Not required" : plugin().runtimeLoaded ? "Loaded" : "Not loaded"}</td></tr>
+              <tr><th scope="row">Runtime</th><td>{runtimeLabel(plugin(), props.inventory)}</td></tr>
               <tr><th scope="row">Activation check</th><td>{plugin().sourceOnly ? "Not required" : plugin().preflightState === "eligible" ? "Ready" : plugin().preflightState === "blocked" ? "Needs attention" : "Not checked"}</td></tr>
               <tr><th scope="row">Source release</th><td>{plugin().sourceVersion ?? "Unavailable"}</td></tr>
               <tr><th scope="row">Installed release</th><td>{plugin().lifecycleVersion ?? "Not installed"}</td></tr>
@@ -457,6 +458,14 @@ function claimLabel(value: string): string {
 
 function stepStateLabel(state: "done" | "waiting" | "problem" | "unknown"): string {
   return state === "done" ? "(done)" : state === "problem" ? "(needs attention)" : state === "unknown" ? "(unknown)" : "(not yet)";
+}
+
+function runtimeLabel(plugin: PluginLifecycleProjection, inventory?: PluginInventory): string {
+  if (plugin.sourceOnly) return "Not required";
+  if (plugin.runtimeLoaded) return "Loaded";
+  if (plugin.runtimeState === "skipped_no_runtime_entrypoint"
+    && pluginRuntimeReconciliationVerified(inventory, plugin, "activate", undefined)) return "No runtime needed";
+  return "Not loaded";
 }
 
 function booleanLabel(value: boolean | null): string {

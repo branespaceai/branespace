@@ -93,6 +93,7 @@ class FunctionToolOption:
     connection_id: str | None
     selection_key: str
     review_digest: str
+    tool_scope_digest: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,6 +105,7 @@ class FunctionToolOptionsResult:
     preset_id: str | None
     preset_revision: str | None
     options: tuple[FunctionToolOption, ...]
+    model_scope_digest: str | None = None
     expires_in_seconds: int = SNAPSHOT_LIFETIME_SECONDS
     schema_id: str = SNAPSHOT_SCHEMA_ID
 
@@ -155,11 +157,12 @@ class FunctionToolOptionsCatalog:
         preset_id: str | None = None,
         preset_revision: str | None = None,
         remote_catalog_operation_ids: Sequence[str] = (),
+        preview_only: bool = False,
     ) -> FunctionToolOptionsResult:
         with self._lock:
             self._require_open()
             self._expire()
-            if len(self._snapshots) >= MAX_SNAPSHOTS:
+            if not preview_only and len(self._snapshots) >= MAX_SNAPSHOTS:
                 raise FunctionToolOptionsUnavailable("tool_options_capacity_reached")
             _validate_profile(preset_id, preset_revision)
             selected_catalogs = _catalog_ids(remote_catalog_operation_ids)
@@ -173,7 +176,7 @@ class FunctionToolOptionsCatalog:
                 preset_revision,
                 (),
             )
-            generation, bindings, digest, origins, oauth = self._capture(query, selected_catalogs)
+            generation, bindings, digest, origins, oauth, model_scope = self._capture(query, selected_catalogs)
             origins_by_id = {item.binding_id: item for item in origins}
             oauth_by_digest = {
                 item.commitments["authorization_binding_digest"]: item for item in oauth
@@ -193,7 +196,10 @@ class FunctionToolOptionsCatalog:
                     )
                     for binding in bindings
                 ),
+                model_scope_digest=model_scope,
             )
+            if preview_only:
+                return result
             self._snapshots[identity] = _Snapshot(
                 result,
                 bindings,
@@ -203,6 +209,10 @@ class FunctionToolOptionsCatalog:
                 selected_catalogs,
             )
             return result
+
+    def discard(self, snapshot_id: str) -> None:
+        with self._lock:
+            self._snapshots.pop(snapshot_id, None)
 
     def resolve(
         self,
@@ -246,7 +256,7 @@ class FunctionToolOptionsCatalog:
             if any(identity not in by_id for identity in selected):
                 raise FunctionToolOptionsConflict("tool_options_selection_conflict")
             try:
-                generation, _, digest, _, _ = self._capture(
+                generation, _, digest, _, _, _ = self._capture(
                     query, snapshot.remote_catalog_operation_ids
                 )
             except FunctionToolOptionsUnavailable:
@@ -276,6 +286,7 @@ class FunctionToolOptionsCatalog:
         str,
         tuple[RemoteCatalogToolOrigin, ...],
         tuple[OAuthResourceAuthorization, ...],
+        str,
     ]:
         try:
             if selected_catalogs:
@@ -303,6 +314,7 @@ class FunctionToolOptionsCatalog:
         str,
         tuple[RemoteCatalogToolOrigin, ...],
         tuple[OAuthResourceAuthorization, ...],
+        str,
     ]:
         generation = self._mounted.loading_result_for_host(
             app_home=self._home, source_roots=self._roots
@@ -449,6 +461,10 @@ class FunctionToolOptionsCatalog:
             tool_value_digest(SNAPSHOT_SCHEMA_ID, observation),
             origins,
             oauth,
+            tool_value_digest("agent.tool.editor_model_scope.v1", {
+                "provider_options": model_digest, "compatibility": compatibility.digest,
+                "manifest": owner.activated_manifest_digest, "runtime": owner.runtime_artifact_revision,
+            }),
         )
 
     def _expire(self) -> None:

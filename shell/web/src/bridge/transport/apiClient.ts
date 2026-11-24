@@ -475,7 +475,7 @@ async function allowedErrorDetail(response: Response, allowed?: readonly string[
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
     // Recognize the one literal code field, including no duplicate members.
     // Anything else remains the original generic HTTP error.
-    const match = /^[ \t\r\n]*\{[ \t\r\n]*"detail"[ \t\r\n]*:[ \t\r\n]*"([A-Za-z0-9_.:-]+)"[ \t\r\n]*\}[ \t\r\n]*$/.exec(
+    const match = /^[ \t\r\n]*\{[ \t\r\n]*"detail"[ \t\r\n]*:[ \t\r\n]*"([A-Za-z0-9_.:-]+|Not Found)"[ \t\r\n]*\}[ \t\r\n]*$/.exec(
       new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes),
     );
     if (match?.[1] && allowed.includes(match[1])) return match[1];

@@ -49,6 +49,112 @@ async function readyEditor() {
 function finish() { button("Next").click(); button("Next").click(); button("Save and review access").click(); }
 
 describe("routing profile configuration and exact access review", () => {
+  test("shows Available for a ready router in the run profiles inventory without opening a review", async () => {
+    const api = { ...operations(), inspectAvailability: vi.fn().mockResolvedValue("available") };
+    mount(() => <SystemProfilesPanel profiles={undefined} error={undefined} loading={false} operations={onboardingOperations({})} agenticHost={undefined} routingProfiles={api} />);
+    const status = () => document.querySelector('tr[data-profile-id="router-profile"] td:nth-child(3) .br-badge');
+    await vi.waitFor(() => expect(status()?.textContent).toBe("Available"));
+    expect(status()?.getAttribute("data-tone")).toBe("success");
+    expect(api.inspectAvailability).toHaveBeenCalledWith(expect.objectContaining({ profileId: PROFILE.profileId, expectedRevision: PROFILE.revision }));
+    expect(api.review).not.toHaveBeenCalled();
+    expect(api.authorize).not.toHaveBeenCalled();
+  });
+
+  test("takes a newly created router from Needs permission to Available when the user finishes its review", async () => {
+    let allowed = false;
+    const api = { ...operations(), inspectAvailability: vi.fn(async () => allowed ? "available" as const : "needs_permission" as const) };
+    api.listProfiles.mockResolvedValueOnce({ profiles: [], limit: 50, returnedCount: 0, nextAfterProfileId: null });
+    api.listChoices.mockResolvedValue({ ...CHOICES, routers: [{ ...CHOICES.routers[0]!, classifier: null }] });
+    const destination = { ...PROFILE.candidates[0]!, alias: "profile_1", description: "" };
+    const saved = { ...PROFILE, compactionProviderId: null, compactionProviderPluginId: null, candidates: [destination], fallbackAlias: null };
+    api.createProfile.mockResolvedValue({ profile: saved, changed: true });
+    api.review.mockImplementation(async () => ({ ...REVIEW, profile: saved,
+      destinations: [{ ...REVIEW.destinations[0]!, ...destination }],
+      requirements: [{ ...REVIEW.requirements[0]!, grantStatus: allowed ? "active" : "missing" }],
+    }));
+    api.authorize.mockImplementation(async () => {
+      allowed = true;
+      return { profileId: PROFILE.profileId, revision: PROFILE.revision, authorized: true, duplicate: false };
+    });
+    mount(() => <SystemProfilesPanel profiles={undefined} error={undefined} loading={false} operations={onboardingOperations({})} agenticHost={undefined} routingProfiles={api} />);
+    const badge = () => document.querySelector('tr[data-profile-id="router-profile"] .profile-availability');
+    await vi.waitFor(() => expect(button("Create profile").disabled).toBe(false));
+    button("Create profile").click();
+    const name = document.querySelector<HTMLInputElement>('input[aria-label="Profile name"]')!;
+    name.value = PROFILE.displayName;
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    document.querySelector<HTMLInputElement>('input[aria-label="Router"]')!.click();
+    await vi.waitFor(() => expect(api.listChoices).toHaveBeenCalled());
+    const picker = document.querySelector<HTMLButtonElement>('button[aria-label="Router"]')!;
+    const option = await vi.waitFor(() => {
+      if (picker.getAttribute("aria-expanded") !== "true") {
+        picker.focus(); picker.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+      }
+      const item = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(element => element.textContent?.trim() === "Task router");
+      expect(item).toBeDefined();
+      return item!;
+    });
+    option.focus(); option.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    button("Next").click();
+    document.querySelector<HTMLInputElement>('input[aria-label="Writing · writer"]')!.click();
+    button("Next").click(); button("Save and review access").click();
+    await vi.waitFor(() => expect(button("Allow reviewed access").disabled).toBe(false));
+    button("Close").click();
+    expect(api.createProfile).toHaveBeenCalledOnce();
+    await vi.waitFor(() => expect(badge()?.textContent).toBe("Needs permission"));
+    button("Review permissions for Choose for me").click();
+    await vi.waitFor(() => expect(button("Allow reviewed access").disabled).toBe(false));
+    expect(api.authorize).not.toHaveBeenCalled();
+    button("Allow reviewed access").click();
+    await vi.waitFor(() => expect(button("Done").disabled).toBe(false));
+    button("Done").click();
+    await vi.waitFor(() => expect(badge()?.textContent).toBe("Available"));
+    expect(api.authorize).toHaveBeenCalledOnce();
+    expect(api.replaceProfile).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(button("View details for Choose for me"));
+  });
+
+  test("keeps repairs and failed checks actionable without reporting a blocked router as Available", async () => {
+    const api = { ...operations(), inspectAvailability: vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue("configuration_changed") };
+    mount(() => <SystemProfilesPanel profiles={undefined} error={undefined} loading={false} operations={onboardingOperations({})} agenticHost={undefined} routingProfiles={api} />);
+    const badge = () => document.querySelector('tr[data-profile-id="router-profile"] .profile-availability');
+    await vi.waitFor(() => expect(badge()?.textContent).toBe("Couldn’t check"));
+    button("Retry check for Choose for me").click();
+    await vi.waitFor(() => expect(badge()?.textContent).toBe("Setup changed"));
+    button("Edit router for Choose for me").click();
+    await readyEditor();
+    expect(api.replaceProfile).not.toHaveBeenCalled();
+    expect(api.authorize).not.toHaveBeenCalled();
+  });
+
+  test("offers an on-demand check on older nodes and shows the result on return", async () => {
+    const api = { ...operations(), inspectAvailability: vi.fn().mockResolvedValueOnce("not_checked").mockResolvedValue("available") };
+    api.review.mockResolvedValue({ ...REVIEW, requirements: REVIEW.requirements.map(item => ({ ...item, grantStatus: "active" })) });
+    mount(() => <SystemProfilesPanel profiles={undefined} error={undefined} loading={false} operations={onboardingOperations({})} agenticHost={undefined} routingProfiles={api} />);
+    await vi.waitFor(() => expect(button("Check availability for Choose for me").disabled).toBe(false));
+    button("Check availability for Choose for me").click();
+    await vi.waitFor(() => expect(button("Done").disabled).toBe(false));
+    button("Done").click();
+    await vi.waitFor(() => expect(document.querySelector('tr[data-profile-id="router-profile"] .profile-availability')?.textContent).toBe("Available"));
+    expect(api.review).toHaveBeenCalledOnce();
+    expect(api.authorize).not.toHaveBeenCalled();
+    expect(api.replaceProfile).not.toHaveBeenCalled();
+  });
+
+  test("ignores an obsolete availability result after reconnecting", async () => {
+    let finish!: (state: "available") => void;
+    const first = { ...operations(), inspectAvailability: vi.fn(() => new Promise<"available">(resolve => { finish = resolve; })) };
+    const next = { ...operations(), inspectAvailability: vi.fn().mockResolvedValue("unavailable") };
+    const [api, setApi] = createSignal<RoutingProfileOperations>(first);
+    mount(() => <SystemProfilesPanel profiles={undefined} error={undefined} loading={false} operations={onboardingOperations({})} agenticHost={undefined} routingProfiles={api()} />);
+    await vi.waitFor(() => expect(first.inspectAvailability).toHaveBeenCalledOnce());
+    setApi(next);
+    const badge = () => document.querySelector('tr[data-profile-id="router-profile"] .profile-availability');
+    await vi.waitFor(() => expect(badge()?.textContent).toBe("Unavailable"));
+    finish("available"); await Promise.resolve(); await Promise.resolve();
+    expect(badge()?.textContent).toBe("Unavailable");
+    expect(button("Review setup for Choose for me").disabled).toBe(false);
+  });
   test("repairs a changed router through explicit save and returns to its fresh permission review", async () => {
     const api = operations(), closed = vi.fn();
     const saved = { ...PROFILE, revision: "saved-r2", routerSettingsRevision: "settings-r3" };
@@ -239,12 +345,14 @@ describe("routing profile configuration and exact access review", () => {
     }));
     expect(api.authorize).not.toHaveBeenCalled();
   });
-  test("does not upgrade a changed destination revision during editing", async () => {
+  test("removing a changed destination withdraws its proposed update", async () => {
     const api = operations(); api.listChoices.mockResolvedValue({ ...CHOICES, destinations: [{ ...CHOICES.destinations[0]!, presetRevision: "basic-r2" }] });
     mount(() => <RoutingProfileEditor operations={api} profile={PROFILE} onSaved={vi.fn()} onCancel={vi.fn()} onInspectSaved={vi.fn()} onBusyChange={vi.fn()} />);
     await readyEditor(); button("Next").click();
-    expect(document.body.textContent).toContain("This profile has changed");
-    button("Next").click(); expect(document.body.textContent).toContain("Review its current version below, or remove it");
+    expect(button("Use current version and continue").disabled).toBe(false);
+    document.querySelector<HTMLInputElement>(`input[aria-label="Writing · ${CHOICES.destinations[0]!.modelId}"]`)!.click();
+    expect(document.querySelector('[aria-label="Updated destination profiles"]')).toBeNull();
+    button("Next").click(); expect(document.body.textContent).toContain("Choose at least one destination profile.");
     expect(api.replaceProfile).not.toHaveBeenCalled();
   });
   test.each([" Purpose with spaces ", "é".repeat(2049), "bad\ud800text"])("keeps invalid purpose text visible and refuses save (%s)", async description => {

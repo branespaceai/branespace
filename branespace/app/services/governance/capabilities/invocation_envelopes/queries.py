@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.governance.capabilities.admissions.observations import (
     PermissionAdmissionObservation,
 )
@@ -124,31 +125,32 @@ def prepare_capability_invocation_envelope(
         ),
     )
 
-    if preflight.preflight_state != "ready":
-        return result_without_envelope(
-            command_reason=command_decision.reason,
-            preflight=preflight,
-        )
+    with runtime_result_handoff(preflight.runtime_loading_result, owned=runtime_loading_result is None):
+        if preflight.preflight_state != "ready":
+            return result_without_envelope(
+                command_reason=command_decision.reason,
+                preflight=preflight,
+            )
 
-    request_envelope = request_envelope_from_preflight(
-        preflight=preflight,
-        payload=frozen_payload,
-    )
-    return CapabilityInvocationEnvelopePreparationResult(
-        app_home=preflight.app_home,
-        command_name=preflight.command_name,
-        command_origin=preflight.command_origin,
-        command_allowed=True,
-        command_reason=command_decision.reason,
-        caller_plugin_id=preflight.caller_plugin_id,
-        capability_name=preflight.capability_name,
-        requested_provider_id=preflight.requested_provider_id,
-        preparation_state="ready",
-        preparation_reason=preflight.preflight_reason,
-        payload_error=None,
-        preflight=preflight,
-        request_envelope=request_envelope,
-    )
+        request_envelope = request_envelope_from_preflight(
+            preflight=preflight,
+            payload=frozen_payload,
+        )
+        return CapabilityInvocationEnvelopePreparationResult(
+            app_home=preflight.app_home,
+            command_name=preflight.command_name,
+            command_origin=preflight.command_origin,
+            command_allowed=True,
+            command_reason=command_decision.reason,
+            caller_plugin_id=preflight.caller_plugin_id,
+            capability_name=preflight.capability_name,
+            requested_provider_id=preflight.requested_provider_id,
+            preparation_state="ready",
+            preparation_reason=preflight.preflight_reason,
+            payload_error=None,
+            preflight=preflight,
+            request_envelope=request_envelope,
+        )
 
 
 def result_without_envelope(

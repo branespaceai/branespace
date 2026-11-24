@@ -178,6 +178,22 @@ describe("Connection trusted route bridge", () => {
     );
   });
 
+  test("binds a connection renewal to the exact reviewed definitions and saved update", async () => {
+    const put = vi.fn<TrustedRouteClient["put"]>().mockResolvedValue(connectionMutation("kernel.connections.update", connectionRecord("active"), {
+      event_type: "kernel.connection.updated", already_disabled: false, already_deleted: false,
+    }));
+    const operations = createConnectionOperations({ put } as unknown as TrustedRouteClient);
+    const current = `sha256:${"b".repeat(64)}`;
+    const base = { connectionId: CONNECTION_ID, displayName: "My account", settings: {}, secretRefs: {} };
+    const review = { savedDigest: DIGEST, currentDigest: current, updatedAt: "2026-09-01T12:00:00Z" };
+    await expect(operations.updateConnection({ ...base, definitionReview: { ...review, currentDigest: "" } })).rejects.toMatchObject({ outcome: "refused" });
+    expect(put).not.toHaveBeenCalled();
+    await operations.updateConnection({ ...base, definitionReview: review });
+    expect(put).toHaveBeenCalledExactlyOnceWith(`/api/v1/connections/${CONNECTION_ID}`, expect.objectContaining({ body: expect.objectContaining({
+      definition_review: { saved_digest: DIGEST, current_digest: current, updated_at: review.updatedAt },
+    }) }));
+  });
+
   test("preserves uncertain-effect semantics without retrying", async () => {
     vi.spyOn(crypto, "randomUUID").mockReturnValue(IDEMPOTENCY_KEY);
     const post = vi
@@ -218,13 +234,22 @@ describe("Connection trusted route bridge", () => {
         settings: {},
         secretRefs: {},
       }),
-    ).rejects.toMatchObject({ outcome: "refused" });
+    ).rejects.toMatchObject({ outcome: "refused", message: expect.stringContaining("review its current settings") });
     await expect(
       operations.deleteConnection({ connectionId: CONNECTION_ID }),
     ).rejects.toMatchObject({ outcome: "outcome_unknown" });
     expect(post).toHaveBeenCalledTimes(1);
     expect(put).toHaveBeenCalledTimes(1);
     expect(deleteRequest).toHaveBeenCalledTimes(1);
+  });
+
+  test.each([401, 403])("points to reconnecting when the connection edit lacks authority (%i)", async status => {
+    const put = vi.fn<TrustedRouteClient["put"]>().mockRejectedValue(new ApiClientError("refused", "http", status));
+    const operations = createConnectionOperations({ put } as unknown as TrustedRouteClient);
+    await expect(operations.updateConnection({
+      connectionId: CONNECTION_ID, displayName: "Example account", settings: {}, secretRefs: {},
+    })).rejects.toMatchObject({ outcome: "refused", message: "Reconnect to Branespace to manage connections." });
+    expect(put).toHaveBeenCalledTimes(1);
   });
 
   test("treats malformed post-dispatch evidence as unknown and rejects bad input before transport", async () => {

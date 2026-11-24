@@ -25,6 +25,19 @@ function client(value: unknown) {
 }
 
 describe("native image and web role options", () => {
+  test("queries only the saved native model and rejects substitutions", async () => {
+    const selections = [{ capabilityName: "image.generate" as const, providerId: image.provider_id,
+      providerPluginId: image.provider_plugin_id, modelId: image.model_id }];
+    const transport = client({ schema_version: 1, options: [image] });
+    const reader = createOnboardingOperations(transport).listNativeToolOptions!;
+    await reader({ selections });
+    expect(transport.post).toHaveBeenCalledExactlyOnceWith("/api/v1/onboarding/native-tool-options/query",
+      expect.objectContaining({ body: { selections: [image] } }));
+    await expect(reader({ selections: [...selections, ...selections] })).rejects.toThrow();
+    expect(transport.post).toHaveBeenCalledOnce();
+    const wrong = client({ schema_version: 1, options: [{ ...image, provider_plugin_id: "different" }] });
+    await expect(createOnboardingOperations(wrong).listNativeToolOptions!({ selections })).rejects.toThrow();
+  });
   test("reads exact provider targets without saving a selection or granting access", async () => {
     const transport = client({ schema_version: 1, options: [image, {
       ...image, capability_name: "web.search", provider_id: "independent.search", model_id: "search-v1",
@@ -36,7 +49,7 @@ describe("native image and web role options", () => {
       { capabilityName: "web.search", providerId: "independent.search", providerPluginId: "fixture.provider", modelId: "search-v1", compatibility: "supported", checkScopeDigest: null },
     ]);
     expect(transport.post).toHaveBeenCalledExactlyOnceWith("/api/v1/onboarding/native-tool-options/query", {
-      body: {}, signal, maxResponseBytes: 1_048_576,
+      headers: { Accept: "application/json; profile=tool-model-evidence" }, body: {}, signal, maxResponseBytes: 1_048_576,
     });
     expect(transport.get).not.toHaveBeenCalled();
     expect(transport.put).not.toHaveBeenCalled();
@@ -45,6 +58,9 @@ describe("native image and web role options", () => {
 
   test.each([
     { schema_version: 2, options: [] },
+    { schema_version: 1, options: [{ ...image, evidence: "suggested", compatibility: "supported" }] },
+    { schema_version: 1, options: [{ ...image, evidence: "checked", compatibility: "unverified" }] },
+    { schema_version: 1, options: [{ ...image, evidence: "guessed" }] },
     { schema_version: 1, options: [image, image] },
     { schema_version: 1, options: [image], secret: "private" },
     { schema_version: 1, options: [{ ...image, capability_name: "model.infer" }] },
@@ -125,7 +141,7 @@ describe("native tool catalogue pages", () => {
     expect(second.options).toHaveLength(1);
     expect(second.nextCursor).toBeNull();
     expect(transport.post).toHaveBeenLastCalledWith("/api/v1/onboarding/native-tool-options/query", {
-      body: { cursor }, signal: undefined, maxResponseBytes: 1_048_576,
+      headers: { Accept: "application/json; profile=tool-model-evidence" }, body: { cursor }, signal: undefined, maxResponseBytes: 1_048_576,
     });
   });
   test.each(["invalid", `${catalogDigest}:0`, `${catalogDigest}:1`, `${catalogDigest}:0256`, `${catalogDigest}:2147483648`])(

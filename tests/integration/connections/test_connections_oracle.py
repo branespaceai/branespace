@@ -109,6 +109,30 @@ class OracleConnectionTests(OracleFixture, unittest.TestCase):
             self.assertEqual(current, updated)
             self.assertGreater(current_revision, revision)
 
+    def test_catalog_reader_matches_each_saved_account_to_its_own_latest_event(self):
+        with self.connections() as session:
+            accounts = []
+            for name in ("Local model", "Hosted model", "Image model", "Cloud account"):
+                record = self.create(session, connection_id=new_connection_id(), display_name=name)
+                accounts.append((record, session.events.head_sequence()))
+            for index in (3, 0, 3):
+                record, _ = accounts[index]
+                updated = session.lifecycle.update(
+                    **(self.snapshot | {
+                        "connection_id": record.connection_id,
+                        "display_name": record.display_name + " updated",
+                    }),
+                    origin=self.origin,
+                    actor_id="local.node.operator",
+                )
+                accounts[index] = (updated, session.events.head_sequence())
+                with session.transactions.transaction():
+                    for expected, revision in reversed(accounts):
+                        current = session.connections.get_active_with_event_revision(
+                            expected.connection_id
+                        )
+                        self.assertEqual(current, (expected, revision))
+
     def test_disable_delete_and_repetition_never_reactivate(self):
         with self.connections() as session:
             created = self.create(session)

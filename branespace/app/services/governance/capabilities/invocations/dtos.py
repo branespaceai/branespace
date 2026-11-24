@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 
 @dataclass(frozen=True)
@@ -25,6 +29,9 @@ class CapabilityProviderInvocationResult:
     response_error: str | None
     _storage_provider: Any | None = field(default=None, repr=False, compare=False, kw_only=True)
     _storage_history: Any | None = field(default=None, repr=False, compare=False, kw_only=True)
+    _open_trace_storage: Callable[[Path], AbstractContextManager[ConversationStorageProvider]] | None = field(
+        default=None, repr=False, compare=False, kw_only=True,
+    )
     _direct_resource_invocation: bool = field(
         default=False, repr=False, compare=False, kw_only=True
     )

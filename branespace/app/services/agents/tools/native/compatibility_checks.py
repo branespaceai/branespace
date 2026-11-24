@@ -37,6 +37,11 @@ from branespace.kernel.services.permissions.native_tool_checks import (
     NativeToolCheckReservation,
 )
 
+from .check_reporting import (
+    CHECK_REJECTION_STATES,
+    UNCERTAIN_TRANSPORT_CODES,
+    check_result_reporter,
+)
 from .check_scope import (
     native_tool_check_route,
     native_tool_check_scope,
@@ -250,7 +255,12 @@ def check_native_tool_compatibility(
             ):
                 raise ValueError("native tool check response invalid")
 
+        report_failure, report_unsettled_rejection = check_result_reporter(
+            home=app_home, storage_provider=storage_provider, history=history, envelope=envelope,
+            connection_type_id=route.authority.connection_type_id,
+        )
         result = _invoke_provider_handler_membrane(
+            _operational_result_reporter=report_failure,
             storage_provider=storage_provider,
             preparation=preparation,
             request_envelope=envelope,
@@ -270,11 +280,16 @@ def check_native_tool_compatibility(
         del result
         if state == "supported" and not authorized():
             state = "not_confirmed"
-        with storage_provider.session() as session, session.transaction() as transaction_scope:
-            session.history.require_current(history, scope=transaction_scope)
-            return session.native_tool_checks.settle(
-                operation_id, digest, state, transaction_scope=transaction_scope
-            )["state"]
+        try:
+            with storage_provider.session() as session, session.transaction() as transaction_scope:
+                session.history.require_current(history, scope=transaction_scope)
+                receipt = session.native_tool_checks.settle(
+                    operation_id, digest, state, transaction_scope=transaction_scope
+                )
+            return receipt["state"]
+        except Exception:
+            report_unsettled_rejection(digest)
+            raise
     except Exception:
         # Once reservation commits, lack of a terminal receipt must never invite replay.
         return "outcome_unknown" if consumed else "unavailable"
@@ -283,14 +298,11 @@ def check_native_tool_compatibility(
 def _check_state(result):
     if result.invocation_state == "succeeded":
         return "supported"
-    if result.invocation_state == "outcome_unknown" or result.provider_error_reason in (
-        "timeout",
-        "transport_failed",
+    if (
+        result.invocation_state in ("outcome_unknown", "response_invalid")
+        or result.provider_error_reason in UNCERTAIN_TRANSPORT_CODES
     ):
         return "outcome_unknown"
-    if result.invocation_state == "authority_denied" or result.provider_error_reason in (
-        "access_denied",
-        "authentication_failed",
-    ):
+    if result.invocation_state == "authority_denied":
         return "access_denied"
-    return "not_confirmed"
+    return CHECK_REJECTION_STATES.get(result.provider_error_reason, "not_confirmed")

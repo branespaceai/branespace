@@ -31,6 +31,7 @@ from branespace.app.services.extensions.management.lifecycle import (
     enable_plugin,
     install_plugin,
     preflight_plugins,
+    uninstall_plugin,
 )
 from branespace.app.services.extensions.management.lifecycle import (
     PluginLifecycleIdentityConflict as AppPluginLifecycleIdentityConflict,
@@ -493,7 +494,7 @@ class AppPluginLifecycleCommand:
         expected_lifecycle_state: str | None,
     ) -> PluginLifecycleChangeProjection:
         return self._change(
-            enable=True,
+            command=enable_plugin,
             plugin_id=plugin_id,
             expected_source_version=expected_source_version,
             expected_source_manifest_digest=expected_source_manifest_digest,
@@ -511,7 +512,25 @@ class AppPluginLifecycleCommand:
         expected_lifecycle_state: str | None,
     ) -> PluginLifecycleChangeProjection:
         return self._change(
-            enable=False,
+            command=disable_plugin,
+            plugin_id=plugin_id,
+            expected_source_version=expected_source_version,
+            expected_source_manifest_digest=expected_source_manifest_digest,
+            expected_lifecycle_version=expected_lifecycle_version,
+            expected_lifecycle_state=expected_lifecycle_state,
+        )
+
+    def uninstall(
+        self,
+        *,
+        plugin_id: str,
+        expected_source_version: str | None,
+        expected_source_manifest_digest: str | None,
+        expected_lifecycle_version: str | None,
+        expected_lifecycle_state: str | None,
+    ) -> PluginLifecycleChangeProjection:
+        return self._change(
+            command=uninstall_plugin,
             plugin_id=plugin_id,
             expected_source_version=expected_source_version,
             expected_source_manifest_digest=expected_source_manifest_digest,
@@ -522,14 +541,13 @@ class AppPluginLifecycleCommand:
     def _change(
         self,
         *,
-        enable: bool,
+        command,
         plugin_id: str,
         expected_source_version: str | None,
         expected_source_manifest_digest: str | None,
         expected_lifecycle_version: str | None,
         expected_lifecycle_state: str | None,
     ) -> PluginLifecycleChangeProjection:
-        command = enable_plugin if enable else disable_plugin
         try:
             result = self._lifecycle_admission.change_plugin(
                 command,
@@ -900,6 +918,7 @@ class AppPluginSettingsService:
         *,
         plugin_id: str,
         expected_revision: str | None,
+        expected_manifest_digest: str | None = None,
         settings: Mapping[str, Any],
     ) -> PluginSettingsProjection:
         try:
@@ -910,6 +929,7 @@ class AppPluginSettingsService:
                 plugin_id=plugin_id,
                 settings=settings,
                 expected_revision=expected_revision,
+                expected_manifest_digest=expected_manifest_digest,
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 actor_id=None,
                 runtime_snapshot=current_runtime_loading_result(self._runtime_snapshot),

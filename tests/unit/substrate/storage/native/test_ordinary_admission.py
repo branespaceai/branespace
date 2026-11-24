@@ -267,6 +267,27 @@ class OracleStagedAdmissionTests(unittest.TestCase):
     def audit(self, count, **values):
         return self.record("storage_locator_audit", position=count, **values)
 
+    def test_queue_snapshot_and_claim_bind_each_parts_deletion_scope_independently(self):
+        from branespace.data_layer.agent_custody.inputs.personal_reads import input_query
+        from branespace.data_layer.agent_custody.inputs.snapshot import queue_heads_query
+        from branespace.data_layer.agent_custody.turns.graph import _Native
+        from branespace.kernel.domain.governance.identity import PrincipalScope
+
+        native = _Native("oracle")
+        session_id = str(uuid4())
+        principal = PrincipalScope(str(uuid4()), str(uuid4()))
+        heads_sql, heads = queue_heads_query(native, session_id, principal, True, "NULL")
+        for claim in (False, True):
+            with self.subTest(claim=claim):
+                ctes, selection, _, inputs, _ = input_query(
+                    native, principal, (), session_id, joined_links=True, include_claim_command=claim,
+                )
+                self.assertTrue(heads.keys().isdisjoint(inputs), heads.keys() & inputs.keys())
+                for sql, bindings in ((heads_sql, heads), (ctes + selection, inputs)):
+                    for value in (principal.principal_id, principal.private_space_id):
+                        (key,) = [name for name, bound in bindings.items() if bound == value]
+                        self.assertIn(native.bind(key), sql)
+
     def test_duplicate_locators_and_raw_payload_survive_one_read_for_decoder_rejection(self):
         key = str(uuid4())
         payload = self.record(key=key, storage_e_id=key, storage_e_payload_json='{"x":1,"x":2}')

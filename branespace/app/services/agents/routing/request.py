@@ -24,6 +24,22 @@ def routed_parent_id(route, original_key, prefix):
         return None
 
 
+def text_only_image_handoff(command):
+    """Reduce only validated image selectors. The reserved request keeps its original digest."""
+    from branespace.kernel.domain.agents.sessions.session_turns import (
+        AgentSessionTurnAttachment,
+        validate_agent_session_turn_attachments,
+    )
+
+    attachments = validate_agent_session_turn_attachments(
+        tuple(AgentSessionTurnAttachment(**item) for item in command["attachments"]),
+        attachment_egress_confirmed=command["attachment_egress_confirmed"],
+    )
+    if attachments and all(item.media_type.startswith("image/") for item in attachments):
+        return {**command, "attachments": [], "attachment_egress_confirmed": False}
+    return None
+
+
 def routing_request(
     *,
     session_id,

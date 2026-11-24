@@ -50,6 +50,57 @@ describe("SystemPluginsPanel dense inventory projection", () => {
     expect(onAction).not.toHaveBeenCalled();
   });
 
+  test("the first mouse press keeps focus in the card menu when WebKit would focus Settings", async () => {
+    const host = document.createElement("div");
+    host.tabIndex = -1;
+    host.setAttribute("role", "dialog");
+    document.body.append(host);
+    renderPanel(host, inventory([plugin(0, { installed: true })]));
+    const trigger = buttonByAriaLabel(host, "Actions and details for Plugin 0");
+    openMenu(host, "Plugin 0");
+    const mouseDown = new MouseEvent("mousedown", { button: 0, bubbles: true, cancelable: true });
+    if (trigger.dispatchEvent(mouseDown)) host.focus();
+    trigger.dispatchEvent(new PointerEvent("pointerup", { pointerType: "mouse", bubbles: true }));
+    trigger.click();
+    expect(mouseDown.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(trigger.getAttribute("aria-expanded")).toBe("true"));
+    expect(host.querySelector('[role="menu"]')).not.toBeNull();
+  });
+
+  test.each(["Enter", " ", "ArrowDown"])("opens the card menu at its first item with %j", async (key) => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    renderPanel(host, inventory([plugin(0, { installed: true })]));
+    const trigger = buttonByAriaLabel(host, "Actions and details for Plugin 0");
+    trigger.focus();
+    trigger.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+    await vi.waitFor(() => {
+      expect(trigger.getAttribute("aria-expanded")).toBe("true");
+      expect(document.activeElement?.textContent).toBe("Open details");
+    });
+  });
+
+  test("uninstall from the card or details requires confirmation for the chosen installation", async () => {
+    const host = document.createElement("div");
+    document.body.append(host);
+    const target = { ...plugin(0, { installed: true }), name: "Shumbark Studio 3D scenes", lifecycleState: "disabled" };
+    const studio = { ...plugin(1, { installed: true }), name: "Shumbark Studio 3D" };
+    const onAction = vi.fn();
+    renderPanel(host, inventory([target, studio]), onAction);
+    openMenu(host, target.name);
+    selectMenuItem(document, "Uninstall");
+    const prompt = () => document.querySelector<HTMLElement>('[role="alertdialog"]');
+    await vi.waitFor(() => expect(prompt()?.textContent).toContain("Uninstall Shumbark Studio 3D scenes?"));
+    expect(prompt()?.textContent).toContain("saved content");
+    button(prompt()!, "Cancel").click();
+    expect(onAction).not.toHaveBeenCalled();
+    buttonByAriaLabel(host, "Open details for Shumbark Studio 3D scenes").click();
+    button(document.querySelector(".plugin-detail-dialog")!, "Uninstall").click();
+    await vi.waitFor(() => expect(prompt()).not.toBeNull());
+    button(prompt()!, "Uninstall").click();
+    expect(onAction.mock.calls).toEqual([[target, "uninstall"]]);
+  });
+
   test("opens the exact requested plugin lifecycle details without disabling it", async () => {
     const host = document.createElement("div");
     document.body.append(host);

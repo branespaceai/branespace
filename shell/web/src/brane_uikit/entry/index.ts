@@ -37,6 +37,7 @@ export { Accordion } from "../components/disclosure/accordion/accordion";
 export { Collapsible } from "../components/disclosure/collapsible/collapsible";
 export { Tooltip } from "../components/overlays/tooltip/tooltip";
 export { Popover } from "../components/overlays/popover/popover";
+export { DialogMenuTrigger } from "../components/overlays/menu/dialog-menu-trigger";
 export { DropdownMenu, ContextMenu } from "../components/overlays/menu/menu";
 export { Dialog, AlertDialog } from "../components/overlays/dialog/dialog";
 export { DialogWindow, type DialogWindowProps } from "../components/overlays/dialog/dialog-window";

@@ -71,6 +71,7 @@ describe("plugin lifecycle trusted route client", () => {
       operations.installPlugin,
       operations.enablePlugin,
       operations.disablePlugin,
+      operations.uninstallPlugin,
       operations.activatePlugin,
     ]) {
       await expect(operation({ plugin: projection() })).rejects.toMatchObject({
@@ -81,6 +82,24 @@ describe("plugin lifecycle trusted route client", () => {
         message: PLUGIN_AGENT_ACTIVITY_MESSAGE,
       });
     }
+  });
+
+  test("uninstalls the reviewed lifecycle identity and rejects contradictory removal receipts", async () => {
+    const plugin = projection();
+    const receipt = { plugin_id: plugin.pluginId, name: plugin.name, version: plugin.lifecycleVersion,
+      state: null, changed: true, enabled: false, runtime_reconciliation: "not_required" };
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue(receipt);
+    const remove = createPluginLifecycleOperations(routeClient(post)).uninstallPlugin;
+    await expect(remove({ plugin })).resolves.toMatchObject({ operation: "uninstall", state: null });
+    expect(post).toHaveBeenCalledWith(`/api/v1/plugins/${plugin.pluginId}/uninstall`, expect.objectContaining({
+      body: { expected_source_version: plugin.sourceVersion, expected_source_manifest_digest: plugin.sourceManifestDigest,
+        expected_lifecycle_version: plugin.lifecycleVersion, expected_lifecycle_state: plugin.lifecycleState },
+    }));
+    for (const wrong of [{ state: "disabled" }, { changed: false }, { enabled: true }, { version: "2.0.0" }]) {
+      post.mockResolvedValueOnce({ ...receipt, ...wrong });
+      await expect(remove({ plugin })).rejects.toBeInstanceOf(TypeError);
+    }
+    expect(post).toHaveBeenCalledTimes(5);
   });
 
   test("echoes the exact catalog identity to the dedicated operation route", async () => {

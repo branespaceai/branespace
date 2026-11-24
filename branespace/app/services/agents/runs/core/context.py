@@ -95,6 +95,8 @@ class AgentRunConversationHistorySource:
     truncated: bool
     context_owner: object | None = field(default=None, kw_only=True, repr=False, compare=False)
 
+    reasoning_effort: str | None = field(default=None, kw_only=True, repr=False, compare=False)
+
     # Inert selectors for the answer writer. No message bytes or database lifetime cross the worker.
     selected_turns: tuple[ConversationHistoryTurnCandidate, ...] = field(default=(), kw_only=True, repr=False, compare=False)
 
@@ -346,6 +348,8 @@ class BoundModelAttemptController:
                     attempt = self._host_attempt(payload, context_layout=layout)
                     if attempt.terminal_event is not None:
                         self._history_message_ids = ()
+                elif self._history_source_value is not None and self._history_source_value.reasoning_effort is not None:
+                    attempt = self._host_attempt(payload, reasoning_effort=self._history_source_value.reasoning_effort)
                 else:
                     attempt = self._host_attempt(payload)
                 if not isinstance(attempt, AgentRunBoundModelAttemptResult):

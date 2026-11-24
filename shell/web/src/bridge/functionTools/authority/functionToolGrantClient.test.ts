@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { GRANT_REVIEW } from "../../../../test-support/functionToolGrants";
+import { GRANT_PROFILE, GRANT_REVIEW } from "../../../../test-support/functionToolGrants";
 import {
   PRESET_ID,
   REVISION,
@@ -63,6 +63,77 @@ const mutation = (operation: string) => ({
 });
 
 describe("captured function-tool grants", () => {
+  test("an older Core reports only the last explicit review for the same presenter, profile revision and limits", async () => {
+    const { operations, client, presenter } = bridge();
+    const inspect = operations.inspectFunctionToolAccessStatus!;
+    const missingRoute = new ApiClientError("fixed", "http", 404, "Not Found");
+    client.get.mockRejectedValue(missingRoute);
+    await expect(inspect(query)).resolves.toEqual({ lastReviewedPending: null });
+    expect(client.get).toHaveBeenCalledTimes(1);
+    expect(client.get.mock.calls[0]![1].errorDetails[404]).toEqual(["Not Found"]);
+    client.get.mockResolvedValueOnce(wire(GRANT_REVIEW));
+    await operations.inspectFunctionToolGrants({ ...query, profile: GRANT_PROFILE });
+    await expect(inspect(query)).resolves.toEqual({ lastReviewedPending: 4 });
+    client.post.mockResolvedValueOnce(mutation("authorize_all"));
+    await operations.authorizeFunctionToolGrants({ ...command, snapshotId: GRANT_REVIEW.grantRequirementsSnapshotId });
+    await expect(inspect(query)).resolves.toEqual({ lastReviewedPending: 0 });
+    await expect(inspect({ ...query, computerAllowance: 2 })).resolves.toEqual({ lastReviewedPending: null });
+    await expect(inspect({ ...query, expectedRevision: `rev_${"5".repeat(32)}` })).resolves.toEqual({ lastReviewedPending: null });
+    presenter.mockReturnValue(UUID("c"));
+    await expect(inspect(query)).resolves.toEqual({ lastReviewedPending: null });
+    presenter.mockReturnValue(GRANT_REVIEW.presenterSessionId);
+    client.post.mockRejectedValueOnce(new Error("interrupted"));
+    await expect(operations.revokeFunctionToolGrant({ ...command, requirementId: UUID("1"), expectedGrantRevision: 1 })).rejects.toThrow();
+    await expect(inspect(query)).resolves.toEqual({ lastReviewedPending: null });
+    client.get.mockResolvedValueOnce(wire(GRANT_REVIEW));
+    await operations.inspectFunctionToolGrants({ ...query, profile: GRANT_PROFILE });
+    for (const error of [new ApiClientError("fixed", "http", 404), new ApiClientError("fixed", "http", 403), new ApiClientError("fixed", "http", 503)]) {
+      client.get.mockRejectedValueOnce(error);
+      await expect(inspect(query)).rejects.toBe(error);
+    }
+    await expect(inspect(query)).resolves.toEqual({ lastReviewedPending: null });
+    expect(client.post).toHaveBeenCalledTimes(2);
+  });
+  test("an unmatched review, duplicate approval or a review superseded by a mutation cannot confirm legacy readiness", async () => {
+    const { client, operations } = bridge();
+    const inspect = operations.inspectFunctionToolAccessStatus!;
+    client.get.mockRejectedValue(new ApiClientError("fixed", "http", 404, "Not Found"));
+    const review = { ...query, profile: GRANT_PROFILE };
+    client.get.mockResolvedValueOnce(wire({ ...GRANT_REVIEW, computerSelectionId: `sha256:${"3".repeat(64)}` }));
+    await operations.inspectFunctionToolGrants(review);
+    await expect(inspect(query)).resolves.toEqual({ lastReviewedPending: null });
+    client.get.mockResolvedValueOnce(wire(GRANT_REVIEW));
+    await operations.inspectFunctionToolGrants(review);
+    client.post.mockResolvedValueOnce({ ...mutation("authorize_all"), duplicate: true });
+    await operations.authorizeFunctionToolGrants({ ...command, snapshotId: GRANT_REVIEW.grantRequirementsSnapshotId });
+    await expect(inspect(query)).resolves.toEqual({ lastReviewedPending: null });
+    let finish!: (value: unknown) => void;
+    client.get.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    const reading = operations.inspectFunctionToolGrants(review);
+    await Promise.resolve();
+    client.post.mockResolvedValueOnce(mutation("revoke"));
+    await operations.revokeFunctionToolGrant({ ...command, requirementId: UUID("1"), expectedGrantRevision: 1 });
+    finish(wire(GRANT_REVIEW));
+    await reading;
+    await expect(inspect(query)).resolves.toEqual({ lastReviewedPending: null });
+  });
+  test("reads only the pending count for this presenter, revision and computer limits", async () => {
+    const { client, presenter, operations } = bridge();
+    const response = { preset_id: PRESET_ID, preset_revision: REVISION, presenter_session_id: presenter(),
+      computer_allowance: query.computerAllowance, delegation_lifetime_seconds: query.delegationLifetimeSeconds, pending_permissions: 0 };
+    const inspect = operations.inspectFunctionToolAccessStatus!;
+    client.get.mockResolvedValue(response);
+    await expect(inspect(query)).resolves.toBe(0);
+    expect(client.get.mock.calls[0]![0]).toContain(`/${PRESET_ID}/access-status?expected_revision=${REVISION}`);
+    for (const mismatch of [{ preset_id: "other" }, { preset_revision: "old" }, { presenter_session_id: UUID("c") },
+      { computer_allowance: 0 }, { delegation_lifetime_seconds: 0 }, { pending_permissions: -1 }, { grant_requirements_snapshot_id: "extra" }]) {
+      client.get.mockResolvedValueOnce({ ...response, ...mismatch });
+      await expect(inspect(query)).rejects.toThrow();
+    }
+    client.get.mockRejectedValueOnce(new ApiClientError("fixed", "http", 409, "profile_catalog_expired"));
+    await expect(inspect(query)).rejects.toBeInstanceOf(FunctionToolCatalogReadinessError);
+    expect(client.post).not.toHaveBeenCalled();
+  });
   test("classifies exact catalog expiry without starting discovery or a grant command", async () => {
     const { client, operations } = bridge();
     client.get.mockRejectedValueOnce(new ApiClientError("fixed", "http", 409, "profile_catalog_expired"));

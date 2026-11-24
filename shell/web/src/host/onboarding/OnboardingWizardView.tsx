@@ -9,11 +9,9 @@ import type {
   OnboardingSnapshot,
 } from "../../contracts/onboarding/onboarding";
 import type { PluginRegistryOperations } from "../../contracts/plugins/pluginRegistry";
-import type { RelevanceAuthorizationFocus, RelevanceAuthorizationOperations } from "../../contracts/relevance/relevanceAuthorizations";
-import { authorityGrantLabel } from "../../modules/agentic/profiles/presentation";
-import { SystemRelevancePermissionsPanel } from "../permissions/SystemRelevancePermissionsPanel";
-import { egressLabel } from "../permissions/RelevancePermissionPresentation";
-import type { OnboardingProfileAuthorization } from "./onboardingHelpers";
+import { OnboardingPermissionFooter, OnboardingPermissionsStep } from "./wizard/OnboardingPermissionsStep";
+import type { OnboardingPermissionReview } from "./wizard/onboardingPermissionReview";
+import type { OnboardingProfileAuthorization } from "./wizard/onboardingHelpers";
 import { SetupStatus } from "./OnboardingStatus";
 import { RegistryManager } from "../system/plugins/registries/RegistryManager";
 import type { RegistryContinueAction } from "../system/plugins/registries/registryManagerController";
@@ -78,12 +76,9 @@ export interface OnboardingWizardViewModel {
   readonly complete: () => Promise<void>;
   readonly reviewPermissions: () => void;
   readonly profileAuthorization: OnboardingProfileAuthorization;
-  readonly permissionsReady: Accessor<boolean>;
-  readonly relevanceAuthorizations: Accessor<RelevanceAuthorizationOperations | undefined>;
-  readonly relevanceFocus: Accessor<RelevanceAuthorizationFocus | undefined>;
+  readonly permissionReview: OnboardingPermissionReview;
+  readonly clearPermissionNotice: () => void;
   readonly moduleName?: (pluginId: string) => string | undefined;
-  readonly onRelevanceReadinessChanged: (state: { ready: boolean; busy: boolean }) => void;
-  readonly onAuthorizationChanged: () => void;
 }
 
 interface OnboardingWizardViewProps {
@@ -98,8 +93,10 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
   const [managed, setManaged] = createSignal(false);
   createEffect(() => { if (!model.expanded()) setManaged(false); });
   return (
-    <DialogWindow class="onboarding" open={model.expanded()} size="wide" fill
-      title="branespace.ai setup - onboarding Wizard" titleId="onboarding-title"
+    <DialogWindow class={model.activeStep() === 4 ? "onboarding onboarding--permissions" : "onboarding"}
+      open={model.expanded()} size={model.activeStep() === 4 ? "medium" : "wide"} fill
+      title={model.activeStep() === 4 ? "Branespace setup" : "branespace.ai setup - onboarding Wizard"} titleId="onboarding-title"
+      headerActions={<Show when={model.activeStep() === 4}><span class="br-caption">Step 5 of 5</span></Show>}
       closeLabel="Close" closeDisabled={model.busy()} dismissOnOutside={false} onClose={model.close}
       initialFocus={() => document.getElementById("onboarding-title") ?? undefined}
       titleAccessory={<UiTooltip material="glass" label="Set up Branespace in five steps: choose where to discover plugins, connect a provider and model for Agent responses, choose a separate provider and model for semantic search, review and save your defaults, then explicitly authorize their permissions. Next checks your chosen registry and lets you confirm its identity before it is saved. The Branespace app includes the starter plugins; choosing a registry does not install additional plugins. You can change model defaults later in Settings.">
@@ -137,7 +134,9 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
           <Show when={!managed()} fallback={<div class="onboarding__footer">
             <span>Managed workspace<small>Optional connection</small></span>
             <div><Button variant="secondary" onClick={() => setManaged(false)}>Continue personal Core setup</Button></div>
-          </div>}><WizardFooter model={model} /></Show>
+          </div>}><Show when={model.activeStep() === 4} fallback={<WizardFooter model={model} />}>
+            <OnboardingPermissionFooter model={model} />
+          </Show></Show>
         </div>
       }>
       <Show when={model.expanded()}>
@@ -176,7 +175,7 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
                 <Show when={!managed()}><p class="br-caption">Personal uses this Core’s selected database. No braneID account is needed.</p></Show>
               </section>
               <Show when={managed()}>
-                <SystemManagedWorkspacesPanel operations={props.managedContexts} active={model.expanded() && managed()} cancelOnDispose />
+                <SystemManagedWorkspacesPanel operations={props.managedContexts} active={model.expanded() && managed()} onboarding />
               </Show>
             </Show>
             <Show when={!managed()}>
@@ -190,7 +189,7 @@ export function OnboardingWizardView(props: OnboardingWizardViewProps) {
                 </>
               )}
             </Show>
-            <Show when={model.activeStep() === 4}><PermissionsStep model={model} /></Show>
+            <Show when={model.activeStep() === 4}><OnboardingPermissionsStep model={model} /></Show>
             <MissingPluginSources model={model} />
             </Show>
           </div>
@@ -402,58 +401,6 @@ function ReviewStep(props: {
   );
 }
 
-function PermissionsStep(props: { model: OnboardingWizardViewModel }) {
-  const model = props.model;
-  const profile = model.profileAuthorization;
-  return <section class="onboarding__panel" aria-labelledby="onboarding-step-permissions">
-    <StepHeading id="onboarding-step-permissions" step="Step 5 of 5" title="Authorize your setup"
-      description="Your defaults are saved. Review the conversation profile, then the conversation relevance and semantic indexing permissions below. Each permission remains separately revocable." />
-    <section aria-label="Default conversation profile permissions">
-      <h4>Conversation profile</h4>
-      <p>Allows the selected model to use prior requests (including failed and cancelled turns), completed replies, and the memory and optional tools listed below. Context compaction retains private summaries in your selected database and makes separate, potentially billable summary calls to the selected model. Authorizing does not send a prompt. Selected files may need additional authorization when attached.</p>
-      <Show when={profile.error()}>{text => <UiAlert severity="error">{text()}</UiAlert>}</Show>
-      <Show when={profile.busy()}><UiLoadingIndicator label="Checking current profile permissions…" variant="linear" /></Show>
-      <Show when={profile.authority()}>{authority => <>
-        <UiKeyValueTable label="Conversation profile permissions" compact>
-          <tr><th scope="row">Profile</th><td>{profile.name()}</td></tr>
-          <tr><th scope="row">Model</th><td>{authority().modelId}</td></tr>
-          <tr><th scope="row">Provider</th><td>{authority().modelProviderId}</td></tr>
-          <tr><th scope="row">Data sharing</th><td>{egressLabel(authority().dataEgressClass)}</td></tr>
-          <For each={authority().requiredGrants}>{grant => <tr>
-            <th scope="row">{authorityGrantLabel(grant.kind)}</th>
-            <td>{grant.state}<Show when={"providerId" in grant}>{"providerId" in grant ? ` · ${grant.providerId} · ${grant.modelId} · ${egressLabel(grant.dataEgressClass)}` : ""}</Show></td>
-          </tr>}</For>
-        </UiKeyValueTable>
-        <p>These grants permit the exact recipients above to process the corresponding conversation or memory material. They persist until revoked or their bindings change.</p>
-        <Accordion class="br-accordion" collapsible>
-          <Accordion.Item class="br-accordion__item" value="profile-scope">
-            <Accordion.Header class="br-accordion__heading">
-              <Accordion.Trigger class="br-accordion__trigger">Exact profile scope<Icon name="plus" /></Accordion.Trigger>
-            </Accordion.Header>
-            <Accordion.Content class="br-accordion__content"><UiKeyValueTable label="Exact profile grants" compact>
-              <tr><th scope="row">Binding</th><td><code>{authority().bindingDigest}</code></td></tr>
-              <For each={authority().requiredGrants}>{grant => <tr><th scope="row">{authorityGrantLabel(grant.kind)}</th><td><code>{grant.authorityScopeDigest}</code></td></tr>}</For>
-            </UiKeyValueTable></Accordion.Content>
-          </Accordion.Item>
-        </Accordion>
-      </>}</Show>
-      <div class="br-dialog__actions">
-        <UiAsyncButton variant="secondary" disabled={model.busy()} onClick={() => profile.refresh()}>Refresh profile permissions</UiAsyncButton>
-        <Show when={profile.authority() && !profile.ready()}><UiAsyncButton variant="primary" disabled={model.busy()} onClick={profile.authorize}>Authorize conversation profile</UiAsyncButton></Show>
-        <Show when={profile.ready()}><span role="status">Conversation profile authorized</span></Show>
-      </div>
-    </section>
-    <h4>Related items and semantic indexing</h4>
-    <p>Review both categories. Embedding model access and permission to index each source are separate decisions. Indexing can begin in the background once authorized.</p>
-    <SystemRelevancePermissionsPanel active={model.expanded()} authorityAvailable={model.relevanceAuthorizations() !== undefined}
-      operations={model.relevanceAuthorizations()} focus={model.relevanceFocus()} moduleName={model.moduleName}
-      onReadinessChanged={model.onRelevanceReadinessChanged} onAuthorizationChanged={model.onAuthorizationChanged} />
-    <UiAlert severity={model.permissionsReady() ? "success" : "info"} role="status">
-      {model.permissionsReady() ? "The profile and semantic permissions are authorized. Finish setup to start chatting. Related items become available as indexing completes."
-        : "Finish setup becomes available after the permissions above are authorized. You can also close setup and finish these decisions later; the affected features will remain unavailable."}
-    </UiAlert>
-  </section>;
-}
 
 function WizardFooter(props: { model: OnboardingWizardViewModel }) {
   const model = props.model;
@@ -475,7 +422,7 @@ function WizardFooter(props: { model: OnboardingWizardViewModel }) {
         >
           Back
         </Button>
-        <Show when={model.activeStep() === 4} fallback={<Show
+        <Show
           when={model.activeStep() === 3}
           fallback={
             <Button variant="primary"
@@ -498,8 +445,6 @@ function WizardFooter(props: { model: OnboardingWizardViewModel }) {
           >
             Save and review permissions
           </UiAsyncButton>
-        </Show>}>
-          <UiAsyncButton variant="primary" disabled={model.busy() || !model.permissionsReady()} onClick={model.complete}>Finish setup</UiAsyncButton>
         </Show>
       </div>
     </div>

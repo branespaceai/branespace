@@ -15,8 +15,20 @@ test("an accepted turn arms outcome observation before the summary revision catc
   const { alerts, desktop } = fixture();
   alerts.summary("live", base);
   alerts.summary("live", { ...running, revision: base.revision });
-  alerts.summary("live", { ...running, revision: 3, activeTurnId: null, activeTurnState: null, latestTurnState: "completed" });
+  alerts.summary("live", { ...running, revision: 3, activeTurnId: null, activeTurnState: null, latestTurnState: "failed" });
   expect(desktop.show).toHaveBeenCalledOnce();
+});
+
+test("a successful reply closes its approval alert and stays quiet", () => {
+  const { alerts, desktop } = fixture();
+  const completed = { ...running, revision: 3, activeTurnId: null, activeTurnState: null, latestTurnState: "completed" as const };
+  alerts.summary("history", completed);
+  alerts.summary("live", running);
+  alerts.approval("live", true);
+  alerts.summary("live", completed);
+  alerts.summary("live", { ...completed, revision: 4 });
+  expect(desktop.show).toHaveBeenCalledExactlyOnceWith("live:approval", "approval", expect.any(Function));
+  expect(desktop.close).toHaveBeenCalledWith("live:approval");
 });
 
 test("approval waits deduplicate repeats and rearm after resolution", () => {
@@ -30,7 +42,7 @@ test("approval waits deduplicate repeats and rearm after resolution", () => {
   alerts.dispose(); alerts.approval("three", true); expect(desktop.show).toHaveBeenCalledTimes(3);
 });
 
-test.each(["completed", "failed", "cancelled", "outcome_unknown"] as const)("notifies only an observed %s transition, never historical or stale state", state => {
+test.each(["failed", "cancelled", "outcome_unknown"] as const)("notifies only an observed %s transition, never historical or stale state", state => {
   const { alerts, desktop } = fixture();
   const terminal = { ...running, revision: 3, activeTurnId: null, activeTurnState: null, latestTurnState: state };
   alerts.summary("history", terminal); expect(desktop.show).not.toHaveBeenCalled();

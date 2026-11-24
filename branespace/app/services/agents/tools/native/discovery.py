@@ -20,7 +20,10 @@ from .check_scope import (
     native_tool_check_scope,
     require_captured_connection,
 )
-from .provider_options import read_agent_tool_candidates, select_agent_tool_provider_route
+from .provider_options import (
+    read_agent_tool_candidates,
+    select_agent_tool_provider_route,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,6 +34,8 @@ class NativeToolCandidate:
     model_id: str
     compatibility: str
     check_scope_digest: str | None
+    evidence: str = "declared"
+    catalog_provider_id: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +46,7 @@ class NativeToolCandidatePage:
 
 
 _PAGE_SIZE = 256
+_EVIDENCE_ORDER = {"checked": 0, "declared": 1, "suggested": 2, "account": 3}
 _MAX_PAGE_OFFSET = 2_147_483_392
 _CURSOR_PATTERN = re.compile(r"(sha256:[0-9a-f]{64}):([1-9][0-9]{0,9})")
 
@@ -128,8 +134,22 @@ def account_models(
 
 
 def discover_native_tool_options(
-    *, storage_provider, app_home, source_roots, mounted_runtime, vault=None, cursor=None
+    *,
+    storage_provider,
+    app_home,
+    source_roots,
+    mounted_runtime,
+    vault=None,
+    cursor=None,
+    include_evidence=False,
+    selections=(),
 ):
+    # The profile editor can read provider-declared metadata and local receipts for
+    # its exact saved pairs without enumerating an authenticated account catalog.
+    saved = {
+        (item["capability_name"], item["provider_plugin_id"], item["provider_id"]): item["model_id"]
+        for item in selections
+    }
     expected_digest, offset = _page_cursor(cursor)
     runtime = mounted_runtime.loading_result_for_host(app_home=app_home, source_roots=source_roots)
     if runtime is None or runtime._publication_metadata is None:
@@ -139,10 +159,14 @@ def discover_native_tool_options(
         session.history.require_current(history)
     catalogs = {}
     captured_routes = []
+    saved_routes = []
     result = []
     for capability in ("image.generate", "web.search"):
         capability_options = []
         for provider in runtime.active_capabilities.descriptors_for(capability):
+            saved_model = saved.get((capability, provider.provider_plugin_id, provider.provider_id))
+            if saved and saved_model is None:
+                continue
             try:
                 route = select_agent_tool_provider_route(
                     app_home=app_home,
@@ -163,13 +187,15 @@ def discover_native_tool_options(
                 resolved=route,
             )
             captured_routes.append(before)
+            if saved_model is not None:
+                saved_routes.append((route, before))
             if route.resolver.catalog_provider_id is None:
                 options = read_agent_tool_candidates(
                     storage_provider=storage_provider,
                     app_home=app_home,
                     source_roots=source_roots,
                     route=route,
-                    model_ids=(None,),
+                    model_ids=(saved_model,),
                 )
                 capability_options.extend(
                     NativeToolCandidate(
@@ -178,7 +204,8 @@ def discover_native_tool_options(
                         provider.provider_plugin_id,
                         item.model_id,
                         "supported",
-                        None,
+                        scoped_authority_scope_digest(native_tool_check_scope(before, item.model_id))
+                        if saved_model is not None else None,
                     )
                     for item in options
                     if item.availability == "available"
@@ -201,17 +228,20 @@ def discover_native_tool_options(
                 before["connection_binding_digest"],
                 before["connection_revision"],
             )
-            if catalog_key not in catalogs:
-                catalogs[catalog_key] = account_models(
-                    app_home=app_home,
-                    source_roots=source_roots,
-                    mounted_runtime=mounted_runtime,
-                    runtime=runtime,
-                    route=route,
-                    vault=vault,
-                    expected_route=before,
-                )
-            model_ids = catalogs[catalog_key]
+            if saved_model is not None:
+                model_ids = (saved_model,)
+            else:
+                if catalog_key not in catalogs:
+                    catalogs[catalog_key] = account_models(
+                        app_home=app_home,
+                        source_roots=source_roots,
+                        mounted_runtime=mounted_runtime,
+                        runtime=runtime,
+                        route=route,
+                        vault=vault,
+                        expected_route=before,
+                    )
+                model_ids = catalogs[catalog_key]
             if not model_ids:
                 continue
             options = read_agent_tool_candidates(
@@ -221,6 +251,21 @@ def discover_native_tool_options(
                 route=route,
                 model_ids=model_ids,
             )
+            suggestions = set()
+            if include_evidence and saved_model is None:
+                # A provider's default options are hints. Only exact account-visible choices
+                # below can appear, and their individual availability still governs checks.
+                suggestions = {
+                    option.model_id
+                    for option in read_agent_tool_candidates(
+                        storage_provider=storage_provider,
+                        app_home=app_home,
+                        source_roots=source_roots,
+                        route=route,
+                        model_ids=(None,),
+                    )
+                    if option.availability != "unavailable"
+                }
             if (
                 native_tool_check_route(
                     storage_provider=storage_provider,
@@ -240,25 +285,31 @@ def discover_native_tool_options(
                 if item.availability == "unavailable":
                     continue
                 scope = native_tool_check_scope(before, item.model_id)
-                compatibility = (
-                    "supported"
-                    if item.availability == "available" or item.model_id in supported
-                    else "unverified"
-                )
+                if item.model_id in supported:
+                    evidence = "checked"
+                elif item.availability == "available":
+                    evidence = "declared"
+                elif item.model_id in suggestions:
+                    evidence = "suggested"
+                else:
+                    evidence = "account"
                 capability_options.append(
                     NativeToolCandidate(
                         capability,
                         provider.provider_id,
                         provider.provider_plugin_id,
                         item.model_id,
-                        compatibility,
+                        "supported" if evidence in {"checked", "declared"} else "unverified",
                         scoped_authority_scope_digest(scope),
+                        evidence,
+                        catalog_id,
                     )
                 )
         result.extend(
             sorted(
                 capability_options,
                 key=lambda item: (
+                    _EVIDENCE_ORDER[item.evidence] if include_evidence else 0,
                     item.provider_plugin_id,
                     item.provider_id,
                     item.model_id,
@@ -272,6 +323,16 @@ def discover_native_tool_options(
         raise ValueError("native tool runtime changed")
     with storage_provider.session(readonly=True) as session, session.read_snapshot():
         session.history.require_current(history)
+    for route, before in saved_routes:
+        current = native_tool_check_route(
+            storage_provider=storage_provider, app_home=app_home,
+            plugin_source_roots=source_roots, resolved=route,
+        )
+        if current != before or _require_mounted_runtime_current(
+            home=app_home, plugin_source_roots=source_roots,
+            mounted_runtime=mounted_runtime, selected_plugin_ids=(route.provider.provider_plugin_id,),
+        ) is not runtime:
+            raise ValueError("saved native tool route changed")
     # This is only a transient presentation cursor. It grants no discovery,
     # compatibility or invocation authority and retains no provider response.
     # Re-reading the complete metadata snapshot prevents offsets over changed

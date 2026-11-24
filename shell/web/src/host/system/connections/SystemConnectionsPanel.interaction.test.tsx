@@ -21,8 +21,10 @@ const TYPE_ID = "ai.branespace.example.connection.account";
 const CONNECTION_ID = `conn_${"1".repeat(32)}`;
 const DIGEST = `sha256:${"a".repeat(64)}`;
 const disposers: Array<() => void> = [];
-afterEach(() => {
+afterEach(async () => {
   disposers.splice(0).forEach((dispose) => dispose());
+  // Dialog teardown restores focus on a timer and accessibility on the next frame.
+  await new Promise<void>(resolve => window.setTimeout(() => requestAnimationFrame(() => resolve()), 0));
   document.body.replaceChildren();
   vi.restoreAllMocks();
 });
@@ -451,21 +453,23 @@ describe("Unified Connections", () => {
     fill(host, "Server URL", "https://tools.example.test/mcp");
     await chooseConnectionOption(document.body, "MCP authentication", "oauth_bearer");
     button(document.body, "Next").click();
-    button(document.body, "Save connection").click();
+    button(document.body, "Save and set up sign-in").click();
     await waitFor(() => document.body.textContent?.includes("save result is unknown"));
-    expect(button(document.body, "Save connection").disabled).toBe(true);
+    expect(button(document.body, "Save and set up sign-in").disabled).toBe(true);
     expect(remote.createRemoteSource).not.toHaveBeenCalled();
     expect(createConnection).toHaveBeenCalledTimes(1);
   });
 
-  test("OAuth creation sends the selected authentication, saves once, and exposes sign-in without running it", async () => {
+  test("saving a new OAuth source opens the local sign-in review without approving or discovering", async () => {
     const remote = remoteOperations();
     const operations = connectionOperations({});
-    const prepareOAuthSetup = vi.fn();
+    const idle = { connectionId: CONNECTION_ID, requestId: null, step: "idle" as const, options: null, review: null };
+    const prepareOAuthSetup = vi.fn().mockResolvedValue({ ...idle, step: "registration_required" });
+    const decideOAuthSetup = vi.fn();
     const host = mount(
       {
         ...operations,
-        prepareOAuthSetup,
+        prepareOAuthSetup, decideOAuthSetup, inspectOAuthSetup: vi.fn().mockResolvedValue(idle),
         inspectOAuthAuthorization: vi
           .fn()
           .mockResolvedValue({
@@ -482,7 +486,7 @@ describe("Unified Connections", () => {
     await chooseConnectionOption(document.body, "MCP authentication", "oauth_bearer");
     expect(document.body.textContent).toContain("register a public OAuth client");
     button(document.body, "Next").click();
-    button(document.body, "Save connection").click();
+    button(document.body, "Save and set up sign-in").click();
     await waitFor(() => remote.createRemoteSource.mock.calls.length === 1);
     expect(remote.createRemoteSource).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -492,7 +496,9 @@ describe("Unified Connections", () => {
       }),
     );
     await waitFor(() => document.body.textContent?.includes("Not signed in"));
-    expect(prepareOAuthSetup).not.toHaveBeenCalled();
+    await waitFor(() => prepareOAuthSetup.mock.calls.length === 1);
+    expect(prepareOAuthSetup).toHaveBeenCalledWith(expect.objectContaining({ connectionId: CONNECTION_ID, sourceId: source().sourceId, replaceExisting: false }));
+    expect(decideOAuthSetup).not.toHaveBeenCalled();
     expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
   });
 
@@ -512,7 +518,7 @@ describe("Unified Connections", () => {
     fill(host, "Server URL", "https://mcp.cloudflare.com/mcp");
     await chooseConnectionOption(document.body, "MCP authentication", "oauth_bearer");
     button(document.body, "Next").click();
-    button(document.body, "Save connection").click();
+    button(document.body, "Save and set up sign-in").click();
     await waitFor(() => document.body.textContent?.includes("Retry MCP setup"));
     expect(document.body.textContent).toContain("OAuth sign-in support is unavailable");
     expect(document.body.textContent).toContain("System → Settings → Plugins");
@@ -542,7 +548,7 @@ describe("Unified Connections", () => {
     fill(host, "Server URL", "https://tools.example.test/mcp");
     await chooseConnectionOption(document.body, "MCP authentication", "oauth_bearer");
     button(document.body, "Next").click();
-    button(document.body, "Save connection").click();
+    button(document.body, "Save and set up sign-in").click();
     await waitFor(() => document.body.textContent?.includes("Retry MCP setup"));
     button(document.body, "Retry MCP setup").click();
     await waitFor(() => remote.createRemoteSource.mock.calls.length === 2);

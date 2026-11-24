@@ -177,6 +177,10 @@ class OraclePromptProofTests(_NativePromptFixture, OracleRestoreFixture):
     fixture_type = OracleRestoreFixture
 
 
+    def test_background_commit_during_quarantine_read_allows_initial_consumption(self):
+        history_fixture.consume_during_background_commit(self, self.warm)
+
+
 class OracleWriterHistoryObservationTests(OracleRestoreFixture):
     def selected(self):
         from tests.integration.relevance.storage.fixture import select_initialized_native_provider
@@ -442,7 +446,9 @@ class PromptDomainContract:
                     timer.watch(fact_readers.read_committed_revision, kind="count", label="read_clock")
                     timer.watch(observations.read_serialized_clock, kind="count", label="writer_clock")
                     if self.engine == "oracle" and writer:
-                        from branespace.data_layer.oracle.transactions.prompt_clock import entry_prompt_versions
+                        from branespace.data_layer.oracle.transactions.prompt_clock import (
+                            entry_prompt_versions,
+                        )
 
                         timer.watch(entry_prompt_versions, kind="count", label="admission_clock")
                     with timer:

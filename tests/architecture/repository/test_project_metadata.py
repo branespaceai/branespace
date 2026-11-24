@@ -836,7 +836,8 @@ class AcceptedControlledRuntimeRolloverAdrTests(unittest.TestCase):
         for clause in (
             "shell.managed_runtime_full_restart_recovery_notice.v1",
             "The absent-source tuple is exactly `false`, `null`, `null`",
-            "is admitted only for `enable` or `disable` of an installed lifecycle record",
+            "is admitted only for `enable`, `disable`, or `uninstall` of an installed lifecycle record",
+            "Uninstall requires complete source, lifecycle and mounted identity inventories.",
             "`install` and `activate` always require the complete discovered-source identity",
             "runtime state `null` or `skipped_not_activated`",
             "omission-complete absence of an activated runtime identity",

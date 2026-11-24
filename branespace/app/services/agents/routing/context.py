@@ -32,6 +32,7 @@ class RoutingContextOwner:
     binding: object
     generation_id: str
     progress_sink: object = None
+    reasoning_effort: str | None = field(default=None, kw_only=True)
     prompt_observations: object | None = field(default=None, repr=False, compare=False, kw_only=True)
 
     @property

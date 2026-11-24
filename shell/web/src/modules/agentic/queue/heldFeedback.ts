@@ -3,6 +3,10 @@ import type { PendingInput } from "../../../contracts/agents/pendingInputs";
 /** Closed presentation of Core's hold reasons; a hold is not an approval request. */
 export function heldFeedback(item: PendingInput): { label: string; explanation: string } {
   switch (item.reason) {
+    case "routing_target_files_unsupported": return { label: "Text-only profile",
+      explanation: "This prompt includes files. The selected profile accepts text only. You can use the prompt as text or choose a profile that accepts files." };
+    case "routing_target_file_required": return { label: "File required",
+      explanation: "The selected profile needs a file with this prompt. Attach a file or choose a profile that accepts text alone." };
     case "routing_catalog_tools_changed": return { label: "Tool review needed",
       explanation: "The selected destination profile’s saved tool definitions could not be verified against the current tool list. No chat request was sent to that profile. Open Settings → Profiles, review and save that destination’s tools, then review its permissions." };
     case "routing_catalog_authorization_required": return { label: "Tool permission needed",

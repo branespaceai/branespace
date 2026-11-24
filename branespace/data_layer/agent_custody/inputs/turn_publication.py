@@ -4,6 +4,7 @@ from contextlib import nullcontext
 from dataclasses import dataclass
 
 from branespace.data_layer.agent_custody.inputs.personal_facts import relation_fields
+from branespace.data_layer.agent_custody.inputs.transitions import input_column
 from branespace.data_layer.agent_custody.turns.graph import _Native
 from branespace.data_layer.transactions.admission_rows import repository_write
 from branespace.kernel.domain.agents.sessions.pending_inputs import (
@@ -142,7 +143,8 @@ def _linked_input(store, dialect, turn):
            f"JOIN {parties} p ON p.relation_id=r.id AND p.position=1 AND p.role='input' AND p.target_type='brane' "
            f"JOIN {inputs} i ON i.input_id=p.target_id AND i.turn_id=t.target_id "
            f"WHERE t.target_type='brane' AND t.target_id={native.bind('turn')} AND t.role='turn' AND t.position=2 "
-           f"AND i.session_id={native.bind('conversation')} AND i.mode='queue' AND i.state='running'" + limit)
+           f"AND i.session_id={native.bind('conversation')} "
+           f"AND i.{input_column(dialect, 'mode')}='queue' AND i.state='running'" + limit)
     rows = _read(store._connection, sql, dict(turn=turn.turn_id, conversation=turn.conversation_id),
                  dialect=dialect, bound=2)
     if len(rows) == 1:

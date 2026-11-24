@@ -12,6 +12,7 @@ import type {
 } from "../../contracts/onboarding/onboarding";
 import { ApiClientError } from "../transport/apiClient";
 import { createFunctionToolProfileOperations } from "../functionTools/profiles/functionToolClient";
+import { profileReasoningOperations } from "./profileReasoning";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import {
   parseOnboarding,
@@ -67,11 +68,19 @@ export function createOnboardingOperations(
 ): OnboardingOperations {
   return Object.freeze({
     runtimeSetup: runtimeSetupOperations(client),
-    async listNativeToolOptions(options: { signal?: AbortSignal; cursor?: string | null } = {}): Promise<NativeToolOptionsPage> {
+    profileReasoning: profileReasoningOperations(client),
+    async listNativeToolOptions(options: NonNullable<Parameters<NonNullable<OnboardingOperations["listNativeToolOptions"]>>[0]> = {}): Promise<NativeToolOptionsPage> {
       const requested = options.cursor == null ? null : nativeToolCursor(options.cursor);
+      const selections = options.selections?.map(item => ({
+        capability_name: item.capabilityName, provider_id: nativeToolIdentifier(item.providerId),
+        provider_plugin_id: nativeToolIdentifier(item.providerPluginId), model_id: nativeToolIdentifier(item.modelId),
+      }));
+      if (selections && (requested || !selections.length || selections.length > 2 ||
+        new Set(selections.map(item => item.capability_name)).size !== selections.length)) throw new TypeError("Invalid saved tool selections.");
       const response = exactRecord(
         await client.post("/api/v1/onboarding/native-tool-options/query", {
-          body: requested ? { cursor: requested.value } : {},
+          body: selections ? { selections } : requested ? { cursor: requested.value } : {},
+          headers: { Accept: "application/json; profile=tool-model-evidence" },
           signal: options.signal,
           maxResponseBytes: 1_048_576,
         }),
@@ -96,6 +105,7 @@ export function createOnboardingOperations(
         const raw = record(item);
         const fields = exactRecord(item,
           ["capability_name", "provider_id", "provider_plugin_id", "model_id", ...(Object.hasOwn(raw, "compatibility") ? ["compatibility"] : []),
+            ...(["evidence", "catalog_provider_id"].filter(key => Object.hasOwn(raw, key))),
             ...(Object.hasOwn(raw, "check_scope_digest") ? ["check_scope_digest"] : [])],
           "Native tool option is invalid.",
         );
@@ -111,7 +121,14 @@ export function createOnboardingOperations(
         if (checkScopeDigest !== null && (typeof checkScopeDigest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(checkScopeDigest))) {
           throw new TypeError("Native tool check scope is invalid.");
         }
+        const evidence = fields.evidence;
+        if (evidence !== undefined && (evidence !== "checked" && evidence !== "declared" && evidence !== "suggested" && evidence !== "account" ||
+          (evidence === "checked" || evidence === "declared") !== (compatibility === "supported"))) {
+          throw new TypeError("Native tool option evidence is inconsistent.");
+        }
         const option: NativeToolOption = {
+          ...(evidence !== undefined ? { evidence } : {}),
+          ...(fields.catalog_provider_id != null ? { catalogProviderId: nativeToolIdentifier(fields.catalog_provider_id) } : {}),
           capabilityName: fields.capability_name,
           providerId: nativeToolIdentifier(fields.provider_id),
           providerPluginId: nativeToolIdentifier(fields.provider_plugin_id),
@@ -128,6 +145,11 @@ export function createOnboardingOperations(
         throw new TypeError("Native tool continuation lacks a complete page.");
       }
       if (requested && parsed.length === 0) throw new TypeError("Native tool continuation is empty.");
+      if (selections && (next || parsed.some(item => !selections.some(target =>
+        target.capability_name === item.capabilityName && target.provider_id === item.providerId &&
+        target.provider_plugin_id === item.providerPluginId && target.model_id === item.modelId)))) {
+        throw new TypeError("The saved tool selection changed.");
+      }
       return Object.freeze({ options: Object.freeze(parsed), catalogDigest, nextCursor: next?.value ?? null });
     },
     async checkNativeToolCompatibility(input: Parameters<NonNullable<OnboardingOperations["checkNativeToolCompatibility"]>>[0]) {

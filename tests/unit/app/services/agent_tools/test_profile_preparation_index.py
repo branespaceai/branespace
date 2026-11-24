@@ -753,6 +753,65 @@ class PreparationObservationTests(unittest.TestCase):
             self.answer()
         self.assertEqual(self.owner._answers, {})
 
+    def read_runtime_during_admission(self, on_open):
+        from types import SimpleNamespace
+
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PendingInputCancellation,
+        )
+
+        stop = Event()
+        session_id = str(uuid4())
+        self.owner._read_cancellation = PendingInputCancellation(session_id, str(uuid4()), "routed", stop)
+        publication = SimpleNamespace(storage_provider=self.provider, history=self.owner.history,
+                                      cursor=None, activation_namespace=())
+        admitted = self.provider.admitted_read
+        changes = self.provider.local_changes
+        self.namespace = Mock()
+
+        @contextmanager
+        def admitted_read():
+            visit = self.provider.visits
+            if on_open(visit, stop):
+                changes.settle(changes.begin(), outcome="committed")
+            with admitted() as (session, history):
+                session.local_identity = Mock()
+                session.local_identity.read.return_value = SimpleNamespace(
+                    principal_id=str(uuid4()), private_space_id=str(uuid4()))
+                session.ownership = Mock()
+                session.routing_attempts = Mock()
+                session.routing_attempts.get.return_value = SimpleNamespace(
+                    session_id=session_id, state="dispatching", cancellation_requested=False)
+                session.preparation_changes = self.namespace
+                self.namespace.read.return_value = visit
+                yield session, history
+
+        with patch.object(self.provider, "admitted_read", admitted_read):
+            return self.owner._host_runtime_changes(publication, None)
+
+    def test_host_runtime_reacquires_after_a_commit_during_snapshot_admission(self):
+        self.assertEqual(self.read_runtime_during_admission(lambda visit, _stop: visit == 1), 2)
+        self.namespace.read.assert_called_once()
+        self.owner.require_open()
+
+    def test_host_runtime_stops_after_two_invalidated_snapshots(self):
+        with self.assertRaisesRegex(ValueError, "observation_discarded"):
+            self.read_runtime_during_admission(lambda _visit, _stop: True)
+        self.assertEqual(self.provider.visits, 2)
+        self.namespace.read.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "observation_unavailable"):
+            self.owner.require_open()
+
+    def test_host_runtime_rechecks_user_cancellation_on_fresh_snapshot(self):
+        def invalidate_then_stop(visit, stop):
+            if visit == 2:
+                stop.set()
+            return visit == 1
+
+        with self.assertRaisesRegex(ValueError, "preparation_cancelled"):
+            self.read_runtime_during_admission(invalidate_then_stop)
+        self.namespace.read.assert_not_called()
+
     def test_existing_deadline_failure_and_end_of_preparation_cannot_extend_reuse(self):
         self.answer(deadline=lambda _value: 11.0)
         self.time.return_value = 11.0

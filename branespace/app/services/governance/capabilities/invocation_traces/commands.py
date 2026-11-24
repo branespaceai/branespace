@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +55,7 @@ from branespace.kernel.domain.memory.memory_operations import (
 from branespace.kernel.domain.models.model_embedding import MODEL_EMBED_CAPABILITY_NAME
 from branespace.kernel.domain.relevance.query_v1 import RELEVANCE_QUERY_CAPABILITY_NAME
 from branespace.kernel.domain.substrate.events import Event
+from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
     IMAGE_GENERATE_CAPABILITY_NAME,
 )
@@ -149,6 +152,30 @@ def trace_capability_provider_invocation_result(
     *,
     wait_for_locks: bool = True,
 ) -> CapabilityProviderTracedInvocationResult:
+    open_storage = invocation_result._open_trace_storage
+    if (
+        open_storage is not None
+        and invocation_result._storage_provider is None
+        and _trace_candidate(invocation_result)
+    ):
+        # Only the original invocation can supply this scoped storage dependency.
+        with ExitStack() as resources:
+            try:
+                provider = resources.enter_context(open_storage(invocation_result.app_home))
+            except CoreStorageUnavailable:
+                pass
+            else:
+                traced = _trace_invocation_result(
+                    replace(invocation_result, _storage_provider=provider),
+                    wait_for_locks=wait_for_locks,
+                )
+                return replace(traced, invocation_result=invocation_result)
+    return _trace_invocation_result(invocation_result, wait_for_locks=wait_for_locks)
+
+
+def _trace_invocation_result(
+    invocation_result: CapabilityProviderInvocationResult, *, wait_for_locks: bool
+) -> CapabilityProviderTracedInvocationResult:
     # Optional typed callers can decline lock waiting without changing the
     # default or the outcome/custody semantics of any other trace consumer.
     storage_options = {"wait_for_locks": wait_for_locks}
@@ -198,9 +225,7 @@ def trace_capability_provider_invocation_result(
     )
 
 
-def is_trace_eligible(
-    result: CapabilityProviderInvocationResult, *, wait_for_locks: bool = True
-) -> bool:
+def _trace_candidate(result: CapabilityProviderInvocationResult) -> bool:
     if _dedicated_non_generic_trace_capability_name(result) is not None:
         return False
     # The typed embedding service only attaches a request envelope after exact
@@ -213,7 +238,13 @@ def is_trace_eligible(
         return False
     if result.invocation_state in UNTRACEABLE_INVOCATION_STATES:
         return False
-    if result.app_home is None:
+    return result.app_home is not None
+
+
+def is_trace_eligible(
+    result: CapabilityProviderInvocationResult, *, wait_for_locks: bool = True
+) -> bool:
+    if not _trace_candidate(result):
         return False
 
     try:

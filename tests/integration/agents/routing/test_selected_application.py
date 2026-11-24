@@ -165,6 +165,13 @@ class RoutingApplicationContract:
             )
             self.assertEqual(granted.status_code, 200, granted.text)
             self.assertTrue(granted.json()["authorized"])
+            status = client.get(
+                path + "/availability",
+                headers=headers,
+                params={"expected_revision": profile["revision"]},
+            )
+            self.assertEqual(status.status_code, 200, status.text)
+            self.assertEqual(status.json()["state"], "available")
             deleted = client.request(
                 "DELETE",
                 path,

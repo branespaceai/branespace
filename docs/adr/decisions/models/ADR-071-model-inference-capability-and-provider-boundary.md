@@ -6,6 +6,20 @@ Date: 2026-07-01
 
 Accepted
 
+Amended 2026-11-23 with ADR-136 for model-specific image rejection. The provider may
+commit the digest of one alternative native input during preparation. After a definitive
+image-modality rejection, its single release requires the same Core request, current
+authority and model revision, and a fresh count or estimate under the original accounting
+method within the admitted token count. Ordinary prepared dispatch remains single-use.
+
+Amended 2026-11-22 with ADR-159. An operator can set reasoning effort on a
+provider connection and override it on a saved run profile. Inheriting the
+connection and explicitly choosing the model default are distinct decisions.
+Core carries the optional preference into model preparation. The provider
+selects a native field only when its evidence covers the exact model and level.
+Counting and inference use the same serialization. The preference grants no
+authority, names no recipient and triggers no capability call when saved.
+
 Owner-approved in-place amendment, 2026-11-12, coordinated with ADR-175:
 model-fact discovery may be retained across builds for an exact provider release,
 connection binding, model and authority scope. Only normalized model constraints

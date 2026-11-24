@@ -1,8 +1,8 @@
 from __future__ import annotations
 
-from typing import Annotated, NoReturn
+from typing import Annotated, Literal, NoReturn
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ValidationError
 from starlette.concurrency import run_in_threadpool
@@ -39,6 +39,8 @@ from .schemas import (
     AgentRunCompositionPresetMutationResponse,
     AgentRunCompositionPresetReplaceRequest,
     AgentRunCompositionPresetResponse,
+    ProfileReasoningChange,
+    ProfileReasoningPreference,
 )
 
 router = APIRouter(
@@ -50,6 +52,50 @@ NO_STORE_HEADERS = {"Cache-Control": "no-store"}
 MAX_PRESET_REQUEST_BYTES = 4_096
 DEFAULT_PRESET_LIST_LIMIT = 50
 MAX_PRESET_LIST_LIMIT = 100
+
+
+ProfileFamily = Literal["model-only", "sequential", "function-tools", "routing"]
+
+
+async def _reasoning_response(operation, *args):
+    try:
+        effort = await run_in_threadpool(operation, *args)
+    except AgentRunCompositionPresetEndpointNotFound:
+        raise_http_error(404, "Profile unavailable.")
+    except AgentRunCompositionPresetEndpointConflict:
+        raise_http_error(409, "The profile or its reasoning preference changed. Reload to review it.")
+    except AgentRunCompositionPresetEndpointUnavailable:
+        raise_http_error(503, "Reasoning preference unavailable. Reload to check the saved value.")
+    return no_store_model(ProfileReasoningPreference(effort=effort))
+
+
+@router.get("/{preset_id}/reasoning-effort/{family}", response_model=ProfileReasoningPreference)
+async def get_profile_reasoning_effort(
+    preset_id: str,
+    family: ProfileFamily,
+    revision: Annotated[str, Query(pattern=r"^rev_[0-9a-f]{32}$")],
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+):
+    require_authority(services, authorization)
+    return await _reasoning_response(require_endpoint(services).get_reasoning_effort,
+                                     family, require_preset_id(preset_id), revision)
+
+
+@router.put("/{preset_id}/reasoning-effort/{family}", response_model=ProfileReasoningPreference)
+async def put_profile_reasoning_effort(
+    request: Request,
+    preset_id: str,
+    family: ProfileFamily,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+):
+    require_authority(services, authorization)
+    require_no_idempotency_key(request)
+    profile_id = require_preset_id(preset_id)
+    body = await parse_request(request, ProfileReasoningChange)
+    return await _reasoning_response(require_endpoint(services).set_reasoning_effort, family, profile_id,
+                                     body.expected_revision, body.expected_effort, body.effort)
 
 
 @router.get("", response_model=AgentRunCompositionPresetListResponse)

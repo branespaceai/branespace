@@ -335,20 +335,22 @@ def _prompt_dependencies(value):
 
 
 @contextmanager
-def fence_local_storage_mutation(identity):
-    """Fence raw maintenance/DDL writers through their complete native custody.
+def fence_local_storage_mutation(identity, *, scoped_vector_layout=False):
+    """Fence raw writers through their complete native custody.
 
-    These owners may commit several steps or use auto-committing DDL. This is
-    only invalidation, never a transaction receipt: conservatively invalidate
-    every observation on exit, including failure and uncertain completion.
+    Online vector provisioning controls its own objects and grants under layout
+    locks. It can invalidate retained data without changing the audited Core
+    schema. General maintenance also retires physical connections at both ends.
     """
     changes = local_storage_changes(identity)
-    changes.invalidate_structure()
+    if not scoped_vector_layout:
+        changes.invalidate_structure()
     token = changes.begin()
     try:
         yield
     finally:
-        changes.invalidate_structure()
+        if not scoped_vector_layout:
+            changes.invalidate_structure()
         changes.settle(token, outcome="unknown")
 
 

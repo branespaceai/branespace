@@ -1,10 +1,10 @@
 import { createEffect, createSignal, onCleanup, untrack, type Accessor } from "solid-js";
-import type { AgenticHostOperations, ModelOnlyRunAuthority, ModelOnlyRunAuthorityInput } from "../../contracts/agents/agentic";
-import type { OnboardingProviderStatus } from "../../contracts/onboarding/onboarding";
-import { OnboardingCommandRejectedError } from "../../bridge/onboarding/onboardingClient";
-import { profileSupportsSequentialRun, selectableSequentialProfiles } from "../../modules/agentic/profiles/catalog";
-import { authorityIsActiveForExecutionProfile, authoritySelection, reviewedAuthoritySelection } from "../../modules/agentic/profiles/presentation";
-import type { DiscoveryRole, OnboardingActivity, OnboardingStepIndex } from "./OnboardingWizardView";
+import type { AgenticHostOperations, ModelOnlyRunAuthority, ModelOnlyRunAuthorityInput } from "../../../contracts/agents/agentic";
+import type { OnboardingProviderStatus } from "../../../contracts/onboarding/onboarding";
+import { OnboardingCommandRejectedError } from "../../../bridge/onboarding/onboardingClient";
+import { profileSupportsSequentialRun, selectableSequentialProfiles } from "../../../modules/agentic/profiles/catalog";
+import { authorityIsActiveForExecutionProfile, authoritySelection, reviewedAuthoritySelection } from "../../../modules/agentic/profiles/presentation";
+import type { DiscoveryRole, OnboardingActivity, OnboardingStepIndex } from "../OnboardingWizardView";
 
 export function discoveryRoleForStep(
   step: OnboardingStepIndex,

@@ -5,13 +5,14 @@ from dataclasses import dataclass
 
 from branespace.app.runtime.storage.selection import conversation_storage_scope
 from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PluginLifecycleRecord,
 )
 from branespace.kernel.services.extensions.plugins.activation import (
     PluginActivationStatus,
     activation_statuses_from_events,
+)
+from branespace.kernel.services.extensions.plugins.activation_current import (
+    ACTIVATION_HISTORY_EVENT_TYPES,
 )
 
 _ZERO_ID = "00000000-0000-4000-8000-000000000000"
@@ -62,10 +63,7 @@ def read_selected_core_status(home, *, storage_provider=None):
             if len(lifecycle) > 1000:
                 raise ValueError("status lifecycle inventory exceeds its bound")
             activation_events = session.events.list_events_by_type(
-                event_types=(
-                    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-                ),
+                event_types=ACTIVATION_HISTORY_EVENT_TYPES,
                 limit=10001,
             )
             if len(activation_events) > 10000:

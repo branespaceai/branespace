@@ -3,7 +3,8 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { CHOICES, DRAFT, OPTIONS, PRESET_ID, REVISION, SOURCE, TOOL_OPTIONS } from "../../../../../test-support/functionTools";
 import type { ConnectionOperations } from "../../../../contracts/connections/connections";
 import type { RemoteToolOperations } from "../../../../contracts/connections/remoteTools";
-import { INSTRUCTION_CONTEXT_FUNCTION_TOOLS, FunctionToolOptionsReadError, type FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
+import { INSTRUCTION_CONTEXT_FUNCTION_TOOLS, OPTIONAL_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS,
+  FunctionToolOptionsReadError, type FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolProfileServices } from "../functionTools/functionToolProfilesController";
 import { AgentToolsFields, type AgentToolsDraft } from "./AgentToolsFields";
 import { profileButton, profileControl, profileOptions, chooseProfileOption } from "./profileTestControls";
@@ -55,16 +56,46 @@ function fixture() {
   const changed = vi.fn<(draft: AgentToolsDraft) => void>(), busy = vi.fn();
   return {
     profiles, remote, connections, changed, busy,
-    mount() {
+    mount(onChooseModel?: () => void) {
       dispose = render(() => <AgentToolsFields services={services}
         agentProviderId={DRAFT.agentProviderId} modelProviderId={DRAFT.modelProviderId} modelId={DRAFT.modelId}
         presetId={PRESET_ID} presetRevision={REVISION} disabled={false}
-        onChange={changed} onBusyChange={busy} />, document.body);
+        onChooseModel={onChooseModel} onChange={changed} onBusyChange={busy} />, document.body);
     },
   };
 }
 
 describe("Agent tool options with installed MCP integration and no connections", () => {
+  test.each([true, false])("automatically uses the inputs supported by this model and engine (file support %s)", async acceptsFiles => {
+    const f = fixture();
+    f.profiles.listFunctionToolCompositionOptions.mockImplementation(async ({ executionProfile }) =>
+      acceptsFiles || executionProfile === TEXT_FUNCTION_TOOLS ? CHOICES : { ...CHOICES, modelOptions: [] });
+    f.mount();
+    await vi.waitFor(() => expect(f.profiles.listFunctionToolOptions).toHaveBeenCalledOnce());
+    expect(f.profiles.listFunctionToolCompositionOptions.mock.calls.map(([query]) => query.executionProfile))
+      .toEqual(acceptsFiles ? [OPTIONAL_CONTEXT_FUNCTION_TOOLS] : [OPTIONAL_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS]);
+    expect(f.profiles.listFunctionToolOptions).toHaveBeenCalledWith(expect.objectContaining({
+      executionProfile: acceptsFiles ? OPTIONAL_CONTEXT_FUNCTION_TOOLS : TEXT_FUNCTION_TOOLS,
+    }));
+  });
+
+  test.each(["model", "engine"] as const)("explains an incompatible %s and takes the user to the right choice", async which => {
+    const f = fixture(), navigate = vi.fn();
+    f.profiles.listFunctionToolCompositionOptions.mockResolvedValue({
+      ...CHOICES,
+      agentOptions: which === "engine" ? [] : CHOICES.agentOptions,
+      modelOptions: CHOICES.modelOptions.map(item => ({ ...item, modelId: "fixture-eligible" })),
+    });
+    f.mount(navigate);
+    const label = which === "model" ? "Choose a compatible chat model" : "Choose a compatible engine";
+    await vi.waitFor(() => expect(profileButton(document, label)).toBeTruthy());
+    expect(document.body.textContent).toContain("You can skip these tools");
+    if (which === "model") expect(document.body.textContent).toContain("Your provider lists fixture-eligible");
+    profileButton(document, label).click();
+    expect(navigate).toHaveBeenCalledOnce();
+    expect(f.profiles.listFunctionToolOptions).not.toHaveBeenCalled();
+  });
+
   test("distinguishes conversation input modes and preserves the exact selected contract", async () => {
     const f = fixture();
     f.mount();

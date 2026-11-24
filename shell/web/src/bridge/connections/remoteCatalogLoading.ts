@@ -1,6 +1,6 @@
 import {
-  RemoteCatalogAccessReviewError, RemoteCatalogLoadError, RemoteToolMutationError,
-  type RemoteCatalogAccess, type RemoteCatalogOperation, type RemoteToolOperations,
+  RemoteCatalogAccessReviewError, RemoteCatalogLoadError, RemoteToolMutationError, sameCatalogAccess,
+  type RemoteCatalogOperation, type RemoteToolOperations,
 } from "../../contracts/connections/remoteTools";
 
 type Commands = Pick<RemoteToolOperations, "inspectLatestRemoteCatalog" | "reviewRemoteCatalogAccess" | "discoverRemoteCatalog">;
@@ -34,7 +34,7 @@ export function createRemoteCatalogLoading(remote: Commands): Pick<RemoteToolOpe
         finally { clearTimeout(readTimer); controller.signal.removeEventListener("abort", rejectAbort); }
       }
       try {
-        let priorReview: RemoteCatalogAccess | undefined;
+        let priorReview = options.expectedAccess;
         for (let attempt = 0; attempt < 2; attempt += 1) {
           const latest = await step(() => remote.inspectLatestRemoteCatalog({ ...target, signal: controller.signal }));
           const current = latest.operation;
@@ -54,8 +54,7 @@ export function createRemoteCatalogLoading(remote: Commands): Pick<RemoteToolOpe
           if (access.grantStatus !== "active" || access.grantRevision === null)
             throw new RemoteCatalogLoadError("permission_required");
           if (access.expiresInSeconds <= 0) throw new RemoteCatalogLoadError("unavailable");
-          if (priorReview && (access.selectionRevision !== priorReview.selectionRevision ||
-              access.grantRevision !== priorReview.grantRevision || access.authorityScopeDigest !== priorReview.authorityScopeDigest))
+          if (priorReview && !sameCatalogAccess(access, priorReview))
             throw new RemoteCatalogLoadError("conflict");
           let dispatched = false;
           let result: RemoteCatalogOperation;
@@ -90,7 +89,7 @@ export function createRemoteCatalogLoading(remote: Commands): Pick<RemoteToolOpe
             throw new RemoteCatalogLoadError("outcome_unknown");
           }
           throw new RemoteCatalogLoadError(result.diagnosticCode === "authorization_required"
-            ? "permission_required" : "unavailable");
+            ? "permission_required" : "unavailable", result.status === "rejected" ? result : undefined);
         }
         throw new RemoteCatalogLoadError("conflict");
       } catch (error) {

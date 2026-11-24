@@ -127,6 +127,7 @@ class OAuthSelectSetupRequest(OAuthInspectSetupRequest):
     option_id: Identity
     allow_refresh: bool
     client_setup_input: dict | None = None
+    expected_client_setup_id: Identity | None = None
 
 
 class OAuthDecideSetupRequest(_ClosedOAuth):

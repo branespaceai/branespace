@@ -37,7 +37,7 @@ class NativeRequestCustodyTests(unittest.TestCase):
         self.custody = NativeModelRequestCustody(prepared_native_model_request(
             core_request=self.payload, native_request={"input": "fixture"},
             facts=ModelContextFacts("fixture", model_revision="revision-1"),
-            input_tokens=1, kind="estimated", method="fixture",
+            input_tokens=4, kind="estimated", method="fixture", image_fallback={"input": "text only"},
         ))
         self.checks = []
         self.allowed = True
@@ -90,6 +90,31 @@ class NativeRequestCustodyTests(unittest.TestCase):
     def test_handoff_cannot_register_an_arbitrary_callback(self):
         with self.assertRaises(RuntimeConnectionResolutionError):
             self.scope.register_native_request(lambda: None)
+
+    def test_image_fallback_requires_the_original_request_revision_budget_and_current_grant(self):
+        alternative = {"input": "text only"}
+        release = (self.payload, "revision-1", alternative, 3)
+        with self.assertRaises(ValueError):
+            self.consume(release)
+        self.consume((self.payload, "revision-1"))
+        for invalid in (
+            ({}, "revision-1", alternative, 3), (self.payload, None, alternative, 3),
+            (self.payload, "revision-2", alternative, 3), (self.payload, "revision-1", {"other": 0}, 3),
+            (self.payload, "revision-1", alternative, 5), (self.payload, "revision-1", alternative, True),
+        ):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                self.consume(invalid)
+        self.allowed = False
+        with self.assertRaises(RuntimeConnectionResolutionError):
+            self.consume(release)
+
+    def test_sealed_image_fallback_can_be_released_only_once(self):
+        self.consume((self.payload, "revision-1"))
+        alternative = {"input": "text only"}
+        release = (self.payload, "revision-1", alternative, 4)
+        self.assertEqual(self.consume(release), alternative)
+        with self.assertRaises(ValueError):
+            self.consume(release)
 
 
 class CompactionCallbackAuthorityTests(unittest.TestCase):

@@ -1,0 +1,196 @@
+import type { RemoteCatalogAccess, RemoteCatalogOperation, RemoteTarget, RemoteToolOperations } from "../../../contracts/connections/remoteTools";
+import { RemoteCatalogLoadError, sameCatalogAccess } from "../../../contracts/connections/remoteTools";
+import { FUNCTION_TOOL_FAMILY, FunctionToolProfileMutationError, type FunctionToolOption, type FunctionToolProfile,
+  type FunctionToolProfileOperations } from "../../../contracts/functionTools/functionTools";
+import type { NativeToolSelection, NativeToolOption, OnboardingOperations } from "../../../contracts/onboarding/onboarding";
+import { UpdatePermissionAuthorizationError, type UpdatePermissionEntry } from "../../../contracts/plugins/updateSetup";
+import { nativeToolBindings, savedNativeSelections } from "../profiles/nativeTools/nativeToolSelections";
+
+export interface ProfileRenewalServices {
+  profiles: FunctionToolProfileOperations;
+  remote?: Pick<RemoteToolOperations, "inspectLatestRemoteCatalog" | "reviewRemoteCatalogAccess" | "loadRemoteCatalog">;
+  native?: Pick<OnboardingOperations, "listNativeToolOptions" | "checkNativeToolCompatibility">;
+}
+interface CatalogReview extends RemoteTarget {
+  access: RemoteCatalogAccess;
+  operation?: RemoteCatalogOperation;
+}
+export interface ProfileRenewal {
+  profile: FunctionToolProfile;
+  modelScope: string;
+  modelEgress: string;
+  computer: string;
+  computerLabel: string;
+  catalogs: readonly CatalogReview[];
+  native: readonly NativeToolOption[];
+  selection: readonly (FunctionToolOption | undefined)[];
+  snapshotId: string;
+}
+function changed(): never { throw new UpdatePermissionAuthorizationError("rejected"); }
+const sameTarget = (a: RemoteTarget, b: RemoteTarget) => a.connectionId === b.connectionId && a.sourceId === b.sourceId;
+const sameModel = (a: NativeToolSelection, b: NativeToolSelection) => a.capabilityName === b.capabilityName && a.modelId === b.modelId &&
+  a.providerId === b.providerId && a.providerPluginId === b.providerPluginId;
+
+async function catalogReviews(profile: FunctionToolProfile, remote: ProfileRenewalServices["remote"], signal: AbortSignal) {
+  const catalogs: CatalogReview[] = [];
+  for (const tool of profile.functionToolBindings) {
+    if (tool.sourceClass !== "remote_mcp") continue;
+    if (!remote || !tool.connectionId) changed();
+    const target = { sourceId: tool.sourceId, connectionId: tool.connectionId };
+    if (catalogs.some(row => sameTarget(row, target))) continue;
+    const latest = await remote.inspectLatestRemoteCatalog({ ...target, signal });
+    const operation = latest.operation;
+    if (!sameTarget(latest, target) || operation && (!sameTarget(operation, target) ||
+      operation.dispatchStatus === "unknown" || !["rejected", "observed"].includes(operation.status) ||
+      operation.diagnosticCode === "credential_reflection_blocked")) changed();
+    const access = await remote.reviewRemoteCatalogAccess({ ...target, signal });
+    if (!sameTarget(access, target) || access.grantStatus !== "active" || access.grantRevision === null) changed();
+    const usable = operation?.status === "observed" && operation.catalogAvailable && (operation.expiresAtEpochMs ?? 0) > Date.now();
+    catalogs.push({ ...target, access, operation: usable ? operation : undefined });
+  }
+  return catalogs;
+}
+
+function currentTool(saved: FunctionToolOption, options: readonly FunctionToolOption[], catalogs: readonly CatalogReview[]) {
+  if (!saved.toolScopeDigest) changed();
+  const catalog = saved.sourceClass === "remote_mcp" ? catalogs.find(row => row.sourceId === saved.sourceId && row.connectionId === saved.connectionId) : undefined;
+  if (catalog && !catalog.operation) return undefined;
+  const matches = options.filter(row => row.selectionKey === saved.selectionKey);
+  if (matches.length !== 1) changed();
+  const current = matches[0]!;
+  if (saved.toolScopeDigest !== current.toolScopeDigest ||
+    (catalog && (current.catalogOperationId !== catalog.operation!.operationId || current.connectionId !== catalog.connectionId))) changed();
+  return current;
+}
+
+/** Read the same saved revision and current owner options used by the editor. No provider calls. */
+export async function inspectProfileRenewal(entry: UpdatePermissionEntry, services: ProfileRenewalServices, signal: AbortSignal, forSave = false): Promise<ProfileRenewal> {
+  const target = entry.target;
+  if (target.family !== FUNCTION_TOOL_FAMILY || !target.profileId || !target.profileRevision) changed();
+  const profile = await services.profiles.inspectFunctionToolProfile({ presetId: target.profileId, signal });
+  if (profile.presetId !== target.profileId || profile.revision !== target.profileRevision || profile.status !== "active" || profile.family !== target.family) changed();
+  const choices = await services.profiles.listFunctionToolCompositionOptions({ executionProfile: profile.executionProfile, signal });
+  const model = choices.modelOptions.find(item => item.providerId === profile.modelProviderId && item.providerPluginId === profile.modelProviderPluginId && item.modelId === profile.modelId);
+  const computer = choices.computerOptions.find(item => item.computerSelectionId === profile.computerSelectionId);
+  if (!model || !computer || choices.executionProfile !== profile.executionProfile ||
+    !choices.agentOptions.some(item => item.providerId === profile.agentProviderId && item.providerPluginId === profile.agentProviderPluginId)) changed();
+  const selections = savedNativeSelections(profile);
+  const native: NativeToolOption[] = [];
+  if (selections.length) {
+    if (!services.native?.listNativeToolOptions) changed();
+    const page = await services.native.listNativeToolOptions({ selections, signal });
+    if (page.nextCursor || page.options.length !== selections.length) changed();
+    for (const selected of selections) {
+      const option = page.options.find(candidate => sameModel(candidate, selected));
+      if (!option?.checkScopeDigest || (option.compatibility === "unverified" && !services.native.checkNativeToolCompatibility)) changed();
+      native.push(option);
+    }
+  }
+  const catalogs = await catalogReviews(profile, services.remote, signal);
+  const options = await services.profiles.listFunctionToolOptions({
+    previewOnly: !forSave,
+    executionProfile: profile.executionProfile, modelProviderId: profile.modelProviderId, modelId: profile.modelId,
+    presetId: profile.presetId, presetRevision: profile.revision, remoteCatalogOperationIds: catalogs.flatMap(row => row.operation ? [row.operation.operationId] : []), signal,
+  });
+  if (options.presetId !== profile.presetId || options.presetRevision !== profile.revision || !options.modelScopeDigest ||
+    options.modelId !== profile.modelId || options.modelProviderId !== profile.modelProviderId) changed();
+  return { profile, modelScope: options.modelScopeDigest, modelEgress: model.dataEgressClass, computer: computer.resourceReference,
+    computerLabel: computer.displayLabel, catalogs, native, snapshotId: options.snapshotId,
+    selection: profile.functionToolBindings.map(tool => currentTool(tool, options.options, catalogs)) };
+}
+
+function compare(before: ProfileRenewal, now: ProfileRenewal) {
+  if (before.modelScope !== now.modelScope || before.modelEgress !== now.modelEgress || before.computer !== now.computer ||
+    before.profile.revision !== now.profile.revision || before.profile.functionToolBindingSetDigest !== now.profile.functionToolBindingSetDigest ||
+    before.native.length !== now.native.length || before.catalogs.length !== now.catalogs.length) changed();
+  for (const [index, old] of before.native.entries()) {
+    const current = now.native[index]!;
+    if (!sameModel(old, current) || old.checkScopeDigest !== current.checkScopeDigest ||
+      old.compatibility !== "unverified" && current.compatibility === "unverified") changed();
+  }
+  for (const [index, old] of before.catalogs.entries()) {
+    const current = now.catalogs[index]!;
+    if (!sameCatalogAccess(old.access, current.access) || old.operation && !current.operation) changed();
+  }
+  for (const [index, tool] of before.selection.entries()) {
+    if (tool && tool.reviewDigest !== now.selection[index]?.reviewDigest) changed();
+  }
+}
+
+export function needsProfileRenewal(plan: ProfileRenewal) {
+  return plan.native.some(item => item.compatibility === "unverified") ||
+    plan.selection.some((tool, index) => tool?.reviewDigest !== plan.profile.functionToolBindings[index]!.reviewDigest);
+}
+
+/** Each write uses the existing owner, a fresh fenced snapshot and the user's reviewed targets. */
+export async function applyProfileRenewal(entry: UpdatePermissionEntry, before: ProfileRenewal, services: ProfileRenewalServices,
+  signal: AbortSignal, progress: (label: string) => void, requireCurrent: () => void) {
+  requireCurrent();
+  let now = await inspectProfileRenewal(entry, services, signal);
+  compare(before, now);
+  const expiredCatalogs = now.catalogs.filter(row => !row.operation);
+  for (const catalog of expiredCatalogs) {
+    requireCurrent();
+    progress(`Reading tools from ${catalog.access.endpoint}`);
+    const access = catalog.access;
+    let result: RemoteCatalogOperation;
+    try {
+      result = await services.remote!.loadRemoteCatalog({ sourceId: catalog.sourceId, connectionId: catalog.connectionId,
+        expectedAccess: access, signal });
+    } catch (error) {
+      throw new UpdatePermissionAuthorizationError(error instanceof RemoteCatalogLoadError && error.state !== "outcome_unknown" ? "rejected" : "unknown");
+    }
+    if (result.dispatchStatus === "unknown" || !sameTarget(catalog, result)) throw new UpdatePermissionAuthorizationError("unknown");
+    if (result.status !== "observed" || !result.catalogAvailable) changed();
+  }
+  if (expiredCatalogs.length) {
+    requireCurrent();
+    now = await inspectProfileRenewal(entry, services, signal);
+    compare(before, now);
+    if (now.catalogs.some(row => !row.operation) || now.selection.some(item => !item)) changed();
+  }
+  const uncheckedModels = now.native.filter(item => item.compatibility === "unverified");
+  for (const option of uncheckedModels) {
+    requireCurrent();
+    progress(`Checking ${option.modelId} for ${option.capabilityName === "image.generate" ? "image generation" : "web search"}`);
+    const operationId = crypto.randomUUID();
+    const response = await services.native!.checkNativeToolCompatibility!({ capabilityName: option.capabilityName, modelId: option.modelId,
+      providerId: option.providerId, providerPluginId: option.providerPluginId, expectedScopeDigest: option.checkScopeDigest!,
+      operationId, allowBillableCheck: true, signal });
+    if (response.operationId !== operationId || response.state === "outcome_unknown") throw new UpdatePermissionAuthorizationError("unknown");
+    if (response.state !== "supported") changed();
+  }
+  if (uncheckedModels.length) {
+    requireCurrent();
+    now = await inspectProfileRenewal(entry, services, signal);
+    compare(before, now);
+  }
+  if (now.native.some(item => item.compatibility === "unverified") || now.selection.some(item => !item)) changed();
+  if (!needsProfileRenewal(now)) return;
+  requireCurrent();
+  now = await inspectProfileRenewal(entry, services, signal, true);
+  compare(before, now);
+  if (now.native.some(item => item.compatibility === "unverified") || now.selection.some(item => !item)) changed();
+  const profile = now.profile;
+  requireCurrent();
+  progress(`Saving ${profile.displayName}`);
+  try {
+    const result = await services.profiles.replaceFunctionToolProfile({
+      presetId: profile.presetId, expectedRevision: profile.revision, executionProfile: profile.executionProfile, displayName: profile.displayName,
+      agentProviderId: profile.agentProviderId, agentProviderPluginId: profile.agentProviderPluginId,
+      modelProviderId: profile.modelProviderId, modelProviderPluginId: profile.modelProviderPluginId, modelId: profile.modelId,
+      compactionProviderId: profile.compactionProviderId, compactionProviderPluginId: profile.compactionProviderPluginId,
+      memoryMode: profile.memoryMode, memoryPluginId: profile.memoryPluginId, memoryRecallProviderId: profile.memoryRecallProviderId,
+      memoryObserveProviderId: profile.memoryObserveProviderId, memoryScopeId: profile.memoryScopeId,
+      ...nativeToolBindings(profile), computerResourceReference: now.computer, snapshotId: now.snapshotId,
+      bindingIds: now.selection.map(tool => tool!.bindingId), signal,
+    });
+    if (result.preset.presetId !== profile.presetId || result.preset.status !== "active" ||
+      result.preset.functionToolBindings.length !== now.selection.length ||
+      result.preset.functionToolBindings.some((tool, index) => tool.reviewDigest !== now.selection[index]!.reviewDigest)) {
+      throw new UpdatePermissionAuthorizationError("unknown");
+    }
+  } catch (error) {
+    throw new UpdatePermissionAuthorizationError(error instanceof FunctionToolProfileMutationError && error.outcome !== "outcome_unknown" ? "rejected" : "unknown");
+  }
+}

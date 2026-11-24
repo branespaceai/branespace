@@ -317,7 +317,7 @@ output reserve and shared fallback policy. Compact mode preserves canonical cove
 authorized summary children. Recent mode deliberately selects the newest eligible canonical text within its
 configured token allowance and remaining model capacity, without summary inference. The host records the
 omitted prefix explicitly; it never labels omitted context as summarized. Neither mode mutates original
-messages or silently switches strategy. The destination prepares its own canonical context.
+messages or silently switches strategy. The destination prepares its own canonical context. Under the 2026-11-23 image-input amendment, a selected text-only function-tool Profile can receive the original text without the images. The route records the omitted images before dispatch.
 
 Classifier framing is an explicit layout of protected plugin-authored instruction text and host-issued
 current-request/history handles. Every required handle occurs exactly once in its admitted position. The host

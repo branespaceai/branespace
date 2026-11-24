@@ -698,8 +698,10 @@ class _BoundFunctionToolModel:
 
             def retain_sources(require_authority):
                 exchange = request.payload["tool_exchange"]
+                if self.app_run:
+                    exchange = self.app_run.for_retention(exchange)
                 return self._retained_tools.units(
-                    self.app_run.for_retention(exchange) if self.app_run else exchange,
+                    (*context_layout.settled_exchange(), *exchange),
                     disclosure_move_id=move.id,
                     disclosure_invocation_id=context.invocation_id,
                     require_authority=require_authority,
@@ -816,6 +818,8 @@ class _BoundFunctionToolModel:
                 pre_handler_check=pre_handler,
                 operation_authority_guard=authority_guard,
                 native_model_request=None if native is None else native.native_request,
+                model_reasoning_effort=(self._configured_profile.reasoning_effort
+                                        if self._configured_profile is not None else None),
                 connection_record_validator=(validate_connection if native is None else
                     native.connection_validator(authority_guard, fallback=validate_connection)),
             )

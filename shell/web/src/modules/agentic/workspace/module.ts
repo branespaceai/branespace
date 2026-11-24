@@ -58,6 +58,7 @@ export interface AgenticModuleBindings {
   readonly commands: AgenticHostOperations | undefined;
   readonly runControls?: RunRequestControlsSource;
   readonly onOpenFunctionToolProfileDetails?: OpenFunctionToolProfileDetails;
+  readonly onOpenProfiles?: (origin: HTMLAnchorElement) => void;
   readonly onOpenRoutingProfileDetails?: OpenRoutingProfileDetails;
   readonly onOpenRunControls?: () => void;
   readonly subscribeAgentSessionSummary?: (
@@ -211,7 +212,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     });
     this.#artifacts = new ArtifactCompositionController({
       operations: this.#operations, getElements, getSession,
-      getSelectedProfile: () => this.#profiles.selectedProfile,
+      getSelectedProfile: () => this.#profiles.routing.selected ? undefined : this.#profiles.selectedProfile,
       isRunning: () => this.#turns?.running === true || this.#routingTurn?.running === true,
       isAuthorityChanging: () => this.#profiles.authorityChanging,
       isUncertain: () => this.#turns?.uncertain === true ||
@@ -299,7 +300,8 @@ class AgenticWorkspaceController implements FrontendViewController {
       throw new Error("Agentic workspace was closed before mount.");
     }
     const elements = buildWorkspace(this.context.view.id,
-      (value) => void this.#profiles.chooseProfile(value), () => this.#profiles.retryProfiles());
+      (value) => void this.#profiles.chooseProfile(value), () => this.#profiles.retryProfiles(),
+      this.bindings.onOpenProfiles);
     this.#elements = elements;
     this.#artifactPresentation = new ArtifactPresentationController({
       elements,
@@ -368,6 +370,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       monitorAvailable: this.bindings.subscribeSpatialCandidateCorpusInvalidation !== undefined,
       capture: (text, signal) => captureQueuedPrompt({ profiles: this.#profiles, artifacts: this.#artifacts,
         runControls: this.bindings.runControls, text, signal }),
+      prepareTextOnlyDraft: () => this.#artifacts.pendingCount === 0 && this.#artifacts.excludeFilesFromNextPrompt(),
       onChange: () => this.updateCommandAvailability(),
       onProgress: () => { void this.#session.refreshSelectedSession(true); },
       onAccepted: (text, steering) => {
@@ -744,6 +747,16 @@ class AgenticWorkspaceController implements FrontendViewController {
       this.#profiles.selectedProfile?.preset.executionProfile === TEXT_FUNCTION_TOOLS &&
       this.#artifacts.submissionAttachmentCount() > 0;
     elements.attachmentCompatibility.hidden = !textProfileHasFiles;
+    const carriedFiles = this.#artifacts.includedConversationFiles;
+    const omittedImages = this.#artifacts.omitsImagesForProfile;
+    elements.routedContext.hidden = !omittedImages && (!routing || carriedFiles.length === 0);
+    if (omittedImages) {
+      elements.routedContextSummary.textContent = "This profile sends the text of your message. Images stay in this conversation.";
+    } else if (!elements.routedContext.hidden) {
+      elements.routedContextSummary.textContent = carriedFiles.length === 1
+        ? `Your next prompt includes ${carriedFiles[0]!.displayName} from this conversation.`
+        : `${carriedFiles.length} files included from this conversation`;
+    }
     elements.excludePromptFiles.disabled = locked || sessionActive;
     elements.profile.setDisabled(locked || !authorityAvailable);
     elements.authorize.disabled =
@@ -799,25 +812,23 @@ class AgenticWorkspaceController implements FrontendViewController {
         ? "Choose a run profile"
         : !modelSelected
           ? "This profile’s saved model is unavailable. Choose another profile or edit it in Settings → Profiles."
-          : !sequentialReady
-            ? "No compatible autonomous run profile is currently available"
-            : this.#profiles.authorityProfileRepairRequired
-              ? "Review this run profile in System → Profiles"
-              : !(functionProfile ? canPrepareTools : authorityActive)
-                ? routing ? "Review routing access and destination Profiles" : functionProfile ? "Review this profile’s tool permissions" : "Authorize this exact profile before sending"
-                : functionProfile && this.#profiles.selectedProfile?.preset.executionProfile === CONTEXTUAL_FUNCTION_TOOLS && this.#artifacts.submissionAttachments().length === 0
-                  ? "This older file Profile needs an attachment. Edit and save it in Settings → Profiles to make files optional."
-                  : textProfileHasFiles
-                    ? "Choose a profile with Text and files, or exclude the selected files"
-                    : queueing
-                      ? "Queue this prompt for the next turn"
-                    : sessionActive
-                      ? "This conversation is already working"
-                      : elements.goal.value.trim().length === 0
-                        ? "Enter a message"
-                        : locked
-                          ? "The composer is busy"
-                          : "Send message");
+          : !sequentialReady || this.#profiles.selectedProfile?.availability === "unavailable" || this.#profiles.authorityProfileRepairRequired
+            ? "Review this run profile in Settings → Profiles"
+            : !(functionProfile ? canPrepareTools : authorityActive)
+              ? routing ? "Review routing access and destination Profiles" : functionProfile ? "Review this profile’s tool permissions" : "Authorize this exact profile before sending"
+              : functionProfile && this.#profiles.selectedProfile?.preset.executionProfile === CONTEXTUAL_FUNCTION_TOOLS && this.#artifacts.submissionAttachments().length === 0
+                ? "This older file Profile needs an attachment. Edit and save it in Settings → Profiles to make files optional."
+                : textProfileHasFiles
+                  ? "Choose a profile with Text and files, or exclude the selected files"
+                  : queueing
+                    ? "Queue this prompt for the next turn"
+                  : sessionActive
+                    ? "This conversation is already working"
+                    : elements.goal.value.trim().length === 0
+                      ? "Enter a message"
+                      : locked
+                        ? "The composer is busy"
+                        : "Send message");
   }
 }
 const CANONICAL_SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;

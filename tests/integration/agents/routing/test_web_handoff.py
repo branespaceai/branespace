@@ -82,6 +82,7 @@ class RoutingHttpTests(unittest.TestCase):
         for body in (
             {**self.body, "target_alias": "invented"},
             {**self.body, "preset_id": self.f.candidate.preset_id},
+            {**self.body, "app_document_grant": self.f.session},
         ):
             rejected = self.client.post(self.path, headers=self.headers, json=body)
             self.assertEqual(rejected.status_code, 422, rejected.text)
@@ -145,13 +146,16 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
     def test_existing_hosted_worker_approvals_and_effect_custody_survive_routed_acceptance(self):
         self.exercise_routed_worker(expired=False)
 
+    def test_table_follow_up_completes_on_a_legacy_profile_with_its_original_receipt(self):
+        self.exercise_routed_worker(expired=False, image_follow_up=True)
+
     def test_expired_selected_catalog_refreshes_once_before_routed_agent_acceptance(self):
         self.exercise_routed_worker(expired=True)
 
     def test_slow_acceptance_observes_the_same_owner_after_acknowledgement_timeout(self):
         self.exercise_routed_worker(expired=False, delayed_ack=True)
 
-    def exercise_routed_worker(self, *, expired, delayed_ack=False):
+    def exercise_routed_worker(self, *, expired, delayed_ack=False, image_follow_up=False):
         from branespace.app.services.agents.sessions.runtime import function_tool_web
         from tests.integration.agents.function_tools.storage import test_launch
 
@@ -206,6 +210,17 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
                 idempotency_key=fixture.f.f.key,
                 **fixture.surface,
             )
+            if image_follow_up:
+                command.update(
+                    text_blocks=("Put the data points in a table.",),
+                    attachments=[dict(
+                        position=1, artifact_id="00000000-0000-4000-8000-000000000001",
+                        artifact_version_id="00000000-0000-4000-8000-000000000002",
+                        content_object_id="a" * 64, display_name="forecast.png",
+                        media_type="image/png", size_bytes=123,
+                    )],
+                    attachment_egress_confirmed=True,
+                )
             command.update(changes)
             with (
                 fault_server(
@@ -310,6 +325,10 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
         )
         self.assertEqual(route["router_profile_id"], profile.profile_id)
         self.assertEqual(route["submission"].turn.state, "completed")
+        if image_follow_up:
+            self.assertEqual(route["reason_code"], "routing_images_omitted")
+            self.assertEqual(tuple(route["submission"].turn.attachments), ())
+            self.assertEqual(route["submission"].turn.submitted_text_blocks, ("Put the data points in a table.",))
 
 
 class RoutingCatalogPreflightTests(unittest.TestCase):

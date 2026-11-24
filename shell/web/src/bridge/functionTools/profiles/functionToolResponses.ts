@@ -97,11 +97,16 @@ const TOOL_KEYS = [
   "effect_class",
   "data_egress_class",
 ];
+function optionRecord(value: unknown, extra: string[] = []) {
+  const scopeKey = value !== null && typeof value === "object" && Object.hasOwn(value, "tool_scope_digest") ? ["tool_scope_digest"] : [];
+  return requireExactRecord(value, [...TOOL_KEYS, ...scopeKey, ...extra]);
+}
 function optionFields(record: Record<string, unknown>, savedProfile = false): FunctionToolOption {
   const result: FunctionToolOption = {
     bindingId: functionToolOpaqueId(record.binding_id),
     selectionKey: digest(record.selection_key),
     reviewDigest: digest(record.review_digest),
+    ...(Object.hasOwn(record, "tool_scope_digest") ? { toolScopeDigest: digest(record.tool_scope_digest) } : {}),
     sourceClass: functionToolOneOf(record.source_class, [
       "typed_capability",
       "remote_mcp",
@@ -160,7 +165,9 @@ function optionFields(record: Record<string, unknown>, savedProfile = false): Fu
 }
 
 export function parseFunctionToolOptions(value: unknown): FunctionToolOptions {
+  const hasScope = value !== null && typeof value === "object" && Object.hasOwn(value, "model_scope_digest");
   const record = requireExactRecord(value, [
+    ...(hasScope ? ["model_scope_digest"] : []),
     "schema_id",
     "tool_options_snapshot_id",
     "model_provider_id",
@@ -173,6 +180,7 @@ export function parseFunctionToolOptions(value: unknown): FunctionToolOptions {
   ]);
   functionToolOneOf(record.schema_id, ["agent.tool.options_snapshot.v1"]);
   const result: FunctionToolOptions = {
+    ...(hasScope ? { modelScopeDigest: digest(record.model_scope_digest) } : {}),
     snapshotId: functionToolOpaqueId(record.tool_options_snapshot_id),
     modelProviderId: functionToolString(record.model_provider_id),
     modelId: functionToolString(record.model_id),
@@ -186,7 +194,7 @@ export function parseFunctionToolOptions(value: unknown): FunctionToolOptions {
     presetId: nullable(record.preset_id, functionToolProfileId),
     presetRevision: nullable(record.preset_revision, functionToolRevision),
     options: functionToolArray(record.options, 256).map((item) =>
-      optionFields(requireExactRecord(item, TOOL_KEYS)),
+      optionFields(optionRecord(item)),
     ),
     expiresInSeconds: functionToolInteger(record.expires_in_seconds, 0, 60),
   };
@@ -400,7 +408,7 @@ export function parseFunctionToolProfile(value: unknown): FunctionToolProfile {
       record.function_tool_bindings,
       32,
     ).map((item, index) => {
-      const binding = requireExactRecord(item, [...TOOL_KEYS, "ordinal"]);
+      const binding = optionRecord(item, ["ordinal"]);
       const ordinal = functionToolInteger(binding.ordinal, 1, 32);
       if (ordinal !== index + 1) return invalidFunctionToolResponse();
       const option = optionFields(binding, true);

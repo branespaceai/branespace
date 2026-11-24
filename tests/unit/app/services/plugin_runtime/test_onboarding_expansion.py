@@ -79,6 +79,7 @@ _PUBLICATION = RuntimePublicationMetadata(
     home=Path("synthetic"),
     storage_provider=sentinel.storage,
     native_stats_repository=sentinel.statistics,
+    memory_native_vector_layouts=sentinel.memory_vector_layouts,
     history=CoreHistoryAdmission(_IDENTITY, _IDENTITY.history_id),
     source_records=(),
     source_errors=(),
@@ -104,6 +105,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
         for field, value in (
             ("storage_provider", sentinel.other_storage),
             ("native_stats_repository", sentinel.other_statistics),
+            ("memory_native_vector_layouts", sentinel.other_memory_vector_layouts),
             ("history", None),
             (
                 "history",
@@ -241,6 +243,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 included_plugin_ids=frozenset({OPENAI_PLUGIN_ID}),
                 storage_provider=sentinel.storage,
                 native_stats_repository=sentinel.statistics,
+                memory_native_vector_layouts=sentinel.memory_vector_layouts,
                 expected_history=_PUBLICATION.history,
             )
 
@@ -535,6 +538,7 @@ class OnboardingRuntimeExpansionTests(unittest.TestCase):
                 included_plugin_ids=frozenset({INDEPENDENT_TOOL_PLUGIN_ID, OPENAI_PLUGIN_ID}),
                 storage_provider=sentinel.storage,
                 native_stats_repository=sentinel.statistics,
+                memory_native_vector_layouts=sentinel.memory_vector_layouts,
                 expected_history=_PUBLICATION.history,
             )
 

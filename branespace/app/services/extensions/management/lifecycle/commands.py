@@ -86,6 +86,7 @@ class PluginLifecycleIdentityConflict(RuntimeError):
 
 PLUGIN_INSTALL_COMMAND = "kernel.plugins.install"
 PLUGIN_ENABLE_COMMAND = "kernel.plugins.enable"
+PLUGIN_UNINSTALL_COMMAND = "kernel.plugins.uninstall"
 PLUGIN_DISABLE_COMMAND = "kernel.plugins.disable"
 PLUGIN_ACTIVATE_COMMAND = "kernel.plugins.activate"
 
@@ -102,6 +103,10 @@ PLUGIN_COMMAND_POLICY = CommandPolicy(
         CommandDescriptor(
             name=PLUGIN_DISABLE_COMMAND,
             allowed_origins=(LOCAL_CLI_COMMAND_ORIGIN, LOCAL_HTTP_COMMAND_ORIGIN),
+        ),
+        CommandDescriptor(
+            name=PLUGIN_UNINSTALL_COMMAND,
+            allowed_origins=(LOCAL_HTTP_COMMAND_ORIGIN,),
         ),
         CommandDescriptor(
             name=PLUGIN_ACTIVATE_COMMAND,
@@ -246,12 +251,39 @@ def disable_plugin(
     )
 
 
+def uninstall_plugin(
+    *,
+    home: Path | None,
+    plugin_id: str,
+    command_origin: str | None,
+    actor_id: str | None = None,
+    plugin_source_roots: Iterable[Path] = (),
+    expected_identity: PluginLifecycleExpectedIdentity | None = None,
+    storage_provider: PluginConfigurationProvider | None = None,
+) -> PluginLifecycleChangeResult:
+    require_plugin_command_allowed(
+        PLUGIN_UNINSTALL_COMMAND,
+        command_origin,
+        actor_id,
+        PluginLifecycleChangeError,
+    )
+    return _change_plugin_lifecycle_state(
+        home=home,
+        plugin_id=plugin_id,
+        actor_id=actor_id,
+        target_state=None,
+        plugin_source_roots=plugin_source_roots,
+        expected_identity=expected_identity,
+        storage_provider=storage_provider,
+    )
+
+
 def _change_plugin_lifecycle_state(
     *,
     home: Path | None,
     plugin_id: str,
     actor_id: str | None,
-    target_state: PluginLifecycleState,
+    target_state: PluginLifecycleState | None,
     plugin_source_roots: Iterable[Path],
     expected_identity: PluginLifecycleExpectedIdentity | None,
     storage_provider: PluginConfigurationProvider | None,
@@ -286,7 +318,9 @@ def _change_plugin_lifecycle_state(
                 events=session.events,
                 transactions=ValidatedConfigurationTransactions(session, validate_current),
             )
-            if target_state is PluginLifecycleState.ENABLED:
+            if target_state is None:
+                record = service.uninstall_plugin(plugin_id=plugin_id, actor_id=actor_id)
+            elif target_state is PluginLifecycleState.ENABLED:
                 record = service.enable_plugin(plugin_id=plugin_id, actor_id=actor_id)
             elif target_state is PluginLifecycleState.DISABLED:
                 record = service.disable_plugin(plugin_id=plugin_id, actor_id=actor_id)
@@ -307,9 +341,9 @@ def _change_plugin_lifecycle_state(
         plugin_id=record.plugin_id,
         name=record.name,
         version=record.version,
-        state=record.state.value,
-        enabled=record.state is PluginLifecycleState.ENABLED,
-        changed=before is not None and before.state is not record.state,
+        state=None if target_state is None else record.state.value,
+        enabled=target_state is not None and record.state is PluginLifecycleState.ENABLED,
+        changed=target_state is None or (before is not None and before.state is not record.state),
     )
 
 

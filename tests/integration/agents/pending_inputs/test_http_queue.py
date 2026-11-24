@@ -750,6 +750,22 @@ class HttpQueueTests(unittest.TestCase):
             self.client.post(self.path, json=command, headers=self.headers).status_code, 409
         )
 
+    def test_queue_refuses_a_live_window_grant_before_capturing_the_prompt(self):
+        for family, preset_field in (("function_tools", "preset_id"), ("routing", "router_profile_id")):
+            with self.subTest(family=family):
+                submission = {
+                    preset_field: "preset_" + "a" * 32,
+                    "expected_revision": "rev_" + "b" * 32,
+                    "goal": [{"type": "text", "text": "hi"}],
+                    "computer_allowance": 1,
+                    "delegation_lifetime_seconds": 60,
+                    "app_document_grant": str(uuid4()),
+                }
+                command = self.command | {"family": family, "submission": submission}
+                response = self.client.post(self.path, json=command, headers=self.headers)
+                self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(self.endpoint.snapshot(session_id=self.session_id)["items"], [])
+
     def test_capture_preserves_explicit_nullable_run_controls(self):
         from tests.support.agents.runs.session_service import _create_qwen_sequential_preset
 

@@ -66,3 +66,17 @@ export function changeProfileControl(control: HTMLElement, value: string) {
     control.dispatchEvent(new Event("input", { bubbles: true }));
   } else throw new Error(`Unsupported field: ${control.getAttribute("aria-label")}`);
 }
+
+export function nativeModelRow(root: ParentNode, label = "Image generation") {
+  const title = label === "Web search" ? "Search the web" : "Generate images";
+  const heading = [...root.querySelectorAll("h3")].find(item => item.textContent === title);
+  if (!heading) throw new Error("Missing tool row " + title);
+  return heading.closest("section")!;
+}
+
+export function openNativeModels(root: ParentNode, role = "Image generation") {
+  const row = nativeModelRow(root, role);
+  const toggle = row.querySelector<HTMLButtonElement>("header button")!;
+  if (toggle.getAttribute("aria-expanded") === "true") profileButton(row, "Refresh models").click();
+  else toggle.click();
+}

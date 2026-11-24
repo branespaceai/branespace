@@ -138,6 +138,7 @@ class PreparedFunctionToolProfile:
     mounted_runtime: MountedPluginRuntime = field(compare=False)
     owner_thread: int = field(compare=False)
     remote_tools: tuple[PreparedRemoteFunctionTool, ...] = ()
+    reasoning_effort: str | None = field(default=None, kw_only=True)
     _configuration: _PreparedFunctionToolConfiguration | None = field(
         default=None, repr=False, compare=False
     )
@@ -519,6 +520,8 @@ def _prepare_profile_current(
     profile, remote_catalog, retained_remote_tools, *, rebuild_stale=False, read_cancellation=None,
     start_observations=None,
 ):
+    from branespace.app.services.models.inference.reasoning import profile_effort
+
     from .services import original_service_preparation, prepare_profile_tool_services
 
     home, roots, mounted = profile.home, profile.source_roots, profile.mounted_runtime
@@ -540,6 +543,9 @@ def _prepare_profile_current(
                     if not original_service_preparation():
                         raise FunctionToolProfileUnavailable("function_tool_profile_service_changed")
                 _require_typed_authorizations(profile, storage_session=session)
+                profile = replace(profile, reasoning_effort=profile_effort(
+                    session.settings_registry, "function-tools", record.preset_id,
+                ))
         except FunctionToolProfileConfigurationChanged:
             if rebuild_stale:
                 return None
@@ -580,25 +586,32 @@ def _compile_configuration(home, roots, mounted, preset_id, revision, lease, rea
 
 
 def _configuration_values(home, roots, mounted, preset_id, revision, read_cancellation=None):
-    from .observations import PreparationObservations
-
     generation = mounted.loading_result_for_host(app_home=home, source_roots=roots)
-    def local():
-        if mounted.loading_result_for_host(app_home=home, source_roots=roots) is not generation:
+
+    @contextmanager
+    def configuration_read():
+        # Each cold read is used once. The index separately checks the selected
+        # dependencies across the build before publishing the configuration.
+        with profile_read_session(home, generation, read_cancellation=read_cancellation) as session:
+            if read_cancellation is not None:
+                read_cancellation(session)
+            yield session
+            session.require_coherent_read()
+        if (mounted.loading_result_for_host(app_home=home, source_roots=roots) is not generation
+                or not generation.active_capabilities.sealed):
             raise ValueError("profile_runtime_publication_changed")
-    with PreparationObservations(
-        provider=runtime_storage_provider(home, generation), history=generation._publication_metadata.history,
-        require_local=local, read_cancellation=read_cancellation,
-        runtime_cursor=generation._publication_metadata.cursor,
-    ) as observations:
-        return _compile_values(home, roots, mounted, preset_id, revision, generation, observations)
 
+    def require_plugins(session, plugin_ids):
+        fresh = _require_mounted_runtime_current(
+            home=home, plugin_source_roots=roots, mounted_runtime=mounted,
+            selected_plugin_ids=plugin_ids, storage_session=session,
+        )
+        if fresh is not generation:
+            raise ValueError("profile_runtime_publication_changed")
 
-def _compile_values(home, roots, mounted, preset_id, revision, generation, observations):
-    with observations.stage() as stage:
-        record = read_active_profile(home, generation, preset_id, revision, storage_session=stage.session)
-        fresh = stage.runtime(home=home, roots=roots, mounted=mounted, generation=generation,
-                              plugins=(record.document.model_provider_plugin_id,))
+    with configuration_read() as session:
+        record = read_active_profile(home, generation, preset_id, revision, storage_session=session)
+        require_plugins(session, (record.document.model_provider_plugin_id,))
     document = record.document
     discovery = generation._published_source_discovery
     activation_candidates = generation._published_activation_candidates
@@ -609,22 +622,21 @@ def _compile_values(home, roots, mounted, preset_id, revision, generation, obser
         document=document,
         _source_discovery=discovery,
         _activation_candidates=activation_candidates,
-        _fresh_runtime=fresh,
+        _fresh_runtime=generation,
     )
-    with observations.stage() as stage:
-        fresh = stage.runtime(home=home, roots=roots, mounted=mounted, generation=generation,
-                              plugins=(document.agent_provider_plugin_id, *(
-                                  item.provider_plugin_id for item in model.binding_context.bindings)))
+    with configuration_read() as session:
+        require_plugins(session, (document.agent_provider_plugin_id, *(
+            item.provider_plugin_id for item in model.binding_context.bindings)))
         agent = prepare_function_tool_agent(
             home=home, plugin_source_roots=roots, mounted_runtime=mounted, document=document,
-            model=model, _configured_model=True, _source_discovery=discovery, _fresh_runtime=fresh,
+            model=model, _configured_model=True, _source_discovery=discovery, _fresh_runtime=generation,
         )
-        settings = read_worker_settings(home, generation, agent, storage_session=stage.session)
+        settings = read_worker_settings(home, generation, agent, storage_session=session)
         computer = mounted.computer_resources.resolve_current_resource_reference_for_selection(
             selection_id=document.computer_selection_id,
             durable_quarantined_physical_resource_lock_ids=durable_quarantined_computer_resource_lock_ids(
                 home=home, storage_provider=runtime_storage_provider(home, generation),
-                storage_session=stage.session,
+                storage_session=session,
             ),
         )
     image = _native(

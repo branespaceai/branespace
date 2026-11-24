@@ -28,6 +28,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PLUGIN_EVENT_SOURCE,
+    PLUGIN_UNINSTALLED_EVENT_TYPE,
     PluginLifecycleRecord,
     PluginLifecycleState,
     PluginManifest,
@@ -378,6 +379,9 @@ def activation_statuses_from_events(
 ) -> dict[str, PluginActivationStatus]:
     statuses: dict[str, PluginActivationStatus] = {}
     for event in sorted(events, key=lambda item: item.sequence):
+        if event.event_type == PLUGIN_UNINSTALLED_EVENT_TYPE and event.source == PLUGIN_EVENT_SOURCE:
+            statuses.pop(validate_lifecycle_identifier("plugin_id", event.payload.get("plugin_id")), None)
+            continue
         if event.event_type not in {
             PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
             PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,

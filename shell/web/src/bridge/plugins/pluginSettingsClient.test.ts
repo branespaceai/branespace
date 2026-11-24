@@ -66,6 +66,23 @@ describe("plugin settings HTTP adapter", () => {
       }),
     ).toThrow("Plugin settings list response is invalid");
   });
+
+  test("loads only the reviewed plugin and sends its exact release on renewal", async () => {
+    const saved = snapshot("revision-1", { mode: "safe" });
+    const get = vi.fn().mockResolvedValue(saved), put = vi.fn().mockResolvedValue(saved);
+    const operations = createPluginSettingsOperations({ get, put, post: vi.fn(), postBinary: vi.fn(), postWithoutBody: vi.fn(), delete: vi.fn() });
+    const reviewed = await operations.getPluginSettings!({ pluginId: PLUGIN_ID });
+    expect(get).toHaveBeenCalledExactlyOnceWith(`/api/v1/plugin-settings/${PLUGIN_ID}`, { signal: undefined });
+    const renewal = { pluginId: PLUGIN_ID, expectedRevision: reviewed.revision, settings: reviewed.settings, expectedManifestDigest: DIGEST };
+    await expect(operations.replacePluginSettings({ ...renewal, expectedManifestDigest: "" })).rejects.toThrow();
+    expect(put).not.toHaveBeenCalled();
+    await operations.replacePluginSettings(renewal);
+    expect(put).toHaveBeenCalledExactlyOnceWith(`/api/v1/plugin-settings/${PLUGIN_ID}`, { signal: undefined, body: {
+      expected_revision: saved.revision, expected_manifest_digest: DIGEST, settings: saved.settings,
+    } });
+    get.mockResolvedValue({ ...saved, plugin_id: "other.plugin" });
+    await expect(operations.getPluginSettings!({ pluginId: PLUGIN_ID })).rejects.toThrow();
+  });
 });
 
 function snapshot(revision: string, settings: Record<string, unknown>) {

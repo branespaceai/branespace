@@ -95,9 +95,6 @@ describe("MCP Settings interactions", () => {
     const host = mount(() => <RemoteToolSetup source={customSource({ authenticationClass: "oauth_bearer" })}
       connections={[connection()]} operations={operations} refreshRevision={revision()}
       oauthOperations={{ inspectOAuthAuthorization: inspect, prepareOAuthSetup: prepare }} />);
-    await vi.waitFor(() => expect(isStepVisible(host, "Connection method")).toBe(true));
-    await vi.waitFor(() => expect(button(host, "Next").disabled).toBe(false));
-    button(host, "Next").click();
     await vi.waitFor(() => expect(host.textContent).toContain("The connection changed since this account was authorized"));
     button(host, "Review sign-in").click();
     expect(isStepVisible(host, "Sign-in")).toBe(true);
@@ -108,18 +105,17 @@ describe("MCP Settings interactions", () => {
     window.dispatchEvent(new Event("focus"));
     await vi.waitFor(() => expect(inspect).toHaveBeenCalledTimes(2));
     expect(button(host, "Sign in again").disabled).toBe(false);
-    expect(() => button(host, "Next")).toThrow();
+    expect(() => button(host, "Continue to tools")).toThrow();
     setRevision(1);
     await vi.waitFor(() => expect(inspect).toHaveBeenCalledTimes(3));
     await vi.waitFor(() => expect(button(host, "Sign in again").disabled).toBe(false));
-    expect(() => button(host, "Next")).toThrow();
+    expect(() => button(host, "Continue to tools")).toThrow();
     inspect.mockResolvedValue({ ...oauthStatus("ready"), generation: 2, credentialRevision: 3, leaseGeneration: 4 });
     window.dispatchEvent(new Event("focus"));
-    await vi.waitFor(() => expect(button(host, "Next").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(host, "Continue to tools").disabled).toBe(false));
     expect(host.textContent).not.toContain("Sign-in needs review");
-    button(host, "Next").click();
-    await vi.waitFor(() => expect(isStepVisible(host, "Connection method")).toBe(true));
-    button(host, "Next").click();
+    button(host, "Continue to tools").click();
+    await vi.waitFor(() => expect(isStepVisible(host, "Tools")).toBe(true));
     await vi.waitFor(() => expect(host.querySelector('[aria-label="Catalog access review"]')).not.toBeNull());
     expect(prepare).not.toHaveBeenCalled();
     expect(operations.saveRemoteClientSelection).not.toHaveBeenCalled();
@@ -127,7 +123,7 @@ describe("MCP Settings interactions", () => {
     expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
   });
 
-  test.each(["client_selection_required", "catalog_caller_unavailable"] as const)("a previous connection's late %s review failure cannot request repair", async (reason) => {
+  test.each(["client_selection_required", "catalog_caller_unavailable"] as const)("a superseded %s review cannot move the user out of Tools", async (reason) => {
     const operations = remoteOperations(true);
     let reject!: (error: Error) => void;
     operations.reviewRemoteCatalogAccess.mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
@@ -139,7 +135,8 @@ describe("MCP Settings interactions", () => {
     await vi.waitFor(() => expect(operations.reviewRemoteCatalogAccess).toHaveBeenCalledOnce());
     setRevision(1);
     reject(new RemoteCatalogAccessReviewError(reason));
-    await vi.waitFor(() => expect(button(host, "Next").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(host, "Discover tools").disabled).toBe(false));
+    expect(isStepVisible(host, "Tools")).toBe(true);
     expect(host.textContent).not.toContain("The connection changed");
     expect(host.textContent).not.toContain("Review connection method");
     expect(host.textContent).not.toContain("Core Remote Tool Catalog Caller");
@@ -154,13 +151,11 @@ describe("MCP Settings interactions", () => {
     const host = mount(() => <RemoteToolSetup source={customSource({ authenticationClass: "oauth_bearer" })}
       connections={[connection()]} operations={operations} refreshRevision={0}
       oauthOperations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue(oauthStatus("ready")) }} />);
-    await vi.waitFor(() => expect(isStepVisible(host, "Connection method")).toBe(true));
-    expect(operations.inspectLatestRemoteCatalog).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(operations.inspectLatestRemoteCatalog).toHaveBeenCalledTimes(1));
     expect(operations.inspectLatestRemoteCatalog.mock.calls[0]![0].signal?.aborted).toBe(false);
     finish({ sourceId: SOURCE, connectionId: CONNECTION, operation: catalog({ sourceId: SOURCE, connectionId: CONNECTION }) });
-    await vi.waitFor(() => expect(button(host, "Next").disabled).toBe(false));
-    button(host, "Next").click();
-    await vi.waitFor(() => expect(host.textContent).toContain("Your tools are ready"));
+    await vi.waitFor(() => expect(isStepVisible(host, "Tools")).toBe(true));
+    await vi.waitFor(() => expect(host.textContent).toContain("Tools available"));
     expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
     expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
   });
@@ -178,7 +173,7 @@ describe("MCP Settings interactions", () => {
     expect(operations.discoverRemoteCatalog.mock.calls[0]![0].signal?.aborted).toBe(false);
     expect(host.textContent).not.toContain("Request result unknown");
     finish(catalog({ sourceId: SOURCE, connectionId: CONNECTION }));
-    await vi.waitFor(() => expect(host.textContent).toContain("Your tools are ready"));
+    await vi.waitFor(() => expect(host.textContent).toContain("Tools available"));
     expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(1);
   });
 
@@ -212,7 +207,7 @@ describe("MCP Settings interactions", () => {
     expect(discover.querySelector<HTMLElement>(".ui-async-button__spinner")?.hidden).toBe(false);
     expect(host.querySelectorAll('button[aria-busy="true"]')).toHaveLength(1);
     finish(catalog({ sourceId: SOURCE, connectionId: CONNECTION }));
-    await vi.waitFor(() => expect(host.textContent).toContain("Your tools are ready"));
+    await vi.waitFor(() => expect(host.textContent).toContain("Tools available"));
     expect(host.querySelectorAll('button[aria-busy="true"]')).toHaveLength(0);
   });
 
@@ -235,12 +230,15 @@ describe("MCP Settings interactions", () => {
     expect(inspect).toHaveBeenCalledTimes(2);
     expect(prepare).not.toHaveBeenCalled(); expect(decide).not.toHaveBeenCalled();
     expect(operations.saveRemoteClientSelection).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(button(host, "Next").disabled).toBe(false));
-    button(host, "Next").click();
+    await vi.waitFor(() => expect(button(host, "Review tool access").disabled).toBe(false));
+    expect(host.querySelector('[aria-label="MCP gateway"]')).toBeNull();
+    expect(host.textContent).toContain("will read this server’s tool list");
+    button(host, "Review tool access").click();
     await vi.waitFor(() => expect(isStepVisible(host, "Tools")).toBe(true));
     expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
     expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
-    button(host, "Previous").click();
+    openDetails(host, "Tool access options");
+    button(host, "Change gateway").click();
     expect(isStepVisible(host, "Connection method")).toBe(true);
   });
 
@@ -288,6 +286,7 @@ describe("MCP Settings interactions", () => {
     await vi.waitFor(() => expect(host.textContent).toContain("Tool discovery did not start"));
     await vi.waitFor(() => expect(button(host, "Check sign-in result").disabled).toBe(false));
     expect(isStepVisible(host, "Sign-in")).toBe(true);
+    expect([...host.querySelectorAll(".ui-alert")].filter(panel => !panel.closest("[hidden]"))).toHaveLength(1);
     expect(host.textContent).not.toContain("Request result unknown");
     expect(host.textContent).not.toContain("Retry same request");
     expect(inspect.mock.calls.length).toBeGreaterThanOrEqual(2);
@@ -347,13 +346,14 @@ describe("MCP Settings interactions", () => {
     expect(host.textContent).toContain("Response scans cannot guarantee confidentiality");
     expect(host.querySelector("pre")?.textContent).toBe(recipient.rendering);
     expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
-    button(host, "Trust recipient and allow catalog access").click();
+    button(host, "Trust recipient and discover tools").click();
     await vi.waitFor(() => expect(operations.authorizeRemoteCatalog).toHaveBeenCalledTimes(1));
     expect(operations.authorizeRemoteCatalog.mock.calls[0]?.[0].recipientReview).toBe(recipient);
+    await vi.waitFor(() => expect(host.textContent).toContain("Tool access changed during setup"));
     expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
   });
 
-  test("requires explicit connection, gateway, access and discovery choices", async () => {
+  test("one explicit grant discovers tools after confirming the saved access for this gateway", async () => {
     const operations = remoteOperations();
     const host = mountSetup(operations, pluginSource());
     expect(select(host, "MCP connection").textContent).toContain("Choose a connection");
@@ -366,7 +366,7 @@ describe("MCP Settings interactions", () => {
     expect(isStepVisible(host, "Connection method")).toBe(true);
     expect(isStepVisible(host, "Tools")).toBe(false);
     button(host, "Next").click();
-    await vi.waitFor(() => expect(button(host, "Allow catalog access").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(host, "Allow access and discover tools").disabled).toBe(false));
     expect(isStepVisible(host, "Tools")).toBe(true);
     expect(isStepVisible(host, "Connection method")).toBe(false);
     expect(operations.saveRemoteClientSelection).toHaveBeenCalledWith(expect.objectContaining({
@@ -376,18 +376,92 @@ describe("MCP Settings interactions", () => {
     expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
     expect(host.textContent).toContain("https://tools.example.test/mcp");
     expect(host.textContent).toContain("high");
-    button(host, "Allow catalog access").click();
-    await vi.waitFor(() => expect(host.textContent).toContain("Catalog access allowed"));
-    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
-    await vi.waitFor(() => expect(button(host, "Discover tools").disabled).toBe(false));
-    button(host, "Discover tools").click();
-    await vi.waitFor(() => expect(host.textContent).toContain("Catalog discovered"));
+    button(host, "Allow access and discover tools").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Tools available"));
     expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(1);
+    expect(operations.reviewRemoteCatalogAccess).toHaveBeenCalledTimes(2);
+    expect(operations.authorizeRemoteCatalog).toHaveBeenCalledTimes(1);
+    expect(operations.discoverRemoteCatalog.mock.calls[0][0].idempotencyKey).not.toBe(
+      operations.authorizeRemoteCatalog.mock.calls[0][0].idempotencyKey);
     expect(operations.discoverRemoteCatalog).toHaveBeenCalledWith(expect.objectContaining({ requirementId: REQUIREMENT, expectedGrantRevision: 1, expectedSelectionRevision: 1 }));
-    openDetails(host, "Saved setup");
+    openDetails(host, "Tool access options");
     button(host, "Refresh saved state").click();
     await vi.waitFor(() => expect(operations.inspectLatestRemoteCatalog).toHaveBeenCalledTimes(2));
     expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(1);
+  });
+
+  test("a grant with an unconfirmed reply never starts discovery", async () => {
+    const operations = remoteOperations();
+    operations.authorizeRemoteCatalog.mockRejectedValueOnce(new RemoteToolMutationError("outcome_unknown"));
+    const host = mountSetup(operations);
+    await reviewActive(host);
+    button(host, "Allow access and discover tools").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Request result unknown"));
+    expect(operations.authorizeRemoteCatalog).toHaveBeenCalledTimes(1);
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+  });
+
+  test("a different permission scope after a confirmed grant needs a new discovery decision", async () => {
+    const operations = remoteOperations();
+    const inspect = operations.reviewRemoteCatalogAccess.getMockImplementation()!;
+    operations.reviewRemoteCatalogAccess.mockImplementationOnce(inspect).mockImplementationOnce(async scope => ({
+      ...await inspect(scope), authorityScopeDigest: `sha256:${"f".repeat(64)}`,
+    }));
+    const host = mountSetup(operations);
+    await reviewActive(host);
+    button(host, "Allow access and discover tools").click();
+    await vi.waitFor(() => expect(host.textContent).toContain("Tool access changed during setup"));
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+  });
+
+  test.each(["authorization_required", "catalog_invalid"] as const)("keeps an earlier rejection in discovery history (%s)", async diagnosticCode => {
+    const operations = remoteOperations(true);
+    operations.inspectLatestRemoteCatalog.mockImplementation(async target => ({ ...target,
+      operation: catalog(target, { status: "rejected", catalogAvailable: false, diagnosticCode }),
+    }));
+    const host = mountSetup(operations);
+    await reviewActive(host);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    openDetails(host, "Previous discovery");
+    expect(host.textContent).toContain(diagnosticCode === "authorization_required" ? "server refused access" : "could not validate the tool list");
+    expect(host.querySelector("code")?.textContent).toBe(diagnosticCode);
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+  });
+
+  test("one pending discovery replaces the old error and survives a settings refresh", async () => {
+    const operations = remoteOperations(true);
+    const scope = { sourceId: SOURCE, connectionId: CONNECTION };
+    operations.inspectLatestRemoteCatalog.mockResolvedValue({ ...scope, operation: catalog(scope, {
+      status: "rejected", catalogAvailable: false, diagnosticCode: "catalog_invalid",
+    }) });
+    let finish!: (value: RemoteCatalogOperation) => void;
+    operations.discoverRemoteCatalog.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    const [revision, setRevision] = createSignal(0);
+    const host = mount(() => <RemoteToolSetup source={customSource()} connections={[connection()]}
+      operations={operations} refreshRevision={revision()} />);
+    await reviewActive(host);
+    button(host, "Discover tools").click();
+    setRevision(1);
+    expect(operations.discoverRemoteCatalog.mock.calls[0]![0].signal?.aborted).toBe(false);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain("Discovering tools");
+    expect(host.textContent).not.toContain("catalog_invalid");
+    finish(catalog(scope, { acceptedCount: 4 }));
+    await vi.waitFor(() => expect(host.textContent).toContain("4 tools available"));
+    expect(operations.discoverRemoteCatalog).toHaveBeenCalledOnce();
+  });
+
+  test("a rejection from the current request stays visible with one reason", async () => {
+    const operations = remoteOperations(true);
+    operations.discoverRemoteCatalog.mockImplementationOnce(async scope => catalog(scope, {
+      status: "rejected", catalogAvailable: false, diagnosticCode: "provider_unavailable",
+    }));
+    const host = mountSetup(operations);
+    await reviewActive(host);
+    button(host, "Discover tools").click();
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"] code')?.textContent).toBe("provider_unavailable"));
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(button(host, "Discover tools").disabled).toBe(false);
   });
 
   test("an unknown discovery stops new actions and an explicit retry keeps its key", async () => {
@@ -399,7 +473,7 @@ describe("MCP Settings interactions", () => {
     button(host, "Discover tools").click();
     await vi.waitFor(() => expect(host.textContent).toContain("Request result unknown"));
     expect(operations.discoverRemoteCatalog).toHaveBeenCalledTimes(1);
-    openDetails(host, "Saved setup");
+    openDetails(host, "Tool access options");
     button(host, "Refresh saved state").click();
     await vi.waitFor(() => expect(operations.inspectLatestRemoteCatalog).toHaveBeenCalledTimes(2));
     await vi.waitFor(() => expect(button(host, "Review catalog access").disabled).toBe(true));
@@ -458,7 +532,7 @@ describe("MCP Settings interactions", () => {
     await reviewActive(host);
     expect(host.textContent).toContain("No usable tools were found");
     expect(host.textContent).toContain("0 tools discovered");
-    expect(host.textContent).not.toContain("Your tools are ready");
+    expect(host.textContent).not.toContain("Tools available");
     expect(button(host, "Discover tools").disabled).toBe(false);
     expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
   });

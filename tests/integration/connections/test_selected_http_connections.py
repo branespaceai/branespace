@@ -12,6 +12,7 @@ from branespace.app.server.features.governance.connections.composition import (
     AppConnectionCommand,
     AppConnectionReader,
 )
+from branespace.app.services.governance.connections import ConnectionCommandOutcomeUnknown
 from branespace.app.services.governance.local_access.command_idempotency import (
     CommandIdempotencyOutcomeUnknown,
 )
@@ -160,6 +161,32 @@ class SelectedConnectionHttpContract:
                 retry.json()["result_state"], ("duplicate_in_progress", "duplicate_completed")
             )
             self.assertEqual(len(self.records()), expected_records)
+
+    def test_unconfirmed_update_stays_pending_even_when_the_settings_were_saved(self):
+        created = self.create()
+        self.assertEqual(created.status_code, 201)
+        path = "/api/v1/connections/" + created.json()["connection"]["connection_id"]
+        body = {
+            "display_name": "Reviewed account",
+            "settings": {},
+            "secret_refs": BODY["secret_refs"],
+        }
+        update = commands.update_connection
+
+        def lose_acknowledgement(**kwargs):
+            update(**kwargs)
+            raise ConnectionCommandOutcomeUnknown("synthetic lost acknowledgement")
+
+        with patch.object(
+            commands, "update_connection", side_effect=lose_acknowledgement
+        ) as issued:
+            uncertain = self.request("PUT", path, "review", body)
+            self.assertEqual(uncertain.status_code, 503)
+            self.assertNotIn("synthetic lost acknowledgement", uncertain.text)
+            duplicate = self.request("PUT", path, "review", body)
+            self.assertEqual(duplicate.json()["result_state"], "duplicate_in_progress")
+            issued.assert_called_once()
+        self.assertEqual(self.records()[0].display_name, "Reviewed account")
 
     def test_unauthorized_or_secret_bearing_input_cannot_mutate(self):
         services = replace(

@@ -12,6 +12,7 @@
   .profile-inventory__table td:last-child { width: 1%; }
   .profile-inventory__count { margin: 12px 2px 0; color: var(--br-text-muted); font-size: .75rem; text-align: right; }
   .profile-availability[data-tone="danger"] { color: var(--br-danger); border-color: color-mix(in srgb, var(--br-danger) 45%, transparent); }
+  .profile-inventory__status-action { display: block; margin-top: 3px; padding: 2px 4px; min-height: 24px; font-size: .75rem; }
   .profile-inventory__empty { display: grid; gap: 8px; min-height: 140px; place-content: center; color: var(--br-text-muted); text-align: center; }
   .profile-inventory__empty strong { color: var(--br-text); font-size: .9rem; }
   .profile-inventory__empty p { margin: 0; font-size: .8rem; }

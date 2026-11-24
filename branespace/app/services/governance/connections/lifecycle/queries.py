@@ -31,6 +31,7 @@ from .contract_resolution import (
 )
 from .dtos import (
     ConnectionDefaultResolutionResult,
+    ConnectionDefinitionReview,
     ConnectionInspectResult,
     ConnectionListResult,
     ConnectionRecordResult,
@@ -194,10 +195,28 @@ def project_global_default_connection(
         )
 
     try:
+        if (
+            record.connection_id != default.connection_id
+            or record.connection_type_id != connection_type_id
+        ):
+            raise ConnectionContractResolutionError("default connection selection mismatch.")
         if record.declaring_plugin_id != resolved.plugin_id:
             raise ConnectionContractResolutionError("default connection declaring plugin mismatch.")
         if record.connection_type_digest != resolved.digest:
-            raise ConnectionContractResolutionError("default connection digest mismatch.")
+            return ConnectionDefaultResolutionResult(
+                app_home=app_home,
+                connection_type_id=connection_type_id,
+                default_connection_id=default.connection_id,
+                available=False,
+                reason="default connection digest mismatch.",
+                connection=None,
+                definition_review=ConnectionDefinitionReview(
+                    connection_id=record.connection_id,
+                    connection_type_id=connection_type_id,
+                    declaring_plugin_id=resolved.plugin_id,
+                    display_name=record.display_name,
+                ),
+            )
         validate_connection_settings_against_schema(record.settings, resolved.settings_schema)
         validate_secret_ref_map(
             record.secret_refs,

@@ -5,6 +5,11 @@ Date: 2026-09-06
 ## Status
 Accepted
 
+Clarified 2026-11-22 with ADR-071. A stateless model provider may present the
+already authorized, correlated tool exchange as quoted history on a fresh model
+request. Only a newly returned native tool proposal can reach Core admission.
+Private reasoning items stay inside the provider adapter.
+
 
 Owner-approved in-place amendment, 2026-11-16, coordinated with ADR-175/160: the former 2026-11-12 ten-second, host-only and model-request-claim limits are replaced by ADR-175's prompt-owned change proof.
 Profile, roles, consent, saved-binding, catalog and resource-input derivations may be reused only with complete local dependency and current database change evidence. Irreversible exits read direct grant, consent, binding, turn-state and cancellation rows fresh; writers check their changed rows.
@@ -214,8 +219,10 @@ stable selection and per-Run resource resolution remain exact.
 
 Clarification on 2026-09-06: each saved function-tool Profile pins exactly one of the two execution profiles
 and its corresponding model contract. Its entire selection snapshot and compatibility record use that
-contract, including an explicit empty tool set. A turn with incompatible artifact requirements is unavailable;
-it cannot switch contracts, rewrite saved bindings, or borrow the other profile's grants. Changing this
+contract, including an explicit empty tool set. A mixed or otherwise incompatible selection is unavailable.
+Under the 2026-11-23 image-input amendment, an explicitly text-only destination receives the original text
+when images are the only unsupported inputs. The conversation can show which inputs reached the destination.
+The destination cannot switch contracts, rewrite saved bindings, or borrow the other profile's grants. Changing this
 selection requires a complete Profile replacement from a fresh matching snapshot under the existing revision
 fence.
 

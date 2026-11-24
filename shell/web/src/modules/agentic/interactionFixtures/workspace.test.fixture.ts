@@ -17,6 +17,7 @@ export interface RenderOptions {
   readonly pendingInputs?: AgenticViewOperations["pendingInputs"];
   readonly functionTools?: AgenticViewOperations["functionTools"];
   readonly routing?: AgenticViewOperations["routing"];
+  readonly onOpenProfiles?: AgenticModuleBindings["onOpenProfiles"];
   readonly onOpenRoutingProfileDetails?: AgenticModuleBindings["onOpenRoutingProfileDetails"];
   readonly responseConstruction?: AgenticViewOperations["responseConstruction"];
   readonly runControls?: RunRequestControlsSource;
@@ -362,6 +363,7 @@ export function createWorkspaceFixture() {
         computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null,
       }).source,
       onOpenFunctionToolProfileDetails: options.onOpenFunctionToolProfileDetails,
+      onOpenProfiles: options.onOpenProfiles,
       onOpenRoutingProfileDetails: options.onOpenRoutingProfileDetails,
       onOpenRunControls: options.onOpenRunControls,
       onForkResponse: options.onForkResponse,

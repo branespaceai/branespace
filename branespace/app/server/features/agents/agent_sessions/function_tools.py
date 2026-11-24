@@ -345,10 +345,19 @@ class AppFunctionToolWebEndpoint:
                 return owner.subscribe_observation(callback)
             if observation not in ("tool", "artifact"):
                 raise FunctionToolWebEndpointUnavailable()
-            presenter = (self._tool_presenter if observation == "tool"
-                         else self._artifact_presenter)(
-                job_id, tool_presenter_session_id, surface,
-            )
+            try:
+                presenter = (self._tool_presenter if observation == "tool"
+                             else self._artifact_presenter)(
+                    job_id, tool_presenter_session_id, surface,
+                )
+            except FunctionToolWebTurnUnavailable:
+                # A new wait may start after the live presenter retired. Only
+                # the exact parent's retained closure can admit that read.
+                owner.closed_approval_presentation(
+                    job_id=job_id, tool_presenter_session_id=tool_presenter_session_id,
+                    artifact=observation == "artifact", after_revision=0, wait_ms=0, **surface,
+                )
+                return owner.subscribe_observation(callback)
             if presenter is None:
                 return owner.subscribe_observation(callback)
             return presenter._wake.subscribe(callback)

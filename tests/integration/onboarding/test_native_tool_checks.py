@@ -9,13 +9,10 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import shutil
-import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
-from pathlib import Path
 from threading import Event
 from time import monotonic
 from unittest.mock import patch
@@ -23,8 +20,8 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
-from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.app.server.features.onboarding.composition import AppOnboardingReader
+from branespace.app.server.features.operational_status.composition import AppOperationalEndpoint
 from branespace.app.services.agents.runs.sequential.callbacks.native.preparation import (
     NativeToolCompatibilityReviewRequired,
     prepare_sequential_native_tool,
@@ -57,264 +54,38 @@ from branespace.app.services.governance.connections.lifecycle.commands import (
 from branespace.app.services.governance.connections.lifecycle.queries import (
     resolve_global_default_connection,
 )
-from branespace.bootstrap.home.paths import ensure_home
 from branespace.kernel.domain.governance.commands import LOCAL_CLI_COMMAND_ORIGIN
 from branespace.kernel.domain.governance.scoped_permissions import (
     SCOPED_PERMISSION_GRANTED_EVENT_TYPE,
     scoped_authority_scope_digest,
 )
-from branespace.kernel.domain.models.model_inference import MODEL_INFER_CONTRACT_DIGEST
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
-from branespace.kernel.domain.tools.capabilities.image_generation_v2 import (
-    IMAGE_GENERATE_CONTRACT_DIGEST,
-    IMAGE_GENERATE_CONTRACT_ID,
-)
-from branespace.kernel.domain.tools.capabilities.web_search import (
-    WEB_SEARCH_CONTRACT_DIGEST,
-    WEB_SEARCH_CONTRACT_ID,
-)
 from tests.integration.onboarding.test_http_onboarding import _app
-from tests.support.extensions.contract_sidecars import base_manifest_data
-from tests.support.substrate.home import sqlite_storage_provider
-from tools.repository.repository_paths import REPOSITORY_ROOT
+from tests.support.extensions.native_tool_provider import (
+    CATALOG,
+    CONNECTION,
+    MODEL,
+    PLUGIN,
+    PRIVATE_OUTPUT,
+    NativeToolProviderFixture,
+)
 
-PLUGIN = "ai.fixture.native_checks"
-CATALOG = PLUGIN + ".models"
-CONNECTION = PLUGIN + ".connection"
-MODEL = "future-model-2099-09"
 API = "/api/v1/onboarding/native-tool-options"
 HEADERS = {"Authorization": "Bearer test"}
-PRIVATE_OUTPUT = "PRIVATE_COMPATIBILITY_PROVIDER_RESPONSE"
 
 
-class NativeToolCompatibilityHttpTests(unittest.TestCase):
-    def setUp(self):
-        directory = tempfile.TemporaryDirectory()
-        self.addCleanup(directory.cleanup)
-        self.directory = Path(directory.name).resolve()
-        self.home = ensure_home(self.directory / "home")
-        self.initialize_storage()
-        self.root = self.directory / "plugins"
-        for plugin in ("core.models", "core.tools"):
-            shutil.copytree(REPOSITORY_ROOT / "plugins" / plugin, self.root / plugin)
-            # These fixture catalogs declare contract packages and have no runtime entrypoint.
-            values = dict(
-                home=self.home,
-                plugin_id="ai.branespace." + plugin,
-                plugin_source_roots=(self.root,),
-                command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-                storage_provider=self.provider,
-            )
-            install_plugin(**values)
-            enable_plugin(**values)
-        self.control = self.directory / "provider-control.json"
-        self.calls = self.directory / "paid-calls.jsonl"
-        self.catalog_calls = self.directory / "catalog-calls"
-        self.option_calls = self.directory / "option-calls"
-        self.release = self.directory / "release-handler"
-        self.configure()
-        self.install_provider()
-        created = create_connection(
-            storage_provider=self.provider,
-            home=self.home,
-            plugin_source_roots=(self.root,),
-            connection_type_id=CONNECTION,
-            display_name="Test account",
-            settings={"account": "first"},
-            secret_refs={},
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
-        self.connection_id = created.connection_id
-        set_global_default_connection(
-            storage_provider=self.provider,
-            home=self.home,
-            connection_type_id=CONNECTION,
-            connection_id=self.connection_id,
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-        )
-        self.mounted = None
-        self.client = None
-        self.addCleanup(self.close)
-        self.restart()
-
-    def initialize_storage(self):
-        initialize_selected_core(self.home)
-        self.provider = sqlite_storage_provider(self.home)
-
-    def onboarding_context(self):
-        return None
-
-    def activate(self, plugin_id):
-        values = dict(
-            home=self.home,
-            plugin_id=plugin_id,
-            plugin_source_roots=(self.root,),
-            command_origin=LOCAL_CLI_COMMAND_ORIGIN,
-            storage_provider=self.provider,
-        )
-        install_plugin(**values)
-        enable_plugin(**values)
-        result = activate_plugin(**values)
-        self.assertTrue(result.activated, result)
-
-    def install(self, root, home, plugin_id, manifest, source):
-        folder = root / plugin_id
-        folder.mkdir(parents=True)
-        (folder / "plugin.json").write_text(json.dumps(manifest))
-        (folder / "runtime.py").write_text(source)
-        self.activate(plugin_id)
-
-    def configure(self, mode="supported", *, models=(MODEL,)):
-        self.control.write_text(json.dumps({"mode": mode, "models": list(models)}))
-
-    def install_provider(self):
-        claims = {
-            "model.infer": {
-                "steward_plugin_id": "ai.branespace.core.models",
-                "contract_id": "model.infer.v1",
-                "contract_digest": MODEL_INFER_CONTRACT_DIGEST,
-            },
-            "image.generate": {
-                "steward_plugin_id": "ai.branespace.core.tools",
-                "contract_id": IMAGE_GENERATE_CONTRACT_ID,
-                "contract_digest": IMAGE_GENERATE_CONTRACT_DIGEST,
-            },
-            "web.search": {
-                "steward_plugin_id": "ai.branespace.core.tools",
-                "contract_id": WEB_SEARCH_CONTRACT_ID,
-                "contract_digest": WEB_SEARCH_CONTRACT_DIGEST,
-            },
-        }
-        manifest = base_manifest_data(
-            plugin_id=PLUGIN,
-            plugin_type="provider",
-            entrypoints={"python": "runtime:register"},
-            capabilities={
-                "provides": [
-                    {"name": name, "risk_class": "high", "contract_references": [claim]}
-                    for name, claim in claims.items()
-                ],
-                "requires": [],
-            },
-        )
-        manifest["runtime_artifacts"] = ["runtime.py"]
-        manifest["connection_types"] = [
-            {
-                "id": CONNECTION,
-                "display_name": "Fixture account",
-                "aliases": [],
-                "settings_schema": {
-                    "type": "object",
-                    "additionalProperties": False,
-                    "properties": {"account": {"type": "string"}},
-                    "required": ["account"],
-                },
-                "secret_requirements": {},
-                "advertised_roles": ["model.infer"],
-                "default_recommended": True,
-            }
-        ]
-        self.install(
-            self.root,
-            self.home,
-            PLUGIN,
-            manifest,
-            f"""
-import base64
-import hashlib
-import json
-from pathlib import Path
-from time import monotonic, sleep
-from branespace.plugin_api.runtime.provider_failure_v1 import CapabilityProviderFailure, CapabilityProviderFailureCode
-CONTROL = Path({str(self.control)!r})
-CALLS = Path({str(self.calls)!r})
-CATALOG_CALLS = Path({str(self.catalog_calls)!r})
-OPTION_CALLS = Path({str(self.option_calls)!r})
-RELEASE = Path({str(self.release)!r})
-def catalog(query, context):
-    context.require_bound_connection()
-    with CATALOG_CALLS.open("a") as log:
-        log.write("catalog\\n")
-    return {{"schema_id": "model.provider_account_catalog.v1", "provider_id": {CATALOG!r},
-        "capability_name": "model.infer", "models": [{{"model_id": model, "classification": "account_available",
-        "owned_by": None, "created_at": None}} for model in json.loads(CONTROL.read_text())["models"]]}}
-def model_handler(request, context):
-    raise AssertionError("Inference must never run for catalog or native checks")
-def handler(request, context):
-    context.require_default_connection({CONNECTION!r})
-    control = json.loads(CONTROL.read_text())
-    with CALLS.open("a") as log:
-        log.write(json.dumps({{"capability": request.capability_name,
-            "model": request.payload["model"]["requested_model_id"]}}) + "\\n")
-    mode = control["mode"]
-    if mode == "blocked":
-        end = monotonic() + 5
-        while not RELEASE.exists() and monotonic() < end:
-            sleep(0.005)
-        if not RELEASE.exists():
-            raise TimeoutError("fixture release missing")
-    if mode == "plaintext":
-        return {PRIVATE_OUTPUT!r}
-    if mode == "malformed":
-        return {{"schema_version": 1, "answer": {PRIVATE_OUTPUT!r}, "sources": [], "provider_trace": {{}}}}
-    if mode in ("authentication_failed", "rate_or_quota_limited", "timeout", "transport_failed"):
-        return CapabilityProviderFailure(CapabilityProviderFailureCode(mode))
-    capability = request.capability_name
-    provider = {PLUGIN!r} + "." + capability.replace(".", "_")
-    if mode == "wrong_trace":
-        provider = "ai.fixture.foreign.provider"
-    if capability == "image.generate":
-        data = base64.b64decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aVxkAAAAASUVORK5CYII=")
-        return {{"schema_version": 2, "image": {{"display_name": request.payload["display_name"],
-            "media_type": "image/png", "encoding": "base64_chunks",
-            "data_base64_chunks": [base64.b64encode(data).decode()],
-            "size_bytes": len(data), "sha256": "sha256:" + hashlib.sha256(data).hexdigest()}},
-            "provider_trace": {{"provider_id": provider, "provider_plugin_id": {PLUGIN!r},
-            "request_schema": "image.generate.request.v2", "response_schema": "image.generate.response.v2"}}}}
-    return {{"schema_version": 1, "answer": {PRIVATE_OUTPUT!r},
-        "sources": [{{"url": "https://www.w3.org/", "title": "W3C"}}],
-        "provider_trace": {{"provider_id": provider, "provider_plugin_id": {PLUGIN!r},
-        "request_schema": "web.search.request.v1", "response_schema": "web.search.response.v1"}}}}
-def options(capability, provider):
-    def resolve(query, context):
-        with OPTION_CALLS.open("a") as log:
-            log.write(capability + "\\n")
-        control = json.loads(CONTROL.read_text())
-        if control["mode"] == "invalid_options":
-            return {{"invalid": True}}
-        availability = "unavailable" if control["mode"] == "unavailable_options" else "unverified"
-        models = control["models"]
-        requested = query["requested_model_id"]
-        return {{"schema_id": "agent.tool.provider_options.v2", "schema_version": 2,
-            "provider_id": provider, "provider_plugin_id": {PLUGIN!r}, "capability_name": capability,
-            "options": [{{"model_id": model, "availability": availability}} for model in models
-                        if requested is None or model == requested]}}
-    return resolve
-def register(context):
-    context.provide_capability(provider_id={CATALOG!r}, capability_name="model.infer",
-        risk_class="high", handler=model_handler)
-    context.declare_provider_contract(provider_id={CATALOG!r}, **{claims["model.infer"]!r})
-    context.declare_model_inference_authority(provider_id={CATALOG!r}, provider_class="deterministic_test",
-        data_egress_class="none", connection_type_id={CONNECTION!r})
-    context.declare_model_provider_account_catalog(provider_id={CATALOG!r}, resolver=catalog)
-    for capability in ("image.generate", "web.search"):
-        provider = {PLUGIN!r} + "." + capability.replace(".", "_")
-        context.provide_capability(provider_id=provider, capability_name=capability, risk_class="high", handler=handler)
-        context.declare_provider_contract(provider_id=provider, **{claims!r}[capability])
-        context.declare_agent_tool_authority(provider_id=provider, capability_name=capability,
-            provider_class="deterministic_test", data_egress_class="none", connection_type_id={CONNECTION!r})
-        context.declare_agent_tool_provider_options(provider_id=provider, capability_name=capability,
-            resolver=options(capability, provider), catalog_provider_id={CATALOG!r})
-""",
-        )
-
+class NativeToolCompatibilityHttpTests(NativeToolProviderFixture, unittest.TestCase):
     def close(self):
         self.release.touch()
         if self.client is not None:
             self.client.close()
+            self.client = None
+        if self.reader is not None:
+            self.reader.close()
+            self.reader = None
         if self.mounted is not None:
             asyncio.run(self.mounted.stop())
+            self.mounted = None
 
     def restart(self):
         self.close()
@@ -341,8 +112,13 @@ def register(context):
         self.assertEqual(response.headers["cache-control"], "no-store")
         return response.json()["options"]
 
-    def request(self, *, capability="web.search", operation_id=None):
-        option = next(item for item in self.candidates() if item["capability_name"] == capability)
+    def request(self, *, capability="web.search", operation_id=None, model_id=None):
+        option = next(
+            item
+            for item in self.candidates()
+            if item["capability_name"] == capability
+            and (model_id is None or item["model_id"] == model_id)
+        )
         return {
             key: option[key]
             for key in ("capability_name", "provider_id", "provider_plugin_id", "model_id")
@@ -397,6 +173,38 @@ def register(context):
         )
         self.restart()
         return plugin
+
+    def test_tool_suggestions_are_account_scoped_and_only_a_check_confirms_support(self):
+        other = "another-account-model"
+        self.configure(models=(MODEL, other))
+        headers = HEADERS | {"Accept": "application/json; profile=tool-model-evidence"}
+
+        def options():
+            response = self.client.post(API + "/query", headers=headers, json={})
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()["options"]
+
+        initial = options()
+        self.assertTrue(all(item["catalog_provider_id"] == CATALOG for item in initial))
+        self.assertTrue(all(item["compatibility"] == "unverified" for item in initial))
+        self.assertEqual(
+            {item["evidence"] for item in initial if item["model_id"] == MODEL}, {"suggested"}
+        )
+        self.assertEqual(
+            {item["evidence"] for item in initial if item["model_id"] == other}, {"account"}
+        )
+        self.assertFalse(self.paid_calls())
+        self.assertEqual(self.check(self.request(model_id=MODEL)), "supported")
+        refreshed = options()
+        first = next(item for item in refreshed if item["capability_name"] == "web.search")
+        self.assertEqual(
+            (first["model_id"], first["compatibility"], first["evidence"]),
+            (MODEL, "supported", "checked"),
+        )
+        image_options = [item for item in refreshed if item["capability_name"] == "image.generate"]
+        self.assertTrue(all(item["compatibility"] == "unverified" for item in image_options))
+        self.assertEqual(len(self.paid_calls()), 1)
+        self.assertTrue(all("evidence" not in item for item in self.candidates()))
 
     def test_native_catalog_pages_reach_later_provider_without_effects(self):
         later = self.pagination_fixture()
@@ -556,6 +364,33 @@ def register(context):
                 self.assertEqual(self.check(self.request(capability=capability)), "supported")
                 self.assertIsNotNone(self.prepare_native(capability))
                 self.assertEqual(len(self.paid_calls()), paid_count + 1)
+
+    def test_exact_saved_model_review_reads_only_current_local_evidence(self):
+        request = self.request()
+        selected = {key: request[key] for key in ("capability_name", "provider_id", "provider_plugin_id", "model_id")}
+
+        def review():
+            calls_before = self.catalog_calls.read_bytes(), self.paid_calls()
+            response = self.client.post(API + "/query", headers=HEADERS, json={"selections": [selected]})
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual((self.catalog_calls.read_bytes(), self.paid_calls()), calls_before)
+            self.assertIsNone(response.json()["next_cursor"])
+            option, = response.json()["options"]
+            self.assertEqual({key: option[key] for key in selected}, selected)
+            return option
+
+        before = review()
+        self.assertEqual(before["compatibility"], "unverified")
+        self.assertEqual(before["check_scope_digest"], request["expected_scope_digest"])
+        self.assertEqual(self.check(request), "supported")
+        self.assertEqual(review()["compatibility"], "supported")
+        self.activate_new_release()
+        self.restart()
+        after = review()
+        self.assertEqual(after["compatibility"], "unverified")
+        self.assertNotEqual(before["check_scope_digest"], after["check_scope_digest"])
+        duplicate = self.client.post(API + "/query", headers=HEADERS, json={"selections": [selected, selected]})
+        self.assertEqual(duplicate.status_code, 422)
 
     def test_native_unavailable_routes_do_not_report_compatibility_review(self):
         self.assertIsNone(self.prepare_native(provider_id="ai.fixture.missing.provider"))
@@ -800,11 +635,196 @@ def register(context):
         self.assertEqual(self.check(fresh), "unavailable")
         self.assertEqual(len(self.paid_calls()), 1)
 
+    def operational_status(self):
+        return AppOperationalEndpoint(
+            app_home=self.home, storage_provider=self.provider, mounted_runtime=self.mounted,
+        )
+
+    @contextmanager
+    def previous_check_reporting(self, *, grouped=False, caller=None, missing_receipt=False):
+        """Emit the historical host keys through the real invocation reporter."""
+        from branespace.app.services.agents.tools.native import compatibility_checks
+        from branespace.app.services.operational_failures.fallback import _capture_invocation
+
+        membrane = compatibility_checks._invoke_provider_handler_membrane
+
+        def earlier_membrane(**arguments):
+            envelope = arguments["request_envelope"]
+            with self.provider.session(readonly=True) as session, session.read_snapshot():
+                history = session.history.require_current(session.admitted_history)
+                digest = session.native_tool_checks.get(envelope.invocation_id)["scope_digest"]
+            if caller:
+                envelope = replace(envelope, caller_plugin_id=caller)
+            if missing_receipt:
+                envelope = replace(envelope, invocation_id=str(uuid4()))
+            arguments["_operational_result_reporter"] = _capture_invocation(
+                self.home, envelope, arguments["bound_connection_type_id"],
+                storage_provider=self.provider, expected_history=history,
+                operation_scope_digest=digest if grouped else None,
+                resolvable_diagnostics=frozenset({"resource_unavailable"}),
+                invalid_response_is_unknown=grouped,
+            )
+            return membrane(**arguments)
+
+        with patch.object(compatibility_checks, "_invoke_provider_handler_membrane", earlier_membrane):
+            yield
+
+    def test_candidate_rejections_stay_in_editor_receipts_for_both_tools(self):
+        endpoint = self.operational_status()
+        before = endpoint.status()["projection"]
+        models = (MODEL, "other-model")
+        for capability in ("image.generate", "web.search"):
+            for mode, expected in (
+                ("resource_unavailable", "not_confirmed"), ("request_rejected", "not_confirmed"),
+                ("rate_or_quota_limited", "not_confirmed"), ("provider_unavailable", "not_confirmed"),
+                ("authentication_failed", "access_denied"), ("access_denied", "access_denied"),
+            ):
+                with self.subTest(capability=capability, mode=mode):
+                    self.configure(mode, models=models)
+                    request = self.request(capability=capability, model_id=MODEL)
+                    self.assertEqual(self.check(request), expected)
+                    self.assertEqual(self.check(request), expected)
+                    other = self.request(capability=capability, model_id=models[1])
+                    self.assertNotEqual(other["expected_scope_digest"], request["expected_scope_digest"])
+        self.assertEqual(endpoint.status()["projection"], before)
+        self.assertEqual(endpoint.status()["mode"], "normal")
+        self.restart()
+        self.assertEqual(self.operational_status().status()["unresolved_count"], 0)
+        self.assertEqual(self.check(request), expected)
+        self.assertIsNone(self.resolve())
+        self.assertEqual(len(self.paid_calls()), 12)
+
+    def test_startup_clears_both_generations_of_legacy_warnings_without_a_provider(self):
+        from branespace.app.services.agents.tools.native import check_reporting
+
+        models = (MODEL, "retired-candidate")
+        self.configure("resource_unavailable", models=models)
+        old_host = self.operational_status()
+        requests = []
+        for grouped, model in ((False, models[0]), (True, models[1])):
+            with self.previous_check_reporting(grouped=grouped):
+                for _ in range(2):
+                    request = self.request(capability="image.generate", model_id=model)
+                    self.assertEqual(self.check(request), "not_confirmed")
+                    requests.append(request)
+        rows = old_host.status()["failures"]
+        self.assertEqual(sorted(row["revision"] for row in rows), [1, 1, 2])
+        # The user can choose a different model and change the connection in the meantime.
+        self.configure(models=("replacement-model",))
+        update_connection(
+            storage_provider=self.provider, home=self.home, plugin_source_roots=(self.root,),
+            connection_id=self.connection_id, display_name="Edited account", settings={"account": "changed"},
+            secret_refs={}, command_origin=LOCAL_CLI_COMMAND_ORIGIN,
+        )
+        self.assertEqual(old_host.status()["unresolved_count"], 3)  # ordinary reads perform no recovery
+        self.restart()
+        calls = [p.read_bytes() for p in (self.calls, self.catalog_calls, self.option_calls)]
+        with patch.object(check_reporting, "_PAGE_SIZE", 1):
+            current = self.operational_status()
+        self.assertEqual(current.status()["mode"], "normal")
+        for row in rows:
+            history = current.history(failure_id=row["id"])["items"]
+            self.assertEqual([item["kind"] for item in history], ["observed"] * row["revision"] + ["resolved"])
+            self.assertIn("saved result", history[-1]["detail"])
+        for request in requests:
+            self.assertEqual(self.check(request), "not_confirmed")
+        self.assertEqual(self.operational_status().status()["projection"], current.status()["projection"])
+        self.assertEqual([p.read_bytes() for p in (self.calls, self.catalog_calls, self.option_calls)], calls)
+
+    def test_startup_preserves_real_calls_unmatched_receipts_and_unknown_effects(self):
+        endpoint = self.operational_status()
+        self.configure("resource_unavailable")
+        # The same provider, model and tool can also occur in a Run. Even a matching
+        # check UUID cannot substitute for exact operator provenance.
+        for params in ({"caller": "fixture.agent"}, {"missing_receipt": True}, {}):
+            with self.previous_check_reporting(**params):
+                self.assertEqual(self.check(self.request(capability="image.generate")), "not_confirmed")
+        self.configure("timeout")
+        for _ in range(2):
+            self.assertEqual(self.check(self.request(capability="image.generate")), "outcome_unknown")
+        self.assertEqual(endpoint.status()["unresolved_count"], 5)
+        self.configure()
+        self.assertEqual(self.check(self.request(capability="image.generate")), "supported")
+        after = self.operational_status().status()["failures"]
+        self.assertEqual(len(after), 4)
+        self.assertEqual(sum(r["title"] == "Operation unavailable" for r in after), 2)
+        self.assertEqual(sum(r["status"] == "outcome_unknown" for r in after), 2)
+        self.assertEqual(len(self.paid_calls()), 6)
+
+    def test_one_missing_terminal_receipt_keeps_the_whole_group_visible(self):
+        self.configure("resource_unavailable")
+        with self.previous_check_reporting(grouped=True):
+            first = self.request()
+            with self.receipt_transaction_fault(operation="settle"):
+                self.assertEqual(self.check(first), "outcome_unknown")
+            self.assertEqual(self.check(self.request()), "not_confirmed")
+        [row] = self.operational_status().status()["failures"]
+        self.assertEqual(row["revision"], 2)
+        self.assertEqual(self.check(first), "outcome_unknown")
+        self.assertEqual(len(self.paid_calls()), 2)
+
+    def test_lost_acknowledgement_preserves_the_receipt_and_never_repeats_the_check(self):
+        self.configure("resource_unavailable")
+        endpoint = self.operational_status()
+        request = self.request()
+        with self.receipt_transaction_fault(operation="settle", after_commit=True):
+            self.assertEqual(self.check(request), "outcome_unknown")
+        self.assertEqual(self.check(request), "not_confirmed")
+        self.assertEqual(endpoint.status()["unresolved_count"], 0)
+        self.assertEqual(self.operational_status().status()["unresolved_count"], 0)
+        self.assertEqual(len(self.paid_calls()), 1)
+
+    def test_unsettled_rejection_remains_visible_without_a_terminal_receipt(self):
+        self.configure("resource_unavailable")
+        endpoint = self.operational_status()
+        request = self.request()
+        with self.receipt_transaction_fault(operation="settle"):
+            self.assertEqual(self.check(request), "outcome_unknown")
+        self.assertEqual(endpoint.status()["unresolved_count"], 1)
+        self.assertEqual(self.operational_status().status()["unresolved_count"], 1)
+        self.assertEqual(self.check(request), "outcome_unknown")
+        self.assertEqual(len(self.paid_calls()), 1)
+
+    def test_startup_clearance_cannot_supersede_a_newer_observation(self):
+        from branespace.kernel.domain.substrate.operational_failures import FailureEvidence
+        from branespace.kernel.services.status.operational import OperationalFailureService
+
+        self.configure("resource_unavailable")
+        with self.previous_check_reporting(grouped=True):
+            self.assertEqual(self.check(self.request()), "not_confirmed")
+        resolve = OperationalFailureService.resolve_failure
+
+        def interleave(service, **arguments):
+            current = service.get_failure(arguments["failure_id"])
+            evidence = (FailureEvidence("object", f"capability-invocation:{uuid4()}"),)
+            later = replace(current.observation, evidence=evidence)
+            service.observe_failure(later, scope=arguments["scope"])
+            return resolve(service, **arguments)
+
+        with patch.object(OperationalFailureService, "resolve_failure", interleave):
+            current = self.operational_status()
+        [row] = current.status()["failures"]
+        self.assertEqual(row["revision"], 2)
+        self.assertEqual(self.operational_status().status()["unresolved_count"], 1)
+        self.assertEqual(len(self.paid_calls()), 1)
+
+    def test_status_withholds_path_like_model_names_and_provider_output(self):
+        model = "/private/example/model"
+        self.configure("timeout", models=(model,))
+        self.assertEqual(self.check(self.request(capability="image.generate", model_id=model)), "outcome_unknown")
+        endpoint = self.operational_status()
+        [row] = endpoint.status()["failures"]
+        self.assertEqual(row["title"], "Image generation compatibility check")
+        self.assertEqual(row["scope_label"], "Selected model")
+        public = json.dumps([row, endpoint.history(failure_id=row["id"])])
+        for private in (model, PRIVATE_OUTPUT, self.connection_id):
+            self.assertNotIn(private, public)
+
     def test_invalid_results_and_operational_failures_never_mean_supported_or_unsupported(self):
         for mode, expected in (
-            ("plaintext", "not_confirmed"),
-            ("malformed", "not_confirmed"),
-            ("wrong_trace", "not_confirmed"),
+            ("plaintext", "outcome_unknown"),
+            ("malformed", "outcome_unknown"),
+            ("wrong_trace", "outcome_unknown"),
             ("authentication_failed", "access_denied"),
             ("rate_or_quota_limited", "not_confirmed"),
             ("timeout", "outcome_unknown"),
@@ -863,7 +883,7 @@ def register(context):
         # retaining B after a default A -> B -> A race; it must reject actual B.
         target = (
             "branespace.app.services.governance.connection_context.queries."
-            "resolve_global_default_connection"
+            "resolve_global_default_connection_in_session"
         )
         with patch(target, return_value=foreign_default):
             response = self.client.post(API + "/query", headers=HEADERS, json={})

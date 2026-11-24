@@ -19,10 +19,11 @@ from branespace.kernel.domain.extensions.plugins import (
     validate_lifecycle_version,
 )
 from branespace.kernel.services.extensions.plugins.activation_current import (
-    ACTIVATION_EVENT_TYPES,
+    ACTIVATION_HISTORY_EVENT_TYPES,
     activation_plugin_id,
     current_activation_fact,
     current_plugin_ids,
+    latest_installed_activation_events,
 )
 
 PLUGIN_LIFECYCLE_TABLE = "plugin_lifecycle"
@@ -155,6 +156,14 @@ class SQLitePluginLifecycleStore:
                 f"plugin is not installed: {normalized_plugin_id}."
             )
         return self._record_by_plugin_id(normalized_plugin_id)
+
+    def remove(self, plugin_id: str) -> None:
+        plugin_id = validate_lifecycle_identifier("plugin_id", plugin_id)
+        changed = self._connection.execute(
+            "DELETE FROM plugin_lifecycle WHERE plugin_id = ?", (plugin_id,)
+        ).rowcount
+        if changed != 1:
+            raise PluginLifecycleValidationError(f"plugin is not installed: {plugin_id}.")
 
     def update_state(
         self,
@@ -335,12 +344,8 @@ def _complete_pending_activation(
     if not pending:
         return
     wanted = {record["plugin_id"] for record in pending}
-    events = SQLiteEventStore(connection).list_events_by_type(event_types=ACTIVATION_EVENT_TYPES)
-    latest = {}
-    for event in events:
-        plugin_id = activation_plugin_id(event)
-        if plugin_id in wanted:
-            latest[plugin_id] = event
+    events = SQLiteEventStore(connection).list_events_by_type(event_types=ACTIVATION_HISTORY_EVENT_TYPES)
+    latest = latest_installed_activation_events(events, wanted)
     for record in pending:
         if require_custody is not None:
             require_custody()

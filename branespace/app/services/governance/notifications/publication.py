@@ -10,7 +10,10 @@ from collections.abc import Callable
 from dataclasses import replace
 from typing import Protocol
 
-from branespace.app.services.governance.notifications.storage import notification_session
+from branespace.app.services.governance.notifications.storage import (
+    notification_service,
+    notification_storage,
+)
 from branespace.kernel.domain.substrate.notifications import (
     Notification,
     NotificationDraft,
@@ -155,7 +158,8 @@ def _publish_draft(
     storage_provider: ConversationStorageProvider,
     expected_history=None,
 ) -> Notification:
-    with notification_session(
-        storage_provider, expected_history=expected_history, require_active=require_active
-    ) as (service, scope):
-        return service.publish(draft, scope=scope)
+    with notification_storage(
+        storage_provider, expected_history=expected_history, require_active=require_active,
+        publishing=True,
+    ) as (storage, scope, _):
+        return notification_service(storage).publish(draft, scope=scope)

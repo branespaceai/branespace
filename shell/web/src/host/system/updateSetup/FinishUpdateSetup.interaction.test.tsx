@@ -47,7 +47,7 @@ describe("finish update setup", () => {
     finish(snapshot(item("Agent"))); await tick();
     setWorkspace({ safeMode: false, busy: false }); await tick();
     expect(operations.inspectUpdateSetup).toHaveBeenCalledOnce();
-    expect(controller.selected()?.ownerId).toBe("Agent");
+    expect(controller.needsReview()[0]?.ownerId).toBe("Agent");
     expect(button("Review permissions")).toBeTruthy();
     // A real loss of access still invalidates the inspection and resumes once.
     setWorkspace({ safeMode: true, busy: false }); await tick();
@@ -66,17 +66,20 @@ describe("finish update setup", () => {
     expect(document.body.textContent).not.toContain("Already ready");
     expect(button("Review module settings").getAttribute("data-variant")).toBe("primary");
   });
-  test("connection settings have their own review action before profile permissions", async () => {
-    const account = item("Account", "connection_review", "connection");
+  test.each([
+    ["connection_definition_changed", "The plugin changed its connection settings"],
+    ["indexing_connection_definition_changed", "Review them so Branespace can check semantic indexing"],
+  ])("opens the exact connection and explains the review for %s", async (reason, explanation) => {
+    const account = { ...item("Account", "connection_review", "connection"), reasonCodes: [reason] };
     const operations = { inspectUpdateSetup: vi.fn(async () => snapshot(item("Agent"), account)) };
     const { controller, onOpen } = mount(() => operations);
     controller.openAll(); await tick();
-    expect(document.body.textContent).toContain("Connection · Settings need review");
-    expect(document.body.textContent).toContain("Review and save this connection’s settings");
-    expect(document.body.textContent).toContain("Existing saved credential references are retained");
+    expect(button("Review connection").closest("li")?.textContent).toContain("Account");
+    expect(button("Review connection").closest("li")?.textContent).toContain(explanation);
+    expect(button("Review permissions").closest("li")?.textContent).toContain("Agent");
     button("Review connection").click(); await tick(); await tick();
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(account);
-    expect(controller.selected()?.state).toBe("connection_review");
+    expect(controller.needsReview()[0]?.state).toBe("connection_review");
     expect(document.body.textContent).not.toContain("Setup is ready");
   });
   test("returning from a child rechecks instead of treating a click or close as approval", async () => {
@@ -89,7 +92,7 @@ describe("finish update setup", () => {
     expect(controller.navigating()).toBe(true); expect(onOpen).toHaveBeenCalledOnce();
     finishChild(); await tick(); await tick();
     expect(inspectUpdateSetup).toHaveBeenCalledTimes(2);
-    expect(controller.selected()?.state).toBe("permissions");
+    expect(controller.needsReview()[0]?.state).toBe("permissions");
     expect(button("Review permissions")).toBeTruthy();
     inspectUpdateSetup.mockResolvedValue(snapshot(item("Agent", "ready")));
     button("Refresh setup").click(); await tick();
@@ -101,13 +104,13 @@ describe("finish update setup", () => {
     const operations = { inspectUpdateSetup: vi.fn(async () => snapshot(basic, router)) };
     const { controller, onOpen } = mount(() => operations);
     controller.openAll(); await tick();
-    expect(document.body.textContent).toContain("Basic profile · Text access needs review");
-    expect(document.body.textContent).toContain("Access with selected files is reviewed separately");
+    expect(document.body.textContent).toContain("Review text access.");
+    expect(document.body.textContent).toContain("review file access separately");
     operations.inspectUpdateSetup.mockResolvedValue(snapshot({ ...basic, state: "ready" }, router));
     button("Review permissions").click(); await tick(); await tick();
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(basic);
     expect(controller.pending()).toEqual([router]);
-    expect(document.body.textContent).toContain("Review the router’s saved destinations after their profiles are updated.");
+    expect(document.body.textContent).toContain("Check which profiles this router can send tasks to.");
     expect(button("Review saved profile")).toBeTruthy();
     expect(document.body.textContent).not.toContain("Setup is ready");
   });
@@ -119,7 +122,8 @@ describe("finish update setup", () => {
     expect(onOpen).not.toHaveBeenCalled();
     expect(document.body.textContent).not.toContain("Setup is ready");
     expect(document.body.textContent).toContain("Some checks could not be completed");
-    expect(document.body.textContent).toContain("0 items need review");
+    expect(button("Checks unavailable (1)").getAttribute("aria-expanded")).toBe("true");
+    expect(document.querySelector('[aria-label="Unavailable checks list"] button')).toBeNull();
     expect(document.querySelector('[aria-label="Setup steps"]')).toBeNull();
   });
   test("an allowed router cannot hide a destination permission from another provider", async () => {
@@ -131,7 +135,7 @@ describe("finish update setup", () => {
     expect(controller.opened()).toBe(true);
     expect(controller.pending()).toEqual([destination]);
     expect(document.body.textContent).toContain("Local destination");
-    expect(document.body.textContent).toContain("Basic profile · Text access needs review");
+    expect(document.body.textContent).toContain("Review text access.");
     expect(document.body.textContent).not.toContain("Setup is ready");
     inspectUpdateSetup.mockResolvedValue(snapshot(router, { ...destination, state: "ready" }));
     button("Review permissions").click(); await tick(); await tick();
@@ -146,14 +150,15 @@ describe("finish update setup", () => {
     const operations = { inspectUpdateSetup: vi.fn(async () => snapshot(unavailable, agent, item("Current", "ready"))) };
     const { controller, onOpen } = mount(() => operations);
     controller.chooseUpdate(["plugin.updated"]); await tick();
-    expect(controller.selected()?.ownerId).toBe("Agent");
-    expect(document.body.textContent).toContain("1 item needs review. 1 already current.");
+    expect(controller.needsReview()[0]?.ownerId).toBe("Agent");
+    expect(document.body.textContent).toContain("1 item needs review");
     expect(document.querySelector('[aria-label="Setup steps"]')?.textContent).toContain("Agent");
     expect(document.querySelector('[aria-label="Setup steps"]')?.textContent).not.toContain("Unavailable account");
+    const disclosure = button("Checks unavailable (1)");
+    expect(disclosure.getAttribute("aria-expanded")).not.toBe("true");
+    disclosure.click(); await tick();
     const unavailableList = document.querySelector('[aria-label="Unavailable checks list"]');
     expect(unavailableList?.textContent).toContain("Unavailable account");
-    expect(unavailableList?.querySelector(".update-setup__number")).toBeNull();
-    unavailableList?.querySelector<HTMLButtonElement>("button")?.click(); await tick();
     button("Open details").click(); await tick(); await tick();
     expect(onOpen).toHaveBeenCalledExactlyOnceWith(unavailable);
     expect(operations.inspectUpdateSetup).toHaveBeenCalledTimes(2);

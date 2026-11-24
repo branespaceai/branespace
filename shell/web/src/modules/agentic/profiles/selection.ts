@@ -8,9 +8,9 @@ import { FUNCTION_TOOL_FAMILY, type FunctionToolProfile } from "../../../contrac
 import { FunctionToolProfileControls, listConversationFunctionToolProfiles } from "../functionTools/functionToolProfiles";
 import type { BoundedRequest } from "../lifecycle/requests";
 import { setLoadingIndicator, type WorkspaceElements } from "../workspace/view";
-import { agentSessionExecutionProfile, authorityInspectionRequiresProfileRepair, authorityIsActiveForExecutionProfile, authoritySelection, reviewedAuthoritySelection, renderAuthority, renderAuthorityError, renderAuthorityPending, renderAuthorityProfileRepairRequired, renderModelCatalog, renderModelFallback, renderModelPending, renderProviderAccountCatalog, isToolExecutionProfile } from "./presentation";
+import { agentSessionExecutionProfile, authorityInspectionRequiresProfileRepair, authorityIsActiveForExecutionProfile, authoritySelection, reviewedAuthoritySelection, renderAuthority, renderAuthorityError, renderAuthorityPending, renderAuthorityProfileRepairRequired, renderProviderAccountCatalog, isToolExecutionProfile } from "./presentation";
 import { commandError, mutationOutcomeMayBeUnknown, queryError } from "../workspace/feedback";
-import { type SelectableSequentialProfile, profileSupportsSequentialRun, selectableSequentialProfiles, renderPresetCatalog, renderSelectedProfile, renderUnavailableProfileGuidance } from "./catalog";
+import { type SelectableSequentialProfile, profileSupportsSequentialRun, selectableSequentialProfiles, renderPresetCatalog, renderSelectedProfile } from "./catalog";
 
 import { savedComposerProfile, saveComposerProfile } from "./preference";
 
@@ -161,7 +161,6 @@ export class ProfileSelectionController {
     setLoadingIndicator(elements.profileLoading, label, true);
     elements.profileLoadNotice.setLoading(true);
     elements.profileMessage.hidden = true;
-    elements.modelMessage.hidden = true;
     elements.form.setAttribute("aria-busy", "true");
   }
 
@@ -174,7 +173,6 @@ export class ProfileSelectionController {
     elements.profileLoadNotice.setLoading(false);
     setLoadingIndicator(elements.profileLoading, "Loading profiles…", false);
     elements.profileMessage.hidden = !elements.profileMessage.textContent?.trim();
-    elements.modelMessage.hidden = elements.modelMessage.dataset.visible !== "true";
     elements.form.removeAttribute("aria-busy");
     this.options.onChange();
     this.options.onLoaded();
@@ -363,9 +361,7 @@ export class ProfileSelectionController {
       );
       this.#selectedModelId = this.#selectedProfile?.preset.modelId;
       elements.profile.setValue(this.#selectedProfile?.preset.presetId ?? "");
-      elements.modelMessage.textContent = "";
-      delete elements.modelMessage.dataset.visible;
-      elements.modelMessage.hidden = true;
+      elements.profileLoadNotice.clearProfileIssue();
       renderSelectedProfile(
         elements,
         this.#selectedProfile,
@@ -395,11 +391,6 @@ export class ProfileSelectionController {
           elements,
           "Loading this profile’s exact model and authorization state…",
         );
-      } else if (
-        this.#selectedProfile !== undefined &&
-        !profileSupportsSequentialRun(this.#selectedProfile)
-      ) {
-        renderUnavailableProfileGuidance(elements);
       }
       this.options.onChange();
       if (
@@ -431,7 +422,6 @@ export class ProfileSelectionController {
     const request = this.options.request(MODEL_CATALOG_DEADLINE_MS);
     this.updateProfileLoading(loadingSequence, "Checking saved model…");
     this.#selectedModelId = preset.modelId;
-    renderModelPending(elements, preset.modelId);
     this.options.onChange();
     try {
       let accountModels: readonly ProviderAccountModel[] | undefined;
@@ -460,7 +450,7 @@ export class ProfileSelectionController {
           preset.modelId,
         );
       } else {
-        const catalog = await operations.listModelOptions(preset.modelProviderId, {
+        await operations.listModelOptions(preset.modelProviderId, {
           signal: request.signal,
         });
         if (
@@ -470,7 +460,6 @@ export class ProfileSelectionController {
         ) {
           return;
         }
-        renderModelCatalog(elements, catalog.options, preset.modelId);
         this.#selectedModelId = preset.modelId;
       }
       renderSelectedProfile(elements, profile, this.#selectedModelId);
@@ -480,7 +469,6 @@ export class ProfileSelectionController {
         this.selectedProfileMatches(profile) &&
         !this.#disposed
       ) {
-        renderModelFallback(elements, preset.modelId);
         this.#selectedModelId = preset.modelId;
         renderSelectedProfile(elements, profile, this.#selectedModelId);
       }

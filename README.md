@@ -637,9 +637,10 @@ changed content requires a new key. Handle unavailable publication separately
 from the operation's outcome. The publisher expires with the hook, including
 timeout or cancellation, and cannot be retained for later background work.
 
-Core currently publishes Agent-turn completion and confirmed local-index
-promotion notices. Delivery is best effort after the owner commits: a crash in
-between can lose a notice without changing the operation. Arbitrary scheduled
+Successful Agent replies appear in their conversations. The inbox and opt-in
+desktop alerts report failed, cancelled, and uncertain turns. Routine index
+updates are also quiet. Core delivers notices after the owner commits, so a
+crash can interrupt delivery after the operation has finished. Arbitrary scheduled
 jobs and messaging receivers do not yet have an admitted background publisher.
 Model and Memory invocation contexts deliberately expose none. Never copy
 secrets, prompts, private provider content, or raw errors into a notice.

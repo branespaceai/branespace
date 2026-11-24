@@ -42,6 +42,16 @@ class FunctionToolGrantReviewProjection:
 
 
 @dataclass(frozen=True, slots=True)
+class FunctionToolAccessStatusProjection:
+    preset_id: str
+    preset_revision: str
+    presenter_session_id: str
+    computer_allowance: int
+    delegation_lifetime_seconds: int
+    pending_permissions: int
+
+
+@dataclass(frozen=True, slots=True)
 class FunctionToolGrantMutationProjection:
     preset_id: str
     preset_revision: str

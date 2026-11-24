@@ -16,6 +16,7 @@ from branespace.app.services.agents.composition_presets import (
 from branespace.app.services.agents.runs.core import inspect_agent_run_model_authority
 from branespace.app.services.agents.sessions import AgentSessionService
 from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+from branespace.app.services.models.inference.reasoning import save_preference
 from branespace.data_layer.sqlite.database.manager import connect_database, database_path
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
@@ -76,6 +77,7 @@ class BasicConversationHistoryAdmissionTests(unittest.TestCase):
                 home=app_home,
                 plugin_source_roots=source_roots,
             )
+            self.addCleanup(runtime.close)
             authority = inspect_agent_run_model_authority(
                 storage_provider=runtime._publication_metadata.storage_provider,
                 home=app_home,
@@ -103,6 +105,10 @@ class BasicConversationHistoryAdmissionTests(unittest.TestCase):
                 command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
                 actor_id="local.node.operator",
             ).preset
+            save_preference(
+                app_home, "model-only", preset.preset_id, preset.revision, None, "high",
+                actor="local.node.operator", command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
+            )
             service = AgentSessionService(
                 app_home=app_home,
                 plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
@@ -193,7 +199,7 @@ class BasicConversationHistoryAdmissionTests(unittest.TestCase):
                     self.assertIsNotNone(completed.run_id)
                     self.assertIsNotNone(completed.move_id)
                     self.assertIsNotNone(completed.output_message_id)
-                    self.assertEqual(call_log.read_text(encoding="utf-8"), "called\n")
+                    self.assertEqual(call_log.read_text(encoding="utf-8"), "called high\n")
                     with closing(connect_database(database_path(app_home))) as connection:
                         selections = SQLiteEventStore(connection).list_events_by_type(
                             event_types=(AGENT_SESSION_TURN_CONTEXT_SELECTED_EVENT_TYPE,)
@@ -212,8 +218,9 @@ class BasicConversationHistoryAdmissionTests(unittest.TestCase):
 
             asyncio.run(exercise())
 
-    def test_no_run_guidance_requires_exact_denial_without_effect_evidence(self) -> None:
-        denied = AgentRunCommandProjection(
+    @staticmethod
+    def denied_projection() -> AgentRunCommandProjection:
+        return AgentRunCommandProjection(
             command_name="kernel.agent_runs.invoke",
             command_origin=LOCAL_HTTP_COMMAND_ORIGIN,
             initiator_kind="local_operator",
@@ -240,6 +247,9 @@ class BasicConversationHistoryAdmissionTests(unittest.TestCase):
             trace_event_id=None,
             trace_event_sequence=None,
         )
+
+    def test_no_run_guidance_requires_exact_denial_without_effect_evidence(self) -> None:
+        denied = self.denied_projection()
         code, reason = _safe_agent_run_failure(denied)
         self.assertEqual(code, "agent_run_authority_denied")
         self.assertIn("No Agent Run started", reason)
@@ -266,6 +276,69 @@ class BasicConversationHistoryAdmissionTests(unittest.TestCase):
                 self.assertNotEqual(code, "agent_run_authority_denied")
                 self.assertNotIn("No Agent Run started", reason)
                 self.assertNotIn("untrusted provider denial text", reason)
+
+    def test_worker_names_known_setup_failures_only_with_matching_evidence(self) -> None:
+        for state, cause, expected in (
+            ("not_routed", "agent run binding is unavailable.", "agent_run_binding_unavailable"),
+            (
+                "handler_missing",
+                "agent run handler is unavailable.",
+                "agent_run_handler_unavailable",
+            ),
+            (
+                "unavailable",
+                "Exact model authorization service is unavailable.",
+                "agent_run_authority_unavailable",
+            ),
+            (
+                "unavailable",
+                "agent run lifecycle initialization failed.",
+                "agent_run_initialization_unavailable",
+            ),
+        ):
+            with self.subTest(cause=cause):
+                failed = replace(
+                    self.denied_projection(),
+                    invocation_state=state,
+                    invocation_reason=cause,
+                    result_reason=cause,
+                )
+                for result_state in (state, "failed"):
+                    code, reason = _safe_agent_run_failure(
+                        replace(failed, result_state=result_state)
+                    )
+                    self.assertEqual(code, expected)
+                    self.assertLessEqual(len(reason.encode()), MAX_SESSION_REASON_BYTES)
+                for changes in (
+                    {"result_state": "outcome_unknown"},
+                    {"invocation_reason": "private detail"},
+                ):
+                    code, reason = _safe_agent_run_failure(replace(failed, **changes))
+                    self.assertEqual(code, "agent_run_failed")
+                    self.assertNotIn("private detail", reason)
+
+    def test_storage_refusal_requires_an_unstarted_command(self) -> None:
+        unavailable = replace(
+            self.denied_projection(),
+            result_state="unavailable",
+            result_reason="agent run idempotency is unavailable.",
+            invocation_state=None,
+            invocation_reason=None,
+        )
+        code, reason = _safe_agent_run_failure(unavailable)
+        self.assertEqual(code, "agent_run_request_storage_unavailable")
+        self.assertIn("database", reason)
+        self.assertLessEqual(len(reason.encode()), MAX_SESSION_REASON_BYTES)
+        for changes in (
+            {"job_id": "00000000-0000-4000-8000-000000000001"},
+            {"result_state": "outcome_unknown"},
+            {"result_reason": "private detail"},
+            {"idempotency_state": "reserved"},
+        ):
+            with self.subTest(changes=changes):
+                code, reason = _safe_agent_run_failure(replace(unavailable, **changes))
+                self.assertEqual(code, "agent_run_failed")
+                self.assertNotIn("private detail", reason)
 
 
 if __name__ == "__main__":

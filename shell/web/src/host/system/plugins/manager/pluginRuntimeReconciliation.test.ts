@@ -42,6 +42,26 @@ describe("plugin lifecycle summaries", () => {
 });
 
 describe("plugin runtime reconciliation proof", () => {
+  test("uninstall needs a complete inventory with no installation or mounted identity", () => {
+    const submitted = projection();
+    const available = projection({ installed: false, lifecycleVersion: null, lifecycleState: null, enabled: false,
+      activated: false, runtimeLoaded: false, runtimeState: "skipped_not_activated" });
+    const observed = runtimeInventory(available, { activatedRuntimeIdentities: [], lifecycleRecordCount: 0 });
+    const verified = (patch: Partial<PluginInventory>) =>
+      pluginRuntimeReconciliationVerified({ ...observed, ...patch }, submitted, "uninstall", undefined);
+    expect(verified({})).toBe(true);
+    for (const patch of [
+      { entries: [submitted] }, { entries: [] }, { lifecycleError: "unavailable" },
+      { lifecycleRecordCount: 1 }, { activatedRuntimeIdentityOmittedCount: 1 },
+      { activatedRuntimeIdentities: runtimeInventory(submitted).activatedRuntimeIdentities },
+      { entries: [{ ...available, sourceVersion: "2.0.0" }] },
+      { entries: [{ ...available, runtimeState: "failed_import" }] },
+    ]) expect(verified(patch)).toBe(false);
+    const missingSource = { ...submitted, sourceDiscovered: false, sourceVersion: null, sourceManifestDigest: null };
+    expect(pluginRuntimeReconciliationVerified({ ...observed, entries: [], sourceDiscoveredCount: 0 },
+      missingSource, "uninstall", undefined)).toBe(true);
+  });
+
   test("accepted preparation requires exact eventual activation and mounted artifact proof", () => {
     const submitted = projection({ activated: false, runtimeLoaded: false, runtimeState: "skipped_not_activated" });
     const result = mutationResult({ preparationAccepted: true, activated: null });

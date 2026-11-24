@@ -286,9 +286,7 @@ def assert_ratchet(case, report):
         site.startswith("branespace/app/services/governance/notifications/completions.py:")
         and site.endswith(":publish_agent_turn_completion") for site in row["sites"]
     )]
-    case.assertEqual(len(notifications), 1, "Completion proof and notice share one writer")
-    case.assertFalse(notifications[0]["readonly"])
-    case.assertEqual(len(notifications[0]["cuts"]), 1)
+    case.assertEqual(notifications, [], "A successful reply must not open the inbox")
     for counter, maximum in (("database_units", BEST_DATABASE_UNITS),
                              ("acquisitions", BEST_ACQUISITIONS), ("cuts", BEST_CUTS),
                              ("executes", BEST_EXECUTES), ("batches", BEST_BATCHES)):

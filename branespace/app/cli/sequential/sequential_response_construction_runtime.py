@@ -125,26 +125,34 @@ def invoke_local_cli_sequential_response_construction(
         plugin_source_roots=source_roots,
         **runtime_storage_arguments(selected_storage),
     )
-    process_gates = ComputerExecutionProcessGates()
-    fence = _open_local_cli_sequential_response_construction_runtime_fence()
-    binding = fence._bind(
-        mounted_runtime=mounted_runtime,
-        process_gates=process_gates,
-    )
-    production_owner = _open_local_cli_sequential_response_construction_production_execution_owner()
-    result_destination = production_owner._preproduction_result_destination()
-    production_owner._bind_local_cli_runtime_fence(binding=binding)
-    destination_binding = production_owner._runtime_fence_destination_binding()
-    fence_scope = _require_local_cli_sequential_response_construction_runtime_scope(
-        binding,
-        destination_binding=destination_binding,
-        mounted_runtime=mounted_runtime,
-        process_gates=process_gates,
-    )
-    exact_gates = _require_local_cli_sequential_response_construction_process_gates(
-        binding,
-        destination_binding=destination_binding,
-    )
+    try:
+        process_gates = ComputerExecutionProcessGates()
+        fence = _open_local_cli_sequential_response_construction_runtime_fence()
+        binding = fence._bind(
+            mounted_runtime=mounted_runtime,
+            process_gates=process_gates,
+        )
+        production_owner = _open_local_cli_sequential_response_construction_production_execution_owner()
+        result_destination = production_owner._preproduction_result_destination()
+        production_owner._bind_local_cli_runtime_fence(binding=binding)
+        destination_binding = production_owner._runtime_fence_destination_binding()
+        fence_scope = _require_local_cli_sequential_response_construction_runtime_scope(
+            binding,
+            destination_binding=destination_binding,
+            mounted_runtime=mounted_runtime,
+            process_gates=process_gates,
+        )
+        exact_gates = _require_local_cli_sequential_response_construction_process_gates(
+            binding,
+            destination_binding=destination_binding,
+        )
+    except BaseException as error:
+        # The runtime has not started and the production fence cannot take custody yet.
+        try:
+            asyncio.run(mounted_runtime.stop())
+        except BaseException:
+            error.add_note("Runtime cleanup could not be confirmed.")
+        raise
 
     runtime_scope = None
     control = None

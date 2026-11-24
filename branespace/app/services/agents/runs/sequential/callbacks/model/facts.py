@@ -352,6 +352,9 @@ class SequentialModelMoveFacts:
                 _replace_runtime(self._prepared, runtime=current.runtime),
                 expected_command_origin=self._identity.command_origin,
                 expected_authority_scope=self._custody.child.authority_scope,
+                model_reasoning_effort=(
+                    None if self._context_prepared is None else self._context_prepared.reasoning_effort
+                ),
                 native_model_request=(
                     None
                     if self._context_prepared is None
@@ -413,13 +416,7 @@ class SequentialModelMoveFacts:
                 max_output_tokens=self._generation.get("max_output_tokens"),
             ),
         )
-        import json
-
-        exchange = tuple(
-            entry
-            for _, text in self._layout.settled_results
-            for entry in json.loads(text)["tool_exchange"]
-        )
+        exchange = layout.settled_exchange()
         retained = self._retained_context
         native, journal, connection = prepare_conversation_request(
             layout=layout,

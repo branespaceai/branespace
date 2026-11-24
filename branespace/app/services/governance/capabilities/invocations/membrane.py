@@ -75,6 +75,7 @@ def _invoke_provider_handler_membrane(
     channel_receive_context=None,
     compaction_context=None,
     native_model_request=None,
+    model_reasoning_effort=None,
     native_stats_repository=None,
     _entry_observation=None,
 ) -> CapabilityProviderInvocationResult:
@@ -97,7 +98,9 @@ def _invoke_provider_handler_membrane(
         )
     if compaction_context is not None and request_envelope.capability_name != "context.compact":
         raise ValueError("compaction context requires its exact capability")
-    if native_model_request is not None and request_envelope.capability_name != "model.infer":
+    if (
+        native_model_request is not None or model_reasoning_effort is not None
+    ) and request_envelope.capability_name != "model.infer":
         raise ValueError("native model request requires its exact capability")
     if native_model_request is not None and not handler_ref.accepts_context:
         raise ValueError("prepared native request requires a context-aware provider")
@@ -152,6 +155,7 @@ def _invoke_provider_handler_membrane(
                     channel_receive_context=channel_receive_context,
                     compaction_context=compaction_context,
                     native_model_request=native_model_request,
+                    model_reasoning_effort=model_reasoning_effort,
                 )
                 try:
                     pre_handler_result = _pre_handler_revalidation_result(

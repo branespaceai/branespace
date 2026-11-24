@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,11 +11,16 @@ from branespace.app.services.governance.connection_context import (
     ModelProviderOptionsContext,
     RuntimeConnectionResolutionError,
 )
+from branespace.app.services.governance.connections import (
+    resolve_global_default_connection,
+    update_connection,
+)
 from branespace.app.services.models.provider_options import (
     ModelProviderOptionsError,
     list_model_provider_options,
     resolve_model_provider_option,
 )
+from branespace.app.services.models.provider_options.dtos import ModelProviderConnectionReviewNeeded
 from tests.support.models.provider_options import (
     _UNAVAILABLE_REASON,
     CALLER_PLUGIN_ID,
@@ -27,6 +33,7 @@ from tests.support.models.provider_options import (
     _resolver_body,
     _write_json,
 )
+from tests.support.plugins.lifecycle import install_enable_activate_plugin
 from tests.support.substrate.home import sqlite_storage_provider
 
 
@@ -160,9 +167,9 @@ class ModelProviderOptionsConnectionContextTests(unittest.TestCase):
             self.assertEqual(foreign.provider_call_count, 0)
 
     def test_connection_contract_drift_fails_before_callback(self) -> None:
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             fixture = _build_fixture(Path(tmpdir))
-            runtime = fixture.load_runtime()
+            runtime = resources.enter_context(fixture.load_runtime())
             manifest = json.loads(fixture.provider_manifest_path.read_text(encoding="utf-8"))
             manifest["connection_types"][0]["settings_schema"]["properties"]["drift"] = {
                 "type": "string"
@@ -181,8 +188,73 @@ class ModelProviderOptionsConnectionContextTests(unittest.TestCase):
             provider_call_count = fixture.provider_call_count
 
         self.assertEqual(str(raised.exception), _UNAVAILABLE_REASON)
+        self.assertNotIsInstance(raised.exception, ModelProviderConnectionReviewNeeded)
         self.assertEqual(query_log, [])
         self.assertEqual(provider_call_count, 0)
+
+    def test_activated_definition_change_identifies_the_bound_default_until_reviewed(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fixture = _build_fixture(
+                Path(tmpdir),
+                resolver_body=(
+                    "try:\n    context.require_bound_connection_settings()\n"
+                    "except Exception as exc:\n    _append_scope_log({'caught': str(exc)})\n"
+                    "return _envelope([_available_option()])"
+                ),
+            )
+            inputs = dict(
+                home=fixture.app_home,
+                storage_provider=sqlite_storage_provider(fixture.app_home),
+                plugin_source_roots=(fixture.plugin_source_root,),
+            )
+            saved = resolve_global_default_connection(
+                **inputs, connection_type_id=CONNECTION_TYPE_ID
+            ).connection
+            manifest = json.loads(fixture.provider_manifest_path.read_text())
+            manifest["version"] = "0.2.0"
+            manifest["connection_types"][0]["settings_schema"]["properties"]["new_option"] = {
+                "type": "string"
+            }
+            _write_json(fixture.provider_manifest_path, manifest)
+            install_enable_activate_plugin(
+                fixture.app_home,
+                PROVIDER_PLUGIN_ID,
+                fixture.plugin_source_root,
+                require_activated=True,
+            )
+            with fixture.load_runtime() as runtime:
+                selection = dict(
+                    **inputs, runtime_snapshot=runtime, provider_id=PROVIDER_ID, model_id=MODEL_ID
+                )
+                with self.assertRaises(ModelProviderConnectionReviewNeeded) as caught:
+                    resolve_model_provider_option(**selection)
+                review = caught.exception.review
+                self.assertEqual(
+                    (
+                        review.connection_id,
+                        review.connection_type_id,
+                        review.declaring_plugin_id,
+                        review.display_name,
+                    ),
+                    (
+                        saved.connection_id,
+                        CONNECTION_TYPE_ID,
+                        PROVIDER_PLUGIN_ID,
+                        saved.display_name,
+                    ),
+                )
+                self.assertEqual(fixture.scope_log(), [{"caught": "connection unavailable"}])
+                self.assertEqual(str(caught.exception), _UNAVAILABLE_REASON)
+                update_connection(
+                    **inputs,
+                    connection_id=saved.connection_id,
+                    display_name=saved.display_name,
+                    settings=saved.settings,
+                    secret_refs=saved.secret_refs,
+                    command_origin="local.cli",
+                )
+                self.assertEqual(resolve_model_provider_option(**selection).model_id, MODEL_ID)
+                self.assertEqual(fixture.provider_call_count, 0)
 
     def test_retained_context_is_revoked_and_cross_thread_use_fails_closed(self) -> None:
         with tempfile.TemporaryDirectory() as retained_tmpdir:
@@ -248,9 +320,9 @@ class ModelProviderOptionsBindingTests(unittest.TestCase):
             resolve_model_embedding_binding,
         )
 
-        with tempfile.TemporaryDirectory() as tmpdir:
+        with tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
             fixture = _build_fixture(Path(tmpdir))
-            runtime = fixture.load_runtime()
+            runtime = resources.enter_context(fixture.load_runtime())
             option = resolve_model_provider_option(
                 home=fixture.app_home,
                 plugin_source_roots=(fixture.plugin_source_root,),
@@ -295,12 +367,12 @@ class ModelProviderOptionsBindingTests(unittest.TestCase):
             ),
         }
         for name, return_source in cases.items():
-            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmpdir:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmpdir, ExitStack() as resources:
                 fixture = _build_fixture(
                     Path(tmpdir),
                     resolver_body=_resolver_body(return_source=return_source),
                 )
-                runtime = fixture.load_runtime()
+                runtime = resources.enter_context(fixture.load_runtime())
 
                 with self.assertRaises(ModelEmbeddingBindingError) as raised:
                     resolve_model_embedding_binding(

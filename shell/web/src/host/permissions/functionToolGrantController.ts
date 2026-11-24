@@ -151,6 +151,7 @@ export function createFunctionToolGrantController(props: {
     setCheckingTools(false);
     const started = Date.now();
     const result = await operations.inspectFunctionToolGrants({
+      profile,
       presetId: profile.presetId,
       expectedRevision: profile.revision,
       computerAllowance: capturedControls.controls.computerAllowance,

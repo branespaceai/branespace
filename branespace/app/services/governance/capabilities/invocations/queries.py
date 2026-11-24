@@ -12,6 +12,7 @@ from branespace.app.services.extensions.runtime import (
     load_plugin_runtime_providers,
     runtime_admission_unavailable_reason,
 )
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.governance.capabilities.admissions.observations import (
     PermissionAdmissionObservation,
 )
@@ -209,46 +210,47 @@ def _prepare_untyped_capability_provider_invocation(
     mounted_runtime = runtime_loading_result
     if mounted_runtime is None and preparation.preflight is not None:
         mounted_runtime = getattr(preparation.preflight, "runtime_loading_result", None)
-    publication = None if mounted_runtime is None else mounted_runtime._publication_metadata
-    if storage_provider is None and publication is not None:
-        storage_provider = publication.storage_provider
-    if (
-        native_stats_repository is None
-        and publication is not None
-        and storage_provider is publication.storage_provider
-    ):
-        native_stats_repository = publication.native_stats_repository
-    if storage_provider is None and preparation.preparation_state == "ready":
-        preparation = replace(
-            preparation,
-            preparation_state="unavailable",
-            preparation_reason="Runtime storage is unavailable.",
-            request_envelope=None,
-        )
-    oauth_admission = None
-    if (
-        preparation.preparation_state == "ready"
-        and mounted_runtime is not None
-        and any(
-            facet.descriptor.payload["provider_id"]
-            == preparation.request_envelope.selected_provider_id
-            for facet in mounted_runtime.authorization_resources
-        )
-    ):
-        from .oauth_admission import DirectOAuthAdmission
+    with runtime_result_handoff(mounted_runtime, owned=runtime_loading_result is None):
+        publication = None if mounted_runtime is None else mounted_runtime._publication_metadata
+        if storage_provider is None and publication is not None:
+            storage_provider = publication.storage_provider
+        if (
+            native_stats_repository is None
+            and publication is not None
+            and storage_provider is publication.storage_provider
+        ):
+            native_stats_repository = publication.native_stats_repository
+        if storage_provider is None and preparation.preparation_state == "ready":
+            preparation = replace(
+                preparation,
+                preparation_state="unavailable",
+                preparation_reason="Runtime storage is unavailable.",
+                request_envelope=None,
+            )
+        oauth_admission = None
+        if (
+            preparation.preparation_state == "ready"
+            and mounted_runtime is not None
+            and any(
+                facet.descriptor.payload["provider_id"]
+                == preparation.request_envelope.selected_provider_id
+                for facet in mounted_runtime.authorization_resources
+            )
+        ):
+            from .oauth_admission import DirectOAuthAdmission
 
-        oauth_admission = DirectOAuthAdmission(preparation.request_envelope, mounted_runtime)
-    return PreparedCapabilityProviderInvocation(
-        preparation=preparation,
-        request_envelope=preparation.request_envelope,
-        response_envelope=None,
-        plugin_source_roots=source_roots,
-        vault=vault,
-        runtime_loading_result=mounted_runtime,
-        _oauth_admission=oauth_admission,
-        _storage_provider=storage_provider,
-        _native_stats_repository=native_stats_repository,
-    )
+            oauth_admission = DirectOAuthAdmission(preparation.request_envelope, mounted_runtime)
+        return PreparedCapabilityProviderInvocation(
+            preparation=preparation,
+            request_envelope=preparation.request_envelope,
+            response_envelope=None,
+            plugin_source_roots=source_roots,
+            vault=vault,
+            runtime_loading_result=mounted_runtime,
+            _oauth_admission=oauth_admission,
+            _storage_provider=storage_provider,
+            _native_stats_repository=native_stats_repository,
+        )
 
 
 def invoke_prepared_capability_provider(
@@ -333,6 +335,7 @@ def _invoke_untyped_prepared_capability_provider(
     provider_exception_is_outcome_unknown: bool = False,
     compaction_context=None,
     native_model_request=None,
+    model_reasoning_effort=None,
     operation_authority_guard=None,
     connection_record_validator=None,
     response_validator: Callable[[Mapping[str, Any]], None] | None = None,
@@ -411,6 +414,7 @@ def _invoke_untyped_prepared_capability_provider(
         operation_binding_context=prepared.operation_binding_context,
         compaction_context=compaction_context,
         native_model_request=native_model_request,
+        model_reasoning_effort=model_reasoning_effort,
         operation_authority_guard=operation_authority_guard,
         connection_record_validator=connection_record_validator,
         bound_model_inference_invoker=bound_model_inference_invoker,
@@ -472,6 +476,7 @@ def _invoke_typed_model_inference_provider(
     expected_authority_scope: ModelInferenceAuthorityScope,
     before_provider_dispatch: Callable[[], None] | None = None,
     native_model_request=None,
+    model_reasoning_effort=None,
     operation_authority_guard=None,
     connection_record_validator=None,
 ) -> CapabilityProviderInvocationResult:
@@ -611,6 +616,7 @@ def _invoke_typed_model_inference_provider(
         pre_handler_check=(observe_dispatch if native_model_request is not None
                            or before_provider_dispatch is not None else None),
         native_model_request=native_model_request,
+        model_reasoning_effort=model_reasoning_effort,
         operation_authority_guard=operation_authority_guard,
         connection_record_validator=connection_record_validator,
     )
@@ -820,6 +826,7 @@ def invoke_provider_handler(
     response_validator: Callable[[Mapping[str, Any]], None] | None = None,
     compaction_context=None,
     native_model_request=None,
+    model_reasoning_effort=None,
     operation_authority_guard=None,
     connection_record_validator=None,
 ) -> CapabilityProviderInvocationResult:
@@ -854,6 +861,7 @@ def invoke_provider_handler(
         response_validator=response_validator,
         compaction_context=compaction_context,
         native_model_request=native_model_request,
+        model_reasoning_effort=model_reasoning_effort,
         operation_authority_guard=operation_authority_guard,
         connection_record_validator=connection_record_validator,
     )

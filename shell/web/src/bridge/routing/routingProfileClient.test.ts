@@ -24,6 +24,46 @@ function fixture() {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
 
 describe("routing profile bridge", () => {
+  test("reads the current availability of the exact router without preparing a review", async () => {
+    const f = fixture();
+    const query = { profileId: ID, expectedRevision: REV };
+    const result = { profile_id: ID, revision: REV, state: "available" };
+    f.client.get.mockResolvedValueOnce(result);
+    await expect(f.operations.inspectAvailability!(query)).resolves.toBe("available");
+    expect(f.client.get).toHaveBeenCalledWith(`${ROOT}/${ID}/availability?expected_revision=${REV}`, expect.objectContaining({
+      headers: { "Branespace-Presenter-Session-Id": meta.presenterSessionId, Origin: meta.shellOrigin },
+    }));
+    for (const wrong of [{ ...result, profile_id: TARGET }, { ...result, revision: "old" }, { ...result, state: "saved" }]) {
+      f.client.get.mockResolvedValueOnce(wrong);
+      await expect(f.operations.inspectAvailability!(query)).rejects.toThrow();
+    }
+    await expect(f.operations.authorize({ ...query, reviewId: "review-fixture" })).rejects.toMatchObject({ state: "refused" });
+    expect(f.client.post).not.toHaveBeenCalled();
+  });
+
+  test("on an older Core shows only the same presenter's last review of the exact revision", async () => {
+    const f = fixture(), query = { profileId: ID, expectedRevision: REV };
+    const missingRoute = new ApiClientError("fixed", "http", 404, "Not Found");
+    f.client.get.mockRejectedValue(missingRoute);
+    await expect(f.operations.inspectAvailability!(query)).resolves.toBe("not_checked");
+    f.client.get.mockResolvedValueOnce(review());
+    await f.operations.review(query);
+    await expect(f.operations.inspectAvailability!(query)).resolves.toBe("needs_permission");
+    const allowed = review();
+    allowed.requirements[0]!.grant_status = "active";
+    f.client.get.mockResolvedValueOnce(allowed);
+    await f.operations.review(query);
+    await expect(f.operations.inspectAvailability!(query)).resolves.toBe("available");
+    await expect(f.operations.inspectAvailability!({ ...query, expectedRevision: `rev_${"9".repeat(32)}` })).resolves.toBe("not_checked");
+    f.client.get.mockRejectedValueOnce(new ApiClientError("profile missing", "http", 404));
+    await expect(f.operations.inspectAvailability!(query)).rejects.toThrow();
+    await expect(f.operations.inspectAvailability!(query)).resolves.toBe("not_checked");
+    f.client.get.mockResolvedValueOnce(allowed);
+    await f.operations.review(query);
+    f.replaceParent();
+    await expect(f.operations.inspectAvailability!(query)).resolves.toBe("not_checked");
+    expect(f.client.post).not.toHaveBeenCalled();
+  });
   test("preserves workspace Agent identities in saved choices and reviews", () => {
     const family = "agent.run.composition_preset.sequential_trusted_host.v5";
     const saved = { ...profile(), candidates: [{ ...candidate(), family }], fallback_alias: candidate().alias };

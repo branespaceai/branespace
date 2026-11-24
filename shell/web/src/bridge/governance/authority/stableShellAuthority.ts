@@ -950,6 +950,8 @@ function dispatchPluginLifecycleMutation(
       return commands.installPlugin(options);
     case "enable":
       return commands.enablePlugin(options);
+    case "uninstall":
+      return commands.uninstallPlugin(options);
     case "disable":
       return commands.disablePlugin(options);
     case "activate":

@@ -430,6 +430,7 @@ def _select_personal_context(
                 claimed,
                 claimed.claimed_generation_id,
                 profile_record=profile.record,
+                reasoning_effort=profile.reasoning_effort,
                 prompt_observations=observations,
                 history_pin=storage.admitted_history,
             ),

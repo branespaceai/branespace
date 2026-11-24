@@ -24,6 +24,7 @@ class AcceptedOperationalFailureAdrTests(unittest.TestCase):
             "single local operator",
             "monotonic, idempotent local attention changes",
             "Opening the center does not mark anything read",
+            "Successful Agent turns therefore produce neither a durable inbox notice nor a browser desktop alert",
             "dispatcher revokes the publisher",
             "no second execution state machine",
             "Membership is filtered before bounded keyset pagination",
@@ -65,6 +66,11 @@ class AcceptedOperationalFailureAdrTests(unittest.TestCase):
     def test_recovery_preserves_owner_authority_and_uncertain_effects(self):
         records = {number: contents for number, _, contents in adr_records()}
         decision = " ".join(records["167"].split())
+        native_checks = " ".join(records["148"].split())
+        self.assertIn(
+            "A definite provider rejection of the synthetic request is feedback for that candidate",
+            native_checks,
+        )
         for boundary in (
             "unresolved -> resolved",
             "not a second execution state machine",
@@ -87,6 +93,8 @@ class AcceptedOperationalFailureAdrTests(unittest.TestCase):
             "Normal owner workflows must publish available recovery proof",
             "never replaced by plugin-specific clearing, dismissal or retirement behavior in the shared status stack",
             "Missing historical proof is never inferred",
+            "exact terminal negative receipts for every observation and the captured revision",
+            "Missing receipts, real Run failures and uncertain effects supply no clearance proof",
             "completed, durably admitted unit of work under that contract",
             "Queueing or liveness alone is insufficient",
             "it never reruns a query to obtain that proof",

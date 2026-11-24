@@ -1,6 +1,6 @@
-import { SegmentedControl } from "@brane-uikit";
+import { Button, Icon, SegmentedControl } from "@brane-uikit";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
-import { UiAlert, UiAsyncButton } from "../../ui/UiPrimitives";
+import { UiAlert, UiAsyncButton, UiTooltip } from "../../ui/UiPrimitives";
 
 const INTRO = "Use this walkthrough after updating Core or its database provider, or when startup asks you to run storage-maintain. It updates this Personal Core’s existing database; it does not select a different database.";
 const PLATFORMS = [
@@ -85,7 +85,7 @@ export function SystemDatabaseMaintenance(props: { home: string; providerId: str
       ],
       command: source() ? undefined : `branespace shell open --home ${homeArgument()}`,
       copyLabel: "Copy open command",
-      after: "Go to Settings → Managed Hosts → Database, click Check database and look for “Connection verified”. Confirm the same Core home, then expand Provider and storage identity and check the provider. Review any paused prompt queues before choosing Resume.",
+      after: "Go to Settings → Managed Hosts → Database, click Check database and look for “Connection verified”. Confirm the Core home shown and the provider under Connection details. Review any paused prompt queues before choosing Resume.",
     },
   ]);
   const walkthrough = () => [
@@ -101,39 +101,45 @@ export function SystemDatabaseMaintenance(props: { home: string; providerId: str
 
   return <div class="managed-hosts__maintenance">
     <p>{INTRO}</p>
-    <div class="managed-hosts__copy">
-      <h4>Core host operating system</h4>
-      <SegmentedControl class="br-segmented" aria-label="Core host operating system" value={platform()}
-        onChange={value => { if (PLATFORMS.some(option => option.value === value)) setPlatform(value as HostPlatform); }}>
-        <For each={PLATFORMS}>{option => <SegmentedControl.Item class="br-segmented__item" value={option.value}>
-          <SegmentedControl.ItemInput /><SegmentedControl.ItemLabel class="br-segmented__label">{option.label}</SegmentedControl.ItemLabel>
-        </SegmentedControl.Item>}</For>
-        <SegmentedControl.Indicator class="br-segmented__indicator" />
-      </SegmentedControl>
-      <p>Choose the operating system of the computer running Core. The commands keep this Core’s home path; switching platforms does not move or convert it.</p>
+    <div class="managed-hosts__options">
+      <div class="managed-hosts__option">
+        <div class="managed-hosts__option-label">
+          <h4>Core host operating system</h4>
+          <UiTooltip label="Choose the operating system of the computer running Core. The commands keep this Core’s home path; switching platforms does not move or convert it.">{id =>
+            <Button variant="quiet" size="small" class="br-icon-button" aria-label="About Core host operating system" aria-describedby={id}><Icon name="info" /></Button>
+          }</UiTooltip>
+        </div>
+        <SegmentedControl class="br-segmented" aria-label="Core host operating system" value={platform()}
+          onChange={value => { if (PLATFORMS.some(option => option.value === value)) setPlatform(value as HostPlatform); }}>
+          <For each={PLATFORMS}>{option => <SegmentedControl.Item class="br-segmented__item" value={option.value}>
+            <SegmentedControl.ItemInput /><SegmentedControl.ItemLabel class="br-segmented__label">{option.label}</SegmentedControl.ItemLabel>
+          </SegmentedControl.Item>}</For>
+          <SegmentedControl.Indicator class="br-segmented__indicator" />
+        </SegmentedControl>
+      </div>
+      <div class="managed-hosts__option">
+        <div class="managed-hosts__option-label"><h4>How do you run Branespace?</h4></div>
+        <SegmentedControl class="br-segmented" aria-label="Branespace installation" value={installation()}
+          onChange={setInstallation}>
+          <For each={[{ value: "cli", label: "Installed command" }, { value: "source", label: "Python command" }]}>{option =>
+            <SegmentedControl.Item class="br-segmented__item" value={option.value}>
+              <SegmentedControl.ItemInput /><SegmentedControl.ItemLabel class="br-segmented__label">{option.label}</SegmentedControl.ItemLabel>
+            </SegmentedControl.Item>
+          }</For>
+          <SegmentedControl.Indicator class="br-segmented__indicator" />
+        </SegmentedControl>
+      </div>
     </div>
     <Show when={windows()}><UiAlert severity="warning" title="Windows command preview">{WINDOWS_LIMITATION}</UiAlert></Show>
-    <div class="managed-hosts__copy">
-      <h4>How do you run Branespace?</h4>
-      <SegmentedControl class="br-segmented" aria-label="Branespace installation" value={installation()}
-        onChange={setInstallation}>
-        <For each={[{ value: "cli", label: "Installed command" }, { value: "source", label: "Python command" }]}>{option =>
-          <SegmentedControl.Item class="br-segmented__item" value={option.value}>
-            <SegmentedControl.ItemInput /><SegmentedControl.ItemLabel class="br-segmented__label">{option.label}</SegmentedControl.ItemLabel>
-          </SegmentedControl.Item>
-        }</For>
-        <SegmentedControl.Indicator class="br-segmented__indicator" />
-      </SegmentedControl>
-    </div>
     <Show when={!source()}><UiAlert severity="warning" title="Keep your launch instructions">{INSTALLED_LAUNCH_LIMITATION}</UiAlert></Show>
     <CopyMaintenanceText label="Copy walkthrough" text={walkthrough()}
       primary
       success="Walkthrough copied. Paste it into a text editor before stopping Core." />
-    <ol class="managed-hosts__maintenance-steps">
-      <For each={steps()}>{step => <li>
+    <ol class="managed-hosts__steps" role="list">
+      <For each={steps()}>{step => <li class="managed-hosts__step">
         <h4>{step.title}</h4>
         <For each={step.paragraphs}>{paragraph => <p>{paragraph}</p>}</For>
-        <Show when={step.command}>{text => <div class="managed-hosts__copy">
+        <Show when={step.command}>{text => <div class="managed-hosts__command-block">
           <pre class="managed-hosts__command"><code>{text()}</code></pre>
           <CopyMaintenanceText label={step.copyLabel!} text={text()}
             disabled={windows()}
@@ -145,7 +151,7 @@ export function SystemDatabaseMaintenance(props: { home: string; providerId: str
     <UiAlert severity="info" title="If maintenance does not finish">
       <For each={RECOVERY}>{paragraph => <p>{paragraph}</p>}</For>
     </UiAlert>
-    <p>To choose a different database, set up a new Core home. Maintenance does not move existing data between databases. Managed team databases are maintained by their administrator through a separate workflow.</p>
+    <p class="managed-hosts__note">To choose a different database, set up a new Core home. Maintenance does not move existing data between databases. Managed team databases are maintained by their administrator through a separate workflow.</p>
   </div>;
 }
 
@@ -163,9 +169,14 @@ function CopyMaintenanceText(props: { label: string; text: string; success: stri
       if (!disposed && props.text === text) setCopied(true);
     } catch { if (!disposed && props.text === text) setError(true); }
   }
+  // The walkthrough keeps its full visible label. A command's button sits inside its code block and shows
+  // "Copy"; its name stays the full label, which also remains in the page text (visually hidden).
   return <div class="managed-hosts__copy">
     <div class="managed-hosts__actions">
-      <UiAsyncButton variant={props.primary ? "primary" : "secondary"} disabled={props.disabled} onClick={copy}>{props.label}</UiAsyncButton>
+      <UiAsyncButton variant={props.primary ? "primary" : "secondary"} size={props.primary ? undefined : "small"}
+        class={props.primary ? undefined : "managed-hosts__copy-button"} aria-label={props.primary ? undefined : props.label}
+        disabled={props.disabled} onClick={copy}><Icon name={copied() ? "check" : "copy"} />{props.primary
+          ? props.label : <>Copy<span class="br-sr-only">{props.label}</span></>}</UiAsyncButton>
       <Show when={copied()}><span class="br-caption" role="status">{props.success}</span></Show>
     </div>
     <Show when={error()}><UiAlert severity="warning" role="alert">Could not copy. Select the instructions or command and copy them manually.</UiAlert></Show>

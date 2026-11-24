@@ -50,6 +50,34 @@ def budget_schema():
 
 
 class ConnectionSchemaBoundsTests(unittest.TestCase):
+    def test_optional_string_choices_validate_saved_values_and_defaults(self):
+        field = {"type": "string", "enum": ["balanced", "detailed"], "default": "balanced"}
+        schema = closed_object_schema({"mode": field})
+        for settings in ({}, {"mode": "detailed"}, {"mode": "balanced"}):
+            self.assertEqual(
+                validate_connection_settings_against_schema(settings, schema), settings
+            )
+        for invalid in ("other", "Detailed", 1, False, None):
+            with (
+                self.subTest(invalid=invalid),
+                self.assertRaises(ConnectionContractResolutionError),
+            ):
+                validate_connection_settings_against_schema({"mode": invalid}, schema)
+        for change in (
+            {"enum": []},
+            {"enum": "balanced"},
+            {"enum": None},
+            {"enum": ["balanced", 1]},
+            {"enum": ["balanced", "balanced"]},
+            {"default": "other"},
+            {"maxLength": 7},
+            {"enum": ["balanced", "sk-synthetic-private-marker"]},
+        ):
+            with self.subTest(change=change), self.assertRaises(ConnectionContractResolutionError):
+                validate_connection_settings_against_schema(
+                    {}, closed_object_schema({"mode": field | change})
+                )
+
     def test_optional_default_is_validated_but_never_inserted(self):
         schema = closed_object_schema({"budget": budget_schema()})
         for value in (1, 8, 32):

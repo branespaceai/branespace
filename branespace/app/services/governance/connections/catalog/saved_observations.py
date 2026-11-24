@@ -499,7 +499,7 @@ def _public_saved_observation(
                   selected_definitions, maintenance, id(generation), id(captured[0]), id(captured[1]),
                   type(storage.catalog_operations), read.__func__, guard.__func__, guard_available.__func__),
         materialize,
-        dependency="catalog", skip_result=NotImplemented,
+        dependency="catalog", skip_result=NotImplemented, allow_snapshot_result=True,
     ))
     if retained is NotImplemented:
         return NotImplemented

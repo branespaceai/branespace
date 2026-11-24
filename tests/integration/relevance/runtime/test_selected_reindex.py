@@ -282,6 +282,8 @@ class SelectedReindexContract:
         self.assertEqual(index["state"], "needs_reindex", index)
         self.assertTrue(index["needs_reindex"], index)
         self.assertTrue(index["can_reindex"], index)
+        self.assertEqual(index["total_revisions"], original.checkpoint.target_corpus_revision)
+        self.assertIsNone(index["completed_revisions"])
         self.assertEqual(service.reconcile().created, 0)
         self.assertEqual(self.call_log.read_text().splitlines(), ["called"])
         self.assertEqual(service.read_recovery_record(original.job_id), original)

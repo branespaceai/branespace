@@ -55,6 +55,8 @@ def load_managed_runtime_contracts(
     model_id: str,
     expected_history: CoreHistoryAdmission | None = None,
 ) -> RegisteredManagedContracts:
+    if storage_provider is None:
+        raise ManagedRuntimeContractsUnavailable("Registered runtime publication is unavailable.")
     runtime = load_plugin_runtime_providers(
         home=home,
         storage_provider=storage_provider,

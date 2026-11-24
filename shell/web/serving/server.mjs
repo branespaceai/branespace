@@ -92,7 +92,7 @@ function proxyCore(incoming, outgoing, url) {
   // This claim is authored only after exact external Host validation. The
   // allowlist below deliberately excludes any browser-supplied proxy claim.
   const headers = { "branespace-shell-host": incoming.headers.host };
-  for (const name of ["accept", "authorization", "content-length", "content-type", "idempotency-key", "origin", "user-agent"]) {
+  for (const name of ["accept", "authorization", "branespace-presenter-session-id", "content-length", "content-type", "idempotency-key", "origin", "user-agent"]) {
     const value = incoming.headers[name];
     if (value !== undefined) headers[name] = value;
   }

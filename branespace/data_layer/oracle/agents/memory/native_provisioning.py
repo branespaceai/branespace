@@ -136,7 +136,7 @@ class OracleMemoryNativeVectorLayoutProvisioner:
     def _custody(self, request, *, building_index=False):
         from branespace.data_layer.transactions.connections import fence_local_storage_mutation
 
-        with fence_local_storage_mutation(self._revision.identity):
+        with fence_local_storage_mutation(self._revision.identity, scoped_vector_layout=True):
             if type(request) is not MemoryNativeVectorLayoutRequest:
                 raise CoreStorageUnavailable("Memory native layout request is invalid.")
             request.__post_init__()

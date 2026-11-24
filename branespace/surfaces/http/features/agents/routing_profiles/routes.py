@@ -33,6 +33,7 @@ from .schemas import (
     CreateProfile,
     DeleteProfile,
     Profile,
+    ProfileAvailability,
     ProfileMutation,
     ProfilePage,
     ProfileReview,
@@ -188,16 +189,36 @@ async def delete(
     )
 
 
+async def _exact_revision(request):
+    query = await _query(request, {"expected_revision"})
+    if set(query) != {"expected_revision"}:
+        raise_http_error(422, "Exact routing Profile revision is required.")
+    return query["expected_revision"]
+
+
+@router.get("/{profile_id}/availability")
+async def availability(
+    profile_id: str, request: Request, services: Annotated[HttpServices, Depends(get_http_services)]
+):
+    endpoint, surface = await _surface(request, services)
+    revision = await _exact_revision(request)
+    return _response(
+        await _call(
+            endpoint.availability, **surface, profile_id=profile_id, expected_revision=revision
+        ),
+        ProfileAvailability,
+    )
+
+
 @router.get("/{profile_id}/review")
 async def review(
     profile_id: str, request: Request, services: Annotated[HttpServices, Depends(get_http_services)]
 ):
     endpoint, surface = await _surface(request, services)
-    query = await _query(request, {"expected_revision"})
-    if set(query) != {"expected_revision"}:
-        raise_http_error(422, "Exact routing Profile revision is required.")
+    revision = await _exact_revision(request)
     return _response(
-        await _call(endpoint.review, **surface, profile_id=profile_id, **query), ProfileReview
+        await _call(endpoint.review, **surface, profile_id=profile_id, expected_revision=revision),
+        ProfileReview,
     )
 
 

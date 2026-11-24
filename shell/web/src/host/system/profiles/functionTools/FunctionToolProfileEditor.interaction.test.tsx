@@ -35,7 +35,7 @@ import { SystemRunProfileEditor } from "../runs/SystemRunProfileEditor";
 import {
   button,
   change,
-  chooseComposition, connectionRows, chooseConnection,
+  browseConnectedTools, chooseComposition, connectionRows, chooseConnection,
   COMPACTION_CATALOG,
   COMPACTION_SELECTION,
   disposers,
@@ -60,6 +60,22 @@ afterEach(() => {
 });
 
 describe("function-tool Profile editor", () => {
+  test("chooses connection tools, reviews changes, and saves on one screen", async () => {
+    const preset = fixtureProfile({ functionToolBindings: [] });
+    const { host, profiles, saved } = fixture(preset, true, true);
+    await vi.waitFor(() => expect(input(host, "Select tool Read notes")).not.toBeNull());
+    expect(host.querySelector(".profile-wizard__intro")?.textContent).toContain("Tools for " + preset.displayName);
+    expect(host.querySelector('[aria-label="Go to profile step"]')).toBeNull();
+    input(host, "Select tool Read notes").click();
+    expect(host.querySelector('[aria-label="Tool selection changes"]')?.textContent).toContain("Read notes");
+    expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    const save = button(host, "Save and review permissions");
+    await vi.waitFor(() => expect(save.disabled).toBe(false));
+    save.click();
+    await vi.waitFor(() => expect(saved).toHaveBeenCalledOnce());
+    expect(profiles.replaceFunctionToolProfile).toHaveBeenCalledOnce();
+  });
+
   test.each([
     [TEXT_FUNCTION_TOOLS, "Text conversation"],
     [OPTIONAL_CONTEXT_FUNCTION_TOOLS, "Text and files"],
@@ -98,7 +114,7 @@ describe("function-tool Profile editor", () => {
       selectionKey: `sha256:${String(index + 1).repeat(64)}`,
     }));
     context.profiles.listFunctionToolOptions.mockImplementation(async () => ({
-      ...OPTIONS, snapshotId: UUID(String(++load)),
+      ...OPTIONS, modelContractId: "model.infer.contextual_tools.v2", snapshotId: UUID(String(++load)),
       options: definitions.map((item, index) => ({ ...item,
         bindingId: UUID(String(load * 3 + index)),
       })),
@@ -129,6 +145,7 @@ describe("function-tool Profile editor", () => {
     const { host } = context;
     await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
     profileStep(host, "Tools & connections").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    browseConnectedTools(host);
     await vi.waitFor(() => expect(connectionRows(host).length).toBe(1));
     chooseConnection(host);
     button(host, "Load tools").click();
@@ -143,7 +160,7 @@ describe("function-tool Profile editor", () => {
     button(host, "Finish").click();
     await vi.waitFor(() => expect(submit).toHaveBeenCalledOnce());
     expect(submit).toHaveBeenCalledWith({
-      executionProfile: TEXT_FUNCTION_TOOLS, snapshotId: UUID(String(load)),
+      executionProfile: OPTIONAL_CONTEXT_FUNCTION_TOOLS, snapshotId: UUID(String(load)),
       bindingIds: [0, 1, 2].map((index) => UUID(String(load * 3 + index))),
     }, expect.objectContaining({ imageGenerationProviderId: null, webSearchProviderId: null }));
     expect(host.textContent).toContain("3 selected · 3 available");
@@ -167,6 +184,7 @@ describe("function-tool Profile editor", () => {
     expect(select(host, "Connection account")).toBeNull();
     await loadConnection(host);
     expect(host.textContent).toContain("0 selected · 2 available");
+    expect(host.textContent).toContain("Choose individual tools below to use Fixture MCP · Fixture connection in this profile.");
     expect(draft).toHaveBeenLastCalledWith(expect.objectContaining({ names: [], selection: undefined }));
     expect(profiles.createFunctionToolProfile).not.toHaveBeenCalled();
     expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
@@ -175,6 +193,8 @@ describe("function-tool Profile editor", () => {
     expect(host.querySelector('table[aria-label="Available tools"]')).not.toBeNull();
     expect(host.querySelector('.function-tool-description')).toBeNull();
     input(host, "Select tool Remote lookup").click();
+    expect(connectionRows(host)[0]!.textContent).toContain("1 tool in this profile");
+    expect(host.textContent).not.toContain("Choose individual tools below to use");
     expect(draft).toHaveBeenLastCalledWith(expect.objectContaining({
       names: ["Remote lookup"], selection: expect.objectContaining({ snapshotId: OPTIONS.snapshotId, bindingIds: [TOOL_OPTIONS[1]!.bindingId] }),
     }));
@@ -299,6 +319,8 @@ describe("function-tool Profile editor", () => {
   test("keeps batch discovery on the explicitly selected connection and discards a late response after authority loss", async () => {
     const { host, remote, profiles, setServices, busy } = fixture();
     remote.inspectLatestRemoteCatalog.mockResolvedValue({ sourceId: SOURCE, connectionId: CONNECTION, operation: null } as never);
+    browseConnectedTools(host);
+    await vi.waitFor(() => expect(remote.listRemoteSources).toHaveBeenCalled());
     const page = await remote.listRemoteSources.mock.results[0]!.value;
     remote.listRemoteSources.mockResolvedValue({
       ...page,
@@ -313,6 +335,7 @@ describe("function-tool Profile editor", () => {
     await vi.waitFor(() =>
       expect(connectionRows(host).length).toBe(1),
     );
+    await vi.waitFor(() => expect(button(host, "Refresh connections").disabled).toBe(false));
     button(host, "Refresh connections").click();
     await vi.waitFor(() => {
       expect(remote.listRemoteSources).toHaveBeenCalledTimes(2);
@@ -807,6 +830,7 @@ describe("function-tool Profile editor", () => {
   test("a timed-out connection read stays distinct from an empty connection list and can be retried", async () => {
     vi.useFakeTimers();
     const { host, remote, profiles, connections } = fixture();
+    browseConnectedTools(host);
     await vi.waitFor(() => expect(button(host, "Refresh connections").disabled).toBe(false));
     connections.listConnections.mockResolvedValueOnce({ connections: [] });
     button(host, "Refresh connections").click();

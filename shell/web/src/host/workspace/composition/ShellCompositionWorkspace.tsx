@@ -133,6 +133,7 @@ export function ShellCompositionWorkspace(
           onForkResponse: forkAgenticResponse,
           onNavigateSemanticTarget: navigateToAgenticSemanticTarget,
           onOpenFunctionToolProfileDetails: props.onOpenFunctionToolProfileDetails,
+          onOpenProfiles: props.onOpenProfiles,
           onOpenRoutingProfileDetails: props.onOpenRoutingProfileDetails,
           onOpenRunControls: props.onOpenRunControls,
           runControls: props.runControls,

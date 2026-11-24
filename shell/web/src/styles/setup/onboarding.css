@@ -1,4 +1,5 @@
 @import "./onboarding-shell.css";
+@import "./onboarding-permissions.css";
 @layer br.layout {
 .onboarding__viewport {
   min-width: 0;

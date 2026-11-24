@@ -26,6 +26,7 @@ from branespace.surfaces.http.features.agents.sequential_presets.function_tool_c
     FunctionToolGrantKeyProjection,
 )
 from branespace.surfaces.http.features.agents.sequential_presets.function_tool_grant_contracts import (
+    FunctionToolAccessStatusProjection,
     FunctionToolGrantMutationProjection,
     FunctionToolGrantRequirementProjection,
     FunctionToolGrantReviewProjection,
@@ -44,6 +45,23 @@ class AppFunctionToolGrantReviews:
     def inspect_status(self, **query):
         """Internal read-only composition, without retaining an actionable review."""
         return self._service.inspect_status(**query)
+
+    def inspect_access_status(self, **query):
+        with _errors():
+            result = self._service.inspect_status(**query)
+            inspection = result.inspection
+            if not inspection.requirements:
+                raise FunctionToolAuthorityUnavailable("function_tool_grant_unavailable")
+            return FunctionToolAccessStatusProjection(
+                preset_id=inspection.preset_id,
+                preset_revision=inspection.preset_revision,
+                presenter_session_id=query["presenter_session_id"],
+                computer_allowance=result.computer_allowance,
+                delegation_lifetime_seconds=result.delegation_lifetime_seconds,
+                pending_permissions=sum(
+                    row.grant_status != "active" for row in inspection.requirements
+                ),
+            )
 
     def inspect_grant_requirements(self, **query):
         with _errors():

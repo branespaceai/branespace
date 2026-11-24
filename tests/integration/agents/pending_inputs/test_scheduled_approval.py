@@ -217,6 +217,13 @@ class ScheduledApprovalTests(unittest.TestCase):
                 client.post("/api/v1/scheduled-tasks", json=invalid, headers=headers).status_code,
                 422,
             )
+            definition = command["definition"]
+            with_grant = definition["submission"] | {"app_document_grant": str(uuid4())}
+            invalid = command | {"definition": definition | {"submission": with_grant}}
+            self.assertEqual(
+                client.post("/api/v1/scheduled-tasks", json=invalid, headers=headers).status_code,
+                422,
+            )
             created = client.post("/api/v1/scheduled-tasks", json=command, headers=headers)
             self.assertEqual(created.status_code, 200, created.text)
             normalized = command["definition"] | {

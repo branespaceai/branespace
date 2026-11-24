@@ -404,10 +404,10 @@ independently sealed under `model.embed.v1`. The bounded autonomous
 revectorization runner uses the same provider classes with explicit collection
 consent and the exact Job authority described below.
 
-Disablement preserves the private database. This decision adds no uninstall
-operation. Any future successful uninstall must remove only that plugin's
-active-home private database, without claiming forensic erasure; export/import
-and portability require separate work.
+Under ADR-175's selected-database amendment, disabling or uninstalling the
+plugin preserves Memory records. ADR-008 removal changes the installation.
+Erasure of Memory records requires the Memory owner's separately authorized
+operations.
 
 ### Embedding provider boundary
 

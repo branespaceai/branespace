@@ -2,27 +2,55 @@ import { createMemo, createSignal, onCleanup } from "solid-js";
 import { withDeadline } from "../../../composition/lifecycle";
 import { UpdatePermissionAuthorizationError, type UpdatePermissionEntry, type UpdatePermissionOperations,
   type UpdatePermissionReview, type UpdateSetupContext } from "../../../contracts/plugins/updateSetup";
+import { FUNCTION_TOOL_FAMILY } from "../../../contracts/functionTools/functionTools";
+import { applyProfileRenewal, inspectProfileRenewal, needsProfileRenewal, type ProfileRenewal, type ProfileRenewalServices } from "./profileRenewal";
+import { applySettingsRenewal, inspectSettingsRenewal, type SettingsRenewal, type SettingsRenewalServices } from "./settingsRenewal";
+import { applyConnectionRenewal, inspectConnectionRenewals, type ConnectionRenewal, type ConnectionRenewalServices } from "./connectionRenewal";
+import { indexCheckFailed, reviewRebuilds, reviewedRebuildStatus, startReviewedRebuild, type ReviewedRebuild, type UpdateIndexes } from "./rebuildReview";
 
 type Phase = "idle" | "reviewing" | "review" | "applying" | "complete" | "stopped";
-export type PermissionResult = "pending" | "applying" | "authorized" | "already_active" | "rejected" | "unknown";
+export type PermissionResult = "pending" | "applying" | "authorized" | "already_active" | "renewed" | "rejected" | "unknown" | "started" | "running" | "current";
 
 /** Disposable consent presentation. Existing owners validate and issue every grant. */
 export function createUpdatePermissionsController(options: {
   operations(): UpdatePermissionOperations | undefined;
+  renewalServices?(): ProfileRenewalServices | undefined;
+  settingsServices?(): SettingsRenewalServices | undefined;
+  connectionServices?(): ConnectionRenewalServices | undefined;
+  indexes?: UpdateIndexes;
   enabled(): boolean;
   context(signal: AbortSignal): Promise<UpdateSetupContext>;
 }) {
   const [opened, setOpened] = createSignal(false);
   const [phase, setPhase] = createSignal<Phase>("idle");
   const [review, setReview] = createSignal<UpdatePermissionReview>();
-  const [selected, setSelected] = createSignal<readonly string[]>([]);
+  const [selectedKeys, setSelected] = createSignal<readonly string[]>([]);
   const [results, setResults] = createSignal<Readonly<Record<string, PermissionResult>>>({});
   const [message, setMessage] = createSignal<string>();
+  const [plans, setPlans] = createSignal<ReadonlyMap<string, ProfileRenewal>>(new Map());
+  const [settingsPlans, setSettingsPlans] = createSignal<ReadonlyMap<string, SettingsRenewal>>(new Map());
+  const [connectionPlans, setConnectionPlans] = createSignal<ReadonlyMap<string, ConnectionRenewal>>(new Map());
+  const [activeLabel, setActiveLabel] = createSignal("");
+  const [rebuilds, setRebuilds] = createSignal<readonly ReviewedRebuild[]>([]);
+  const [indexReadFailed, setIndexReadFailed] = createSignal(false);
   const [stopRequested, setStopRequested] = createSignal(false);
-  const eligible = createMemo(() => review()?.entries.filter(row => row.state === "eligible") ?? []);
-  const attention = createMemo(() => review()?.entries.filter(row => row.state === "needs_attention") ?? []);
+  const isEligible = (row: UpdatePermissionEntry) => row.state === "eligible" || plans().has(row.ownerKey) ||
+    settingsPlans().has(row.ownerKey) || connectionPlans().has(row.ownerKey);
+  const eligible = createMemo(() => review()?.entries.filter(isEligible) ?? []);
+  const rebuildStatus = (row: ReviewedRebuild) => options.indexes && reviewedRebuildStatus(options.indexes, row);
+  const canSelectRebuild = (row: ReviewedRebuild) => {
+    const status = rebuildStatus(row);
+    return status === "ready" || status === "after_grant";
+  };
+  const rebuildsChanged = () => phase() === "review" && rebuilds().some(row => rebuildStatus(row) === "changed");
+  const selected = createMemo(() => phase() === "review" ? selectedKeys().filter(key =>
+    !rebuilds().some(row => row.entry.id === key && !canSelectRebuild(row))) : selectedKeys());
+  const eligibleCount = () => eligible().length + rebuilds().filter(row => phase() === "review" ? canSelectRebuild(row) : row.selectable).length;
+  const attention = createMemo(() => review()?.entries.filter(row => row.state === "needs_attention" && !isEligible(row)) ?? []);
   const readyCount = createMemo(() => review()?.entries.filter(row => row.state === "ready").length ?? 0);
-  const completedCount = createMemo(() => Object.values(results()).filter(value => value === "authorized" || value === "already_active").length);
+  const completedCount = createMemo(() => Object.values(results()).filter(value =>
+    ["authorized", "already_active", "renewed", "started", "running", "current"].includes(value)).length);
+  const excludedOwners = new Set<string>();
   let generation = 0, expiresAt = 0;
   let request: AbortController | undefined;
   let expiryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -33,22 +61,82 @@ export function createUpdatePermissionsController(options: {
   function result(ownerKey: string, value: PermissionResult) { setResults(previous => ({ ...previous, [ownerKey]: value })); }
   function clearExpiry() { if (expiryTimer !== undefined) clearTimeout(expiryTimer); expiryTimer = undefined; }
 
-  async function startReview() {
+  async function startReview(completed?: number) {
     if (disposed || busy() || !available()) return;
-    const operations = options.operations()!, current = ++generation;
+    // A repair can temporarily hide an owner. Keep opt-outs until this dialog closes.
+    const displayedSelection = new Set(selectedKeys());
+    for (const row of eligible()) {
+      if (displayedSelection.has(row.ownerKey)) excludedOwners.delete(row.ownerKey);
+      else excludedOwners.add(row.ownerKey);
+    }
+    for (const row of rebuilds().filter(row => row.selectable)) {
+      if (displayedSelection.has(row.entry.id)) excludedOwners.delete(row.entry.id);
+      else excludedOwners.add(row.entry.id);
+    }
+    const operations = options.operations()!, services = options.renewalServices?.(), current = ++generation;
+    const settings = options.settingsServices?.();
+    const connections = options.connectionServices?.();
     request?.abort(); clearExpiry();
     const active = request = new AbortController(), startedAt = performance.now();
     setOpened(true); setPhase("reviewing"); setReview(undefined); setSelected([]); setResults({}); setMessage(undefined); setStopRequested(false);
-    const currentRequest = () => !disposed && generation === current && !active.signal.aborted && available() && operations === options.operations();
+    setPlans(new Map()); setSettingsPlans(new Map()); setConnectionPlans(new Map()); setActiveLabel("");
+    setRebuilds([]); setIndexReadFailed(false);
+    const currentRequest = () => !disposed && generation === current && !active.signal.aborted && available() &&
+      operations === options.operations() && services === options.renewalServices?.() && settings === options.settingsServices?.() &&
+      connections === options.connectionServices?.();
     try {
       const context = await options.context(active.signal);
       if (!currentRequest()) return;
       const value = await withDeadline(operations.review({ ...context, signal: active.signal }), 30_000, "Review current permissions");
       if (!currentRequest()) return;
-      setReview(value);
+      const reviewed = new Map<string, ProfileRenewal>();
+      const modules = new Map<string, SettingsRenewal>();
+      if (connections) {
+        const accounts = await withDeadline(inspectConnectionRenewals(value.entries, connections, active.signal), 30_000, "Read connection definitions")
+          .catch(() => new Map<string, ConnectionRenewal>());
+        if (!currentRequest()) return;
+        setConnectionPlans(accounts);
+      }
+      for (const row of value.entries) {
+        if (settings && row.state === "needs_attention" && row.reasonCode === "settings_release_changed") {
+          try {
+            const plan = await withDeadline(inspectSettingsRenewal(row, settings, active.signal), 8_000, "Read saved module settings");
+            if (plan) modules.set(row.ownerKey, plan);
+          } catch { /* The settings form remains available if the saved release cannot be read. */ }
+          if (!currentRequest()) return;
+        }
+        if (!services || row.state !== "needs_attention" || row.ownerKind !== "agent_profile" || row.target.family !== FUNCTION_TOOL_FAMILY) continue;
+        const canInspect = row.reasonCode === "profile_binding_changed" || row.reasonCode === "profile_catalog_expired" ||
+          (row.reasonCode === "review_required" && context.computerAllowance !== undefined && context.delegationLifetimeSeconds !== undefined);
+        if (!canInspect) continue;
+        try {
+          const plan = await withDeadline(inspectProfileRenewal(row, services, active.signal), 30_000, "Read saved profile choices");
+          if (needsProfileRenewal(plan)) reviewed.set(row.ownerKey, plan);
+        } catch { /* The individual editor can resolve choices that no longer match. */ }
+        if (!currentRequest()) return;
+      }
+      if (options.indexes) {
+        try {
+          await withDeadline(options.indexes.refreshForReview(), 30_000, "Check affected indexes");
+          if (!currentRequest()) return;
+          setRebuilds(reviewRebuilds(options.indexes, value.entries, context.updatedPluginIds));
+          setIndexReadFailed(indexCheckFailed(options.indexes, value.entries, context.updatedPluginIds));
+        } catch {
+          if (!currentRequest()) return;
+          setIndexReadFailed(true);
+        }
+      }
+      setPlans(reviewed); setSettingsPlans(modules); setReview(value);
       expiresAt = startedAt + value.expiresInSeconds * 1_000;
+      const permissions = value.entries.filter(row => isEligible(row) && !row.requirements.some(requirement => requirement.grantStatus === "revoked") &&
+        !excludedOwners.has(row.ownerKey)).map(row => row.ownerKey);
+      setSelected([...permissions, ...rebuilds().filter(row => row.selectable && !excludedOwners.has(row.entry.id) &&
+        (!row.permission || permissions.includes(row.permission.ownerKey))).map(row => row.entry.id)]);
       if (performance.now() >= expiresAt) { stopExpired(); return; }
-      setSelected(value.entries.filter(row => row.state === "eligible" && !row.requirements.some(requirement => requirement.grantStatus === "revoked")).map(row => row.ownerKey));
+      if (completed !== undefined) {
+        const summary = `${completed} ${completed === 1 ? "change" : "changes"} completed.`;
+        setMessage(eligibleCount() ? `${summary} Review the changes requested by the updated setup.` : summary);
+      }
       setPhase("review");
       expiryTimer = setTimeout(() => {
         if (generation === current && phase() === "review") stopExpired();
@@ -66,43 +154,96 @@ export function createUpdatePermissionsController(options: {
   async function allow() {
     if (!canAllow()) return;
     if (performance.now() >= expiresAt) { stopExpired(); return; }
-    const value = review()!, operations = options.operations()!, current = generation;
-    const queue = eligible().filter(row => selected().includes(row.ownerKey));
-    clearExpiry(); setPhase("applying"); setStopRequested(false); setMessage(undefined);
-    setResults(Object.fromEntries(queue.map(row => [row.ownerKey, "pending"])));
-    for (const entry of queue) {
+    const value = review()!, operations = options.operations()!, services = options.renewalServices?.(), current = generation;
+    const settings = options.settingsServices?.();
+    const connections = options.connectionServices?.();
+    const choices = selected();
+    // Finish permissions tied to the reviewed revisions before saving a replacement revision.
+    const permissions = eligible().filter(row => choices.includes(row.ownerKey)).sort((a, b) => Number(b.state === "eligible") - Number(a.state === "eligible"));
+    const indexes = rebuilds().filter(row => row.selectable && choices.includes(row.entry.id));
+    const queue = [
+      ...permissions.map(entry => ({ key: entry.ownerKey, label: entry.displayName, entry })),
+      ...indexes.map(rebuild => ({ key: rebuild.entry.id, label: rebuild.label, rebuild })),
+    ];
+    clearExpiry(); setSelected(choices); setPhase("applying"); setStopRequested(false); setMessage(undefined);
+    setResults(Object.fromEntries(queue.map(row => [row.key, "pending"])));
+    for (const item of queue) {
       if (disposed || generation !== current) return;
       if (stopRequested() || !available() || operations !== options.operations()) break;
       if (performance.now() >= expiresAt) { stopExpired(); return; }
       const active = request = new AbortController();
-      result(entry.ownerKey, "applying");
+      result(item.key, "applying");
+      setActiveLabel(item.label);
       try {
-        const response = await withDeadline(operations.authorize({ reviewId: value.reviewId, ownerKey: entry.ownerKey,
-          idempotencyKey: crypto.randomUUID(), signal: active.signal }), 30_000, "Allow reviewed permissions");
-        if (disposed || generation !== current) return;
-        if (response.ownerKey !== entry.ownerKey) throw new Error("Permission result owner changed.");
-        result(entry.ownerKey, response.state);
+        if ("rebuild" in item) {
+          const owner = options.indexes!;
+          const outcome = await withDeadline(startReviewedRebuild(owner, item.rebuild, () =>
+            generation === current && !disposed && available() && !active.signal.aborted &&
+            performance.now() < expiresAt && operations === options.operations()), 30_000, "Start reviewed index rebuild");
+          if (disposed || generation !== current) return;
+          if (outcome === "changed" || outcome === "unknown") throw new UpdatePermissionAuthorizationError(outcome === "changed" ? "rejected" : "unknown");
+          result(item.key, outcome);
+          continue;
+        }
+        const entry = item.entry;
+        const plan = plans().get(entry.ownerKey);
+        const module = settingsPlans().get(entry.ownerKey);
+        const account = connectionPlans().get(entry.ownerKey);
+        if (account && connections && connections === options.connectionServices?.()) {
+          await withDeadline(applyConnectionRenewal(account, connections, active.signal), 30_000, "Renew saved connection");
+          if (disposed || generation !== current) return;
+          result(entry.ownerKey, "renewed");
+        } else if (module && settings && settings === options.settingsServices?.()) {
+          await withDeadline(applySettingsRenewal(module, settings, active.signal), 30_000, "Renew saved module settings");
+          if (disposed || generation !== current) return;
+          result(entry.ownerKey, "renewed");
+        } else if (plan && services) {
+          const requireCurrent = () => {
+            if (disposed || generation !== current || active.signal.aborted || !available() || operations !== options.operations() ||
+              services !== options.renewalServices?.() || performance.now() >= expiresAt) throw new UpdatePermissionAuthorizationError("rejected");
+          };
+          await withDeadline(applyProfileRenewal(entry, plan, services, active.signal, label => {
+            if (generation === current && !disposed) setActiveLabel(label);
+          }, requireCurrent), 330_000, "Renew saved profile choices");
+          if (disposed || generation !== current) return;
+          result(entry.ownerKey, "renewed");
+        } else {
+          if (plan || module || account) throw new UpdatePermissionAuthorizationError("rejected");
+          const response = await withDeadline(operations.authorize({ reviewId: value.reviewId, ownerKey: entry.ownerKey,
+            idempotencyKey: crypto.randomUUID(), signal: active.signal }), 30_000, "Allow reviewed permissions");
+          if (disposed || generation !== current) return;
+          if (response.ownerKey !== entry.ownerKey) throw new Error("Permission result owner changed.");
+          result(entry.ownerKey, response.state);
+        }
       } catch (error) {
         active.abort();
         if (disposed || generation !== current) return;
         const rejected = error instanceof UpdatePermissionAuthorizationError && error.disposition === "rejected";
-        result(entry.ownerKey, rejected ? "rejected" : "unknown"); setPhase("stopped");
-        setMessage(rejected ? "This review changed or expired. Remaining permissions were not changed. Check current setup and review again."
-          : "The last permission result could not be confirmed. Remaining permissions were stopped. Check current setup before reviewing again; no request was repeated.");
+        result(item.key, rejected ? "rejected" : "unknown"); setPhase("stopped");
+        setMessage(rejected ? `${item.label} could not be applied as reviewed. Review its current details.`
+          : `The request for ${item.label} has an unconfirmed result. Check current setup before continuing. Completed changes are retained.`);
         return;
       } finally { if (request === active) request = undefined; }
     }
     if (disposed || generation !== current) return;
     const remaining = Object.values(results()).some(value => value === "pending");
     setPhase(remaining ? "stopped" : "complete");
-    setMessage(remaining ? "Stopped after the current request. Completed permissions are retained; remaining permissions were not changed."
-      : "The selected permissions are current. Check setup for any remaining settings or sign-in steps.");
+    setMessage(remaining ? "Stopped after the current item. Completed changes are retained."
+      : Object.values(results()).includes("started") ? "Selected changes applied. Index rebuilds continue in the background."
+      : "The selected changes are complete.");
+    if (!remaining && !stopRequested() && (Object.values(results()).includes("renewed") ||
+      options.indexes && permissions.some(row => row.ownerKind === "semantic_indexing" && !indexes.some(index => index.permission === row)))) {
+      await startReview(completedCount());
+    }
   }
   function cancelRemaining() { if (phase() === "applying") setStopRequested(true); }
   function close(): boolean {
     if (phase() === "applying") { cancelRemaining(); return false; }
     generation += 1; clearExpiry(); request?.abort(); request = undefined;
+    excludedOwners.clear();
     setOpened(false); setPhase("idle"); setReview(undefined); setResults({}); setSelected([]); setMessage(undefined);
+    setPlans(new Map()); setSettingsPlans(new Map()); setConnectionPlans(new Map()); setActiveLabel("");
+    setRebuilds([]); setIndexReadFailed(false);
     return true;
   }
   function invalidate() {
@@ -113,11 +254,17 @@ export function createUpdatePermissionsController(options: {
     setMessage("Branespace access changed. Check current setup, then review permissions again. Completed results are retained; no request will resume automatically.");
   }
   function select(entry: UpdatePermissionEntry, checked: boolean) {
-    if (phase() !== "review" || entry.state !== "eligible") return;
-    setSelected(previous => checked ? [...new Set([...previous, entry.ownerKey])] : previous.filter(key => key !== entry.ownerKey));
+    if (phase() !== "review" || !isEligible(entry)) return;
+    const dependent = rebuilds().filter(row => row.permission === entry).map(row => row.entry.id);
+    setSelected(previous => checked ? [...new Set([...previous, entry.ownerKey])] : previous.filter(key => key !== entry.ownerKey && !dependent.includes(key)));
+  }
+  function selectRebuild(row: ReviewedRebuild, checked: boolean) {
+    if (phase() !== "review" || !canSelectRebuild(row) || row.permission && !selected().includes(row.permission.ownerKey)) return;
+    setSelected(previous => checked ? [...new Set([...previous, row.entry.id])] : previous.filter(key => key !== row.entry.id));
   }
   onCleanup(() => { disposed = true; generation += 1; clearExpiry(); request?.abort(); });
-  return { opened, phase, review, eligible, attention, readyCount, selected, results, message, completedCount,
+  return { opened, phase, review, eligible, isEligible, plans, settingsPlans, connectionPlans, attention, readyCount, selected, results, message, completedCount, activeLabel,
+    indexes: options.indexes, rebuilds, indexReadFailed, rebuildsChanged, eligibleCount, selectRebuild, canSelectRebuild,
     available, busy, canAllow, stopRequested, startReview, allow, select, close, invalidate, cancelRemaining };
 }
 export type UpdatePermissionsController = ReturnType<typeof createUpdatePermissionsController>;

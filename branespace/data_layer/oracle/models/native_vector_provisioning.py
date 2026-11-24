@@ -513,7 +513,7 @@ class OracleNativeVectorLayoutProvisioner:
     def _custody(self, request, *, building_index=False):
         from branespace.data_layer.transactions.connections import fence_local_storage_mutation
 
-        with fence_local_storage_mutation(self._revision.identity):
+        with fence_local_storage_mutation(self._revision.identity, scoped_vector_layout=True):
             if type(request) is not NativeVectorLayoutRequest:
                 raise NativeVectorLayoutUnavailable("Native vector preparation request is invalid.")
             with (
@@ -587,7 +587,7 @@ class OracleNativeVectorLayoutProvisioner:
     def _retirement_custody(self, request):
         from branespace.data_layer.transactions.connections import fence_local_storage_mutation
 
-        with fence_local_storage_mutation(self._revision.identity):
+        with fence_local_storage_mutation(self._revision.identity, scoped_vector_layout=True):
             if type(request) is not ProjectionRetirementRecord:
                 raise NativeVectorLayoutUnavailable("Native binding retirement request is invalid.")
             namespace = self._operator.namespace

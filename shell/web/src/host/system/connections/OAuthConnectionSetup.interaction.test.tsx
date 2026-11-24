@@ -4,7 +4,7 @@ import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import type { OAuthAuthorizationStatus, OAuthClientSetupView, OAuthConnectionOperations, OAuthReview, OAuthSetupView } from "../../../contracts/connections/oauthConnections";
 import { OAuthConnectionSetup } from "./OAuthConnectionSetup";
-import { OAuthApprovalContent } from "./OAuthApprovalContent";
+import { OAuthApprovalContent, OAuthClientReviewContent } from "./OAuthApprovalContent";
 import { createOAuthConnectionOperations } from "../../../bridge/connections/oauthConnectionClient";
 import { postJson } from "../../../bridge/transport/apiClient";
 import type { TrustedRouteClient } from "../../../bridge/transport/trustedRouteClient";
@@ -589,6 +589,7 @@ describe("OAuth sign-in status", () => {
     button(element, "Allow metadata lookup").click();
     await vi.waitFor(() => expect(element.textContent).toContain("This step could not be confirmed"));
     expect(button(element, "Allow metadata lookup").disabled).toBe(true);
+    expect(element.querySelectorAll(".ui-alert")).toHaveLength(1);
     const review = element.querySelector('[aria-label="OAuth approval review"]')!;
     const recoveryPlacement = ["Refresh sign-in status", "Check sign-in result"].map(label => {
       const recovery = button(element, label);
@@ -682,7 +683,18 @@ describe("OAuth sign-in status", () => {
     expect(element.querySelector(".br-accordion__content pre")?.textContent).toBe(exact.display_text);
     expect(element.textContent).toContain("replaces the previous sign-in");
   });
-  test("presents registration reviews and requires account sign-in after registering", async () => {
+  test("client review shows the destinations and provider-chosen permissions with the exact text available", () => {
+    const display_text = ["Register Branespace as a public native OAuth client at https://issuer.example/register.",
+      "Issuer: https://issuer.example", "Resource: https://resource.example/mcp", "Callback: http://127.0.0.1/callback",
+      "Authentication: none (public client); PKCE S256. Application type: native.",
+      "Requested scopes: (none named; review permissions at the provider).", "Account sign-in and tool permissions remain separate."].join("\n");
+    const element = host();
+    dispose.push(render(() => <OAuthClientReviewContent review={{ display_text } as OAuthClientSetupView} />, element));
+    expect(element.querySelector("table")?.textContent).toBe("Sign-in servicehttps://issuer.exampleMCP serverhttps://resource.example/mcpAccount permissionsChoose at sign-in");
+    expect(element.querySelector(".br-accordion__content pre")?.textContent).toBe(display_text);
+  });
+
+  test.each(["recommended", "customize", "client changed"])("new URL setup follows the reviewed client choice (%s)", async mode => {
     const id = "11111111-1111-4111-8111-111111111111";
     const setup = (state: OAuthClientSetupView["state"]): OAuthSetupView => ({ ...view("client_setup"), clientSetup: {
       operation_id: id, state, record_digest: "sha256:" + "a".repeat(64), display_text: "Exact public registration recipient.",
@@ -690,24 +702,65 @@ describe("OAuth sign-in status", () => {
       issued_at_epoch_ms: Date.now() - 100, expires_at_epoch_ms: Date.now() + 60000, reason: null,
     } });
     let saved = view("idle");
-    const prepare = vi.fn().mockImplementation(async () => saved = setup("metadata_review"));
-    const decide = vi.fn().mockImplementation(async () => saved = setup(saved.clientSetup?.state === "metadata_review" ? "registration_review" : "ready"));
+    const configure = setup("client_configuration");
+    const metadataUri = "https://client.example/metadata.json";
+    const configured = { ...configure, clientSetup: { ...configure.clientSetup!, configuration: {
+      issuers: ["https://issuer.example"], issuer: "https://issuer.example", methods: ["metadata_document" as const],
+      metadata_uri: metadataUri, scopes: ["read"],
+    } } };
+    const registration: OAuthSetupView = { ...view("registration"), registrationOptions: {
+      expiresAtEpochMs: Date.now() + 60_000, items: [{ optionId: id, registrationId: id,
+        clientId: metadataUri, issuer: "https://issuer.example", protectedResource: "https://resource.example" }],
+    } };
+    const prepare = vi.fn().mockImplementation(async () => saved = saved.clientSetup?.state === "ready" ? registration : setup("metadata_review"));
+    const decide = vi.fn().mockImplementation(async () => saved = saved.clientSetup?.state === "metadata_review" ? configured : setup("ready"));
+    const select = vi.fn().mockImplementation(async input => {
+      if (input.clientSetupInput) return saved = setup("registration_review");
+      if (mode === "client changed" && input.expectedClientSetupId) return saved = registration;
+      return saved = view("options");
+    });
     const element = host();
     dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION} sourceId="fixture.source" sourceRevision={1}
       operations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue(status()), inspectOAuthSetup: vi.fn().mockImplementation(async () => saved),
-        prepareOAuthSetup: prepare, decideOAuthSetup: decide }} refreshRevision={0} nowEpochMs={Date.now()} />, element));
-    await vi.waitFor(() => expect(button(element, "Connect").disabled).toBe(false));
-    button(element, "Connect").click();
+        prepareOAuthSetup: prepare, selectOAuthSetup: select, decideOAuthSetup: decide }} takeSignInRequest={() => true} refreshRevision={0} nowEpochMs={Date.now()} />, element));
     await vi.waitFor(() => expect(button(element, "Read sign-in settings").disabled).toBe(false));
     expect(decide).not.toHaveBeenCalled();
+    if (mode === "customize") {
+      openConnectionDisclosure(element, "Sign-in options");
+      const customize = Array.from(element.querySelectorAll<HTMLLabelElement>("label"))
+        .find(label => label.textContent?.includes("Customize the client"));
+      customize!.closest(".br-checkbox")!.querySelector<HTMLInputElement>("input")!.click();
+    }
     button(element, "Read sign-in settings").click();
-    await vi.waitFor(() => expect(button(element, "Confirm client setup").disabled).toBe(false));
+    if (mode === "customize") {
+      await vi.waitFor(() => expect(element.querySelector('[aria-label="Sign-in permissions"]')).not.toBeNull());
+      expect(select).not.toHaveBeenCalled();
+      expect(decide).toHaveBeenCalledTimes(1);
+      return;
+    }
+    await vi.waitFor(() => expect(button(element, "Save and use this client").disabled).toBe(false));
+    expect(select).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ clientSetupInput: {
+      method: "metadata_document", metadata_uri: metadataUri, client_id: null, scopes: [],
+    } }));
+    expect(decide).toHaveBeenCalledTimes(1);
     expect(decide.mock.calls[0][0].review.state).toBe("metadata_review");
-    button(element, "Confirm client setup").click();
-    await vi.waitFor(() => expect(button(element, "Continue to sign-in").disabled).toBe(false));
+    button(element, "Save and use this client").click();
+    if (mode === "client changed") {
+      await vi.waitFor(() => expect(element.textContent).toContain("Confirm the current client below"));
+      expect(select).toHaveBeenCalledTimes(2);
+      expect(decide).toHaveBeenCalledTimes(2);
+      button(element, "Use this client").click();
+      await vi.waitFor(() => expect(button(element, "Review connection").disabled).toBe(false));
+      expect(select.mock.calls[2][0]).not.toHaveProperty("expectedClientSetupId");
+      return;
+    }
+    await vi.waitFor(() => expect(button(element, "Review connection").disabled).toBe(false));
     expect(decide.mock.calls[1][0].review.state).toBe("registration_review");
     expect(element.textContent).toContain("Not signed in");
-    expect(prepare).toHaveBeenCalledTimes(1);
+    expect(prepare).toHaveBeenCalledTimes(2);
+    expect(select).toHaveBeenCalledTimes(2);
+    expect(select.mock.calls[1][0]).toMatchObject({ requestId: id, optionId: id, expectedClientSetupId: id, allowRefresh: false });
+    expect(decide).toHaveBeenCalledTimes(2);
   });
   test("explains a missing client registration without offering an empty choice or implying sign-in succeeded", async () => {
     const prepare = vi.fn().mockResolvedValue(view("registration_required")), select = vi.fn();
@@ -748,11 +801,11 @@ describe("OAuth sign-in status", () => {
       refreshRevision={0} nowEpochMs={Date.now()} />, element));
     await vi.waitFor(() => expect(button(element, "Connect").disabled).toBe(false));
     button(element, "Connect").click();
-    await vi.waitFor(() => expect(button(element, "Use this client").disabled).toBe(true));
+    await vi.waitFor(() => expect(button(element, "Use this client").disabled).toBe(false));
     expect(prepare.mock.calls[0][0].expectedSourceRevision).toBeNull();
     expect(select).not.toHaveBeenCalled();
-    expect(element.querySelector('[aria-label="OAuth client registration"]')?.textContent).toContain("Choose a client");
-    await chooseConnectionOption(element, "OAuth client registration", id);
+    expect(element.textContent).toContain("public-plugin-client");
+    expect(element.textContent).toContain("https://issuer.example");
     button(element, "Use this client").click();
     await vi.waitFor(() => expect(button(element, "Review connection").disabled).toBe(false));
     expect(select).toHaveBeenCalledTimes(1);

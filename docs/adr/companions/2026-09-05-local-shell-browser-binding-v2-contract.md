@@ -866,9 +866,9 @@ shell_origin              exact installed loopback Origin
 hold_id                   browser-generated UUID
 supervisor_lifetime_id    UUID4 from the current authority generation
 runtime_generation_id     UUID from the current authority generation
-operation                 install | enable | disable | activate
+operation                 install | enable | disable | activate | uninstall
 plugin_id                 exact manifest-valid plugin identity
-source_discovered         true, or false only for installed enable/disable
+source_discovered         true, or false only for installed enable/disable/uninstall
 source_version            exact source version, or null with that exact absence
 source_manifest_digest    sha256:<64 lowercase hex>, or null with that exact absence
 installed                 boolean
@@ -879,12 +879,17 @@ activated                 boolean
 ```
 
 The absent-source tuple is exactly `false`, `null`, `null` and is admitted only
-for `enable` or `disable` of an installed lifecycle record. `install` and
+for `enable`, `disable`, or `uninstall` of an installed lifecycle record. `install` and
 `activate` always require the complete discovered-source identity. Verification
 requires the fresh projection to preserve the exact submitted source identity;
 for absent-source enable/disable it additionally requires
 `runtime_loaded = false`, runtime state `null` or `skipped_not_activated`, and omission-complete
 absence of an activated runtime identity.
+Uninstall requires complete source, lifecycle and mounted identity inventories.
+With a configured source, the matching entry has no installed version or state,
+is inactive and unloaded, and has a null or skipped-not-activated runtime state.
+An absent submitted source requires the entire plugin entry to be absent.
+Both cases exclude any mounted identity for the plugin.
 
 Its full-product-restart recovery-notice form is:
 
@@ -908,7 +913,7 @@ custody, requires the state slot to be absent, mints a random `hold_id`, and
 writes the exact pre-dispatch operation subject. A hold or pending notice blocks
 another arm, so a sibling page never overwrites an existing record and does not
 dispatch its mutation. The stable public command facade rejects direct
-`installPlugin`, `enablePlugin`, `disablePlugin`, and `activatePlugin` calls;
+`installPlugin`, `enablePlugin`, `disablePlugin`, `activatePlugin`, and `uninstallPlugin` calls;
 the reconciliation controller alone dispatches one exact operation through the
 captured raw session after the durable arm. Clearing uses the same two stores
 and succeeds only for the exact active custody, `hold_id`, supervisor lifetime,

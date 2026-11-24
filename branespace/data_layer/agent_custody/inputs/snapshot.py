@@ -86,8 +86,9 @@ def queue_heads_query(native, session_id, principal, inventory, creation, *, inc
     if inventory:
         from branespace.data_layer.agent_custody.inputs.personal_reads import deletion_presence
 
-        values.update(deletion_principal=principal.principal_id, deletion_space=principal.private_space_id)
-        fields += "," + deletion_presence(native, session_key) + " AS has_deletion"
+        deletion, scope = deletion_presence(native, session_key, principal, namespace="queue")
+        values.update(scope)
+        fields += "," + deletion + " AS has_deletion"
         fields += (f",CASE WHEN EXISTS (SELECT 1 FROM {native.table('conversation_input_controls')} "
                    f"WHERE session_id={session_key}) OR EXISTS (SELECT 1 FROM {table} e "
                    f"WHERE e.event_type={native.bind('control')} AND ({match})) THEN 1 ELSE 0 END AS has_control")

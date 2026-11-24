@@ -25,7 +25,9 @@ from branespace.app.services.governance.connections import (
     disable_connection,
     resolve_global_default_connection,
     set_global_default_connection,
-    update_connection,
+)
+from branespace.app.services.governance.local_access.http_connections import (
+    update_connection_from_local_http,
 )
 from branespace.data_layer.sqlite.database.manager import database_path
 from branespace.kernel.domain.agents.presets.composition_presets import (
@@ -277,6 +279,7 @@ class UpdateSetupInspectionTests(unittest.TestCase):
                     source_plugin_id=record.authorization.payload["source_plugin_id"],
                     state=SimpleNamespace(value="permission_needed"),
                     settings_review=None,
+                    connection_review=None,
                     embedding_permission=None,
                 ),
             )
@@ -329,13 +332,11 @@ class UpdateSetupInspectionTests(unittest.TestCase):
 
     def test_changed_connection_is_reviewed_before_it_can_be_used_again(self):
         record, declaration = self.account()
-        declaration["settings_schema"]["properties"]["action_budget"] = {
-            "type": "integer",
-            "minimum": 1,
-            "maximum": 32,
-            "default": 8,
-            "title": "Action budget",
-            "description": "Requested native action budget.",
+        declaration["settings_schema"]["properties"]["reasoning_effort"] = {
+            "type": "string",
+            "enum": ["default", "high"],
+            "default": "default",
+            "title": "Reasoning effort",
         }
         self.upgrade(MODEL)
         before = self.events()
@@ -357,16 +358,23 @@ class UpdateSetupInspectionTests(unittest.TestCase):
             connection_type_id=record.connection_type_id,
         )
         self.assertFalse(resolved.available)
-        update_connection(
+        settings = {**record.settings, "reasoning_effort": "high"}
+        saved = update_connection_from_local_http(
             storage_provider=self.provider,
             home=self.home,
             plugin_source_roots=(self.sources,),
             connection_id=record.connection_id,
             display_name=record.display_name,
-            settings=record.settings,
+            settings=settings,
             secret_refs=record.secret_refs,
-            command_origin="local.cli",
+            authority_scope="local.http",
+            idempotency_key="review-connection",
         )
+        self.assertEqual(saved.result_state, "completed")
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            current = session.connections.get(record.connection_id)
+            self.assertEqual(current.settings, settings)
+            self.assertEqual(current.secret_refs, record.secret_refs)
         row = next(row for row in self.inspect().items if row.owner_kind == "connection")
         self.assertEqual(row.state, "ready")
         self.assertTrue(
@@ -682,7 +690,7 @@ class UpdateSetupInspectionTests(unittest.TestCase):
         self.upgrade(UNRELATED)
         target = self.basic()
         local = self.basic(model_plugin=UNRELATED, name="Local destination")
-        self.routing(
+        router = self.routing(
             target,
             additional_candidates=(
                 RoutingProfileCandidate(
@@ -703,7 +711,9 @@ class UpdateSetupInspectionTests(unittest.TestCase):
         basic.assert_called_once_with(target)
         routing.assert_not_called()
         rows = {row.owner_id: row for row in snapshot.items}
-        self.assertEqual(set(rows), {target.preset_id, UNRELATED})
+        self.assertEqual(set(rows), {target.preset_id, local.preset_id, router.profile_id, UNRELATED})
+        for key in (local.preset_id, router.profile_id):
+            self.assertEqual(rows[key].reason_codes, ("settings_review_required",))
         self.assertEqual(rows[UNRELATED].state, "settings_review")
         self.assertFalse(snapshot.complete)
         self.assertEqual(self.events(), before)
@@ -770,7 +780,7 @@ class UpdateSetupInspectionTests(unittest.TestCase):
             self.assertEqual(session.routing_profiles.get(router.profile_id), router)
         self.assertEqual(self.events(), before)
 
-    def test_stale_dependency_emits_only_settings_owner_before_basic_permission_inspection(self):
+    def test_stale_settings_list_dependent_profiles_without_inspecting_their_permissions(self):
         self.plugin(MODEL)
         self.upgrade(MODEL)
         target = self.basic()
@@ -786,10 +796,12 @@ class UpdateSetupInspectionTests(unittest.TestCase):
             snapshot = self.inspect(updated_plugin_ids=(MODEL,))
         basic.assert_not_called()
         routing.assert_not_called()
-        self.assertEqual({row.owner_id for row in snapshot.items}, {MODEL})
-        self.assertNotIn(target.preset_id, {row.owner_id for row in snapshot.items})
-        self.assertNotIn(router.profile_id, {row.owner_id for row in snapshot.items})
-        (row,) = snapshot.items
+        rows = {row.owner_id: row for row in snapshot.items}
+        self.assertEqual(set(rows), {MODEL, target.preset_id, router.profile_id})
+        for key in (target.preset_id, router.profile_id):
+            self.assertEqual(rows[key].state, "unavailable")
+            self.assertEqual(rows[key].reason_codes, ("settings_review_required",))
+        row = rows[MODEL]
         self.assertEqual(row.owner_kind, "plugin_settings")
         self.assertEqual(row.state, "settings_review")
         self.assertEqual(row.reason_codes, ("settings_release_changed",))

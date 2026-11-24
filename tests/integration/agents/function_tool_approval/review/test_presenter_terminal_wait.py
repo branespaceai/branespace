@@ -228,25 +228,33 @@ class FunctionToolPresenterTerminalWaitTests(unittest.TestCase):
                             )
                             owner._finished.set()
                         results = await asyncio.wait_for(asyncio.gather(*pending), timeout=2)
-                        for result in results:
+                        for path, result in zip(paths, results, strict=True):
                             self.assertEqual(result.status_code, 200, result.text)
                             self.assertEqual(result.json()["state"], "closed")
                             self.assertIsNone(result.json()["approval_id"])
                             self.assertIsNone(result.json().get("review"))
                             self.assertIsNone(result.json().get("approval"))
+                            # A browser can open its next wait after both live
+                            # presenters have gone, even at the last revision.
+                            again = await asyncio.wait_for(
+                                client.get(path, headers=headers, params=query | {
+                                    "after_revision": result.json()["approval_revision"],
+                                }),
+                                timeout=2,
+                            )
+                            self.assertEqual(again.status_code, 200, again.text)
+                            self.assertEqual(again.json(), result.json())
                         for changes in (
                             {"after_revision": 2},
                             {"tool_presenter_session_id": str(uuid4())},
                         ):
                             denied = await client.get(
-                                paths[0], headers=headers, params=query | changes | {"wait_ms": 0}
+                                paths[0], headers=headers, params=query | changes
                             )
                             self.assertEqual(denied.status_code, 503)
                         self.f.registry.close()
                         for path in paths:
-                            denied = await client.get(
-                                path, headers=headers, params=query | {"wait_ms": 0}
-                            )
+                            denied = await client.get(path, headers=headers, params=query)
                             self.assertEqual(denied.status_code, 503)
                     finally:
                         for task in pending:

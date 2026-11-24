@@ -117,6 +117,7 @@ def execute_strict_model_child(
     pre_provider_revalidation: Callable[[], str | None] | None = None,
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     native_model_request=None,
+    reasoning_effort=None,
     native_authority_guard=None,
     connection_record_validator=None,
     context_journal=None,
@@ -144,6 +145,7 @@ def execute_strict_model_child(
             prepared=prepared, context=context, intent_payload=payload, storage=storage,
             pre_provider_revalidation=pre_provider_revalidation, activity_sink=activity_sink,
             native_model_request=native_model_request, native_authority_guard=native_authority_guard,
+            reasoning_effort=reasoning_effort,
             connection_record_validator=connection_record_validator,
             context_journal=context_journal, prepared_context=prepared_context,
         )
@@ -151,7 +153,7 @@ def execute_strict_model_child(
 
 def _execute_owned_model_child(
     *, prepared, context, intent_payload, storage, pre_provider_revalidation,
-    activity_sink, native_model_request, native_authority_guard,
+    activity_sink, native_model_request, native_authority_guard, reasoning_effort,
     connection_record_validator, context_journal, prepared_context,
 ):
     child_invocation_id = context.invocation_id
@@ -195,6 +197,7 @@ def _execute_owned_model_child(
             pre_handler_check=admit_provider,
             activity_sink=model_activity_sink,
             native_model_request=native_model_request,
+            model_reasoning_effort=reasoning_effort,
             operation_authority_guard=native_authority_guard,
             connection_record_validator=connection_record_validator,
         )

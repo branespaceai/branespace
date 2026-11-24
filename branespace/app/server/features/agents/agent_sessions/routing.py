@@ -18,7 +18,7 @@ from branespace.app.services.agents.routing.catalog_readiness import (
 )
 from branespace.app.services.agents.routing.inspection import inspect_router_binding
 from branespace.app.services.agents.routing.request import routing_digest as _digest
-from branespace.app.services.agents.routing.request import routing_request
+from branespace.app.services.agents.routing.request import routing_request, text_only_image_handoff
 from branespace.app.services.agents.routing.storage import routing_session
 from branespace.app.services.agents.routing.submission_context import routing_context
 from branespace.app.services.agents.routing.target_authority import (
@@ -52,6 +52,9 @@ from branespace.kernel.domain.substrate.message_content import (
     message_content_bytes_from_text_blocks,
 )
 from branespace.kernel.domain.substrate.objects import ObjectId
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    function_tool_profile_accepts_artifacts,
+)
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
@@ -527,6 +530,17 @@ class AppRoutingSessionEndpoint:
             if selection_error is not None:
                 raise selection_error
             target = record.selected_target
+            handoff_reason = None
+            if target.family == SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY:
+                has_files = bool(command["attachments"])
+                if not function_tool_profile_accepts_artifacts(selected.execution_profile, has_files):
+                    reduced = text_only_image_handoff(command) if has_files else None
+                    if reduced is None:
+                        reason = "routing_target_files_unsupported" if has_files else "routing_target_file_required"
+                        self._finish(record.attempt_id, "failed", reason)
+                        return
+                    command = reduced
+                    handoff_reason = "routing_images_omitted"
             if target.family == "agent.run.composition_preset.model_only.v1" and (
                 command["read_requests"] or command["response_construction"] is not None
             ):
@@ -556,7 +570,7 @@ class AppRoutingSessionEndpoint:
             if cancellation.is_set() or time.monotonic_ns() >= deadline:
                 self._finish(record.attempt_id, "failed", "routing_dispatch_expired")
                 return
-            record = self._advance(record.attempt_id, state="dispatching", _surface=surface)
+            record = self._advance(record.attempt_id, state="dispatching", reason_code=handoff_reason, _surface=surface)
             if record.state != "dispatching":
                 return
             if target.family == SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY:

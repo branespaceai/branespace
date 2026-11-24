@@ -20,7 +20,8 @@ import type {
   RemoteToolOperations,
 } from "../../../contracts/connections/remoteTools";
 import { ConnectionEditor, authenticationLabel } from "./ConnectionEditor";
-import { RemoteToolSetup } from "./RemoteToolSetup";
+import { RemoteToolSetup, type ConnectionProfileDestination } from "./RemoteToolSetup";
+import type { FunctionToolProfileOperations } from "../../../contracts/functionTools/functionTools";
 import { SystemAgendaDialog } from "../../ui/SystemAgendaDialog";
 import { UiAlert, UiAsyncButton, UiKeyValueTable } from "../../ui/UiPrimitives";
 
@@ -48,7 +49,8 @@ interface SystemConnectionsPanelProps {
   setupRequest?: ConnectionToolsSetupRequest;
   reviewRequest?: ConnectionReviewRequest;
   onReviewClose?: () => void;
-  onOpenProfiles?: () => void;
+  profileOperations?: FunctionToolProfileOperations;
+  onOpenProfiles?: (destination?: ConnectionProfileDestination) => void;
   onOpenPlugins?: () => void;
 }
 
@@ -80,8 +82,10 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
   const [uncertain, setUncertain] = createSignal(false);
   let generation = 0;
   let setupRequestId: number | undefined;
+  let openingSetup: ConnectionToolsSetupRequest | undefined;
   let reviewRequestId: number | undefined;
   let editorReview: ConnectionReviewRequest | undefined;
+  let signInRequest: { connectionId: string; sourceId: string } | undefined;
   let read: AbortController | undefined;
   let command: AbortController | undefined;
   const declarations = () => props.catalog?.connectionTypes ?? [];
@@ -142,6 +146,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
     props.remoteTools;
     props.authorityAvailable;
     generation += 1;
+    signInRequest = undefined;
     read?.abort();
     command?.abort();
     setEditor(undefined);
@@ -229,10 +234,14 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
   async function refresh(navigation?: ConnectionToolsSetupRequest, reviewNavigation?: ConnectionReviewRequest) {
     const operations = props.operations;
     if (!operations || !props.authorityAvailable) return;
+    // Reselecting the Connections tab can also schedule an inventory poll.
+    // Let the read that opens the requested account finish first.
+    if (!navigation && !reviewNavigation && openingSetup && openingSetup === props.setupRequest) return;
     const expected = generation;
     read?.abort();
     const active = new AbortController();
     read = active;
+    if (navigation) openingSetup = navigation;
     const timeout = window.setTimeout(() => active.abort(), 8_000);
     setLoading(true);
     setError(undefined);
@@ -294,6 +303,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
         });
       }
     } finally {
+      if (navigation && openingSetup === navigation) openingSetup = undefined;
       window.clearTimeout(timeout);
       if (expected === generation && read === active) {
         if (active.signal.aborted) {
@@ -309,7 +319,11 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
   function inspect(
     record: ConnectionRecord,
     page: "overview" | "setup" = "overview",
+    openSignIn = false,
   ) {
+    const options = setupSources(record);
+    signInRequest = openSignIn && options.length === 1 && options[0].authenticationClass === "oauth_bearer"
+      ? { connectionId: record.connectionId, sourceId: options[0].sourceId } : undefined;
     setSourceId("");
     setDetailsRefreshRevision(props.refreshRevision);
     setDetailsPage(page);
@@ -488,7 +502,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
                         <ConnectionIconAction label={`Details for ${record.displayName}`} tooltip="Connection details" icon="info" onClick={() => inspect(record)} />
                         <Show when={isMcp(record) && record.status === "active"}>
                           <ConnectionIconAction label={`Set up ${record.displayName}`} tooltip="Set up sign-in and tools" icon="sliders"
-                            disabled={locked() || !!sourceError()} onClick={() => inspect(record, "setup")} />
+                            disabled={locked() || !!sourceError()} onClick={() => inspect(record, "setup", true)} />
                         </Show>
                         <ConnectionIconAction label={`Edit ${record.displayName}`} tooltip="Edit connection" icon="edit" primary
                           disabled={locked() || record.status !== "active" || !declarationFor(record) ||
@@ -512,6 +526,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
       <Show when={editor() !== undefined && props.operations}>
         <ConnectionEditor
           record={editor()?.record}
+          updateReview={editorReview !== undefined}
           source={editor()?.source}
           declarations={declarations()}
           sources={sources()}
@@ -538,9 +553,10 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
                 source,
               ]);
             const returning = editorReview !== undefined;
+            const created = !editor()?.record;
             closeEditor();
             setStatus("Connection saved.");
-            if (source && !returning) inspect(record, "setup");
+            if (source && !returning) inspect(record, "setup", created);
           })}
         />
       </Show>
@@ -585,14 +601,21 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
                         source={source}
                         connections={[record]}
                         fixedConnectionId={record.connectionId}
+                        preferToolsStep
                         operations={props.remoteTools}
                         oauthOperations={props.operations}
+                        takeSignInRequest={() => {
+                          const requested = signInRequest;
+                          signInRequest = undefined;
+                          return requested?.connectionId === record.connectionId && requested.sourceId === source.sourceId;
+                        }}
                         refreshRevision={detailsRefreshRevision()}
                         onBusyChange={setSetupBusy}
                         onDone={() => setDetailsId(undefined)}
-                        onOpenProfiles={props.onOpenProfiles === undefined ? undefined : () => {
+                        profileOperations={props.profileOperations}
+                        onOpenProfiles={props.onOpenProfiles === undefined ? undefined : destination => {
                           setDetailsId(undefined);
-                          props.onOpenProfiles?.();
+                          props.onOpenProfiles?.(destination);
                         }}
                         onOpenPlugins={props.onOpenPlugins === undefined ? undefined : () => {
                           setDetailsId(undefined);

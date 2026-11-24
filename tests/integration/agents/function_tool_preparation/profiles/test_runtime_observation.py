@@ -59,6 +59,47 @@ class FunctionToolRuntimeObservationTests(unittest.TestCase):
     def arguments(self, harness):
         return fixture.FunctionToolProfilePreparationTests.arguments(self, harness)
 
+    def test_unrelated_commit_during_cold_profile_read_allows_web_and_image_roles(self):
+        from branespace.app.runtime.storage.selection import select_core_storage
+
+        harness = self.harness()
+        # Let this disposable store commit while the profile holds its snapshot.
+        mode = harness.connection.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+        self.assertEqual(mode, "wal")
+        self.enterContext(patch(
+            "branespace.data_layer.sqlite.database.manager.DATABASE_JOURNAL_MODE", "WAL"
+        ))
+        selected = self.enterContext(select_core_storage(harness.home))
+        writer = selected.conversation_storage()
+        read_profile = profile_module.read_active_profile
+        commits = []
+
+        def background_write():
+            with writer.session() as session, session.transaction():
+                return session.events.append(
+                    event_type="fixture.concurrent", source="fixture", actor_id=None, payload={}
+                )
+
+        def read_then_commit(*args, **kwargs):
+            record = read_profile(*args, **kwargs)
+            if not commits:
+                commits.append(executor.submit(background_write).result(timeout=5))
+            return record
+
+        with (
+            ThreadPoolExecutor(max_workers=1) as executor,
+            patch.object(profile_module, "read_active_profile", read_then_commit),
+            patch.object(profile_module, "prepare_function_tool_model",
+                         wraps=profile_module.prepare_function_tool_model) as model,
+        ):
+            prepared = prepare_function_tool_profile(**self.arguments(harness))
+            prepared.require_current()
+        self.assertEqual(len(commits), 1)
+        model.assert_called_once()
+        self.assertIsNotNone(prepared.web_search)
+        self.assertIsNotNone(prepared.image_generation)
+        self.assertEqual(harness.requests(), [])
+
     def test_real_writer_fences_preparation_before_commit_and_until_settlement(self):
         from branespace.app.services.agents.tools.preparation.observations import (
             PreparationObservations,

@@ -36,16 +36,19 @@ def notification_service(storage):
 
 
 @contextmanager
-def notification_storage(provider, *, readonly=False, expected_history=None, require_active=None, private_read=None):
-    """Keep proof and publication with the same selected storage owner."""
+def notification_storage(
+    provider, *, readonly=False, expected_history=None, require_active=None,
+    private_read=None, publishing=False,
+):
+    """Keep each inbox operation with one selected storage owner."""
     if not readonly and require_active is None:
-        # Core owns the complete writer. Its ordinary admission brackets the
-        # proof and publication; no preliminary storage read is needed.
         with provider.phase_session(expected_history=expected_history) as owner:
             select = getattr(type(owner), "select_private_conversation", None)
             if select is not None and private_read is not None:
                 select(owner, private_read)
-            admitted = getattr(type(owner), "admitted_transaction", None)
+            # Publication accounts for its writes in an observed phase. Read and
+            # dismiss append their event and update the inbox in an ordinary writer.
+            admitted = getattr(type(owner), "admitted_transaction", None) if publishing else None
             with (owner.transaction() if admitted is None else admitted(owner)) as opened:
                 if admitted is None:
                     storage, scope = opened

@@ -496,6 +496,7 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             },
             "agents/tools/native": {
                 "bound_invocations.py",
+                "check_reporting.py",
                 "check_scope.py",
                 "compatibility_checks.py",
                 "discovery.py",

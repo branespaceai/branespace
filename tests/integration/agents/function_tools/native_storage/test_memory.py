@@ -230,10 +230,7 @@ class SelectedMemoryContract(
             self.assertEqual(
                 [row.item.proposition for row in items], ["Synthetic remembered preference."]
             )
-            notices = reader.notifications.list_page().items
-            self.assertEqual(len(notices), 1)
-            self.assertEqual(notices[0].source_key, f"{turn.turn_id}:{turn.latest_event_id}")
-            self.assertEqual(notices[0].title, "Agent turn completed")
+            self.assertEqual(reader.notifications.list_page().items, ())
         self.assertEqual(list((self.home / "data" / "plugins").rglob("*.sqlite3")), [])
 
     def test_recall_reaches_model_then_observe_and_private_conversation_publication(self):

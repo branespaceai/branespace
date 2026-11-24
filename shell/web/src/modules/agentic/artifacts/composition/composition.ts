@@ -38,6 +38,7 @@ export class ArtifactCompositionController {
   constructor(private readonly options: ArtifactCompositionOptions) { }
   get importing(): boolean { return this.#importingArtifacts; }
   get pendingCount(): number { return this.#attachments.length; }
+  get includedConversationFiles(): readonly ImportedLocalArtifact[] { return this.#conversationContextAttachments; }
   get excludedVersionIds(): ReadonlySet<string> { return this.#excludedContextArtifactVersionIds; }
   dispose(): void {
     this.#disposed = true;
@@ -365,13 +366,13 @@ export class ArtifactCompositionController {
   }
 
   /** An explicit draft choice; stored conversation files and the profile stay intact. */
-  excludeFilesFromNextPrompt(): void {
+  excludeFilesFromNextPrompt(): boolean {
     const elements = this.options.getElements();
     const session = this.options.getSession();
     if (elements === undefined || this.#disposed || this.options.isDisposed() ||
         this.#importingArtifacts || this.options.isRunning() ||
         this.options.isAuthorityChanging() || this.options.isUncertain() ||
-        session?.summary.activeTurnId != null) return;
+        session?.summary.activeTurnId != null) return false;
     const previousCount = this.submissionAttachmentCount();
     // Exclude all eligible history, including files outside the bounded current
     // selection, so clearing a slot cannot silently backfill another file.
@@ -391,6 +392,7 @@ export class ArtifactCompositionController {
     if (session) this.options.onProjectionChanged(session);
     this.options.onChange();
     elements.goal.focus();
+    return true;
   }
 
   syncDefaultArtifactContext(
@@ -479,11 +481,21 @@ export class ArtifactCompositionController {
     return candidates;
   }
 
+  private get textOnlyProfile(): boolean {
+    return this.options.getSelectedProfile()?.preset.executionProfile === TEXT_FUNCTION_TOOLS;
+  }
+
+  get omitsImagesForProfile(): boolean {
+    return this.textOnlyProfile && [...this.#attachments, ...this.#conversationContextAttachments]
+      .some(artifact => artifact.mediaType.startsWith("image/"));
+  }
+
   submissionAttachments(): readonly ImportedLocalArtifact[] {
     const seenVersionIds = new Set<string>();
+    const textOnly = this.textOnlyProfile;
     return [...this.#attachments, ...this.#conversationContextAttachments].filter(
       (artifact) => {
-        if (seenVersionIds.has(artifact.versionId)) return false;
+        if ((textOnly && artifact.mediaType.startsWith("image/")) || seenVersionIds.has(artifact.versionId)) return false;
         seenVersionIds.add(artifact.versionId);
         return true;
       },

@@ -9,6 +9,7 @@ import {
   untrack,
 } from "solid-js";
 import type { AgenticProviderCatalog } from "../../../../contracts/agents/agentic";
+import type { RemoteTarget } from "../../../../contracts/connections/remoteTools";
 import {
   FunctionToolProfileMutationError,
   FunctionToolOptionsReadError,
@@ -41,7 +42,8 @@ import {
 } from "../configuration/ProfileMemoryFields";
 import { providerDisplayName } from "../catalog/SystemProfilePresentation";
 import { UiAlert } from "../../../ui/UiPrimitives";
-import { NativeToolFields, nativeToolBindings, nativeToolLabel } from "../configuration/NativeToolFields";
+import { ProfileToolRow } from "../configuration/ProfileToolRow";
+import { NativeToolFields, nativeToolBindings, nativeToolLabel } from "../nativeTools/NativeToolFields";
 import type { OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
 import { FunctionToolChangeReview } from "./FunctionToolChangeReview";
 import { functionToolInputLabel, functionToolInputOptions } from "../configuration/functionToolInputSupport";
@@ -60,6 +62,7 @@ export function FunctionToolProfileEditor(props: {
   readonly onNameChange?: (value: string) => void;
   readonly memoryManagement?: ProfileMemoryManagement;
   readonly initialStep?: "tools";
+  readonly toolConnection?: RemoteTarget;
   readonly reviewPermissionsAfterSave?: boolean;
 }) {
   const [name, setName] = createSignal(
@@ -67,10 +70,13 @@ export function FunctionToolProfileEditor(props: {
   );
   const [toolReadError, setToolReadError] = createSignal<string>();
   const [step, setStep] = createSignal<string>(props.initialStep ?? "basics");
+  const [fullEditor, setFullEditor] = createSignal(false);
+  const connectionToolsOnly = () => !!props.preset && !!props.toolConnection && props.initialStep === "tools" && !fullEditor();
   const [nativeTools, setNativeTools] = createSignal(nativeToolBindings(props.preset));
   const [nativeBusy, setNativeBusy] = createSignal(false);
   const [nativeWorking, setNativeWorking] = createSignal(false);
-  const nativeRequestBusy = () => props.initialStep === "tools" ? nativeWorking() : nativeBusy();
+  const [nativeIssue, setNativeIssue] = createSignal<{ message: string; open(): void }>();
+  const nativeRequestBusy = nativeWorking;
   const [profile, setProfile] = createSignal<FunctionToolExecutionProfile | "">(
     props.preset?.executionProfile ?? "",
   );
@@ -119,7 +125,10 @@ export function FunctionToolProfileEditor(props: {
   const [now, setNow] = createSignal(Date.now());
   const clock = window.setInterval(() => setNow(Date.now()), 1_000);
   let generation = 0;
-  let loadInitialTools = props.initialStep === "tools";
+  const repairTools = props.initialStep === "tools" && Boolean(props.toolConnection || props.preset?.functionToolBindings.length);
+  const [appsOpen, setAppsOpen] = createSignal(repairTools);
+  const [appsVisited, setAppsVisited] = createSignal(Boolean(props.toolConnection || props.preset?.functionToolBindings.length));
+  let loadInitialTools = repairTools;
   let disposed = false;
   let choicesRead: AbortController | undefined,
     toolsRead: AbortController | undefined,
@@ -279,6 +288,7 @@ export function FunctionToolProfileEditor(props: {
 
   function connectionReady() {
     const included = catalogs();
+    if (!included.length && !selected().length) return;
     queueMicrotask(() => { if (!disposed && catalogs() === included) void loadTools(); });
   }
 
@@ -469,13 +479,13 @@ export function FunctionToolProfileEditor(props: {
       id: "tools",
       title: "Tools & connections",
       description:
-        "Select the integrations this agent may request. Each action still follows your permissions.",
+        "Add tools to this profile, or continue with them off.",
       issue:
         selected().some((item) => !item.current)
           ? "Load and review your selected tools, or remove tools you no longer need."
-          : props.initialStep === "tools" && nativeBusy()
-          ? "Click “Fetch image and Web tools”, then click “Check compatibility” for each unchecked tool. Turn off any tools you don’t want to check before saving."
-          : undefined,
+          : nativeIssue()?.message,
+      issueAction: !nativeWorking() && nativeIssue() && !selected().some(item => !item.current)
+        ? { label: "Review tool model", onClick: () => nativeIssue()?.open() } : undefined,
     },
     {
       id: "review",
@@ -484,19 +494,25 @@ export function FunctionToolProfileEditor(props: {
         "Check the complete profile before saving. No agent starts when you finish.",
     },
   ];
+  const visibleSteps = () => connectionToolsOnly() ? [{
+    ...steps().find(item => item.id === "tools")!,
+    title: `Tools for ${props.preset!.displayName}`,
+    description: "Choose tools for this profile. You’ll review their permissions after saving.",
+  }] : steps();
   return (
     <ProfileWizard
       class="function-tool-editor"
-      steps={steps()}
+      steps={visibleSteps()}
       step={step()}
-      onStep={(value) => { setStep(value); if (value === "tools" && !options()) void loadTools(); }}
+      onStep={(value) => { setStep(value); if (value === "tools" && appsVisited() && !options()) void loadTools(); }}
       editing={!!props.preset}
       busy={busy() || catalogBusy() || nativeRequestBusy() || choicesLoading() || toolsLoading()}
       canFinish={canSave()}
       finishLabel={props.reviewPermissionsAfterSave ? "Save and review permissions" : undefined}
       onFinish={() => void save()}
       onCancel={props.onCancel}
-      finishIssue={error() ? null : "Load and review your selected tools, or remove tools you no longer need."}
+      finishIssue={error() ? null : (connectionToolsOnly() && steps().find(item => item.id !== "tools" && item.issue)?.issue) ||
+        "Load and review your selected tools, or remove tools you no longer need."}
       notices={
         <>
           {" "}
@@ -619,11 +635,18 @@ export function FunctionToolProfileEditor(props: {
         </p>
       </section>
       <section hidden={step() !== "tools"}>
-        <NativeToolFields operations={props.nativeToolOperations} value={nativeTools()} disabled={disabled() || catalogBusy()}
-          requireCurrentOptions={props.initialStep === "tools"} onWorking={setNativeWorking}
-          onChange={setNativeTools} onBusy={setNativeBusy} />
+        <div hidden={connectionToolsOnly() && !nativeBusy()}><NativeToolFields operations={props.nativeToolOperations} value={nativeTools()} disabled={disabled() || catalogBusy()}
+          chatModel={model()} requireCurrentOptions={props.initialStep === "tools"} onWorking={setNativeWorking}
+          onChange={setNativeTools} onBusy={setNativeBusy} onReviewIssue={setNativeIssue} /></div>
+        <ProfileToolRow title="Tools from apps & connections" icon="link" summary={selected().map(item => item.option.publicName).join(", ") || "None selected"}
+          action={appsOpen() ? "Close tools" : "Browse tools"} expanded={appsOpen()} disabled={disabled() || nativeRequestBusy() || catalogBusy() || toolsLoading()}
+          onToggle={() => {
+            setAppsVisited(true); setAppsOpen(!appsOpen());
+          }}>
+          <Show when={appsVisited()}>
         <FunctionToolCatalogPicker
           services={props.services}
+          initialConnection={props.toolConnection}
           savedConnections={props.preset?.functionToolBindings.filter(item => item.sourceClass === "remote_mcp")}
           selectedTools={selected().filter(item => item.option.sourceClass === "remote_mcp").map(item => item.option)}
           selected={catalogs()}
@@ -645,13 +668,20 @@ export function FunctionToolProfileEditor(props: {
           onLoad={() => void loadTools()}
           onChange={(values) => { setSelected(values); setError(undefined); }}
         />
+          </Show>
+        </ProfileToolRow>
       </section>
-      <section hidden={step() !== "review"}>
+      <section hidden={step() !== "review" && !connectionToolsOnly()}>
         <Show when={props.preset}>{saved => <FunctionToolChangeReview
           saved={saved().functionToolBindings} selected={selected()}
           connectionLabels={connectionLabels()} comparisonReady={fresh() && !toolsLoading() && !catalogBusy()}
         />}</Show>
-        <ProfileReview
+        <Show when={!connectionToolsOnly()} fallback={
+          <Button variant="quiet" type="button" disabled={disabled() || catalogBusy() || nativeRequestBusy()} onClick={() => {
+            setFullEditor(true);
+            setStep(steps().find(item => item.id !== "tools" && item.issue)?.id ?? "tools");
+          }}>Edit full profile</Button>
+        }><ProfileReview
           items={[
             { label: "Profile", value: name() },
             { label: "Run type", value: "Agent" },
@@ -694,6 +724,7 @@ export function FunctionToolProfileEditor(props: {
             : "Choose this profile when starting a conversation run. Saving does not grant tool permissions or authorize tool arguments."}
         </p>
         <p class="system-muted">Current tool availability is checked when you save.</p>
+        </Show>
       </section>
     </ProfileWizard>
   );

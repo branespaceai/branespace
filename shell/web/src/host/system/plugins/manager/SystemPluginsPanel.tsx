@@ -1,4 +1,4 @@
-import { Badge, Button, DropdownMenu, Icon, SegmentedControl } from "@brane-uikit";
+import { Badge, Button, DialogMenuTrigger, DialogWindow, DropdownMenu, Icon, SegmentedControl } from "@brane-uikit";
 import {
   For,
   Show,
@@ -105,6 +105,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
   const [selectedView, setSelectedView] =
     createSignal<PluginCatalogView>();
   const [visibleLimit, setVisibleLimit] = createSignal(PLUGIN_PAGE_SIZE);
+  const [uninstallTarget, setUninstallTarget] = createSignal<PluginLifecycleProjection>();
   const [selectedPluginId, setSelectedPluginId] = createSignal<string>();
   const [catalogDetail, setCatalogDetail] =
     createSignal<PluginCatalogDetail>();
@@ -232,6 +233,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
   let skillsController: AbortController | undefined;
   let detailSequence = 0;
   let detailFocusOrigin: HTMLElement | undefined;
+  let uninstallOrigin: HTMLElement | undefined;
   let toolbarElement: HTMLDivElement | undefined;
   let searchInput: HTMLInputElement | undefined;
   let catalogElement: HTMLElement | undefined;
@@ -313,6 +315,15 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
       setUpdateCheckError(undefined);
     }
   });
+
+  function requestAction(plugin: PluginLifecycleProjection, operation: PluginLifecycleOperation, origin?: HTMLElement): void {
+    if (operation === "uninstall") {
+      uninstallOrigin = origin ?? (document.activeElement instanceof HTMLElement ? document.activeElement : undefined);
+      setUninstallTarget(plugin);
+    } else {
+      props.onAction(plugin, operation);
+    }
+  }
 
   function selectView(view: PluginCatalogView): void {
     setSelectedView(view);
@@ -655,8 +666,8 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
           <div class="plugin-toolbar-pair">
             <DropdownMenu open={optionsOpen()} onOpenChange={changeOptionsOpen} modal={false}
               placement="bottom-end" gutter={6} fitViewport>
-              <DropdownMenu.Trigger as={Button} variant="quiet" type="button" class="br-icon-button"
-                aria-label="Plugin options"><Icon name="more" /></DropdownMenu.Trigger>
+              <DialogMenuTrigger variant="quiet" type="button" class="br-icon-button"
+                aria-label="Plugin options"><Icon name="more" /></DialogMenuTrigger>
               <DropdownMenu.Portal mount={menuOwner()}>
                 <DropdownMenu.Content class="br-popup br-menu plugin-options-menu" aria-label="Plugin options">
                   <DropdownMenu.Item class="br-menu-item" disabled={props.registryOperations === undefined
@@ -758,7 +769,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
                           : operation === "activate" && props.activationConfirmation === plugin.pluginId
                             ? (plugin.activated ? "Confirm reload" : "Confirm activation") : lifecycleOperationLabel(operation, plugin),
                         disabled: lifecycleUnavailable() || !pluginLifecycleOperationAvailable(plugin, operation),
-                        onSelect: () => props.onAction(plugin, operation),
+                        onSelect: (origin: HTMLButtonElement) => requestAction(plugin, operation, origin),
                       })), ...(plugin.installed === true && plugin.activated === true && props.onReviewPluginUpdateSetup ? [{
                         label: "Review update setup",
                         disabled: lifecycleUnavailable(),
@@ -807,6 +818,24 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
           </p>
         </Show>
       </Show>
+      <Show keyed when={uninstallTarget()}>{target =>
+        <DialogWindow role="alertdialog" size="small" title={`Uninstall ${target.name}?`}
+          onCloseAutoFocus={() => (liveFocusOrigin(uninstallOrigin, target.pluginId) ?? searchInput)?.focus()}
+          closeLabel="Cancel uninstall" onClose={() => setUninstallTarget(undefined)}
+          footer={<div class="plugin-uninstall-actions">
+            <Button onClick={() => setUninstallTarget(undefined)}>Cancel</Button>
+            <Button variant="danger" disabled={!props.authorityAvailable || props.loading || props.error !== undefined ||
+              props.busyPluginId !== undefined || props.updateBatchRunning === true}
+              onClick={() => {
+                const plugin = target;
+                setUninstallTarget(undefined);
+                props.onAction(plugin, "uninstall");
+              }}>Uninstall</Button>
+          </div>}>
+          <p>Your saved content and settings are kept.</p>
+          <Show when={target.sourceDiscovered && !target.sourceOnly}><p>You can reinstall it from Available.</p></Show>
+        </DialogWindow>
+      }</Show>
       <Show when={selectedPlugin()}>
         {(plugin) => (
           <PluginDetailsDialog
@@ -840,7 +869,7 @@ export function SystemPluginsPanel(props: SystemPluginsPanelProps) {
             onPrevious={neighbour(-1) && props.busyPluginId === undefined ? () => stepPluginDetails(-1) : undefined}
             onNext={neighbour(1) && props.busyPluginId === undefined ? () => stepPluginDetails(1) : undefined}
             announcement={stepAnnouncement()}
-            onAction={props.onAction}
+            onAction={requestAction}
             onClose={() => closePluginDetails()}
             onClosed={detailsClosed}
           />

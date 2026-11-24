@@ -649,15 +649,13 @@ class RemoteCatalogDiscovery:
         except (RemoteCatalogDiscoveryConflict, RemoteCatalogDiscoveryOutcomeUnknown):
             raise
         except Exception as exc:
-            report_catalog_review_failure(exc, phase="catalog_result")
             if isinstance(exc, RemoteNetworkPolicyUnavailable):
                 diagnostic = "endpoint_rejected"
             if context is not None and context._reflection_blocked:
                 diagnostic = "credential_reflection_blocked"
-                if context._reflection_fence_unconfirmed:
-                    return CatalogDiscoveryResult(
-                        operation_id, "unavailable", "unknown", diagnostic
-                    )
+            report_catalog_review_failure(exc, phase="catalog_result", diagnostic_code=diagnostic)
+            if context is not None and context._reflection_blocked and context._reflection_fence_unconfirmed:
+                return CatalogDiscoveryResult(operation_id, "unavailable", "unknown", diagnostic)
             if context is not None:
                 # A terminal ordinary rejection releases credential use. End
                 # host custody first; a failed journal write retains the fence.

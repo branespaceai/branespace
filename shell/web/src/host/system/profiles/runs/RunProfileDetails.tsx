@@ -8,26 +8,51 @@ import type { RunRequestControlsSource } from "../../../../contracts/agents/runR
 import type { ProfileAccessReview } from "../../../permissions/profileAccessReview";
 import { withDeadline } from "../../../../composition/lifecycle";
 import { shortIdentity } from "../catalog/SystemProfilePresentation";
+import type { ProfileReasoningOperations } from "../../../../contracts/onboarding/onboarding";
+import { ProfileReasoningEffort } from "../configuration/ProfileReasoningEffort";
 import { ProfileDisclosure } from "../configuration/ProfileControls";
 import { BasicProfileAccess } from "./BasicProfileAccess";
 import { AgentProfileAccess } from "./AgentProfileAccess";
 import { FunctionToolProfileTools } from "../functionTools/FunctionToolProfileTools";
 import { FunctionToolGrantPanel } from "../../../permissions/FunctionToolGrantPanel";
 import { UiAlert, UiKeyValueTable } from "../../../ui/UiPrimitives";
+import { needsToolAccessCheck, type ToolProfileAccess } from "./toolProfileAvailability";
 
-export function profileStatus(profile: RunProfile) {
-  const { availability, availabilityReason } = profile.preset;
-  // A saved tool profile's listing does not inspect providers or permissions.
-  const activeToolProfile = profile.family === "function-tools"
-    && profile.preset.status === "active"
-    && availability === "indeterminate"
-    && availabilityReason === "function_tool_run_review_required";
+export function profileStatus(profile: RunProfile, access?: ToolProfileAccess) {
+  const { availability } = profile.preset;
+  if (profile.family === "function-tools" && needsToolAccessCheck(profile.preset)) {
+    switch (access?.state) {
+      case "available":
+        return { label: "Available", state: "available", help: "This profile passed its last access check. Branespace checks access again when you start a run." };
+      case "reload_shell":
+      case "on_demand": {
+        const pending = access.state === "on_demand" ? access.lastReviewedPending : null;
+        const message = access.state === "reload_shell" ? "Reload this page to use the updated profile checks."
+          : "Restart the updated Core to check access automatically.";
+        if (pending === null) return { label: "Check on demand", state: "on_demand", action: "Check permissions", message, caption: message };
+        return { label: "Needs permission", state: "needs_permission", caption: "At last review",
+          action: `Review ${pending} ${pending === 1 ? "permission" : "permissions"}`, message };
+      }
+      case "needs_permission":
+        return { label: "Needs permission", state: "needs_permission",
+          action: access.count ? `Review ${access.count} ${access.count === 1 ? "permission" : "permissions"}` : "Review permissions",
+          message: access.count ? `${access.count} ${access.count === 1 ? "permission needs" : "permissions need"} your approval.` : "Allow the required permissions to use this profile." };
+      case "tools_changed":
+        return { label: "Tools changed", state: "tools_changed", action: "Review tools",
+          message: "Review and save the tool selections for this profile." };
+      case "catalog_expired":
+        return { label: "Tool list expired", state: "catalog_expired", action: "Check tools",
+          message: "Refresh the connected tools to check this profile’s access." };
+      case "checking":
+        return { label: "Checking access…", state: "checking", help: "Checking the selected tools and required permissions." };
+      default:
+        return { label: "Access unverified", state: "unknown", action: "Check access",
+          message: "Check this profile’s tools and permissions to see whether it can run." };
+    }
+  }
   if (availability === "available")
     return { label: "Available", state: "available", message: undefined,
       help: "The configured providers are available. Open profile details to review permissions." };
-  if (activeToolProfile)
-    return { label: "Saved", state: "saved", message: undefined,
-      help: "This profile is saved. Open profile details to check providers and permissions." };
   if (availability === "unavailable")
     return {
       label: "Unavailable", state: "unavailable",
@@ -41,6 +66,9 @@ export function profileStatus(profile: RunProfile) {
 
 export function ProfileDetails(props: {
   readonly profile: RunProfile;
+  readonly toolAccess?: ToolProfileAccess;
+  readonly checkAccessOnOpen?: boolean;
+  readonly profileReasoning?: ProfileReasoningOperations;
   readonly agenticHost?: AgenticHostOperations;
   readonly functionTools?: FunctionToolProfileOperations;
   readonly grants?: FunctionToolGrantOperations;
@@ -84,7 +112,20 @@ export function ProfileDetails(props: {
     } finally { active.abort(); }
   }
   const preset = () => props.profile.preset;
-  const status = () => profileStatus(props.profile);
+  const [reviewedAccess, setReviewedAccess] = createSignal<ProfileAccessReview>();
+  function reportAccess(review: ProfileAccessReview) {
+    // The initial idle grant panel has no newer observation than the inventory.
+    if (review.state !== "not_reviewed" || reviewedAccess()) setReviewedAccess(review);
+    props.onAccessReview?.(review);
+  }
+  const status = () => {
+    const review = reviewedAccess();
+    if (review?.scope !== "profile" || review.presetId !== preset().presetId || review.presetRevision !== preset().revision)
+      return profileStatus(props.profile, props.toolAccess);
+    const state = review.state === "allowed" ? "available" : review.state === "needs_permission" ? "needs_permission"
+      : review.state === "checking" ? "checking" : "unknown";
+    return profileStatus(props.profile, { state });
+  };
   const Details = () => <>
       <UiKeyValueTable label="Profile details" compact>
         <tr><th scope="row">Family</th><td>{familyLabel(props.profile.family)}</td></tr>
@@ -147,6 +188,9 @@ export function ProfileDetails(props: {
   </>;
   return (
     <div class="profile-details">
+      <Show when={props.profileReasoning}>{operations =>
+        <ProfileReasoningEffort operations={operations()} scope={{ family: props.profile.family, profileId: props.profile.preset.presetId, revision: props.profile.preset.revision }} />
+      }</Show>
       <Show when={props.profile.family === "model-only" ? props.profile.preset : undefined}>{profile => <BasicProfileAccess profile={profile()} host={props.agenticHost} onBusyChange={props.onGrantBusyChange} onAccessReview={props.onAccessReview}
         actionHost={props.grantActionHost} onReturn={props.onReturn} returnLabel={props.returnLabel} inputScope={props.basicInputScope} />}</Show>
       <Show when={props.profile.family === "sequential" ? props.profile.preset : undefined}>{profile => <AgentProfileAccess profile={profile()} host={props.agenticHost} onBusyChange={props.onGrantBusyChange} onAccessReview={props.onAccessReview}
@@ -161,12 +205,14 @@ export function ProfileDetails(props: {
             onOpenRunControls={props.onOpenRunControls}
             onReviewTools={props.onReviewTools}
             reviewAfterSave={props.reviewAfterSave}
+            checkAccessOnOpen={props.checkAccessOnOpen}
+            availableAtLastCheck={!reviewedAccess() && props.toolAccess?.state === "available"}
             onOpenConnectionTools={props.onOpenConnectionTools ? openConnectionTools : undefined}
             onBusyChange={props.onGrantBusyChange}
             actionHost={props.grantActionHost}
             onReturn={props.onReturn}
             returnLabel={props.returnLabel}
-            onAccessReview={props.onAccessReview}
+            onAccessReview={reportAccess}
           />
         )}
       </Show>

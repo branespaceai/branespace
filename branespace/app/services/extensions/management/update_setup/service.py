@@ -3,22 +3,18 @@
 from dataclasses import replace
 
 from branespace.app.runtime.plugins.sources import discover_source_plugins
-from branespace.app.services.agents.routing_profiles.authority import (
-    require_binding_matches_record,
-    routing_grant_states,
-)
 from branespace.app.services.agents.routing_profiles.candidates import (
     resolve_conversation_companion,
-    resolve_routing_candidates,
 )
 from branespace.app.services.agents.routing_profiles.errors import RoutingProfileConflict
-from branespace.app.services.agents.routing_profiles.reviews import routing_review_requirements
+from branespace.app.services.agents.routing_profiles.reviews import routing_profile_availability
 from branespace.app.services.agents.routing_profiles.service import RoutingProfiles
 from branespace.app.services.agents.runs.core.model_authority import (
     AgentRunModelAuthorityRejected,
     inspect_agent_run_model_authority,
 )
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
+    FunctionToolAuthorityCatalogExpired,
     FunctionToolAuthorityToolsChanged,
 )
 from branespace.app.services.extensions.management.lifecycle.queries import list_plugins
@@ -212,16 +208,10 @@ class UpdateSetupInspection:
                 if settings_items.get(key) is not None
                 and settings_items[key].state == "settings_review"
             )
-            stale = any(
-                settings_items.get(key) is not None
-                and settings_items[key].state == "settings_review"
-                for key in deps
-            )
-            if stale:
-                # The actual settings owner is the prerequisite; inspect this Profile after save.
+            if stale_rows:
                 results.extend(stale_rows)
-                continue
-            if unknown_affected and not selected(deps):
+                state, reason = "unavailable", "settings_review_required"
+            elif unknown_affected and not selected(deps):
                 state, reason = "unavailable", "review_required"
             elif kind == "basic_profile":
                 state, reason = self._basic(record)
@@ -251,8 +241,9 @@ class UpdateSetupInspection:
             )
             if stale_rows:
                 results.extend(stale_rows)
-                continue
-            state, reason = self._router(record)
+                state, reason = "unavailable", "settings_review_required"
+            else:
+                state, reason = self._router(record)
             results.append(
                 item(
                     "routing_profile",
@@ -283,7 +274,7 @@ class UpdateSetupInspection:
                     reason="owner_unavailable",
                 )
             )
-        # Settings prerequisites reported by indexing join the existing settings owner.
+        # Indexing sources can report the same settings or connection review.
         merged = {(value.owner_kind, value.owner_id): value for value in results}
         rows = tuple(merged[key] for key in sorted(merged))
         return UpdateSetupSnapshot(all(value.state == "ready" for value in rows), len(rows), rows)
@@ -442,6 +433,8 @@ class UpdateSetupInspection:
             return ("ready", None) if ready else ("permissions", "permissions_required")
         except FunctionToolAuthorityToolsChanged:
             return "profile_review", "profile_binding_changed"
+        except FunctionToolAuthorityCatalogExpired:
+            return "profile_review", "profile_catalog_expired"
         except Exception:
             return "unavailable", "review_required"
 
@@ -453,18 +446,12 @@ class UpdateSetupInspection:
                 mounted_runtime=self.mounted,
                 storage_provider=self.storage_provider,
             )
-            with profiles.read() as session:
-                resolve_routing_candidates(record.document.candidates, session=session)
-            binding = profiles.binding(record.document.router_provider_id)
-            require_binding_matches_record(record, binding)
-            binding.require_runtime_current(self.home, self.roots)
-            with profiles.read() as session:
-                resolve_routing_candidates(record.document.candidates, session=session)
-                binding.require_session_current(session)
-                requests, _, _, _ = routing_review_requirements(record, binding, session)
-                states = routing_grant_states(session.scoped_permissions, requests)
-            ready = all(grant is not None and grant.status.value == "active" for grant, _ in states)
-            return ("ready", None) if ready else ("permissions", "permissions_required")
+            return {
+                "available": ("ready", None),
+                "needs_permission": ("permissions", "permissions_required"),
+                "configuration_changed": ("profile_review", "profile_binding_changed"),
+                "unavailable": ("unavailable", "review_required"),
+            }[routing_profile_availability(profiles, record)]
         except RoutingProfileConflict:
             return "profile_review", "profile_binding_changed"
         except Exception:

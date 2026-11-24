@@ -345,7 +345,7 @@ test.each([
   }
 });
 
-test("an unavailable profile stays visible with only its direct review action", async () => {
+test("an unavailable tool profile defers to the composer’s profile recovery notice", async () => {
   const operations = functionToolOperations();
   const elements = buildWorkspace("unavailable-profile");
   const controls = createProfileControls(operations, elements, vi.fn(), {
@@ -353,10 +353,10 @@ test("an unavailable profile stays visible with only its direct review action", 
   });
   mounted.push(controls);
   await controls.select({ ...CONVERSATION_TOOL_PROFILE, availability: "unavailable", availabilityReason: "The saved model is unavailable." });
-  expect(controls.requiresAttention).toBe(true);
-  expect(elements.runDetails.hidden).toBe(false);
-  expect(elements.runDetailsSummary.textContent).toBe("Profile unavailable");
-  expect(visibleActions(controls)).toEqual(["Review permissions"]);
+  expect(controls.requiresAttention).toBe(false);
+  expect(elements.runDetails.hidden).toBe(true);
+  expect(controls.root.hidden).toBe(true);
+  expect(controls.canPrepareForRun).toBe(false);
   expect(operations.inspectFunctionToolGrants).not.toHaveBeenCalled();
   expect(operations.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
 });

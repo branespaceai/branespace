@@ -18,10 +18,18 @@ from branespace.app.services.extensions.management.lifecycle.admission import (
     PluginLifecycleAdmission,
 )
 from branespace.kernel.domain.agents.presets.routing_presets import RoutingProfileCandidate
+from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
+    SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
+)
+from branespace.kernel.domain.tools.agent.authority.scopes import (
+    CONTEXTUAL_FUNCTION_TOOLS_PROFILE,
+    FUNCTION_TOOLS_PROFILE,
+)
 from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
     AgentSessionEndpointRejected,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
+    FunctionToolWebEndpointConflict,
     FunctionToolWebEndpointOutcomeUnknown,
 )
 from branespace.surfaces.http.features.agents.agent_sessions.routing_contracts import (
@@ -590,24 +598,110 @@ class RoutingSubmissionTests(unittest.TestCase):
         self.assertEqual(self.owner.submit(**self.command)["state"], "outcome_unknown")
         self.assertEqual(len(self.calls), 1)
 
-    def test_closed_catalog_failure_never_enters_ordinary_target_or_replays(self):
-        from branespace.app.services.agents.routing.catalog_readiness import (
-            RoutingCatalogPreflightFailed,
-        )
-
+    def function_tool_target(self, execution_profile):
         self.candidate = RoutingProfileCandidate(
             "basic",
-            "agent.run.composition_preset.sequential_function_tools_trusted_host.v1",
+            SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
             self.candidate.preset_id,
             self.candidate.preset_revision,
             "Selected Agent",
         )
         self.profile.document.candidates = (self.candidate,)
+        return patch(
+            "branespace.app.services.agents.routing_profiles.candidates.resolve_routing_candidates",
+            return_value=(SimpleNamespace(
+                family=self.candidate.family, execution_profile=execution_profile, record=None
+            ),),
+        )
+
+    def set_image_follow_up(self, media_type="image/png"):
+        attachment = dict(
+            position=1, artifact_id="00000000-0000-4000-8000-000000000001",
+            artifact_version_id="00000000-0000-4000-8000-000000000002",
+            content_object_id="a" * 64, display_name="forecast",
+            media_type=media_type, size_bytes=123,
+        )
+        self.command.update(text_blocks=("Put the data in a table.",), attachments=[attachment],
+                            attachment_egress_confirmed=True)
+
+    def test_image_follow_up_uses_one_text_handoff_on_legacy_profile(self):
+        self.set_image_follow_up()
+        effective = {}
+
+        def reject(route, selected, command, surface):
+            effective.update(command)
+            raise FunctionToolWebEndpointConflict()
+
+        # Stop at the ordinary endpoint with a known refusal so we can inspect
+        # its exact input without depending on a mounted external tool provider.
         with (
-            patch(
-                "branespace.app.services.agents.routing_profiles.candidates.resolve_routing_candidates",
-                return_value=(SimpleNamespace(family=self.candidate.family, record=None),),
-            ),
+            self.function_tool_target(FUNCTION_TOOLS_PROFILE),
+            patch.object(self.owner, "_prepare_catalogs"),
+            patch.object(self.owner, "_dispatch", side_effect=reject) as dispatch,
+        ):
+            self.owner.submit(**self.command)
+            self.assertTrue(self.started.wait(5))
+            final = self.wait()
+            self.assertEqual(self.owner.submit(**self.command)["attempt_id"], final["attempt_id"])
+        dispatch.assert_called_once()
+        route = dispatch.call_args.args[0]
+        self.assertEqual(route.reason_code, "routing_images_omitted")
+        self.assertEqual(effective["attachments"], [])
+        self.assertFalse(effective["attachment_egress_confirmed"])
+        self.assertEqual(effective["text_blocks"], ["Put the data in a table."])
+        self.assertEqual(len(self.calls), 1)
+
+    def test_documents_still_require_a_file_capable_profile(self):
+        self.set_image_follow_up(media_type="application/pdf")
+        self.assert_input_refused(FUNCTION_TOOLS_PROFILE, "routing_target_files_unsupported")
+
+    def test_file_capable_target_receives_the_original_image_and_egress_choice(self):
+        self.set_image_follow_up()
+        expected = self.command["attachments"]
+        received = []
+
+        def inspect(record, selected, command, surface):
+            received.append((record.reason_code, command["attachments"], command["attachment_egress_confirmed"]))
+            raise FunctionToolWebEndpointConflict()
+
+        with (
+            self.function_tool_target(CONTEXTUAL_FUNCTION_TOOLS_PROFILE),
+            patch.object(self.owner, "_prepare_catalogs"),
+            patch.object(self.owner, "_dispatch", side_effect=inspect),
+        ):
+            self.owner.submit(**self.command)
+            self.assertTrue(self.started.wait(5))
+            self.wait()
+        self.assertEqual(received, [(None, expected, True)])
+        self.assertEqual(len(self.calls), 1)
+
+    def test_file_required_destination_rejects_text_before_preflight(self):
+        self.assert_input_refused(CONTEXTUAL_FUNCTION_TOOLS_PROFILE, "routing_target_file_required")
+
+    def assert_input_refused(self, execution_profile, reason):
+        with (
+            self.function_tool_target(execution_profile),
+            patch.object(self.owner, "_prepare_catalogs") as preflight,
+            patch.object(self.owner, "_dispatch") as dispatch,
+        ):
+            self.owner.submit(**self.command)
+            self.assertTrue(self.started.wait(5))
+            final = self.wait()
+            self.assertEqual(self.owner.submit(**self.command)["attempt_id"], final["attempt_id"])
+        self.assertEqual((final["state"], final["reason_code"]), ("failed", reason))
+        self.assertEqual(len(self.calls), 1)
+        self.assertIsNone(final["submission"])
+        preflight.assert_not_called()
+        dispatch.assert_not_called()
+        self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
+
+    def test_closed_catalog_failure_never_enters_ordinary_target_or_replays(self):
+        from branespace.app.services.agents.routing.catalog_readiness import (
+            RoutingCatalogPreflightFailed,
+        )
+
+        with (
+            self.function_tool_target(FUNCTION_TOOLS_PROFILE),
             patch.object(
                 self.owner,
                 "_prepare_catalogs",

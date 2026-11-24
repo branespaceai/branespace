@@ -16,7 +16,7 @@ describe("Agentic workspace interaction boundary", () => {
     );
     const { host, operations } = await renderAgentic({ submitModelOnlyRun, inspectModelOnlyRunAuthority });
     expect(host.querySelector(".agentic-field--model")).toBeNull();
-    expect(host.querySelector(".agentic-model-message")?.textContent).not.toContain("this run only");
+    expect(host.querySelector(".agentic-profile-issue")).toBeNull();
     expect(operations.listModelOptions).toHaveBeenCalledOnce();
     expect(operations.listProviderAccountModels).toHaveBeenCalledOnce();
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
@@ -93,7 +93,7 @@ describe("Agentic workspace interaction boundary", () => {
     });
 
     expect(host.querySelector(".agentic-field--model")).toBeNull();
-    expect(host.querySelector<HTMLElement>(".agentic-model-message")?.hidden).toBe(true);
+    expect(host.querySelector(".agentic-profile-issue")).toBeNull();
     expect(listModelOptions).not.toHaveBeenCalled();
     expect(listProviderAccountModels).toHaveBeenCalledOnce();
     expect(operations.inspectModelOnlyRunAuthority).toHaveBeenCalledWith({
@@ -144,7 +144,7 @@ describe("Agentic workspace interaction boundary", () => {
     await new Promise((resolve) => window.setTimeout(resolve, 0));
     expect(host.querySelector<HTMLButtonElement>(".agentic-profile-trigger")?.value).toBe(second.presetId);
     expect(host.querySelector(".agentic-field--model")).toBeNull();
-    expect(host.querySelector<HTMLElement>(".agentic-model-message")?.hidden).toBe(true);
+    expect(host.querySelector(".agentic-profile-issue")).toBeNull();
     expect(goal.value).toBe("Keep this draft across the profile refresh.");
     expect(operations.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(2);
     expect(operations.inspectModelOnlyRunAuthority).toHaveBeenLastCalledWith({
@@ -199,9 +199,11 @@ describe("Agentic workspace interaction boundary", () => {
     });
 
     expect(host.querySelector(".agentic-field--model")).toBeNull();
-    const message = host.querySelector<HTMLElement>(".agentic-model-message")!;
-    expect(message.hidden).toBe(false);
-    expect(message.textContent).toBe("This profile’s saved model is unavailable for this account. Choose another profile or edit it in Settings → Profiles.");
+    const message = host.querySelector<HTMLElement>(".agentic-profile-issue")!;
+    expect(message.textContent).toContain("Saved model unavailable");
+    expect(message.querySelector("a")?.textContent).toBe("Settings → Profiles");
+    queryButton(message, "Details")!.click();
+    expect(message.textContent).toContain("missing from your provider’s model list");
     expect(listProviderAccountModels).toHaveBeenCalledOnce();
     expect(inspectModelOnlyRunAuthority).not.toHaveBeenCalled();
     const goal = await waitForElement<HTMLTextAreaElement>(host, "textarea");
@@ -247,10 +249,13 @@ describe("Agentic workspace interaction boundary", () => {
     });
 
     expect(host.querySelector(".agentic-field--model")).toBeNull();
-    const message = host.querySelector<HTMLElement>(".agentic-model-message")!;
-    expect(message.hidden).toBe(false);
-    expect(message.textContent).toContain("saved model is unavailable for this account");
-    expect(message.textContent).toContain("Choose another profile or edit it in Settings → Profiles");
+    const message = host.querySelector<HTMLElement>(".agentic-profile-issue")!;
+    expect(message.textContent).toContain("Saved model unavailable");
+    expect(message.querySelector("a")?.textContent).toBe("Settings → Profiles");
+    queryButton(message, "Details")!.click();
+    expect(message.textContent).toContain(
+      state === "empty" ? "missing from your provider’s model list" : "Your provider lists this model",
+    );
     expect(listProviderAccountModels).toHaveBeenCalledOnce();
     expect(listModelOptions).not.toHaveBeenCalled();
     expect(inspectModelOnlyRunAuthority).not.toHaveBeenCalled();

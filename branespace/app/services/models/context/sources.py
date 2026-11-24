@@ -13,6 +13,7 @@ from branespace.app.services.agents.conversations.contracts.identities import (
 from branespace.app.services.agents.conversations.messages.storage import owned_message_parent
 from branespace.app.services.agents.sessions.lifecycle import personal_storage
 from branespace.app.services.models.context.readback import _require_private_owner
+from branespace.app.services.models.inference.reasoning import profile_effort
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AgentSessionTurnRecord,
     AgentSessionTurnSelection,
@@ -97,6 +98,7 @@ class ConversationContextOwner:
     bound_run_id: str | None = field(default=None, kw_only=True)
     profile_record: object = field(kw_only=True)
     history_pin: object | None = field(default=None, kw_only=True, repr=False)
+    reasoning_effort: str | None = field(default=None, kw_only=True)
     prompt_observations: object | None = field(default=None, repr=False, compare=False, kw_only=True)
 
     @property
@@ -968,6 +970,7 @@ def source_from_turn_metadata(
             progress_sink,
             bound_run_id=run_id,
             profile_record=None,
+            reasoning_effort=profile_effort(session.settings_registry, "sequential", turn.selection.preset_id),
         )
         owner = replace(owner, profile_record=owner.require_in_session(session))
         source, _ = materialize_turn_history(session, turn, principal, defer_bodies=True)

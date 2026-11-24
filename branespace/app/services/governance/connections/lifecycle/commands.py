@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
@@ -30,6 +31,7 @@ from branespace.kernel.domain.substrate.connections import (
     ConnectionRecord,
     ConnectionStatus,
     ConnectionValidationError,
+    connection_binding_digest,
     new_connection_id,
     validate_connection_id,
     validate_secret_ref_map,
@@ -187,6 +189,7 @@ def update_connection(
     display_name: str,
     settings: Mapping[str, Any],
     secret_refs: Mapping[str, str],
+    definition_review: Mapping[str, str] | None = None,
     command_origin: str | None,
     actor_id: str | None = None,
     storage_provider: ConversationStorageProvider,
@@ -208,6 +211,20 @@ def update_connection(
                 connection_type_id=existing.connection_type_id,
                 storage_session=session,
             )
+            if definition_review is not None:
+                submitted = replace(existing, settings=settings, secret_refs=secret_refs)
+                current_review = {
+                    "saved_digest": existing.connection_type_digest,
+                    "current_digest": resolved.digest,
+                    "updated_at": existing.updated_at,
+                }
+                if (
+                    existing.status is not ConnectionStatus.ACTIVE
+                    or display_name != existing.display_name
+                    or definition_review != current_review
+                    or connection_binding_digest(submitted) != connection_binding_digest(existing)
+                ):
+                    raise ConnectionCommandError("The reviewed connection or its definition changed.")
             validated_settings = _validate_settings(settings, resolved.settings_schema)
             validated_secret_refs = _validate_secret_refs(
                 secret_refs,

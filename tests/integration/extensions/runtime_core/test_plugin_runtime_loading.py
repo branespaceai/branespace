@@ -1,16 +1,18 @@
 from __future__ import annotations
 
 import json
+import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
+from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.bootstrap.home.paths import ensure_home
 from branespace.data_layer.sqlite.database.manager import (
     connect_database,
     database_path,
-    initialize_database,
 )
 from branespace.data_layer.sqlite.extensions.plugins.store import SQLitePluginLifecycleStore
 from branespace.data_layer.sqlite.substrate.events.store import SQLiteEventStore
@@ -18,13 +20,38 @@ from tests.support.extensions.runtime_loading import (
     append_activation_success,
     install_enabled,
     load_manifest,
-    runtime_result_for_single_activated_plugin,
+    single_activated_plugin_runtime,
     write_manifest,
     write_runtime_module,
 )
 
 
 class PluginRuntimeLoadingTests(unittest.TestCase):
+    def test_activated_plugin_fixture_closes_sqlite_on_assertion_failure(self) -> None:
+        connect = sqlite3.connect
+        opened = []
+
+        def record_connection(*args, **kwargs):
+            connection = connect(*args, **kwargs)
+            opened.append(connection)
+            self.addCleanup(connection.close)
+            return connection
+
+        with (
+            patch.object(sqlite3, "connect", record_connection),
+            self.assertRaisesRegex(AssertionError, "interrupted fixture"),
+            single_activated_plugin_runtime(
+                runtime_source="def register(context): pass\n", provides=()
+            ) as runtime,
+        ):
+            self.fail("interrupted fixture")
+
+        self.assertTrue(runtime.plugin_results)
+        self.assertTrue(opened)
+        for connection in opened:
+            with self.assertRaisesRegex(sqlite3.ProgrammingError, "closed database"):
+                connection.cursor().close()
+
     def test_remote_catalog_caller_is_inert_and_requires_current_activation(self) -> None:
         from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
         from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
@@ -57,37 +84,39 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 reference.contract_digest,
                 "sha256:0efca1873d7576b60d48c596e94d5aa4dddae99cde9d8e9ef401c7341f45bff7",
             )
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
 
             def reload():
                 return load_plugin_runtime_providers(
                     home=app_home, plugin_source_roots=(plugin_root,)
                 )
 
-            self.assertFalse(reload().active_capabilities.has_plugin(caller_id))
+            with reload() as uninstalled:
+                self.assertFalse(uninstalled.active_capabilities.has_plugin(caller_id))
             with closing(connect_database(database_path(app_home))) as connection:
                 lifecycle = SQLitePluginLifecycleStore(connection)
                 install_enabled(lifecycle, caller_path)
-                self.assertFalse(reload().active_capabilities.has_plugin(caller_id))
+                with reload() as enabled:
+                    self.assertFalse(enabled.active_capabilities.has_plugin(caller_id))
                 events = SQLiteEventStore(connection)
                 append_activation_success(events, caller_path, manifest)
 
-            active = reload()
-            self.assertTrue(active.active_capabilities.has_plugin(caller_id))
-            self.assertEqual(
-                active.active_capabilities.required_by_plugin(caller_id), ("mcp.catalog.read",)
-            )
-            self.assertFalse(
-                active.active_capabilities.plugin_requires(caller_id, "mcp.tool.invoke")
-            )
-            self.assertEqual(active.provider_handlers, ())
+            with reload() as active:
+                self.assertTrue(active.active_capabilities.has_plugin(caller_id))
+                self.assertEqual(
+                    active.active_capabilities.required_by_plugin(caller_id), ("mcp.catalog.read",)
+                )
+                self.assertFalse(
+                    active.active_capabilities.plugin_requires(caller_id, "mcp.tool.invoke")
+                )
+                self.assertEqual(active.provider_handlers, ())
             with closing(connect_database(database_path(app_home))) as connection:
                 events_before = SQLiteEventStore(connection).list_events()
                 SQLitePluginLifecycleStore(connection).update_state(
                     plugin_id=caller_id, state=PluginLifecycleState.DISABLED
                 )
-            disabled = reload()
-            self.assertFalse(disabled.active_capabilities.has_plugin(caller_id))
+            with reload() as disabled:
+                self.assertFalse(disabled.active_capabilities.has_plugin(caller_id))
             self.assertEqual(
                 paths["core.tools"].read_bytes(),
                 (REPOSITORY_ROOT / "plugins/core.tools/plugin.json").read_bytes(),
@@ -100,8 +129,8 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             changed = json.loads(caller_path.read_text())
             changed["version"] = "0.1.1"
             caller_path.write_text(json.dumps(changed))
-            stale = reload()
-            self.assertFalse(stale.active_capabilities.has_plugin(caller_id))
+            with reload() as stale:
+                self.assertFalse(stale.active_capabilities.has_plugin(caller_id))
             self.assertEqual(
                 paths["core.tools"].read_bytes(),
                 (REPOSITORY_ROOT / "plugins/core.tools/plugin.json").read_bytes(),
@@ -110,7 +139,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
     def test_runtime_loading_stages_provider_handler_without_invoking_it(self) -> None:
         from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
-        result = runtime_result_for_single_activated_plugin(
+        with single_activated_plugin_runtime(
             runtime_source="\n".join(
                 [
                     "def handle(*args, **kwargs):",
@@ -128,23 +157,22 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             ),
             provides=("model.chat.infer",),
             risk_class="low",
-        )
-
-        self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.LOADED)
-        self.assertEqual(result.provider_handler_count, 1)
-        self.assertEqual(
-            tuple(handler.provider_id for handler in result.provider_handlers),
-            ("fixture.chat.default",),
-        )
-        self.assertEqual(
-            result.plugin_results[0].provider_handler_ids,
-            ("fixture.chat.default",),
-        )
+        ) as result:
+            self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.LOADED)
+            self.assertEqual(result.provider_handler_count, 1)
+            self.assertEqual(
+                tuple(handler.provider_id for handler in result.provider_handlers),
+                ("fixture.chat.default",),
+            )
+            self.assertEqual(
+                result.plugin_results[0].provider_handler_ids,
+                ("fixture.chat.default",),
+            )
 
     def test_runtime_loading_carries_model_inference_authority_declarations(self) -> None:
         from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
-        result = runtime_result_for_single_activated_plugin(
+        with single_activated_plugin_runtime(
             plugin_id="ai.branespace.fixture.scoped_model_provider",
             runtime_source="\n".join(
                 [
@@ -169,20 +197,19 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             ),
             provides=("model.infer",),
             risk_class="high",
-        )
-
-        self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.LOADED)
-        self.assertEqual(len(result.model_inference_authorities), 1)
-        self.assertEqual(
-            result.model_inference_authorities[0].provider_plugin_id,
-            "ai.branespace.fixture.scoped_model_provider",
-        )
-        self.assertEqual(result.model_inference_authorities[0].provider_class, "cloud_api")
+        ) as result:
+            self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.LOADED)
+            self.assertEqual(len(result.model_inference_authorities), 1)
+            self.assertEqual(
+                result.model_inference_authorities[0].provider_plugin_id,
+                "ai.branespace.fixture.scoped_model_provider",
+            )
+            self.assertEqual(result.model_inference_authorities[0].provider_class, "cloud_api")
 
     def test_runtime_loading_rejects_model_provider_without_authority(self) -> None:
         from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
-        result = runtime_result_for_single_activated_plugin(
+        with single_activated_plugin_runtime(
             plugin_id="ai.branespace.fixture.unscoped_model_provider",
             runtime_source="\n".join(
                 [
@@ -201,23 +228,22 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             ),
             provides=("model.infer",),
             risk_class="high",
-        )
-
-        self.assertEqual(
-            result.plugin_results[0].state,
-            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-        )
-        self.assertEqual(result.active_capabilities.providers_for("model.infer"), ())
-        self.assertEqual(result.provider_handlers, ())
-        self.assertIn(
-            "lacks a model inference authority declaration",
-            result.plugin_results[0].detail,
-        )
+        ) as result:
+            self.assertEqual(
+                result.plugin_results[0].state,
+                PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+            )
+            self.assertEqual(result.active_capabilities.providers_for("model.infer"), ())
+            self.assertEqual(result.provider_handlers, ())
+            self.assertIn(
+                "lacks a model inference authority declaration",
+                result.plugin_results[0].detail,
+            )
 
     def test_runtime_loading_rejects_unsupported_model_authority_values(self) -> None:
         from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
-        result = runtime_result_for_single_activated_plugin(
+        with single_activated_plugin_runtime(
             plugin_id="ai.branespace.fixture.invalid_model_authority",
             runtime_source="\n".join(
                 [
@@ -241,20 +267,19 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             ),
             provides=("model.infer",),
             risk_class="high",
-        )
-
-        self.assertEqual(
-            result.plugin_results[0].state,
-            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-        )
-        self.assertEqual(result.active_capabilities.providers_for("model.infer"), ())
-        self.assertEqual(result.provider_handlers, ())
-        self.assertIn("provider_class is unsupported", result.plugin_results[0].detail)
+        ) as result:
+            self.assertEqual(
+                result.plugin_results[0].state,
+                PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+            )
+            self.assertEqual(result.active_capabilities.providers_for("model.infer"), ())
+            self.assertEqual(result.provider_handlers, ())
+            self.assertIn("provider_class is unsupported", result.plugin_results[0].detail)
 
     def test_runtime_loading_keeps_handlerless_provider_active(self) -> None:
         from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
-        result = runtime_result_for_single_activated_plugin(
+        with single_activated_plugin_runtime(
             runtime_source="\n".join(
                 [
                     "def register(context):",
@@ -268,17 +293,16 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             ),
             provides=("model.chat.infer",),
             risk_class="low",
-        )
-
-        self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.LOADED)
-        self.assertEqual(result.provider_handler_count, 0)
-        self.assertEqual(result.provider_handlers, ())
-        self.assertEqual(result.plugin_results[0].provider_handler_ids, ())
+        ) as result:
+            self.assertEqual(result.plugin_results[0].state, PluginRuntimeLoadState.LOADED)
+            self.assertEqual(result.provider_handler_count, 0)
+            self.assertEqual(result.provider_handlers, ())
+            self.assertEqual(result.plugin_results[0].provider_handler_ids, ())
 
     def test_runtime_loading_rejects_provider_for_undeclared_capability(self) -> None:
         from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
-        result = runtime_result_for_single_activated_plugin(
+        with single_activated_plugin_runtime(
             runtime_source="\n".join(
                 [
                     "def register(context):",
@@ -291,18 +315,17 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 ]
             ),
             provides=("model.chat.infer",),
-        )
-
-        self.assertEqual(result.active_capabilities.providers_for("model.embedding.create"), ())
-        self.assertEqual(
-            result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION
-        )
-        self.assertIn("not declared by activated plugin", result.plugin_results[0].detail)
+        ) as result:
+            self.assertEqual(result.active_capabilities.providers_for("model.embedding.create"), ())
+            self.assertEqual(
+                result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION
+            )
+            self.assertIn("not declared by activated plugin", result.plugin_results[0].detail)
 
     def test_runtime_loading_rejects_provider_risk_downgrade(self) -> None:
         from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
-        result = runtime_result_for_single_activated_plugin(
+        with single_activated_plugin_runtime(
             runtime_source="\n".join(
                 [
                     "def register(context):",
@@ -316,20 +339,19 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             ),
             provides=("model.chat.infer",),
             risk_class="high",
-        )
-
-        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
-        self.assertEqual(
-            result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION
-        )
-        self.assertIn(
-            "risk class does not match activated declaration", result.plugin_results[0].detail
-        )
+        ) as result:
+            self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+            self.assertEqual(
+                result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION
+            )
+            self.assertIn(
+                "risk class does not match activated declaration", result.plugin_results[0].detail
+            )
 
     def test_runtime_loading_rejects_provider_for_different_plugin_id(self) -> None:
         from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
-        result = runtime_result_for_single_activated_plugin(
+        with single_activated_plugin_runtime(
             runtime_source="\n".join(
                 [
                     "from branespace.kernel.services.capabilities.registry import (",
@@ -350,23 +372,22 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             ),
             provides=("model.chat.infer",),
             risk_class="low",
-        )
-
-        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
-        self.assertEqual(
-            result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION
-        )
-        self.assertIn(
-            "provider plugin id does not match loaded plugin",
-            result.plugin_results[0].detail,
-        )
+        ) as result:
+            self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+            self.assertEqual(
+                result.plugin_results[0].state, PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION
+            )
+            self.assertIn(
+                "provider plugin id does not match loaded plugin",
+                result.plugin_results[0].detail,
+            )
 
     def test_runtime_loading_rejects_provider_handler_without_matching_provider(
         self,
     ) -> None:
         from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
-        result = runtime_result_for_single_activated_plugin(
+        with single_activated_plugin_runtime(
             runtime_source="\n".join(
                 [
                     "from branespace.app.services.extensions.runtime import ProviderHandlerReference",
@@ -388,25 +409,24 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             ),
             provides=("model.chat.infer",),
             risk_class="low",
-        )
-
-        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
-        self.assertEqual(result.provider_handlers, ())
-        self.assertEqual(
-            result.plugin_results[0].state,
-            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-        )
-        self.assertIn(
-            "provider handler has no matching provider descriptor",
-            result.plugin_results[0].detail,
-        )
+        ) as result:
+            self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+            self.assertEqual(result.provider_handlers, ())
+            self.assertEqual(
+                result.plugin_results[0].state,
+                PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+            )
+            self.assertIn(
+                "provider handler has no matching provider descriptor",
+                result.plugin_results[0].detail,
+            )
 
     def test_runtime_loading_rejects_provider_handler_capability_mismatch(
         self,
     ) -> None:
         from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
-        result = runtime_result_for_single_activated_plugin(
+        with single_activated_plugin_runtime(
             runtime_source="\n".join(
                 [
                     "from branespace.app.services.extensions.runtime import ProviderHandlerReference",
@@ -433,23 +453,22 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             ),
             provides=("model.chat.infer",),
             risk_class="low",
-        )
-
-        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
-        self.assertEqual(result.provider_handlers, ())
-        self.assertEqual(
-            result.plugin_results[0].state,
-            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-        )
-        self.assertIn(
-            "provider handler capability does not match provider descriptor",
-            result.plugin_results[0].detail,
-        )
+        ) as result:
+            self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+            self.assertEqual(result.provider_handlers, ())
+            self.assertEqual(
+                result.plugin_results[0].state,
+                PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+            )
+            self.assertIn(
+                "provider handler capability does not match provider descriptor",
+                result.plugin_results[0].detail,
+            )
 
     def test_runtime_loading_rejects_duplicate_provider_handlers(self) -> None:
         from branespace.app.services.extensions.runtime import PluginRuntimeLoadState
 
-        result = runtime_result_for_single_activated_plugin(
+        with single_activated_plugin_runtime(
             runtime_source="\n".join(
                 [
                     "from branespace.app.services.extensions.runtime import ProviderHandlerReference",
@@ -480,33 +499,31 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             ),
             provides=("model.chat.infer",),
             risk_class="low",
-        )
-
-        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
-        self.assertEqual(result.provider_handlers, ())
-        self.assertEqual(
-            result.plugin_results[0].state,
-            PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
-        )
-        self.assertIn("provider handler is already registered", result.plugin_results[0].detail)
+        ) as result:
+            self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+            self.assertEqual(result.provider_handlers, ())
+            self.assertEqual(
+                result.plugin_results[0].state,
+                PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
+            )
+            self.assertIn("provider handler is already registered", result.plugin_results[0].detail)
 
     def test_runtime_loading_registers_active_caller_requirements_from_activation(self) -> None:
-        result = runtime_result_for_single_activated_plugin(
+        with single_activated_plugin_runtime(
             runtime_source="def register(context):\n    return None\n",
             provides=(),
             requires=("model.chat.infer",),
-        )
-
-        self.assertTrue(
-            result.active_capabilities.plugin_requires(
-                "ai.branespace.fixture.activated",
-                "model.chat.infer",
+        ) as result:
+            self.assertTrue(
+                result.active_capabilities.plugin_requires(
+                    "ai.branespace.fixture.activated",
+                    "model.chat.infer",
+                )
             )
-        )
-        self.assertEqual(
-            result.active_capabilities.required_by("model.chat.infer"),
-            ("ai.branespace.fixture.activated",),
-        )
+            self.assertEqual(
+                result.active_capabilities.required_by("model.chat.infer"),
+                ("ai.branespace.fixture.activated",),
+            )
 
     def test_runtime_loading_skips_source_plugin_that_is_not_activated(self) -> None:
         from branespace.app.services.extensions.runtime import (
@@ -518,7 +535,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
             plugin_root = root / "plugins"
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             write_runtime_module(
                 plugin_root / "source-only",
                 "source_only_runtime",
@@ -531,61 +548,48 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 provides=("model.chat.infer",),
             )
 
-            result = load_plugin_runtime_providers(
+            with load_plugin_runtime_providers(
                 home=app_home,
                 plugin_source_roots=(plugin_root,),
-            )
-
-        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
-        self.assertEqual(
-            [(item.plugin_id, item.state) for item in result.plugin_results],
-            [
-                (
-                    "ai.branespace.fixture.source_only",
-                    PluginRuntimeLoadState.SKIPPED_NOT_ACTIVATED,
+            ) as result:
+                self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+                self.assertEqual(
+                    [(item.plugin_id, item.state) for item in result.plugin_results],
+                    [
+                        (
+                            "ai.branespace.fixture.source_only",
+                            PluginRuntimeLoadState.SKIPPED_NOT_ACTIVATED,
+                        )
+                    ],
                 )
-            ],
-        )
 
-    def test_runtime_loading_reports_database_diagnostics_without_importing(self) -> None:
-        from branespace.app.services.extensions.runtime import (
-            PluginRuntimeLoadState,
-            load_plugin_runtime_providers,
-        )
+    def test_runtime_loading_rejects_missing_home_without_importing_plugins(self) -> None:
+        from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = root / ".branespace"
             plugin_root = root / "plugins"
+            import_marker = root / "runtime-imported"
             write_runtime_module(
                 plugin_root / "source",
                 "missing_db_runtime",
-                "raise AssertionError('runtime imported without database')\n",
+                "from pathlib import Path\n"
+                f"Path({str(import_marker)!r}).touch()\n"
+                "def register(context):\n"
+                "    pass\n",
             )
             write_manifest(
                 plugin_root / "source" / "plugin.json",
                 plugin_id="ai.branespace.fixture.source",
                 entrypoint="missing_db_runtime:register",
-                provides=("model.chat.infer",),
             )
 
-            result = load_plugin_runtime_providers(
-                home=app_home,
-                plugin_source_roots=(plugin_root,),
-            )
-
-        self.assertFalse(app_home.exists())
-        self.assertEqual(result.lifecycle_error, "database missing")
-        self.assertEqual(result.activation_error, "database missing")
-        self.assertEqual(
-            [(item.plugin_id, item.state) for item in result.plugin_results],
-            [
-                (
-                    "ai.branespace.fixture.source",
-                    PluginRuntimeLoadState.SKIPPED_NOT_ACTIVATED,
-                )
-            ],
-        )
+            with self.assertRaises(CoreStorageUnavailable):
+                load_plugin_runtime_providers(home=app_home, plugin_source_roots=(plugin_root,))
+            self.assertFalse(import_marker.exists())
+            self.assertFalse(app_home.exists())
 
     def test_runtime_loading_skips_activated_plugin_without_python_entrypoint(self) -> None:
         from branespace.app.services.extensions.runtime import (
@@ -604,7 +608,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 provides=("model.chat.infer",),
             )
             manifest = load_manifest(manifest_path)
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 install_enabled(SQLitePluginLifecycleStore(connection), manifest_path)
                 append_activation_success(
@@ -613,23 +617,22 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                     manifest,
                 )
 
-            result = load_plugin_runtime_providers(
+            with load_plugin_runtime_providers(
                 home=app_home,
                 plugin_source_roots=(plugin_root,),
-            )
-
-        self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
-        self.assertEqual(len(result.plugin_results), 1)
-        plugin_result = result.plugin_results[0]
-        self.assertEqual(plugin_result.plugin_id, "ai.branespace.fixture.contract_only")
-        self.assertIs(
-            plugin_result.state,
-            PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
-        )
-        self.assertEqual(
-            plugin_result.detail,
-            "activated plugin has no python runtime entrypoint",
-        )
+            ) as result:
+                self.assertEqual(result.active_capabilities.providers_for("model.chat.infer"), ())
+                self.assertEqual(len(result.plugin_results), 1)
+                plugin_result = result.plugin_results[0]
+                self.assertEqual(plugin_result.plugin_id, "ai.branespace.fixture.contract_only")
+                self.assertIs(
+                    plugin_result.state,
+                    PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
+                )
+                self.assertEqual(
+                    plugin_result.detail,
+                    "activated plugin has no python runtime entrypoint",
+                )
 
     def test_runtime_loading_imports_only_currently_activated_plugin_runtime(self) -> None:
         from branespace.app.services.extensions.runtime import (
@@ -675,46 +678,50 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="source_only_runtime:register",
                 provides=("model.chat.infer",),
             )
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 lifecycle = SQLitePluginLifecycleStore(connection)
                 events = SQLiteEventStore(connection)
                 install_enabled(lifecycle, activated_path)
                 append_activation_success(events, activated_path, load_manifest(activated_path))
 
-            result = load_plugin_runtime_providers(
+            with load_plugin_runtime_providers(
                 home=app_home,
                 plugin_source_roots=(plugin_root,),
-            )
-
-        self.assertEqual(
-            result.active_capabilities.providers_for("model.chat.infer"),
-            ("fixture.chat.default",),
-        )
-        self.assertEqual(
-            [(item.plugin_id, item.state, item.provider_ids) for item in result.plugin_results],
-            [
-                (
-                    "ai.branespace.fixture.activated",
-                    PluginRuntimeLoadState.LOADED,
+            ) as result:
+                self.assertEqual(
+                    result.active_capabilities.providers_for("model.chat.infer"),
                     ("fixture.chat.default",),
-                ),
-                (
-                    "ai.branespace.fixture.source_only",
-                    PluginRuntimeLoadState.SKIPPED_NOT_ACTIVATED,
-                    (),
-                ),
-            ],
-        )
+                )
+                self.assertEqual(
+                    [
+                        (item.plugin_id, item.state, item.provider_ids)
+                        for item in result.plugin_results
+                    ],
+                    [
+                        (
+                            "ai.branespace.fixture.activated",
+                            PluginRuntimeLoadState.LOADED,
+                            ("fixture.chat.default",),
+                        ),
+                        (
+                            "ai.branespace.fixture.source_only",
+                            PluginRuntimeLoadState.SKIPPED_NOT_ACTIVATED,
+                            (),
+                        ),
+                    ],
+                )
 
     def test_host_include_set_filters_activated_plugin_before_runtime_import(self) -> None:
         from branespace.app.services.extensions.runtime import (
             PluginRuntimeLoadState,
             load_plugin_runtime_providers,
+            runtime_inspection_from_loading_result,
         )
 
         selected_plugin_id = "ai.branespace.fixture.selected"
         outside_plugin_id = "ai.branespace.fixture.outside"
+        declaration_id = "ai.branespace.fixture.declaration"
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
             app_home = ensure_home(root / ".branespace")
@@ -767,11 +774,19 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="outside_runtime:register",
                 provides=("model.chat.infer",),
             )
-            initialize_database(app_home)
+            declaration_path = write_manifest(
+                plugin_root / "declaration/plugin.json", plugin_id=declaration_id, entrypoint=None
+            )
+            write_manifest(
+                plugin_root / "unused/plugin.json",
+                plugin_id="ai.branespace.fixture.unused",
+                entrypoint=None,
+            )
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 lifecycle = SQLitePluginLifecycleStore(connection)
                 events = SQLiteEventStore(connection)
-                for manifest_path in (selected_path, outside_path):
+                for manifest_path in (selected_path, outside_path, declaration_path):
                     install_enabled(lifecycle, manifest_path)
                     append_activation_success(
                         events,
@@ -779,27 +794,44 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                         load_manifest(manifest_path),
                     )
 
-            result = load_plugin_runtime_providers(
+            with load_plugin_runtime_providers(
                 home=app_home,
                 plugin_source_roots=(plugin_root,),
                 included_plugin_ids=(selected_plugin_id,),
-            )
-            self.assertFalse(outside_import_marker.exists())
+            ) as result:
+                inspection = runtime_inspection_from_loading_result(
+                    result, source_roots=(plugin_root,)
+                )
+                self.assertFalse(outside_import_marker.exists())
 
-        self.assertEqual(
-            [(item.plugin_id, item.state) for item in result.plugin_results],
-            [(selected_plugin_id, PluginRuntimeLoadState.LOADED)],
-        )
-        self.assertEqual(
-            tuple(identity.plugin_id for identity in result.activated_manifest_digests),
-            (selected_plugin_id,),
-        )
-        self.assertTrue(result.active_capabilities.has_plugin(selected_plugin_id))
-        self.assertFalse(result.active_capabilities.has_plugin(outside_plugin_id))
-        self.assertEqual(
-            result.active_capabilities.providers_for("model.chat.infer"),
-            ("fixture.selected.default",),
-        )
+                self.assertCountEqual(
+                    [(item.plugin_id, item.state) for item in inspection.plugin_results],
+                    [
+                        (selected_plugin_id, PluginRuntimeLoadState.LOADED),
+                        (declaration_id, PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT),
+                    ],
+                )
+                self.assertCountEqual(
+                    [item.plugin_id for item in inspection.activated_plugins],
+                    [selected_plugin_id, declaration_id],
+                )
+                self.assertEqual(inspection.skipped_no_runtime_entrypoint_count, 1)
+                self.assertEqual(inspection.activated_plugin_count, 2)
+                self.assertFalse(result.active_capabilities.has_plugin(declaration_id))
+                self.assertEqual(
+                    [(item.plugin_id, item.state) for item in result.plugin_results],
+                    [(selected_plugin_id, PluginRuntimeLoadState.LOADED)],
+                )
+                self.assertEqual(
+                    tuple(identity.plugin_id for identity in result.activated_manifest_digests),
+                    (selected_plugin_id,),
+                )
+                self.assertTrue(result.active_capabilities.has_plugin(selected_plugin_id))
+                self.assertFalse(result.active_capabilities.has_plugin(outside_plugin_id))
+                self.assertEqual(
+                    result.active_capabilities.providers_for("model.chat.infer"),
+                    ("fixture.selected.default",),
+                )
 
     def test_inspect_plugin_runtime_loading_loads_and_reports_active_providers(self) -> None:
         from branespace.app.services.extensions.runtime import (
@@ -837,7 +869,7 @@ class PluginRuntimeLoadingTests(unittest.TestCase):
                 entrypoint="source_only_runtime:register",
                 provides=("model.chat.infer",),
             )
-            initialize_database(app_home)
+            initialize_selected_core(app_home)
             with closing(connect_database(database_path(app_home))) as connection:
                 lifecycle = SQLitePluginLifecycleStore(connection)
                 events = SQLiteEventStore(connection)

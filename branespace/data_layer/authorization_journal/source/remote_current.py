@@ -129,7 +129,8 @@ def read_prompt_source(store, identity, read, *, implementations, dependencies, 
         return facts
 
     facts = observed.read_in_session(session, ("catalog.source", type(store), identity), complete,
-        dependency="catalog", retain=lambda value: type(value) is SourceGraphFacts and value.source is not None)
+        dependency="catalog", retain=lambda value: type(value) is SourceGraphFacts and value.source is not None,
+        allow_snapshot_result=True)
     if facts is NotImplemented:
         return acquire()
     if type(facts) is not SourceGraphFacts:

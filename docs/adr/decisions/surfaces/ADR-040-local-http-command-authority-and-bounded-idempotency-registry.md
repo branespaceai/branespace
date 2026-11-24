@@ -422,6 +422,7 @@ commands:
 kernel.plugins.install
 kernel.plugins.enable
 kernel.plugins.disable
+kernel.plugins.uninstall
 kernel.plugins.activate
 ```
 
@@ -434,10 +435,12 @@ transition. Request data cannot select source roots, manifest paths outside
 the configured catalog, command origin, actor, runtime loaders, migration
 paths, artifact stages, or activation outcomes.
 
-The four commands retain ADR-008 and ADR-012 phase meaning. Install does not
+These commands retain ADR-008 and ADR-012 phase meaning. Install does not
 enable; enable does not activate; activate does not import code into the
 already mounted process; disable does not erase history or claim that already
-running same-user code was contained. Runtime load, unload, reload, caller- or
+running same-user code was contained. The 2026-11-22 ADR-008 amendment admits
+explicit uninstall for the exact installed identity, including when its source
+is absent. Successful removal has no remaining lifecycle state. Runtime load, unload, reload, caller- or
 plugin-selected process restart, marketplace acquisition, URLs, arbitrary
 filesystem paths, and a generic settings-action dispatcher remain unavailable
 through this family. ADR-164 adds only a host-selected result: after durable

@@ -67,7 +67,6 @@ class FunctionToolConstructionSelection(StrictSchema):
 
 
 class FunctionToolTurnSubmitRequest(StrictSchema):
-    app_document_grant: str | None = Field(default=None, min_length=36, max_length=36)
     preset_id: PresetId
     expected_revision: PresetRevision
     goal: list[AgentSessionTextBlockRequest] = Field(min_length=1, max_length=32)
@@ -90,6 +89,12 @@ class FunctionToolTurnSubmitRequest(StrictSchema):
         ):
             raise ValueError("Read request set exceeds its limits.")
         return self
+
+
+class InteractiveFunctionToolTurnSubmitRequest(FunctionToolTurnSubmitRequest):
+    """Only a direct Agent turn may use a grant for a live app window."""
+
+    app_document_grant: str | None = Field(default=None, min_length=36, max_length=36)
 
 
 class RememberedToolConsentQuery(StrictSchema):

@@ -81,7 +81,10 @@ from branespace.app.services.models.provider_options import (
     list_model_provider_options_from_mounted_runtime,
     resolve_model_provider_option,
 )
-from branespace.app.services.models.provider_options.storage import model_options_storage
+from branespace.app.services.models.provider_options.storage import (
+    model_options_storage,
+    published_model_currentness,
+)
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.agents.sequential.computer.sequential_computer_executions import (
     sequential_run_computer_limits_from_direct,
@@ -177,10 +180,7 @@ def query_sequential_run_composition_options(
             source_roots=source_roots,
             mounted_runtime=mounted_runtime,
         )
-        storage_provider, require_current = model_options_storage(
-            app_home, runtime, None if storage_context is None else storage_context.provider
-        )
-        require_current()
+        storage_provider = None if storage_context is None else storage_context.provider
         agent = _agent_witness(
             app_home=app_home,
             source_roots=source_roots,
@@ -208,6 +208,21 @@ def query_sequential_run_composition_options(
             model_witnesses=model_witnesses,
             candidates=candidates,
         )
+        # Model and Memory readers check their own routes. Before computer discovery,
+        # pin every option we will publish and every mounted computer resolver it may call.
+        participant_plugin_ids = (
+            agent.provider_snapshot.provider_plugin_id,
+            *(witness.provider_plugin_id for witness in model_witnesses),
+            *(option.memory_plugin_id for option in memory_options),
+            *(facet.provider_plugin_id for facet in runtime.computer_provider_runtime_facets),
+        )
+        currentness = published_model_currentness(
+            app_home, source_roots, runtime, participant_plugin_ids, mounted_runtime=mounted_runtime
+        )
+        storage_provider, require_current = model_options_storage(
+            app_home, runtime, storage_provider, revalidate=currentness
+        )
+        require_current()
         host_generation_id, computer_options = _computer_options(
             app_home=app_home,
             storage_provider=storage_provider,
@@ -250,6 +265,7 @@ def _exact_mounted_runtime(
     if (
         type(runtime) is not PluginRuntimeLoadingResult
         or runtime is not mounted_runtime.loading_result
+        or runtime._publication_metadata is None
         or runtime_admission_unavailable_reason(runtime, caller_plugin_id=None) is not None
         or type(runtime.active_capabilities) is not ActiveCapabilityRegistry
         or not runtime.active_capabilities.sealed

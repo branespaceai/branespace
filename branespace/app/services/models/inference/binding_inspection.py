@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import (
+    PluginRuntimeLoadingResult,
     PluginRuntimeLoadResult,
     PluginRuntimeLoadState,
     load_plugin_runtime_providers,
@@ -75,7 +76,7 @@ class ModelInferenceDownstreamBindingInspectionResult:
 def inspect_model_inference_downstream_binding(
     *,
     home: Path | None,
-    storage_provider: PluginRuntimeStorageProvider,
+    storage_provider: PluginRuntimeStorageProvider | None,
     primary_provider_id: str | None,
     downstream_provider_id: str | None,
     plugin_source_roots: Iterable[Path] = (),
@@ -110,6 +111,18 @@ def inspect_model_inference_downstream_binding(
             source_error_count=0,
             source_conflict_count=0,
         )
+    with runtime_result:
+        return _inspect_loaded_binding(
+            app_home, runtime_result, primary_provider_id, downstream_provider_id,
+        )
+
+
+def _inspect_loaded_binding(
+    app_home: Path,
+    runtime_result: PluginRuntimeLoadingResult,
+    primary_provider_id: str | None,
+    downstream_provider_id: str | None,
+) -> ModelInferenceDownstreamBindingInspectionResult:
     runtime_failures = runtime_failure_diagnostics(runtime_result.plugin_results)
 
     if runtime_result.source_error_count > 0 or runtime_result.source_conflict_count > 0:

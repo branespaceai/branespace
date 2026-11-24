@@ -23,6 +23,7 @@ from branespace.surfaces.http.transport.trusted_shell_headers import (
 )
 
 from .function_tool_grant_schemas import (
+    FunctionToolAccessStatusResponse,
     FunctionToolAuthorizeAllRequest,
     FunctionToolGrantMutationResponse,
     FunctionToolGrantReviewQuery,
@@ -37,6 +38,30 @@ router = APIRouter(
 )
 
 
+@router.get("/{preset_id}/access-status", response_model=FunctionToolAccessStatusResponse)
+async def get_access_status(
+    request: Request,
+    preset_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+    origin: Annotated[list[str] | None, Header(alias="Origin")] = None,
+    presenter: Annotated[list[str] | None, Header(alias="Branespace-Presenter-Session-Id")] = None,
+) -> JSONResponse:
+    surface = _surface(services, authorization, origin, presenter, mutation=False)
+    query = await _grant_query(request)
+    projection = await _call(
+        _endpoint(services).inspect_access_status,
+        **surface,
+        preset_id=require_preset_id(preset_id),
+        **query.model_dump(),
+    )
+    try:
+        result = FunctionToolAccessStatusResponse.model_validate(projection)
+    except ValidationError:
+        raise_http_error(503, "Profile access could not be checked.")
+    return no_store_model(result)
+
+
 @router.get("/{preset_id}/grant-requirements", response_model=FunctionToolGrantReviewResponse)
 async def get_grant_requirements(
     request: Request,
@@ -47,20 +72,7 @@ async def get_grant_requirements(
     presenter: Annotated[list[str] | None, Header(alias="Branespace-Presenter-Session-Id")] = None,
 ) -> JSONResponse:
     surface = _surface(services, authorization, origin, presenter, mutation=False)
-    await _no_body(request)
-    pairs = list(request.query_params.multi_items())
-    if len(pairs) != len(dict(pairs)):
-        raise_http_error(422, "Duplicate grant review query parameter.")
-    values = dict(pairs)
-    for key in ("computer_allowance", "delegation_lifetime_seconds"):
-        value = values.get(key, "")
-        if re.fullmatch(r"[1-9][0-9]{0,3}", value) is None:
-            raise_http_error(422, "Grant review computer limits are invalid.")
-        values[key] = int(value)
-    try:
-        query = FunctionToolGrantReviewQuery.model_validate(values)
-    except ValidationError:
-        raise_http_error(422, "Grant review query is invalid.")
+    query = await _grant_query(request)
     projection = await _call(
         _endpoint(services).inspect_grant_requirements,
         **surface,
@@ -68,6 +80,23 @@ async def get_grant_requirements(
         **query.model_dump(),
     )
     return _review_response(projection)
+
+
+async def _grant_query(request: Request) -> FunctionToolGrantReviewQuery:
+    await _no_body(request)
+    pairs = list(request.query_params.multi_items())
+    if len(pairs) != len(dict(pairs)):
+        raise_http_error(422, "Duplicate grant review query parameter.")
+    values = dict(pairs)
+    for key in ("computer_allowance", "delegation_lifetime_seconds"):
+        value = values.get(key, "")
+        if re.fullmatch(r"[1-9][0-9]{0,15}", value) is None:
+            raise_http_error(422, "Grant review computer limits are invalid.")
+        values[key] = int(value)
+    try:
+        return FunctionToolGrantReviewQuery.model_validate(values)
+    except ValidationError:
+        raise_http_error(422, "Grant review query is invalid.")
 
 
 @router.post(

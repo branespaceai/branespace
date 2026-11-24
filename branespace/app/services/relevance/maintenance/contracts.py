@@ -16,6 +16,7 @@ from branespace.app.services.extensions.runtime.facets.relevance_projection_work
     RELEVANCE_HOST_PROJECTION_WORKER_FACET_ID,
     RelevanceProjectionWorkerRuntimeFacet,
 )
+from branespace.app.services.governance.connections.lifecycle.dtos import ConnectionDefinitionReview
 from branespace.app.services.models.embedding.bound_invocations import (
     _PresealedModelEmbeddingChild,
 )
@@ -112,6 +113,12 @@ class RelevanceSettingsReview:
 class RelevanceSettingsReviewNeeded(RelevanceHostProjectionMaintenanceUnavailable):
     def __init__(self, review: RelevanceSettingsReview) -> None:
         super().__init__("Saved relevance settings require review for the active plugin release.")
+        self.review = review
+
+
+class RelevanceConnectionReviewNeeded(RelevanceHostProjectionMaintenanceUnavailable):
+    def __init__(self, review: ConnectionDefinitionReview) -> None:
+        super().__init__("The selected embedding connection needs review.")
         self.review = review
 
 

@@ -225,7 +225,17 @@ multimodal API. Compatibility is explicit and content-type-specific:
 - an enterprise provider may implement its own encoding while claiming the
   same exact contract and preserving the sealed identities.
 
-Unsupported media, model incompatibility, malformed provider output, or a
+Amended 2026-11-23 for image input. A model provider uses exact model capability
+evidence when available. If the selected model lacks vision, or the endpoint explicitly
+rejects image input for that model before generation, the provider may continue once
+using the original text and other supported inputs. It identifies the missing images
+in model context. Input-specific validation errors, authorization failures, partial
+results and uncertain outcomes do not qualify. The selected model, instructions,
+tools and output constraints stay bound throughout. Prepared calls use ADR-071's
+independently measured, digest-bound alternative. The conversation retains the
+original artifact. A remote rejection follows the initial disclosure to that provider.
+
+Other unsupported media, model incompatibility, malformed provider output, or a
 changed contract claim fails the turn before claiming success. No provider may
 silently replace an attachment with its filename, omit it, or describe it as
 consumed when it was not transmitted.

@@ -49,6 +49,9 @@ from branespace.app.services.agents.runs.sequential.execution.host.session_value
     _resolved_model_layout,
     _text_blocks,
 )
+from branespace.app.services.agents.runs.sequential.execution.host.settled_context import (
+    SettledContextHandles,
+)
 from branespace.app.services.agents.runs.sequential.execution.lifecycle.lifecycle_types import (
     SequentialMoveRole,
 )
@@ -218,6 +221,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         self._owner_thread_id, self._lock = get_ident(), RLock()
         self._original_input, self._base_text = original_input, None
         self._transient_text = []
+        self._settled_context = SettledContextHandles()
         self._memory_text, self._memory_move = (), None
         self._memory_recalled = False
         self._operation_active = self._pending_frame = None
@@ -270,14 +274,10 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
 
     def seal_transient_blocks(self, *, operation_ordinal, payload):
         def seal(value):
-            if set(value) != {"blocks", "handle_ordinals"}:
-                raise ValueError
-            texts = _text_blocks(value["blocks"])
             with self._lock:
-                _require_handle_ordinals(
-                    value["handle_ordinals"], count=len(texts), start=len(self._transient_text)
+                self._transient_text.extend(
+                    self._settled_context.transient_blocks(value, len(self._transient_text))
                 )
-                self._transient_text.extend(texts)
             return {}
 
         return self._invoke("seal_transient", operation_ordinal, payload, seal)
@@ -373,6 +373,8 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                         instruction_references=instructions.references,
                         instruction_texts=instructions.text_inputs,
                     )
+                if self._settled_context.handles:
+                    layout = self._settled_context.layout(layout)
             self._callbacks._prepare_model(
                 operation_ordinal=operation_ordinal,
                 payload=value,
@@ -568,6 +570,17 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                     self._unified.stage_result(
                         operation=operation, payload=value, result=result, completed_prefix=prefix
                     )
+            elif self._unified is None and operation in {"computer_execution", "image_generation", "web_search"}:
+                move = prefix[-1]
+                if move.run_id != self.run_id or move.move_type != SequentialMoveRole(operation).move_type:
+                    raise ValueError("function_tool_native_result_move_changed")
+                if operation == "computer_execution":
+                    # The computer result is private until the delivery window opens.
+                    result.observe_delivery(lambda delivered: self._settled_context.record(
+                        operation, ordinal, move, value["request"], delivered
+                    ))
+                else:
+                    self._settled_context.record(operation, ordinal, move, value, result)
             with self._lock:
                 if self._frozen:
                     raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
@@ -779,6 +792,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
         self._memory_text, self._memory_move = (), None
         self._base_text = self._original_input = None
         self._transient_text.clear()
+        self._settled_context.clear()
         self._skill_resources = None
         self._deferred_model = None
         self._deferred_computer = None

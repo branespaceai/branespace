@@ -55,6 +55,7 @@ def handle(request, context):
     result = context.search_bound_web(query='Synthetic selected-storage search')
     if result['answer'] != 'Synthetic native answer':
         raise RuntimeError('unexpected native search response')
+    context.settled_result_context(role='web_search', operation_ordinal=1)
     return {'schema_version': 1, 'output': [{'type': 'text', 'text': 'Search checked.'}]}
 """
 

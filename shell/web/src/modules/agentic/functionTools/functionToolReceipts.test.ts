@@ -90,9 +90,24 @@ test("a reloaded search-only turn shows its verified search instead of zero tool
   expect(disclosure.querySelectorAll("details")).toHaveLength(0);
   expect(elements.history.querySelectorAll("details")).toHaveLength(1);
   expect(disclosure.querySelector("summary button")).toBeNull();
-  expect(summary.textContent).toBe("Tools · 1 succeeded");
+  expect(summary.textContent).toBe("Web search · 1 succeeded");
   expect(root.querySelector("li")?.textContent).toBe("Web search · 1 succeeded");
   expect(root.textContent).not.toContain("0 settled");
+  expect(operations.submit).not.toHaveBeenCalled();
+});
+
+test("a computer-only turn identifies the commands that completed", async () => {
+  const { controls, operations } = fixture();
+  operations.getTurnReceipts.mockResolvedValue({
+    ...receiptPage, knownAttemptCount: 0, knownUnsuccessfulCount: 0,
+    completedWithToolLimitations: false, items: [],
+    nativeToolActivity: [{ kind: "computer_execution", succeeded: 2, unsuccessful: 0, unresolved: 0 }],
+  });
+  controls.reconcile(receiptSession());
+  await settle();
+  const { root, summary } = controls.activityFor(receiptTurn)!;
+  expect(summary.textContent).toBe("Computer actions · 2 completed");
+  expect(root.querySelector("li")?.textContent).toBe("Computer actions · 2 completed");
   expect(operations.submit).not.toHaveBeenCalled();
 });
 
@@ -112,7 +127,7 @@ test("combines native operations and tool receipts without confusing counts or p
   expect(summary.textContent).toBe("Tools · 7 succeeded · 2 unsuccessful");
   expect(root.querySelectorAll("li")).toHaveLength(5);
   expect(root.textContent).toContain("Image generation · 1 succeeded");
-  expect(root.textContent).toContain("Computer actions · 3 succeeded");
+  expect(root.textContent).toContain("Computer actions · 3 completed");
   expect(root.textContent).toContain("File access · 1 succeeded");
   operations.getTurnReceipts.mockResolvedValueOnce({ ...page, items: [], nextAfterSequence: null });
   root.querySelectorAll("button")[2]!.click();
@@ -205,7 +220,7 @@ test("a failed native operation stays visible as unsuccessful", async () => {
   await settle();
   const { root, summary } = controls.activityFor(turn)!;
   expect(root.hidden).toBe(false);
-  expect(summary.textContent).toBe("Tools · 1 unsuccessful");
+  expect(summary.textContent).toBe("Web search · 1 unsuccessful");
   expect(root.querySelector("li")?.textContent).toBe("Web search · 1 unsuccessful");
 });
 

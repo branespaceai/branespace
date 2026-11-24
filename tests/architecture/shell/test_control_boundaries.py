@@ -160,12 +160,13 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             "/api/v1/permission-recovery",
             "/api/v1/permission-recovery/system-gate",
         )
+        # OAuth help can explain provider approval. The control detector checks
+        # approval labels and handlers wherever the Shell defines them.
         forbidden_text_symbols = (
             "prompt permission",
             "recover permission",
             "permission recovery",
             "recovery prompt",
-            "approve permission",
             "approval prompt",
         )
         allowed_permission_grant_audit_diagnostics = (
@@ -326,6 +327,31 @@ class ArchitectureBoundaryTests(unittest.TestCase):
             + recovery_surface_offenders,
             (),
         )
+
+    def test_oauth_consent_explanation_does_not_exempt_permission_controls(self) -> None:
+        path = "host/system/connections/OAuthConnectionSetup.tsx"
+        explanation = "To approve permissions on the service’s page, select a sign-in option."
+        warning = '<UiAlert severity="warning" title="Previous sign-in was not accepted">'
+        notice = f"{warning}{explanation}</UiAlert>"
+
+        def check(source: str) -> None:
+            with patch(__name__ + ".shell_web_source_map", return_value={path: source}):
+                self.test_web_shell_does_not_expose_permission_prompt_or_recovery_controls()
+
+        check("<UiAsyncButton onClick={signIn}>Start sign-in</UiAsyncButton>\n" + notice)
+        for control in (
+            "<UiAsyncButton onClick={apply}>Approve permissions</UiAsyncButton>",
+            f"<UiAsyncButton onClick={{apply}}>{explanation}</UiAsyncButton>",
+            '<button aria-label="Grant permission">Continue</button>',
+            "<MenuItem onSelect={apply}>Grant permission</MenuItem>",
+            'const action = { label: "Approve permissions", run: apply };',
+            "grantPermission(request);",
+        ):
+            with (
+                self.subTest(control=control),
+                self.assertRaisesRegex(AssertionError, re.escape(path)),
+            ):
+                check(notice + "\n" + control)
 
     def test_plugin_managers_are_external_and_memory_action_custody_stays_in_host(self):
         sources = shell_web_source_map()

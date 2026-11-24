@@ -77,24 +77,10 @@ describe("agentic conversation feedback", () => {
 
     renderAuthorityProfileRepairRequired(elements);
 
-    expect(elements.runDetailsSummary.textContent).toBe(
-      "Run profile repair required",
-    );
-    expect(elements.authorityHeading.textContent).toBe(
-      "Run profile needs repair",
-    );
-    expect(elements.authorityStatus.textContent).toContain(
-      "current plugin and runtime bindings",
-    );
-    expect(elements.authorityGuidance.textContent).toContain(
-      "System → Profiles",
-    );
-    expect(elements.authorityGuidance.textContent).toContain(
-      "choose the intended current bindings",
-    );
-    expect(elements.authorityGuidance.textContent).not.toContain(
-      "Core could not inspect authorization",
-    );
+    const issue = elements.profileLoadNotice.element;
+    expect(issue.textContent).toContain("Run profile needs repair");
+    expect(issue.querySelector("a")?.textContent).toBe("Settings → Profiles");
+    expect(elements.runDetails.hidden).toBe(true);
     expect(elements.authorize.hidden).toBe(true);
     expect(elements.revoke.hidden).toBe(true);
 
@@ -103,6 +89,7 @@ describe("agentic conversation feedback", () => {
       "The Core projection is unavailable or invalid.",
     );
 
+    expect(issue.querySelector(".agentic-profile-issue")).toBeNull();
     expect(elements.runDetailsSummary.textContent).toBe(
       "Authorization unavailable",
     );

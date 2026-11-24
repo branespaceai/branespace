@@ -4,6 +4,7 @@ from branespace.kernel.domain.extensions.plugins import (
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PLUGIN_EVENT_SOURCE,
+    PLUGIN_UNINSTALLED_EVENT_TYPE,
     PluginLifecycleValidationError,
     validate_lifecycle_identifier,
 )
@@ -15,6 +16,21 @@ ACTIVATION_EVENT_TYPES = (
     PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
     PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
 )
+
+ACTIVATION_HISTORY_EVENT_TYPES = (*ACTIVATION_EVENT_TYPES, PLUGIN_UNINSTALLED_EVENT_TYPE)
+
+
+def latest_installed_activation_events(events, wanted):
+    """Backfill legacy rows only from events in the current installation."""
+    latest = {}
+    for event in events:
+        if event.event_type == PLUGIN_UNINSTALLED_EVENT_TYPE and event.source == PLUGIN_EVENT_SOURCE:
+            latest.pop(validate_lifecycle_identifier("plugin_id", event.payload.get("plugin_id")), None)
+            continue
+        plugin_id = activation_plugin_id(event)
+        if plugin_id in wanted:
+            latest[plugin_id] = event
+    return latest
 
 
 def current_activation_fact(lifecycle, event, *, event_id, event_sequence, complete):

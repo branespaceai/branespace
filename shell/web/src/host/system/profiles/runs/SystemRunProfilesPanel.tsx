@@ -1,4 +1,5 @@
 import { ProfileDetails, profileStatus, familyLabel, familyDefaultLabel } from "./RunProfileDetails";
+import { createToolProfileAvailability, type ToolProfileAccess } from "./toolProfileAvailability";
 export { ProfileDetails, familyLabel, familyDefaultLabel } from "./RunProfileDetails";
 import { Badge, Button } from "@brane-uikit";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack, type JSX } from "solid-js";
@@ -20,13 +21,14 @@ import {
 import { ProfileIconAction } from "../configuration/ProfileControls";
 import type { ProfileAccessReview } from "../../../permissions/profileAccessReview";
 import { SystemRunProfileEditor } from "./SystemRunProfileEditor";
-import type { NativeToolBindings } from "../configuration/NativeToolFields";
+import type { NativeToolBindings } from "../nativeTools/NativeToolFields";
 import { UiAlert, UiAsyncButton, UiTooltip } from "../../../ui/UiPrimitives";
 import type {
   FunctionToolProfile,
   AgentToolSelection,
 } from "../../../../contracts/functionTools/functionTools";
 import { withDeadline } from "../../../../composition/lifecycle";
+import type { RemoteTarget } from "../../../../contracts/connections/remoteTools";
 import type { FunctionToolCatalogReadinessError } from "../../../../contracts/functionTools/functionToolGrants";
 import type {
   FunctionToolProfileServices,
@@ -71,6 +73,7 @@ export interface SetupProfileRequest {
   readonly expectedRevision: string;
   readonly family: RoutingTargetFamily | "profile.routing.preset.v1";
   readonly mode: "edit" | "permissions";
+  readonly toolConnection?: RemoteTarget;
 }
 
 export interface RunProfileDetailsRequest {
@@ -87,6 +90,7 @@ interface SystemRunProfilesPanelProps extends SystemProfilesControllerProps {
   readonly onCreateRouter?: (name: string) => void;
   readonly createRequest?: { readonly id: number; readonly family: Exclude<ProfileRunType, "routing">; readonly name: string };
   readonly detailsRequest?: RunProfileDetailsRequest;
+  readonly externalReviewOpen?: boolean;
   readonly setupProfileRequest?: SetupProfileRequest;
   readonly onSetupProfileClose?: () => void;
   readonly onDetailsClose?: (profileChanged?: boolean) => void;
@@ -113,6 +117,14 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
   const [grantBusy, setGrantBusy] = createSignal(false);
   const [detailsNavigation, setDetailsNavigation] = createSignal<RunProfileDetailsRequest>();
   const [reviewAfterSave, setReviewAfterSave] = createSignal(false);
+  const [checkAccessOnOpen, setCheckAccessOnOpen] = createSignal(false);
+  const checkedAccess = createToolProfileAvailability({
+    get profiles() { return props.functionProfiles.error() ? [] : props.functionProfiles.presets(); },
+    get operations() { return props.functionTools?.grants; },
+    get controls() { return props.runControls; },
+    get paused() { return props.functionProfiles.loading() || !!detailsProfile() || !!editor() || !!props.externalReviewOpen; },
+  });
+  const toolAccess = (profile: RunProfile) => profile.family === "function-tools" ? checkedAccess(profile.preset) : undefined;
   let destinationProfileChanged = false;
   const [grantActionHost, setGrantActionHost] = createSignal<HTMLElement>();
   let detailsAccessReview: ProfileAccessReview | undefined;
@@ -155,7 +167,8 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
             (profile.family === "sequential" && (profile.preset.family !== request.family || profile.preset.availability !== "available"))) {
           setSetupError("This profile changed. Return to setup to inspect its current saved revision."); return;
         }
-        if (request.mode === "edit") openEdit(profile); else setDetailsProfile(profile);
+        if (request.mode === "edit") openEdit(profile, undefined, request.toolConnection ? "tools" : undefined);
+        else setDetailsProfile(profile);
       }).catch(() => {
         if (generation === setupGeneration) setSetupError("The saved profile could not be read. Reconnect or return to setup to try again.");
       }).finally(() => { pending.abort(); if (generation === setupGeneration) setSetupLoading(false); });
@@ -168,7 +181,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
     props.onSetupProfileClose?.();
   }
   const hasParentNavigation = () => !!detailsNavigation() || !!setupNavigation();
-  const returnLabel = () => setupNavigation() ? "Back to setup" : "Back to router";
+  const returnLabel = () => setupNavigation()?.toolConnection ? "Back to connection" : setupNavigation() ? "Back to setup" : "Back to router";
   createEffect(() => {
     const request = props.createRequest;
     if (!request) return;
@@ -198,6 +211,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
     detailsAccessReview = undefined;
     setDetailsProfile(undefined);
     setReviewAfterSave(false);
+    setCheckAccessOnOpen(false);
     if (setupNavigation()) closeSetup();
     else if (detailsNavigation()) { setDetailsNavigation(undefined); props.onDetailsClose?.(destinationProfileChanged); }
     else restoreOrigin();
@@ -221,7 +235,11 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
   });
 
   function rememberOrigin(event?: MouseEvent) {
-    dialogOrigin = event?.currentTarget as HTMLElement | undefined;
+    const target = event?.currentTarget as HTMLElement | undefined;
+    // The status action can disappear once the profile becomes available.
+    dialogOrigin = target?.closest(".profile-inventory__status-action")
+      ? target.closest("td")?.querySelector<HTMLElement>(".profile-availability") ?? target
+      : target;
   }
 
   function restoreOrigin() {
@@ -287,7 +305,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
   function resetEditor() {
     controller.setCompositionDisplayName("");
     controller.setModelOptions([]);
-    controller.setSequentialOptions(undefined);
+    controller.invalidateSequentialOptions();
     controller.setMemoryMode("disabled");
     controller.setMemoryScopeId("default");
     clearErrors();
@@ -392,7 +410,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
     if (functionEditorBusy()) return;
     clearErrors();
     const state = editor();
-    if (state?.mode === "edit" && state.initialStep === "tools") {
+    if (state?.mode === "edit" && state.initialStep === "tools" && !setupNavigation()?.toolConnection) {
       setEditor(undefined); setDetailsProfile(state.profile);
     } else closeEditor();
   }
@@ -566,6 +584,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                   {(profile) => (
                     <RunProfileRow
                       profile={profile}
+                      toolAccess={toolAccess(profile)}
                       busy={
                         controller.busyPresetId() !== undefined ||
                         props.functionProfiles.busy()
@@ -575,11 +594,13 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                           ? props.functionTools?.profiles !== undefined
                           : props.operations !== undefined
                       }
-                      onDetails={(event) => {
+                      onDetails={(event, checkAccess = false) => {
                         rememberOrigin(event);
                         clearErrors();
+                        setCheckAccessOnOpen(checkAccess);
                         setDetailsProfile(profile);
                       }}
+                      onReviewTools={event => openEdit(profile, event, "tools")}
                       onEdit={(event) => openEdit(profile, event)}
                       onDebug={props.agentDebugger && profile.family !== "model-only" ? (event) => {
                         rememberOrigin(event);
@@ -674,6 +695,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                 <FunctionToolProfileEditor
                   preset={functionPreset(state())}
                   initialStep={editorInitialStep(state())}
+                  toolConnection={setupNavigation()?.toolConnection}
                   reviewPermissionsAfterSave={editorInitialStep(state()) === "tools" || !!setupNavigation()}
                   services={props.functionTools}
                   nativeToolOperations={props.operations}
@@ -716,6 +738,9 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
             >
               <ProfileDetails
                 profile={profile()}
+                toolAccess={toolAccess(profile())}
+                checkAccessOnOpen={checkAccessOnOpen()}
+                profileReasoning={props.operations?.profileReasoning}
                 agenticHost={props.agenticHost}
                 functionTools={props.functionTools?.profiles}
                 grants={props.functionTools?.grants}
@@ -724,7 +749,7 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                 onOpenConnectionTools={props.onOpenConnectionTools ? target => { if (setupNavigation()) setDetailsProfile(undefined); else closeDetails(); props.onOpenConnectionTools?.(target); } : undefined}
                 onGrantBusyChange={setGrantBusy}
                 onAccessReview={detailsNavigation() ? reportAccess : undefined}
-                basicInputScope={setupNavigation() ? "text" : undefined}
+                basicInputScope={setupNavigation() && !setupNavigation()?.toolConnection ? "text" : undefined}
                 reviewAfterSave={reviewAfterSave()}
                 grantActionHost={grantActionHost()}
                 onReturn={closeDetails}
@@ -796,16 +821,18 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
 
 function RunProfileRow(props: {
   readonly profile: RunProfile;
+  readonly toolAccess?: ToolProfileAccess;
   readonly busy: boolean;
   readonly mutable: boolean;
-  readonly onDetails: (event: MouseEvent) => void;
+  readonly onDetails: (event: MouseEvent, checkAccess?: boolean) => void;
+  readonly onReviewTools: (event: MouseEvent) => void;
   readonly onEdit: (event: MouseEvent) => void;
   readonly onDebug?: (event: MouseEvent) => void;
   readonly onDefault: () => void;
   readonly onDelete: (event: MouseEvent) => void;
 }) {
   const profile = () => props.profile;
-  const status = () => profileStatus(profile());
+  const status = () => profileStatus(profile(), props.toolAccess);
   return <tr data-profile-id={profile().preset.presetId}>
     <th scope="row"><strong class="profile-inventory__name">{profile().preset.displayName}</strong>
       <span class="profile-inventory__secondary">{familyLabel(profile().family)}</span>
@@ -814,9 +841,16 @@ function RunProfileRow(props: {
     <td><span class="profile-provider-model">{providerDisplayName(profile().preset.modelProviderId, profile().preset.modelProviderPluginId)} <code>({profile().preset.modelId})</code></span></td>
     <td><UiTooltip label={status().help ?? status().message!}>{id =>
       <Badge class="br-badge profile-availability" data-status={status().state}
-        data-tone={status().state === "available" ? "success" : status().state === "saved" ? "neutral" : status().state === "unavailable" ? "danger" : "warning"}
+        data-tone={status().state === "available" ? "success" : ["checking", "on_demand"].includes(status().state) ? "neutral" : status().state === "unavailable" ? "danger" : "warning"}
         aria-describedby={id} tabIndex={0}>{status().label}</Badge>
-    }</UiTooltip></td>
+    }</UiTooltip>
+      <Show when={status().caption}>{caption => <span class="profile-inventory__secondary">{caption()}</span>}</Show>
+      <Show when={status().action}>{label =>
+        <Button variant="quiet" class="profile-inventory__status-action" disabled={props.busy}
+          aria-label={`${label()} for ${profile().preset.displayName}`}
+          onClick={event => status().state === "tools_changed" ? props.onReviewTools(event) : props.onDetails(event, true)}>{label()}</Button>
+      }</Show>
+    </td>
     <td><Show when={profile().isDefault} fallback={<span class="system-muted">—</span>}>
       <UiTooltip label={familyDefaultLabel(profile().family)}>{id =>
         <Badge class="br-badge profile-default-badge" aria-describedby={id} tabIndex={0}>Default</Badge>

@@ -4,6 +4,7 @@ import { Show, createSignal, onCleanup } from "solid-js";
 import { render } from "solid-js/web";
 import { redeemStorageSetupAuthority } from "../../../bridge/onboarding/storageSetupAuthority";
 import { createStorageSetupOperations } from "../../../bridge/onboarding/storageSetupClient";
+import { readCssSource } from "../../../styles/foundation/cssSource.test.fixture";
 import { StorageSetup } from "./StorageSetup";
 import type { StorageSetupChoice, StorageSetupSnapshot } from "../../../contracts/onboarding/storageSetup";
 import { blank, button, deferred, disposers, input, localChoice, managed, mount, operations, personal, personalPostgresql, prepared, type } from "./storageSetupFixtures";
@@ -122,17 +123,30 @@ describe("native database setup", () => {
     const api = operations(); const choice = await connectionStep(api);
     const pending = deferred<StorageSetupSnapshot>(); api.testConnection.mockReturnValue(pending.promise);
     const store = vi.spyOn(Storage.prototype, "setItem");
-    expect(button("Test connection").type).toBe("button");
+    const style = document.createElement("style");
+    // jsdom computes these declarations only outside their CSS cascade layer.
+    style.textContent = readCssSource("foundation/ui-primitives.css")
+      .replace("@layer br.layout {", "").replace(/}\s*$/, "");
+    document.body.append(style);
+    const testButton = button("Test connection");
+    const spinner = testButton.querySelector<HTMLElement>(".ui-async-button__spinner");
+    expect(testButton.type).toBe("button");
+    expect(spinner?.hidden).toBe(true);
     expect(button("Next: Review").type).toBe("submit");
     type("Runtime account password", "synthetic-runtime"); type("Migration account password", "synthetic-operator");
-    button("Test connection").click();
+    testButton.click();
     expect(input("Runtime account password").value).toBe("synthetic-runtime");
     expect(api.testConnection).toHaveBeenCalledExactlyOnceWith(choice, personalPostgresql.destination,
       { runtime: "synthetic-runtime", operator: "synthetic-operator" }, expect.any(String));
-    expect(button("Test connection").disabled).toBe(true); expect(button("Next: Review").disabled).toBe(true);
+    expect(testButton.disabled).toBe(true); expect(button("Next: Review").disabled).toBe(true);
+    expect(testButton.getAttribute("aria-busy")).toBe("true");
+    expect(spinner?.hidden).toBe(false);
+    expect(getComputedStyle(testButton).position).toBe("relative");
     const id = api.testConnection.mock.calls[0][3];
     pending.resolve({ ...blank, operation: { state: "completed", error_code: null, connection_test_id: id } });
     await vi.waitFor(() => expect(document.body.textContent).toContain("Connection test passed"));
+    expect(spinner?.hidden).toBe(true);
+    expect(testButton.getAttribute("aria-busy")).toBe("false");
     expect(store).not.toHaveBeenCalled(); expect(api.prepare).not.toHaveBeenCalled(); expect(api.create).not.toHaveBeenCalled();
     type("Database host", "changed.example.test");
     expect(document.body.textContent).not.toContain("Connection test passed");
@@ -609,8 +623,13 @@ describe("native database setup", () => {
     const api = operations({ ...blank, state: "recovery_required", recovery });
     api.maintain.mockResolvedValue({ ...blank, state: "personal_ready", recovery: { ...recovery, binding_digest: "b".repeat(64) } });
     mount(api); await vi.waitFor(() => expect(button("Review storage maintenance…")).toBeTruthy());
-    expect(api.maintain).not.toHaveBeenCalled(); button("Review storage maintenance…").click(); button("Apply storage update").click();
+    expect(() => button("Apply storage update")).toThrow();
+    button("Review storage maintenance…").click();
+    button("Cancel").click();
+    expect(api.maintain).not.toHaveBeenCalled();
+    button("Review storage maintenance…").click(); button("Apply storage update").click();
     await vi.waitFor(() => expect(api.maintain).toHaveBeenCalledExactlyOnceWith("a".repeat(64)));
+    expect(() => button("Review storage maintenance…")).toThrow();
     expect(api.continueToCore).not.toHaveBeenCalled(); button("Open Branespace").click();
     await vi.waitFor(() => expect(api.continueToCore).toHaveBeenCalledExactlyOnceWith({ expected_binding_digest: "b".repeat(64) }));
     expect(api.create).not.toHaveBeenCalled();

@@ -90,6 +90,7 @@ def prepare_conversation_request(
         release_revision=activation.runtime_artifact_revision,
         vault=vault,
         streaming=activity_sink is not None,
+        reasoning_effort=owner.reasoning_effort,
         discovery=(None if runtime._publication_metadata is None else
                    runtime._publication_metadata.model_fact_discovery()),
     )
@@ -103,6 +104,7 @@ def prepare_conversation_request(
 
     def summary_factory():
         summary = BoundSummaryModel(
+            reasoning_effort=owner.reasoning_effort,
             home=home,
             roots=roots,
             runtime=runtime,

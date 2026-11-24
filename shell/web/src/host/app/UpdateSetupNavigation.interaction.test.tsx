@@ -106,7 +106,7 @@ describe("update setup navigation", () => {
     expect(captured.modules!.moduleRequest).toMatchObject({ pluginId: "updated.provider" });
     (captured.modules!.onRequestRestoreFocus as () => void)(); await tick(); await tick();
     expect(inspectUpdateSetup).toHaveBeenCalledTimes(2);
-    expect(document.body.textContent).toContain("Settings need review");
+    expect(document.body.textContent).toContain("Check the settings this module will use.");
     expect(document.body.textContent).not.toContain("Setup is ready");
   });
   test("a profile's module-settings detour returns to the profile before completing the setup step", async () => {

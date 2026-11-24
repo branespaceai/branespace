@@ -328,7 +328,7 @@ class OAuthWebSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             "host_generation_id": self.host_generation,
         }
         self.endpoint = AppOAuthCallbackEndpoint(
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=self.captured_provider(),
             app_home=self.home,
             plugin_source_roots=self.roots,
             mounted_runtime=self.commands._mounted,

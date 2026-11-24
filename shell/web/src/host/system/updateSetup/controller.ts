@@ -4,12 +4,21 @@ import type { RunRequestControlsSource } from "../../../contracts/agents/runRequ
 import type { UpdatePermissionEntry, UpdateSetupItem, UpdateSetupOperations, UpdateSetupSnapshot } from "../../../contracts/plugins/updateSetup";
 import { readUpdateScope, updatePluginIds, updateScopeKey, writeUpdateScope } from "./scopePreference";
 import { createUpdatePermissionsController } from "./permissionsController";
+import { affectedIndexes, indexCheckFailed, type UpdateIndexes } from "./rebuildReview";
+import type { ProfileRenewalServices } from "./profileRenewal";
+import type { SettingsRenewalServices } from "./settingsRenewal";
+import type { ConnectionRenewalServices } from "./connectionRenewal";
+import type { IndexEntry } from "../../indexing/controller";
 
 /** Presentation only. Every completion check comes from the existing owners. */
 export function createUpdateSetupController(options: {
   operations(): UpdateSetupOperations | undefined;
   preferenceScope?(): string | undefined;
   controls(): RunRequestControlsSource | undefined;
+  renewalServices?(): ProfileRenewalServices | undefined;
+  settingsServices?(): SettingsRenewalServices | undefined;
+  connectionServices?(): ConnectionRenewalServices | undefined;
+  indexes?: UpdateIndexes;
   enabled(): boolean;
   focus(): { sessionId: string; turnId?: string } | undefined;
   onOpen(item: UpdateSetupItem): Promise<void>;
@@ -18,6 +27,9 @@ export function createUpdateSetupController(options: {
   // before observing it so unrelated status updates cannot restart this read.
   const inspectionOperations = createMemo(options.operations);
   const runControls = createMemo(options.controls);
+  const renewalServices = createMemo(() => options.renewalServices?.());
+  const settingsServices = createMemo(() => options.settingsServices?.());
+  const connectionServices = createMemo(() => options.connectionServices?.());
   const enabled = createMemo(options.enabled);
   const preferenceKey = createMemo(() => {
     try { return updateScopeKey(options.preferenceScope?.()); }
@@ -28,11 +40,11 @@ export function createUpdateSetupController(options: {
   const [busy, setBusy] = createSignal(false);
   const [snapshot, setSnapshot] = createSignal<UpdateSetupSnapshot>();
   const [error, setError] = createSignal<string>();
-  const [selectedKey, setSelectedKey] = createSignal<string>();
   const [scope, setScope] = createSignal<"update" | "all" | "choose">("choose");
   const [updatedPluginIds, setUpdatedPluginIds] = createSignal<readonly string[]>([]);
   const [rememberedIds, setRememberedIds] = createSignal<readonly string[]>(readUpdateScope(preferenceKey()));
   const hasPendingUpdate = createMemo(() => rememberedIds().length > 0);
+  const deferredIndexTargets = new Map<string, string | null>();
   let rememberedKey = preferenceKey();
   let rememberedOperations = inspectionOperations();
   let hintRevision = 0;
@@ -45,9 +57,16 @@ export function createUpdateSetupController(options: {
   const unavailable = createMemo(() => (snapshot()?.items ?? [])
     .filter(item => item.state === "unavailable").sort((a, b) => stage(a) - stage(b)));
   const pending = createMemo(() => [...needsReview(), ...unavailable()]);
-  const selected = createMemo(() => pending().find(item => key(item) === selectedKey()) ?? pending()[0]);
+  const pendingIndexes = createMemo(() => options.indexes && snapshot() ? affectedIndexes(options.indexes, snapshot()!.items,
+    scope() === "update" ? updatedPluginIds() : undefined) : []);
+  const indexCheckIncomplete = createMemo(() => !!options.indexes && !!snapshot() && indexCheckFailed(options.indexes, snapshot()!.items,
+    scope() === "update" ? updatedPluginIds() : undefined));
   const permissions = createUpdatePermissionsController({
     operations: () => inspectionOperations()?.permissions,
+    renewalServices,
+    settingsServices,
+    connectionServices,
+    indexes: options.indexes,
     enabled: () => opened() && enabled() && scope() !== "choose",
     async context(signal) {
       const ids = scope() === "update" ? [...updatedPluginIds()] : undefined;
@@ -59,7 +78,7 @@ export function createUpdateSetupController(options: {
     },
   });
 
-  async function refresh(hideIfReady = false) {
+  async function refresh(hideIfReady = false, openCombined = false) {
     if (disposed) return;
     syncNamespace();
     const current = ++generation;
@@ -79,6 +98,12 @@ export function createUpdateSetupController(options: {
     const currentRequest = () => !disposed && opened() && generation === current &&
       operations === inspectionOperations() && keyAtStart === preferenceKey() && controls === runControls() && enabled() && !active.signal.aborted;
     try {
+      if (openCombined && ids && operations.permissions) {
+        await permissions.startReview();
+        if (!currentRequest() || permissions.phase() !== "review" || permissions.indexReadFailed() || permissions.rebuilds().length ||
+          !permissions.review()?.entries.every(row => row.state === "ready")) return;
+        // Confirm completion through the normal readiness owner before retiring the update hint.
+      }
       // Missing controls prevent an exact Agent review, but must not hide
       // independently inspectable settings and Basic profiles.
       const saved = controls ? await withDeadline(controls.refresh({ signal: active.signal }), 8_000, "Read Run controls").catch(() => undefined) : undefined;
@@ -89,14 +114,24 @@ export function createUpdateSetupController(options: {
         focus: options.focus(), signal: active.signal,
       }), 30_000, "Check update setup");
       if (!currentRequest()) return;
+      // Readiness covers permissions and settings. A declined rebuild must still be resumable.
+      const indexes = options.indexes;
+      if (indexes && result.complete && !openCombined) {
+        await withDeadline(indexes.refreshForReview(), 30_000, "Check affected indexes");
+        if (!currentRequest()) return;
+      }
       setSnapshot(result);
-      if (result.complete && ids && hintAtStart === hintRevision) {
+      const indexWork = pendingIndexes().length || indexCheckIncomplete();
+      if (result.complete && !indexWork && ids && hintAtStart === hintRevision) {
+        deferredIndexTargets.clear();
         // Clear only this confirmed hint, preserving any other window's IDs.
         const remaining = updatePluginIds([...new Set([...rememberedIds(), ...readUpdateScope(keyAtStart)])]
           .filter(id => !ids.includes(id)));
         setRememberedIds(remaining); writeUpdateScope(keyAtStart, remaining);
       }
-      if (hideIfReady && result.complete && !hasPendingUpdate()) setOpened(false);
+      if (hideIfReady && result.complete && !indexWork && !hasPendingUpdate()) {
+        permissions.close(); setOpened(false);
+      }
     } catch {
       active.abort();
       if (!disposed && opened() && generation === current && keyAtStart === preferenceKey()
@@ -111,10 +146,10 @@ export function createUpdateSetupController(options: {
   function syncNamespace() {
     const nextKey = preferenceKey(), nextOperations = inspectionOperations();
     if (rememberedKey === nextKey && (nextKey !== undefined || rememberedOperations === nextOperations)) return;
+    deferredIndexTargets.clear();
     rememberedKey = nextKey; rememberedOperations = nextOperations; hintRevision += 1;
     const ids = readUpdateScope(nextKey);
     setRememberedIds(ids); setUpdatedPluginIds(ids); setScope(ids.length ? "update" : "choose");
-    setSelectedKey(undefined);
   }
   function rememberUpdate(ids: readonly string[]) {
     if (disposed) return false;
@@ -138,25 +173,31 @@ export function createUpdateSetupController(options: {
     viewRevision += 1;
     setUpdatedPluginIds([...rememberedIds()]);
     setScope(rememberedIds().length ? "update" : "choose");
-    setSelectedKey(undefined); setOpened(true);
-    void refresh(hideIfReady);
+    setOpened(true);
+    void refresh(hideIfReady, true);
   }
   function openAll() {
     if (disposed) return;
     if (!permissions.close()) return;
     viewRevision += 1;
     syncNamespace(); setScope("all"); setUpdatedPluginIds([]);
-    setSelectedKey(undefined); setOpened(true); void refresh();
+    setOpened(true); void refresh();
   }
   function close() {
+    const rows = permissions.opened() ? permissions.rebuilds().map(row => row.entry) : pendingIndexes();
     if (!permissions.close()) return;
+    if (scope() === "update" && hasPendingUpdate()) {
+      for (const entry of rows) deferredIndexTargets.set(entry.id, entry.targetKey);
+    }
     viewRevision += 1;
     generation += 1; request?.abort(); request = undefined;
     setOpened(false); setSnapshot(undefined); setError(undefined); setBusy(false);
   }
-  async function review() {
-    const item = selected();
-    if (disposed || !item || busy() || navigating() || !enabled() || !canReview(item)) return;
+  function coversIndexReview(entry: IndexEntry) {
+    return opened() || hasPendingUpdate() && !!entry.targetKey && deferredIndexTargets.get(entry.id) === entry.targetKey;
+  }
+  async function review(item: UpdateSetupItem) {
+    if (disposed || !pending().includes(item) || busy() || navigating() || !enabled() || !canReview(item)) return;
     setNavigating(true); setError(undefined);
     const navigationView = viewRevision;
     const navigationKey = preferenceKey(), navigationOperations = inspectionOperations();
@@ -169,23 +210,38 @@ export function createUpdateSetupController(options: {
         // Closing, saving or allowing in a child is not proof of readiness.
         if (opened() && viewRevision === navigationView && navigationKey === preferenceKey()
           && (navigationKey !== undefined || navigationOperations === inspectionOperations())) {
-          await refresh();
+          await refresh(false, scope() === "update");
           if (navigationFailed && opened()) setError("This setup step could not be opened. Refresh and try again.");
         }
       }
     }
   }
   function backFromPermissions() { if (permissions.close()) void refresh(); }
+  async function finishReview() {
+    // Only a fresh inspection can retire the persisted update hint.
+    const revision = viewRevision;
+    if (permissions.busy() || busy()) return;
+    await refresh();
+    if (viewRevision === revision) {
+      if (error()) permissions.close();
+      else close();
+    }
+  }
   async function reviewPermissionAttention(entry: UpdatePermissionEntry) {
+    const revision = viewRevision;
     if (!permissions.close()) return;
     await refresh();
+    if (viewRevision !== revision || !opened()) return;
     const target = entry.target;
     const item = pending().find(item => item.ownerKind === entry.ownerKind &&
       item.target.profileId === target.profileId && item.target.pluginId === target.pluginId &&
-      item.target.connectionId === target.connectionId && item.target.sourcePluginId === target.sourcePluginId);
-    if (item) { setSelectedKey(key(item)); await review(); }
+      item.target.profileRevision === target.profileRevision && item.target.family === target.family &&
+      item.target.connectionId === target.connectionId && item.target.connectionTypeId === target.connectionTypeId &&
+      item.target.sourcePluginId === target.sourcePluginId);
+    if (item) await review(item);
+    else if (snapshot() && !snapshot()!.complete) await permissions.startReview();
   }
-  createEffect(on([inspectionOperations, runControls, enabled, preferenceKey], () => {
+  createEffect(on([inspectionOperations, runControls, renewalServices, settingsServices, connectionServices, enabled, preferenceKey], () => {
     permissions.invalidate();
     syncNamespace();
     generation += 1; request?.abort(); request = undefined;
@@ -193,14 +249,12 @@ export function createUpdateSetupController(options: {
     if (opened() && !navigating()) void refresh();
   }, { defer: true }));
   onCleanup(() => { disposed = true; generation += 1; request?.abort(); });
-  return { opened, navigating, busy, snapshot, error, pending, needsReview, unavailable, selected,
+  return { opened, navigating, busy, snapshot, error, pending, needsReview, unavailable, pendingIndexes, indexCheckIncomplete,
     scope, updatedPluginIds, hasPendingUpdate, rememberUpdate, open, openAll,
     chooseUpdate: (ids: readonly string[]) => openUpdate(ids, false), close, refresh, review,
-    permissions, backFromPermissions, reviewPermissionAttention,
-    select: (item: UpdateSetupItem) => setSelectedKey(key(item)) };
+    permissions, backFromPermissions, finishReview, reviewPermissionAttention, coversIndexReview };
 }
 
-const key = (item: UpdateSetupItem) => `${item.ownerKind}:${item.ownerId}`;
 function stage(item: UpdateSetupItem): number {
   if (item.ownerKind === "plugin_settings") return 0;
   if (item.ownerKind === "connection") return 1;

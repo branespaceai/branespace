@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 from branespace.surfaces.http.features.governance.connections.contracts import (
@@ -23,12 +23,21 @@ class ConnectionCreateRequest(BaseModel):
     secret_refs: dict[str, str]
 
 
+class ConnectionDefinitionReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    saved_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    current_digest: str = Field(pattern=r"^sha256:[0-9a-f]{64}$")
+    updated_at: str = Field(min_length=1, max_length=40)
+
+
 class ConnectionUpdateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     display_name: str
     settings: dict[str, Any]
     secret_refs: dict[str, str]
+    definition_review: ConnectionDefinitionReviewRequest | None = None
 
 
 class ConnectionDefaultSetRequest(BaseModel):

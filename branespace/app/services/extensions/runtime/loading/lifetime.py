@@ -9,16 +9,24 @@ from branespace.app.runtime.storage.selection import (
 
 
 @contextmanager
+def runtime_result_handoff(runtime, *, owned: bool):
+    """The returned preparation takes custody only if construction succeeds."""
+    try:
+        yield
+    except BaseException as error:
+        if owned and runtime is not None:
+            close_selected_storage(runtime, error=error)
+        raise
+
+
+@contextmanager
 def runtime_result_scope(runtime, *, owned: bool, preserve_result=None):
     """Close only a runtime created for this operation, after its consumers settle."""
     if runtime is None or not owned:
         yield runtime
         return
-    try:
+    with runtime_result_handoff(runtime, owned=True):
         yield runtime
-    except BaseException as error:
-        close_selected_storage(runtime, error=error)
-        raise
     try:
         runtime.close()
     except Exception:

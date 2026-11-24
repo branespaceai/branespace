@@ -5,6 +5,7 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     PLUGIN_DISABLE_COMMAND,
     PLUGIN_ENABLE_COMMAND,
     PLUGIN_INSTALL_COMMAND,
+    PLUGIN_UNINSTALL_COMMAND,
     PluginActivationCommandError,
     PluginInstallError,
     PluginLifecycleChangeError,
@@ -13,6 +14,7 @@ from branespace.app.services.extensions.management.lifecycle.commands import (
     disable_plugin,
     enable_plugin,
     install_plugin,
+    uninstall_plugin,
 )
 from branespace.app.services.extensions.management.lifecycle.dtos import (
     PluginActivationCommandResult,
@@ -37,6 +39,7 @@ __all__ = [
     "PLUGIN_DISABLE_COMMAND",
     "PLUGIN_ENABLE_COMMAND",
     "PLUGIN_INSTALL_COMMAND",
+    "PLUGIN_UNINSTALL_COMMAND",
     "PluginActivationCommandError",
     "PluginActivationCommandResult",
     "PluginInstallError",
@@ -56,6 +59,7 @@ __all__ = [
     "disable_plugin",
     "enable_plugin",
     "install_plugin",
+    "uninstall_plugin",
     "list_plugins",
     "preflight_plugins",
 ]

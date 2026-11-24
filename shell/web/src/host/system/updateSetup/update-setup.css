@@ -3,15 +3,19 @@
   .update-setup h3, .update-setup h4, .update-setup p { margin: 0; }
   .update-setup__hint, .update-setup__state { color: var(--br-text-muted); font-size: .85rem; }
   .update-setup__steps { display: grid; gap: .5rem; list-style: none; padding: 0; margin: 0; }
-  .update-setup__step { width: 100%; justify-content: flex-start; text-align: start; gap: .75rem; white-space: normal; }
-  .update-setup__step[aria-current="step"] { background: var(--br-surface); outline: 1px solid var(--br-border); }
-  .update-setup__step strong, .update-setup__state { display: block; }
-  .update-setup__number { flex-shrink: 0; border: 1px solid var(--br-border); border-radius: 50%; padding: .2rem .6rem; }
+  .update-setup__row { display: flex; align-items: center; justify-content: space-between; gap: .75rem 1.25rem; flex-wrap: wrap; padding: .8rem 1rem; background: var(--br-surface); border: 1px solid var(--br-border); border-radius: var(--br-radius-control); }
+  .update-setup__row > div { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+  .update-setup__row p { margin-top: .2rem; color: var(--br-text-secondary); font-size: .85rem; }
+  .update-setup__state { display: block; }
+  .update-setup__permissions { display: grid; gap: .25rem; }
   .update-setup__group { display: grid; gap: .75rem; }
+  .update-setup__rebuilds { display: grid; gap: .5rem; }
+  .update-setup__rebuild { display: grid; gap: .35rem; padding: .65rem; border: 1px solid var(--br-border); border-radius: var(--br-radius-control); overflow-wrap: anywhere; }
+  .update-setup__rebuild p { color: var(--br-text-secondary); font-size: .85rem; }
   .update-setup__unavailable { border-block-start: 1px solid var(--br-border); padding-block-start: 1rem; }
-  .update-setup__detail { display: grid; gap: .5rem; border-block-start: 1px solid var(--br-border); padding-block-start: 1rem; }
   .update-setup__actions, .update-setup__primary-actions { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; }
   .update-setup__actions { width: 100%; justify-content: space-between; }
+  .update-setup__primary-actions { margin-inline-start: auto; }
   .update-setup__permission-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
   .update-setup--permissions { gap: .65rem; }
   .update-setup__permission-summary { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .25rem 1rem; }
@@ -39,6 +43,9 @@
   .update-setup__permission-status[data-status="active"] { color: var(--br-text-muted); }
   .update-setup__permission-status[data-status="revoked"] { color: var(--br-warning); }
   .update-setup__permission-table .update-setup__permission-info { padding: .3rem .4rem; text-align: end; }
+  .update-setup__connection-settings { display: grid; gap: .4rem; margin: 0; }
+  .update-setup__connection-settings dt { color: var(--br-text-muted); }
+  .update-setup__connection-settings dd { margin: 0; }
 
   @media (max-width: 760px) {
     .update-setup__permission-table, .update-setup__permission-table tbody { display: block; }
@@ -47,6 +54,8 @@
     .update-setup__permission-owner-label { gap: .15rem .5rem; }
     .update-setup__permission-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: .55rem .65rem; gap: .35rem .5rem; }
     .update-setup__permission-row > th, .update-setup__permission-row > td { min-width: 0; padding: 0; }
+    .update-setup__renewal-row { grid-template-columns: minmax(0, 1fr); }
+    .update-setup__renewal-row > th { font-weight: 600; }
     .update-setup__permission-access, .update-setup__permission-destination { grid-column: 1 / -1; }
     .update-setup__permission-destination::before { content: attr(data-label); display: block; color: var(--br-text-muted); font-size: .75rem; }
     .update-setup__permission-risk { grid-column: 1; grid-row: 3; }

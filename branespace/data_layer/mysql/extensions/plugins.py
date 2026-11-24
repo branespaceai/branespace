@@ -18,10 +18,11 @@ from branespace.kernel.domain.extensions.plugins import (
     validate_lifecycle_version,
 )
 from branespace.kernel.services.extensions.plugins.activation_current import (
-    ACTIVATION_EVENT_TYPES,
+    ACTIVATION_HISTORY_EVENT_TYPES,
     activation_plugin_id,
     current_activation_fact,
     current_plugin_ids,
+    latest_installed_activation_events,
 )
 
 _UTC_NOW = "CONCAT(REPLACE(CAST(UTC_TIMESTAMP(3) AS CHAR), ' ', 'T'), 'Z')"
@@ -101,6 +102,16 @@ class MySQLPluginLifecycleStore:
             )
         )
         return self._required(plugin_id)
+
+    def remove(self, plugin_id: str) -> None:
+        self._transactions.require_writable(self._connection)
+        plugin_id = validate_lifecycle_identifier("plugin_id", plugin_id)
+        self._required(plugin_id)
+        _changed(execute(
+            self._connection,
+            "DELETE FROM plugin_lifecycle WHERE plugin_key=%(plugin_key)s",
+            {"plugin_key": _plugin_key(plugin_id)},
+        ))
 
     def update_state(self, *, plugin_id, state):
         self._transactions.require_writable(self._connection)
@@ -290,13 +301,9 @@ def _complete_pending_activation(
         return
     wanted = {record["plugin_id"] for record in pending}
     events = MySQLEventStore(connection, transactions).list_events_by_type(
-        event_types=ACTIVATION_EVENT_TYPES
+        event_types=ACTIVATION_HISTORY_EVENT_TYPES
     )
-    latest = {}
-    for event in events:
-        plugin_id = activation_plugin_id(event)
-        if plugin_id in wanted:
-            latest[plugin_id] = event
+    latest = latest_installed_activation_events(events, wanted)
     for record in pending:
         if require_custody is not None:
             require_custody()

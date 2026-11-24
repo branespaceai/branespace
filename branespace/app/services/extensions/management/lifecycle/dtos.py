@@ -92,7 +92,7 @@ class PluginLifecycleChangeResult:
     plugin_id: str
     name: str
     version: str
-    state: str
+    state: str | None
     enabled: bool
     changed: bool
 

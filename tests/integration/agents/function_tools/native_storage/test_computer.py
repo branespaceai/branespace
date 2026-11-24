@@ -220,7 +220,7 @@ class SelectedComputerWorkerContract(SelectedWorkerFixture):
                 () if terminal else (lock_id,),
             )
 
-    def launch_with_lost_acknowledgement(self, event_type):
+    def launch_with_lost_acknowledgement(self, event_type, *, launch=None):
         write = RunStorage.write
         lost = []
         target = "move.intent" if event_type == INTENT else "move.terminal"
@@ -239,7 +239,7 @@ class SelectedComputerWorkerContract(SelectedWorkerFixture):
                 raise TransactionCommitOutcomeUnknownError("synthetic lost acknowledgement")
 
         with patch.object(RunStorage, "write", uncertain):
-            result = self.launch()
+            result = (launch or self.launch)()
         self.assertEqual(lost, [True])
         self.assertEqual(result.state, "outcome_unknown", result.reason_code)
         return result

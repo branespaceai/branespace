@@ -189,6 +189,7 @@ class FunctionToolPresetReplaceRequest(FunctionToolPresetCreateRequest):
 
 class FunctionToolOptionsQuery(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
+    purpose: Literal["selection", "preview"] = "selection"
     model_provider_id: str = Field(min_length=1, max_length=255)
     model_id: str = Field(min_length=1, max_length=255)
     execution_profile: FunctionToolExecutionProfile
@@ -212,6 +213,7 @@ class FunctionToolOptionResponse(BaseModel):
     binding_id: OpaqueId
     selection_key: Digest
     review_digest: Digest
+    tool_scope_digest: Digest
     source_class: Literal["typed_capability", "remote_mcp"]
     source_id: str
     public_name: str
@@ -264,6 +266,7 @@ class FunctionToolOptionsResponse(BaseModel):
     tool_options_snapshot_id: OpaqueId
     model_provider_id: str
     model_id: str
+    model_scope_digest: Digest
     model_contract_id: Literal[
         "model.infer.tools.v1",
         "model.infer.contextual_tools.v1",

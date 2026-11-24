@@ -512,6 +512,7 @@ def _invoke_current_model_inference(
             expected_command_origin=command_origin,
             expected_authority_scope=child.authority_scope,
             native_model_request=None if native is None else native.native_request,
+            model_reasoning_effort=None if native is None else native.reasoning_effort,
             operation_authority_guard=native_current if native is not None else None,
             connection_record_validator=(validate_connection if native is None else
                 native.connection_validator(native_current, fallback=validate_connection)),

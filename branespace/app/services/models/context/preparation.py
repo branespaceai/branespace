@@ -118,6 +118,10 @@ class PreparedContextRequest:
     generation_id: str
     _budget_session: object
 
+    @property
+    def reasoning_effort(self):
+        return self._budget_session.measurement.reasoning_effort
+
     def require_dispatch(self, *, model_guard=None):
         self._budget_session.require_current(
             self.native_request, **({} if model_guard is None else {"model_guard": model_guard}),

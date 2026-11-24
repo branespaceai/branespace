@@ -84,17 +84,20 @@ class SelectedSequentialRunnerContract:
             )
         )
         self.presenter = Mock(return_value=SimpleNamespace())
+        runtime = load_plugin_runtime_providers(
+            home=self.home,
+            plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
+            storage_provider=self.reopen(),
+            expected_history=self.provider.expected_history,
+        )
+        self.addCleanup(runtime.close)
         self.runner = ProductionAgentSessionSequentialRunner(
             app_home=self.home,
             authority_scope=f"app_home:{self.home}",
             host_generation_id=self.claimed.claimed_generation_id,
             shell_origin=SHELL_ORIGIN,
             presenter_registry=SimpleNamespace(resolve_active_successor=self.presenter),
-            runtime_snapshot=load_plugin_runtime_providers(
-                home=self.home,
-                plugin_source_roots=(CORE_PLUGIN_SOURCE_ROOT,),
-                storage_provider=self.reopen(),
-            ),
+            runtime_snapshot=runtime,
             computer_resources=SimpleNamespace(
                 resolve_current_resource_reference_for_selection=lambda **_: (
                     "40000000-0000-4000-8000-000000000002"
@@ -294,7 +297,7 @@ class SelectedSequentialRunnerContract:
 
 class SQLiteSelectedSequentialRunnerTests(SelectedSequentialRunnerContract, unittest.TestCase):
     setUp = runtime_fixture.SQLiteRuntimeStorageTests.setUp
-    reopen = native.SQLiteConversationStorageTests.reopen
+    reopen = runtime_fixture.SQLiteRuntimeStorageTests.reopen
 
 
 @unittest.skipUnless(

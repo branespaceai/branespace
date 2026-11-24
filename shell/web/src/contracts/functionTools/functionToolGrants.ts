@@ -1,3 +1,5 @@
+import type { FunctionToolProfile } from "./functionTools";
+
 export interface RememberedToolConsent {
   readonly consentId: string;
   readonly profileId: string;
@@ -86,6 +88,11 @@ export class FunctionToolProfileToolsChangedError extends Error {
 }
 
 type Request = { readonly signal?: AbortSignal; readonly presetId: string };
+type AccessQuery = Request & {
+  readonly expectedRevision: string;
+  readonly computerAllowance: number;
+  readonly delegationLifetimeSeconds: number;
+};
 export class FunctionToolCatalogReadinessError extends Error {
   constructor(
     readonly state: "unavailable" | "expired" | "authorization_required" | "client_selection_required" | "oauth_reauthorization_required" | "oauth_recovery_required" | "catalog_caller_unavailable" | "conflict" | "outcome_unknown",
@@ -111,6 +118,8 @@ type Command = Request & {
   readonly idempotencyKey: string;
 };
 export interface FunctionToolGrantOperations extends RememberedToolConsentOperations {
+  /** A live count, or the last explicit review when Core only supports on-demand checks. */
+  inspectFunctionToolAccessStatus?(options: AccessQuery): Promise<number | { readonly lastReviewedPending: number | null }>;
   refreshFunctionToolCatalogs(
     options: Request & {
       readonly expectedRevision: string;
@@ -118,13 +127,7 @@ export interface FunctionToolGrantOperations extends RememberedToolConsentOperat
       readonly reuseRecentReadiness?: boolean;
     },
   ): Promise<void>;
-  inspectFunctionToolGrants(
-    options: Request & {
-      readonly expectedRevision: string;
-      readonly computerAllowance: number;
-      readonly delegationLifetimeSeconds: number;
-    },
-  ): Promise<FunctionToolGrantReview>;
+  inspectFunctionToolGrants(options: AccessQuery & { readonly profile?: FunctionToolProfile }): Promise<FunctionToolGrantReview>;
   authorizeFunctionToolGrants(
     options: Command & { readonly snapshotId: string },
   ): Promise<FunctionToolGrantMutation>;

@@ -84,6 +84,7 @@ class HttpPluginSettingsSchemaTests(unittest.TestCase):
             {"expected_revision": 1, "settings": SETTINGS},
             {"expected_revision": None, "settings": SETTINGS, "plugin_id": PLUGIN_ID},
             {"expected_revision": None, "settings": SETTINGS, "secret": "private"},
+            {"expected_revision": None, "settings": SETTINGS, "expected_manifest_digest": ""},
             {"expected_revision": None, "settings": []},
         ):
             with self.subTest(rejected=rejected), self.assertRaises(ValidationError):
@@ -418,6 +419,7 @@ class AppPluginSettingsServiceTests(unittest.TestCase):
             plugin_id=PLUGIN_ID,
             settings=SETTINGS,
             expected_revision=None,
+            expected_manifest_digest=None,
             command_origin="local.http",
             actor_id=None,
             runtime_snapshot=runtime_snapshot,
@@ -458,6 +460,19 @@ class AppPluginSettingsServiceTests(unittest.TestCase):
                 headers=AUTHORIZATION,
                 json={"expected_revision": None, "settings": SETTINGS},
             )
+            self.assertEqual(first.status_code, 200, first.text)
+            saved = first.json()
+            wrong_release = client.put(
+                PATH,
+                headers=AUTHORIZATION,
+                json={
+                    "expected_revision": saved["revision"],
+                    "expected_manifest_digest": "sha256:" + "0" * 64,
+                    "settings": SETTINGS,
+                },
+            )
+            self.assertEqual(wrong_release.status_code, 409, wrong_release.text)
+            self.assertEqual(client.get(PATH, headers=AUTHORIZATION).json(), saved)
             stale = client.put(
                 PATH,
                 headers=AUTHORIZATION,
@@ -468,6 +483,17 @@ class AppPluginSettingsServiceTests(unittest.TestCase):
                 "/api/v1/plugin-settings?limit=3",
                 headers=AUTHORIZATION,
             )
+            confirmed = client.put(
+                PATH,
+                headers=AUTHORIZATION,
+                json={
+                    "expected_revision": saved["revision"],
+                    "expected_manifest_digest": saved["manifest_digest"],
+                    "settings": SETTINGS,
+                },
+            )
+            self.assertEqual(confirmed.status_code, 200, confirmed.text)
+            self.assertEqual(confirmed.json()["manifest_digest"], saved["manifest_digest"])
             with closing(connect_database(database_path(app_home))) as connection:
                 idempotency_count = connection.execute(
                     "SELECT count(*) FROM command_idempotency"

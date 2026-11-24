@@ -17,6 +17,7 @@ from branespace.app.services.governance.connections.lifecycle.contract_resolutio
     ConnectionContractResolutionError,
     resolve_activated_connection_type_in_session,
 )
+from branespace.app.services.governance.connections.lifecycle.dtos import ConnectionDefinitionReview
 from branespace.app.services.governance.connections.lifecycle.queries import (
     CONNECTION_QUERY_OPERATION_ERRORS,
     resolve_global_default_connection_in_session,
@@ -142,10 +143,14 @@ class _OperationScope:
 
         if type(custody) is not NativeModelRequestCustody:
             raise RuntimeConnectionResolutionError("prepared model request unavailable") from None
-        return self._register(
-            lambda args: custody.consume(args[0], model_revision=args[1]),
-            unavailable_message="prepared model request unavailable",
-        )
+        def release(args):
+            if len(args) == 2:
+                payload, revision = args
+                return custody.consume(payload, model_revision=revision)
+            payload, revision, alternative, tokens = args
+            return custody.consume_image_fallback(payload, alternative, tokens, model_revision=revision)
+
+        return self._register(release, unavailable_message="prepared model request unavailable")
 
     def _register(self, callback, *, unavailable_message, authority_owner=None):
         with self._condition:
@@ -252,6 +257,7 @@ class ProviderInvocationContext:
         "_prepared_model_request",
         "requested_model_context_tokens",
         "model_response_streaming",
+        "model_reasoning_effort",
     )
 
     def __init__(
@@ -276,6 +282,7 @@ class ProviderInvocationContext:
         native_model_request=None,
         requested_model_context_tokens=None,
         model_response_streaming=False,
+        model_reasoning_effort=None,
     ) -> None:
         if connection_record_validator is not None and not callable(connection_record_validator):
             raise RuntimeConnectionResolutionError("connection unavailable") from None
@@ -289,6 +296,9 @@ class ProviderInvocationContext:
         self.requested_model_context_tokens = requested_model_context_tokens
         if type(model_response_streaming) is not bool:
             raise RuntimeConnectionResolutionError("invalid model response mode")
+        from branespace.kernel.domain.models.reasoning import validate_reasoning_effort
+
+        self.model_reasoning_effort = validate_reasoning_effort(model_reasoning_effort)
         self.model_response_streaming = model_response_streaming
         self._prepared_model_request = (
             None
@@ -385,6 +395,11 @@ class ProviderInvocationContext:
             raise RuntimeConnectionResolutionError("prepared model request unavailable")
         return self._prepared_model_request((payload, model_revision))
 
+    def consume_prepared_image_fallback(self, payload, native, input_tokens, *, model_revision=None):
+        if self._prepared_model_request is None:
+            raise RuntimeConnectionResolutionError("prepared model request unavailable")
+        return self._prepared_model_request((payload, model_revision, native, input_tokens))
+
     @property
     def channel_receive(self):
         if self._channel_receive_context is None:
@@ -480,6 +495,7 @@ class ModelProviderOptionsContext:
         bound_connection_type_id: str | None,
         _source_discovery: SourcePluginDiscovery | None = None,
         _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
+        _on_definition_review: Callable[[ConnectionDefinitionReview], None] | None = None,
     ) -> None:
         resolved_app_home = app_home
         resolved_source_roots = tuple(Path(root) for root in plugin_source_roots)
@@ -494,6 +510,7 @@ class ModelProviderOptionsContext:
                     plugin_source_roots=resolved_source_roots,
                     selected_provider_plugin_id=selected_provider_plugin_id,
                     bound_connection_type_id=bound_connection_type_id,
+                    on_definition_review=_on_definition_review,
                     _source_discovery=_source_discovery,
                     _activation_candidates=_activation_candidates,
                 )
@@ -757,6 +774,7 @@ def _resolve_bound_connection_settings(
     plugin_source_roots: tuple[Path, ...],
     selected_provider_plugin_id: str,
     bound_connection_type_id: str | None,
+    on_definition_review: Callable[[ConnectionDefinitionReview], None] | None,
     _source_discovery: SourcePluginDiscovery | None = None,
     _activation_candidates: tuple[ActivationManifestCandidate, ...] | None = None,
 ) -> Mapping[str, Any]:
@@ -776,9 +794,17 @@ def _resolve_bound_connection_settings(
             _activation_candidates=_activation_candidates,
         )
         connection = default.connection
+        if not default.available:
+            if (
+                on_definition_review is not None
+                and (review := default.definition_review) is not None
+                and review.declaring_plugin_id == selected_provider_plugin_id
+                and review.connection_type_id == bound_connection_type_id
+            ):
+                on_definition_review(review)
+            raise RuntimeConnectionResolutionError("connection unavailable")
         if (
-            not default.available
-            or connection is None
+            connection is None
             or connection.connection_type_id != bound_connection_type_id
             or connection.declaring_plugin_id != selected_provider_plugin_id
         ):

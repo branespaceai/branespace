@@ -642,6 +642,7 @@
   font-size: 0.68rem;
 }
 
+.plugin-uninstall-actions,
 .plugin-detail-dialog__footer > div {
   display: flex;
   flex-wrap: wrap;

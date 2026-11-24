@@ -13,7 +13,6 @@ from branespace.app.services.governance.notifications.storage import (
 )
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_TURN_CANCELLED_EVENT_TYPE,
-    AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
     AGENT_SESSION_TURN_EVENT_SOURCE,
     AGENT_SESSION_TURN_FAILED_EVENT_TYPE,
     AGENT_SESSION_TURN_OUTCOME_UNKNOWN_EVENT_TYPE,
@@ -26,12 +25,6 @@ from branespace.kernel.ports.agents.personal_turns import PersonalConversationRe
 from branespace.kernel.ports.substrate.transactions import atomic_write_command
 
 _TURN_NOTICES = {
-    AgentSessionTurnState.COMPLETED: (
-        AGENT_SESSION_TURN_COMPLETED_EVENT_TYPE,
-        "Agent turn completed",
-        "The Agent response is available in its conversation.",
-        "success",
-    ),
     AgentSessionTurnState.FAILED: (
         AGENT_SESSION_TURN_FAILED_EVENT_TYPE,
         "Agent turn failed",
@@ -54,12 +47,15 @@ _TURN_NOTICES = {
 
 
 def publish_agent_turn_completion(
-    turn_id: str, *, storage_provider: ConversationStorageProvider, expected_history=None, conversation_id=None
+    turn_id: str, *, storage_provider: ConversationStorageProvider, expected_history=None,
+    conversation_id=None, observed_state: str | None = None,
 ) -> None:
-    """Observe one terminal turn; never copy request, response, or error text."""
+    """Skip quiet states before opening the inbox and verify each notice against durable evidence."""
+    if observed_state is not None and observed_state not in _TURN_NOTICES:
+        return
     try:
         with notification_storage(
-            storage_provider, expected_history=expected_history,
+            storage_provider, expected_history=expected_history, publishing=True,
             private_read=PersonalConversationRead(conversation_id, turn_id) if conversation_id is not None else None,
         ) as (storage, scope, principal):
             acquire = getattr(type(storage.conversations), "get_private_terminal_notice", None)

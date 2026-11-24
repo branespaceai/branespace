@@ -19,6 +19,7 @@ export function ConnectionWizard(props: {
   editing: boolean;
   busy: boolean;
   canFinish: boolean;
+  finishLabel?: string;
   onFinish: () => void;
   onClose: () => void;
   notices: JSX.Element;
@@ -29,6 +30,7 @@ export function ConnectionWizard(props: {
   const [closeRequested, setCloseRequested] = createSignal(false);
   const index = () => Math.max(0, props.steps.findIndex(item => item.id === props.step));
   const current = () => props.steps[index()]!;
+  const singleStep = () => props.steps.length === 1;
   const last = () => index() === props.steps.length - 1;
   const issue = () => props.busy ? undefined : last()
     ? props.steps.find(item => item.issue)?.issue
@@ -65,24 +67,26 @@ export function ConnectionWizard(props: {
     }
   }
   return <>
-    <DialogWindow class="connection-wizard" size="wide" fill
-      title={props.editing ? "Edit connection" : "Add connection"}
+    <DialogWindow class="connection-wizard" size={singleStep() ? "large" : "wide"} fill={!singleStep()}
+      title={singleStep() ? "Review connection" : props.editing ? "Edit connection" : "Add connection"}
       closeLabel="Close connection editor" closeDisabled={props.busy} dismissOnOutside={false}
       initialFocus={() => heading} onClose={() => setCloseRequested(true)}
-      titleAccessory={<ConnectionIconAction label="About connection setup" icon="info"
-        tooltip="Choose a service, configure its connection, then review and save. Changes are saved only at the final step. Credentials are kept in your device’s vault. A saved connection’s service type cannot be changed. MCP sign-in and tool access have their own review after saving." />}
+      titleAccessory={<Show when={!singleStep()}><ConnectionIconAction label="About connection setup" icon="info"
+        tooltip="Choose a service, configure its connection, then review and save. Changes are saved only at the final step. Credentials are kept in your device’s vault. A saved connection’s service type cannot be changed. MCP sign-in and tool access have their own review after saving." /></Show>}
       footer={<div class="connection-wizard__footer-stack">
         <Show when={issue()}>{message =>
           <UiAlert severity="warning" title="Check this step" role="alert" class="connection-wizard__notice">{message()}</UiAlert>
         }</Show>
         {props.notices}
         <div class="connection-wizard__footer">
-          <span>Step {index() + 1} of {props.steps.length}<small>{current().label}</small></span>
+          <Show when={!singleStep()}><span>Step {index() + 1} of {props.steps.length}<small>{current().label}</small></span></Show>
           <div>
-            <Button variant="secondary" type="button" disabled={props.busy || index() === 0} onClick={() => move(index() - 1)}>Back</Button>
+            <Show when={!singleStep()} fallback={
+              <Button variant="secondary" type="button" disabled={props.busy} onClick={() => setCloseRequested(true)}>Cancel</Button>
+            }><Button variant="secondary" type="button" disabled={props.busy || index() === 0} onClick={() => move(index() - 1)}>Back</Button></Show>
             <Button variant="primary" type="submit" form={formId} class="ui-async-button"
               aria-busy={props.busy} disabled={props.busy || (last() && !props.canFinish)}>
-              {last() ? props.editing ? "Save changes" : "Save connection" : `Next: ${props.steps[index() + 1]!.label}`}
+              {singleStep() ? "Save and continue" : last() ? props.finishLabel ?? (props.editing ? "Save changes" : "Save connection") : `Next: ${props.steps[index() + 1]!.label}`}
               <span class="ui-async-button__spinner" aria-hidden="true" hidden={!props.busy} />
             </Button>
           </div>
@@ -91,7 +95,7 @@ export function ConnectionWizard(props: {
       <form id={formId} class="connection-editor" noValidate aria-busy={props.busy}
         onSubmit={event => { event.preventDefault(); submit(); }}>
         <header class="connection-wizard__intro">
-          <p>Step {index() + 1} of {props.steps.length}</p>
+          <Show when={!singleStep()}><p>Step {index() + 1} of {props.steps.length}</p></Show>
           <h3 ref={heading} tabIndex={-1}>{current().title}</h3>
           <span>{current().description}</span>
         </header>

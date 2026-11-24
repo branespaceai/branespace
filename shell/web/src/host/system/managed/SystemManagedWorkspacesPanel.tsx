@@ -1,7 +1,7 @@
-import { Accordion, Badge, Button, Card, Icon, Tabs, TextField } from "@brane-uikit";
+import { Accordion, Badge, Button, Icon, Tabs, TextField } from "@brane-uikit";
 import { For, Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 import type { ManagedContext, ManagedContextAttempt, ManagedContextOperations, ManagedContextReview } from "../../../contracts/onboarding/managedContexts";
-import { UiAlert, UiAsyncButton, UiKeyValueTable, UiLoadingIndicator } from "../../ui/UiPrimitives";
+import { UiAlert, UiAsyncButton, UiKeyValueTable, UiLoadingIndicator, UiTooltip } from "../../ui/UiPrimitives";
 import "./managed-workspaces.css";
 
 const MAX_IMPORT_BYTES = 24_576;
@@ -21,12 +21,15 @@ const STATES: Record<ManagedContextAttempt["state"], string> = {
 };
 
 export function SystemManagedWorkspacesPanel(props: {
-  operations?: ManagedContextOperations; active: boolean; refreshKey?: number; cancelOnDispose?: boolean;
+  operations?: ManagedContextOperations; active: boolean; refreshKey?: number; onboarding?: boolean;
   onWorkspaceSelectorMount?: (element: HTMLElement | undefined) => void;
 }) {
   const [contexts, setContexts] = createSignal<readonly ManagedContext[]>();
   const [draft, setDraft] = createSignal("");
   const [inputMode, setInputMode] = createSignal("file");
+  const [connecting, setConnecting] = createSignal(false);
+  let connectButton: HTMLButtonElement | undefined;
+  let chooseFileButton: HTMLButtonElement | undefined;
   let fileInput: HTMLInputElement | undefined;
   let reviewHeading: HTMLHeadingElement | undefined;
   const [review, setReview] = createSignal<ManagedContextReview>();
@@ -36,6 +39,7 @@ export function SystemManagedWorkspacesPanel(props: {
   const [busy, setBusy] = createSignal(false);
   const [cancelling, setCancelling] = createSignal(false);
   const [loading, setLoading] = createSignal(false);
+  const [listError, setListError] = createSignal<string>();
   const [error, setError] = createSignal<string>();
   const [notice, setNotice] = createSignal<string>();
   const [leaveTarget, setLeaveTarget] = createSignal<ManagedContext>();
@@ -46,14 +50,16 @@ export function SystemManagedWorkspacesPanel(props: {
   let query: AbortController | undefined;
   const pending = () => !!attempt() && (!terminal(attempt()!) || uncertain() || attempt()!.state === "outcome_unknown");
   const locked = () => !props.operations || busy() || pending() || leaveUnknown();
+  const entering = () => (props.onboarding || connecting()) && !pending() && !review();
 
   createEffect(() => {
     props.operations;
     generation += 1; readSequence += 1; mutationSequence += 1;
     query?.abort();
     setContexts(undefined); setReview(undefined); setRejoining(undefined); setDraft(""); setInputMode("file");
+    setConnecting(false);
     setAttempt(undefined); setUncertain(false); setBusy(false); setCancelling(false);
-    setLoading(false); setError(undefined); setNotice(undefined); setLeaveTarget(undefined); setLeaveUnknown(false);
+    setLoading(false); setListError(undefined); setError(undefined); setNotice(undefined); setLeaveTarget(undefined); setLeaveUnknown(false);
   });
   createEffect(() => {
     const operations = props.operations;
@@ -83,7 +89,7 @@ export function SystemManagedWorkspacesPanel(props: {
   onCleanup(() => {
     generation += 1; query?.abort();
     const current = untrack(attempt);
-    if (props.cancelOnDispose && current && !terminal(current)) void props.operations?.cancel(current.attempt_id).catch(() => undefined);
+    if (props.onboarding && current && !terminal(current)) void props.operations?.cancel(current.attempt_id).catch(() => undefined);
   });
 
   createEffect(() => {
@@ -98,6 +104,21 @@ export function SystemManagedWorkspacesPanel(props: {
     setAttempt(result); setUncertain(false);
     if (result.context) setContexts(items => [...(items ?? []).filter(item => item.context_id !== result.context!.context_id), result.context!]);
     if (terminal(result)) { setReview(undefined); setRejoining(undefined); }
+    if (result.state === "completed") {
+      setConnecting(false); setDraft(""); setInputMode("file");
+      queueMicrotask(() => { if (props.active) connectButton?.focus(); });
+    }
+  }
+
+  function openConnect() {
+    setError(undefined); setNotice(undefined); setAttempt(undefined); setLeaveTarget(undefined);
+    setConnecting(true);
+    queueMicrotask(() => chooseFileButton?.focus());
+  }
+
+  function closeConnect() {
+    setConnecting(false); setDraft(""); setInputMode("file"); setError(undefined);
+    queueMicrotask(() => connectButton?.focus());
   }
 
   async function refresh(operations = props.operations) {
@@ -106,7 +127,7 @@ export function SystemManagedWorkspacesPanel(props: {
     const controller = new AbortController(); query = controller;
     const sequence = ++readSequence;
     const owner = generation;
-    setLoading(true);
+    setLoading(true); setListError(undefined);
     try {
       const result = await operations.list({ signal: controller.signal });
       if (owner !== generation || sequence !== readSequence || controller.signal.aborted) return;
@@ -120,9 +141,9 @@ export function SystemManagedWorkspacesPanel(props: {
       }
     } catch (reason) {
       if (owner === generation && sequence === readSequence && !controller.signal.aborted) {
-        setContexts(undefined); setError(reason && typeof reason === "object" && "detailCode" in reason && reason.detailCode === "managed_context.identity_unavailable"
+        setContexts(undefined); setListError(reason && typeof reason === "object" && "detailCode" in reason && reason.detailCode === "managed_context.identity_unavailable"
           ? "Managed sign-in is unavailable in this Core installation."
-          : "Saved workspaces are unavailable. Inspect again when the local connection is restored.");
+          : "Couldn’t load saved workspaces. Reconnect to Core and refresh the list.");
       }
     } finally { if (owner === generation && sequence === readSequence) setLoading(false); }
   }
@@ -147,13 +168,18 @@ export function SystemManagedWorkspacesPanel(props: {
   async function importFile(file: File | undefined) {
     if (!file || locked()) return;
     const owner = generation;
-    setReview(undefined); setError(undefined);
+    let configuration: unknown;
+    setBusy(true); setReview(undefined); setError(undefined);
     try {
       if (file.size > MAX_IMPORT_BYTES) throw new Error();
       const text = await file.text();
       if (owner !== generation) return;
-      setDraft(text); await prepare(JSON.parse(text));
-    } catch { if (owner === generation) setError("Import a valid non-secret JSON file no larger than 24 KiB."); }
+      setDraft(text); configuration = JSON.parse(text);
+    } catch {
+      if (owner === generation) setError("Import a valid non-secret JSON file no larger than 24 KiB.");
+      return;
+    } finally { if (owner === generation) setBusy(false); }
+    await prepare(configuration);
   }
   async function start() {
     const operations = props.operations, current = review();
@@ -204,57 +230,56 @@ export function SystemManagedWorkspacesPanel(props: {
   }
 
   return <section class="managed-workspaces" aria-label="Managed workspaces">
-    <Show when={props.onWorkspaceSelectorMount}>{mount => <div class="br-field">
-      <span class="br-label">Active workspace</span>
+    <Show when={props.onWorkspaceSelectorMount}>{mount => <div class="managed-workspaces__selector">
+      <span>Active workspace</span>
       <div ref={element => { mount()(element); onCleanup(() => mount()(undefined)); }} />
     </div>}</Show>
-    <header class="managed-workspaces__heading">
+    <Show when={entering()}><header class="managed-workspaces__heading">
       <h3>Connect a managed workspace</h3>
-      <p>Use the configuration supplied by your administrator, then review the service and identity provider before signing in.</p>
-      <p class="br-caption">Joining does not upload Personal conversations. Personal uses your selected database and needs no braneID account.</p>
-      <Accordion class="br-accordion managed-workspaces__details" collapsible>
-        <Accordion.Item class="br-accordion__item" value="requirements">
-          <Accordion.Header class="br-accordion__heading">
-            <Accordion.Trigger class="br-accordion__trigger">Connection requirements<Icon name="plus" /></Accordion.Trigger>
-          </Accordion.Header>
-          <Accordion.Content class="br-accordion__content">
-            <p class="br-caption">Managed workspaces currently support text conversations through a selected model profile. Configure this Core and ask your administrator to enroll it before sending messages. Conversations and other remote data stay at the managed service.</p>
-          </Accordion.Content>
-        </Accordion.Item>
-      </Accordion>
-    </header>
+      <Show when={props.onboarding}>
+        <p>Joining does not upload Personal conversations. Personal uses your selected database and needs no braneID account.</p>
+        <Accordion class="br-accordion managed-workspaces__details" collapsible>
+          <Accordion.Item class="br-accordion__item" value="requirements">
+            <Accordion.Header class="br-accordion__heading">
+              <Accordion.Trigger class="br-accordion__trigger">Connection requirements<Icon name="plus" /></Accordion.Trigger>
+            </Accordion.Header>
+            <Accordion.Content class="br-accordion__content">
+              <p class="br-caption">Managed workspaces currently support text conversations through a selected model profile. Configure this Core and ask your administrator to enroll it before sending messages. Conversations and other remote data stay at the managed service.</p>
+            </Accordion.Content>
+          </Accordion.Item>
+        </Accordion>
+      </Show>
+    </header></Show>
     <Show when={!props.operations}><UiAlert severity="warning">Local workspace authority is unavailable. Reconnect to inspect or change managed workspaces. Any earlier sign-in may still be pending on the host.</UiAlert></Show>
     <Show when={error()}>{message => <UiAlert severity="warning" role="alert">{message()}</UiAlert>}</Show>
     <Show when={notice()}>{message => <UiAlert severity="info" role="status">{message()}</UiAlert>}</Show>
-    <Show when={!pending() && !review()}>
-      <Tabs class="br-tabs" value={inputMode()} onChange={setInputMode}>
+    <Show when={entering()}>
+      <Tabs class="br-tabs managed-workspaces__source" value={inputMode()} onChange={setInputMode}>
         <Tabs.List class="br-tab-list" aria-label="Configuration source">
           <Tabs.Trigger class="br-tab" value="file" disabled={locked()}><Icon name="folder" />Import file</Tabs.Trigger>
           <Tabs.Trigger class="br-tab" value="paste" disabled={locked()}><Icon name="code" />Paste JSON</Tabs.Trigger>
           <Tabs.Indicator class="br-tab-indicator" />
         </Tabs.List>
         <Tabs.Content class="br-tab-panel managed-workspaces__import" value="file">
-          <div class="managed-workspaces__file-copy">
-            <strong>Workspace configuration file</strong>
-            <p class="br-caption">Choose the JSON file provided by your administrator. You’ll review it before connecting.</p>
-          </div>
+          <p>Choose the JSON configuration file from your workspace administrator.</p>
           <input ref={fileInput} hidden type="file" aria-label="Import configuration file" accept="application/json,.json" disabled={locked()}
             onChange={event => { void importFile(event.currentTarget.files?.[0]); event.currentTarget.value = ""; }} />
-          <Button variant="primary" class="ui-async-button" aria-busy={busy()} disabled={locked()} onClick={() => fileInput?.click()}>
+          <Button ref={chooseFileButton} variant="primary" class="ui-async-button" aria-busy={busy()} disabled={locked()} onClick={() => fileInput?.click()}>
             Choose configuration file…<span class="ui-async-button__spinner" aria-hidden="true" hidden={!busy()} />
           </Button>
-          <p class="br-caption">Non-secret configuration only · JSON · Up to 24 KiB. Do not include passwords, database credentials or tokens.</p>
+          <p class="br-caption">Up to 24 KiB. Exclude passwords and tokens.</p>
         </Tabs.Content>
         <Tabs.Content class="br-tab-panel managed-workspaces__paste" value="paste">
           <TextField class="br-field" value={draft()} onChange={value => { setDraft(value); setReview(undefined); }} disabled={locked()}>
             <TextField.Label class="br-label">Administrator configuration JSON</TextField.Label>
             <TextField.TextArea class="br-input managed-workspaces__json" rows={6} maxLength={MAX_IMPORT_BYTES} spellcheck={false}
               placeholder="Paste the JSON configuration supplied by your administrator." />
-            <TextField.Description class="br-caption">Non-secret configuration only, up to 24 KiB. Do not paste passwords, database credentials, or tokens.</TextField.Description>
+            <TextField.Description class="br-caption">Up to 24 KiB. Exclude passwords and tokens.</TextField.Description>
           </TextField>
           <div class="managed-workspaces__actions"><UiAsyncButton variant="primary" disabled={locked() || !draft().trim()} onClick={reviewDraft}>Review configuration</UiAsyncButton></div>
         </Tabs.Content>
       </Tabs>
+      <Show when={!props.onboarding}><Button class="managed-workspaces__back" variant="quiet" disabled={busy()} onClick={closeConnect}>Back to workspaces</Button></Show>
     </Show>
     <Show when={attempt()}>{current => <UiAlert role="status" title="Workspace sign-in"
       severity={current().state === "completed" ? "success" : uncertain() || ["failed", "outcome_unknown"].includes(current().state) ? "warning" : "info"}
@@ -268,7 +293,7 @@ export function SystemManagedWorkspacesPanel(props: {
         </Show>
       </>}>
       <p>{STATES[current().state]}</p>
-      <Show when={pending()}><p class="br-caption">{props.cancelOnDispose ? "Leaving this setup requests cancellation of unfinished sign-in. A workspace already saved remains joined." : "You can close Settings and return to inspect this attempt. Closing Settings does not cancel sign-in."}</p></Show>
+      <Show when={pending()}><p class="br-caption">{props.onboarding ? "Leaving setup requests cancellation of unfinished sign-in." : "You can close Settings and return to this sign-in."}</p></Show>
       <Accordion class="br-accordion managed-workspaces__details" collapsible>
         <Accordion.Item class="br-accordion__item" value="sign-in">
           <Accordion.Header class="br-accordion__heading">
@@ -278,10 +303,10 @@ export function SystemManagedWorkspacesPanel(props: {
         </Accordion.Item>
       </Accordion>
     </UiAlert>}</Show>
-    <Show when={review()}>{current => <section class="managed-workspaces__review" aria-label="Workspace trust review">
+    <Show when={!pending() && review()}>{current => <section class="managed-workspaces__review" aria-label="Workspace trust review">
       <header class="managed-workspaces__heading">
         <h3 ref={reviewHeading} tabindex={-1}>{rejoining() ? "Review workspace rejoin" : "Review workspace trust"}</h3>
-        <p>Confirm these values with your administrator. Trusting opens the selected identity service in your browser and checks your private workspace access.</p>
+        <p>Check the workspace and identity service with your administrator before opening sign-in.</p>
       </header>
       <ConfigurationFacts review={current()} />
       <div class="managed-workspaces__actions">
@@ -289,22 +314,28 @@ export function SystemManagedWorkspacesPanel(props: {
         <Button variant="secondary" disabled={busy() || pending()} onClick={() => { setReview(undefined); setRejoining(undefined); }}>Discard review</Button>
       </div>
     </section>}</Show>
-    <section class="managed-workspaces__saved" aria-label="Saved workspaces">
+    <Show when={props.onboarding || pending() || (!connecting() && !review())}><section class="managed-workspaces__saved" aria-label="Saved workspaces">
       <header class="managed-workspaces__saved-heading">
-        <h3>Saved workspaces</h3>
-        <UiAsyncButton variant="secondary" disabled={!props.operations || loading()} onClick={() => refresh()}>
-          <Icon name="reset" />Inspect saved workspaces
-        </UiAsyncButton>
+        <h3>Managed workspaces</h3>
+        <div class="managed-workspaces__actions">
+          <Show when={!props.onboarding && !pending()}>
+            <Button ref={connectButton} variant="primary" disabled={locked()} onClick={openConnect}><Icon name="plus" />Connect workspace</Button>
+          </Show>
+          <UiTooltip label="Refresh saved workspaces">{id => <UiAsyncButton variant="quiet" class="br-icon-button" aria-label="Refresh saved workspaces"
+            aria-describedby={id} disabled={!props.operations || loading()} onClick={() => refresh()}><Icon name="reset" /></UiAsyncButton>}</UiTooltip>
+        </div>
       </header>
       <Show when={loading()}><UiLoadingIndicator label="Loading saved workspaces…" /></Show>
-      <Show when={contexts()?.length === 0 && !loading()}><p class="br-caption">No managed workspaces saved.</p></Show>
-      <For each={contexts()}>{item => <Card title={item.configuration.context_id} icon="layers"
-        action={<Badge class="br-badge" data-tone={item.state === "active" ? "success" : "neutral"}>{item.state === "active" ? "Joined" : "Left"}</Badge>}>
-        <p class="managed-workspaces__service">{item.configuration.service_origin}</p>
-        <Accordion class="br-accordion managed-workspaces__details" collapsible>
+      <Show when={listError()}>{message => <UiAlert severity="warning" role="alert">{message()}</UiAlert>}</Show>
+      <Show when={contexts()?.length === 0 && !loading()}><p class="managed-workspaces__empty"><Icon name="layers" />No managed workspaces saved.</p></Show>
+      <For each={contexts()}>{item => <div class="managed-workspaces__connection">
+        <Accordion class="br-accordion" collapsible>
           <Accordion.Item class="br-accordion__item" value="connection">
             <Accordion.Header class="br-accordion__heading">
-              <Accordion.Trigger class="br-accordion__trigger">Connection details<Icon name="plus" /></Accordion.Trigger>
+              <Accordion.Trigger class="br-accordion__trigger">
+                <span class="managed-workspaces__name"><strong>{item.configuration.context_id}</strong><span>{item.configuration.service_origin}</span></span>
+                <Badge class="br-badge" data-tone={item.state === "active" ? "success" : "neutral"}>{item.state === "active" ? "Joined" : "Left"}</Badge><Icon name="plus" />
+              </Accordion.Trigger>
             </Accordion.Header>
             <Accordion.Content class="br-accordion__content">
               <UiKeyValueTable label="Saved workspace">
@@ -313,22 +344,21 @@ export function SystemManagedWorkspacesPanel(props: {
                 <tr><th>Private space</th><td>{item.remote_private_space_id}</td></tr>
               </UiKeyValueTable>
               <ConfigurationFacts review={{ configuration: item.configuration }} />
+              <Show when={item.state === "active"}>
+                <Button variant="danger-quiet" disabled={locked()} onClick={() => { setLeaveTarget(item); setError(undefined); }}>Leave workspace</Button>
+              </Show>
             </Accordion.Content>
           </Accordion.Item>
         </Accordion>
-        <div class="managed-workspaces__actions">
-          <Show when={item.state === "active"} fallback={<UiAsyncButton variant="secondary" disabled={locked()} onClick={() => prepare(item.configuration, item)}>Review rejoin</UiAsyncButton>}>
-            <Button variant="secondary" disabled={locked()} onClick={() => { setLeaveTarget(item); setError(undefined); }}>Leave workspace</Button>
-          </Show>
-        </div>
-      </Card>}</For>
+        <Show when={item.state === "left"}><UiAsyncButton variant="secondary" disabled={locked()} onClick={() => prepare(item.configuration, item)}>Review rejoin</UiAsyncButton></Show>
+      </div>}</For>
       <Show when={leaveTarget()}>{target => <UiAlert severity="warning" title="Leave this workspace?" actions={<>
         <Button variant="secondary" disabled={busy() || leaveUnknown()} onClick={() => setLeaveTarget(undefined)}>Keep workspace</Button>
         <UiAsyncButton variant="primary" disabled={locked()} onClick={leave}>Confirm leave</UiAsyncButton>
       </>}>
         Remove access through this local connection to {target().configuration.service_origin}. Remote data is retained. Personal is unaffected.
       </UiAlert>}</Show>
-    </section>
+    </section></Show>
   </section>;
 }
 

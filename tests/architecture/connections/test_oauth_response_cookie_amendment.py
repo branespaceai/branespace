@@ -19,9 +19,9 @@ def flat(path: str) -> str:
 class OAuthResponseCookieAmendmentTests(unittest.TestCase):
     def test_the_amendment_is_owner_approved_and_keeps_every_other_field_rule(self):
         status = flat(ADR).split("## Context", 1)[0]
-        self.assertIn("Further amended on 2026-09-28 with the owner's approval", status)
-        self.assertIn("Every other repeated or folded field still rejects.", status)
-        self.assertIn("pinned policy values and digests are unchanged", status)
+        self.assertIn("Owner-approved 2026-09-28: discard `Set-Cookie` fields unread", status)
+        self.assertIn("other repeated/folded fields reject", status)
+        self.assertIn("No cookie retention/send or policy/digest change follows", status)
         self.assertIn("2026-09-28 response-cookie amendment", flat("README.md"))
         rule = flat(COMPANION).split("The response-cookie amendment on 2026-09-28", 1)[1]
         rule = rule.split("The independent MCP data-plane policy is not changed.", 1)[0]

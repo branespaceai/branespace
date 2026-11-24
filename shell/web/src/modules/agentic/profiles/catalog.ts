@@ -3,7 +3,7 @@ import type { SequentialCompositionPreset, SequentialCompositionPresetList } fro
 import { FUNCTION_TOOL_FAMILY, type FunctionToolProfile } from "../../../contracts/functionTools/functionTools";
 import { clearNode, type WorkspaceElements } from "../workspace/view";
 import { appendTechnicalFact } from "../workspace/feedback";
-import { renderAuthorityDormant, renderProfileUnavailable } from "./presentation";
+import { renderAuthorityDormant } from "./presentation";
 
 export interface SelectableSequentialProfile {
   readonly preset: SequentialCompositionPreset | FunctionToolProfile;
@@ -13,7 +13,7 @@ export interface SelectableSequentialProfile {
 }
 
 const RETAINED_SEQUENTIAL_PROFILE_REASON =
-  "This historical autonomous profile can be inspected, but it must be edited and saved in System → Profiles before it can start a new conversation turn.";
+  "Edit and save this older profile before using it for a new message.";
 const MISSING_CONVERSATION_AUTHORITY_COMPANION_REASON =
   "This autonomous profile has no unambiguous conversation-authority Agent companion in the current quick-profile family.";
 
@@ -53,9 +53,7 @@ export function selectableSequentialProfiles(
         preset,
         companion,
         availability: preset.availability,
-        availabilityReason:
-          preset.availabilityReason ??
-          "This saved autonomous profile is currently unavailable.",
+        availabilityReason: preset.availabilityReason,
       };
     }
     if (companion === undefined) {
@@ -151,9 +149,7 @@ export function renderSelectedProfile(
     elements.profileMessage.textContent = "Choose a profile.";
     elements.profileName.textContent = "No run profile selected";
     elements.modelSummary.textContent = "Model will come from the saved profile.";
-    elements.modelMessage.textContent = "";
-    delete elements.modelMessage.dataset.visible;
-    elements.modelMessage.hidden = true;
+    elements.profileLoadNotice.clearProfileIssue();
     elements.egress.textContent = "Data use: unavailable";
     elements.technicalDetails.hidden = true;
     elements.authorityStatus.textContent =
@@ -164,11 +160,7 @@ export function renderSelectedProfile(
   }
   const preset = profile.preset;
   const exactModelId = modelId ?? preset.modelId;
-  elements.profileMessage.textContent =
-    profileHasAvailabilityWarning(profile)
-      ? profile.availabilityReason ??
-        "This saved autonomous profile is currently unavailable."
-      : "";
+  elements.profileMessage.textContent = "";
   elements.profileName.textContent = preset.displayName;
   elements.modelSummary.textContent = `Model ${exactModelId} · saved in profile`;
   elements.egress.textContent =
@@ -190,18 +182,13 @@ export function renderSelectedProfile(
     );
   }
   if (profileHasAvailabilityWarning(profile)) {
-    renderProfileUnavailable(
-      elements,
-      profile.availabilityReason ??
-      "This saved autonomous profile is currently unavailable.",
+    elements.profileLoadNotice.showProfileIssue(
+      profile.availability === "indeterminate" ? "Couldn’t check this profile" : "Profile unavailable",
+      profile.availabilityReason,
     );
+    elements.authorize.hidden = true;
+    elements.revoke.hidden = true;
   }
-}
-
-export function renderUnavailableProfileGuidance(elements: WorkspaceElements): void {
-  elements.modelMessage.textContent =
-    "This profile is unavailable. Choose another profile or review it in Settings → Profiles.";
-  elements.modelMessage.dataset.visible = "true";
 }
 
 export function authorityGrantKind(

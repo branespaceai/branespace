@@ -202,13 +202,16 @@ def shell_web_permission_control_is_present(source: str) -> bool:
         r"\bpermission(?:Grant|Grants|Recovery|Recoveries|Approval|Approvals|Retry|Replay)\b",
         r"\bpermission-(?:grants?|recovery|approvals?)\s+"
         r"(?:grant|revoke|approve|recover|retry|replay)\b",
+        # Bare action labels also occur in JSX children, props and menu definitions.
+        r"""[>"'`]\s*(?:approve|grant)\s+permissions?\s*(?=[<"'`])""",
     )
     if any(re.search(pattern, source, re.IGNORECASE | re.DOTALL) for pattern in patterns):
         return True
     # UI action words are meaningful here only within the same permission control.
     controls = (
         r"<(?:button|input|select|textarea)\b[^>]*>",
-        r"<button\b[^>]*>(?:(?!</button>).)*?</button>",
+        r"<(?P<button>button|UiAsyncButton)\b[^>]*>"
+        r"(?:(?!</?(?P=button)\b).)*?</(?P=button)\s*>",
         r"\b(?:aria-label|title)\s*=\s*(?:\{\s*)?[\"'][^\"']*[\"']",
         r"\bonClick\s*=\s*\{[^}]*\}",
     )

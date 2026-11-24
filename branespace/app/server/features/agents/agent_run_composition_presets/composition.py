@@ -56,6 +56,32 @@ class AppAgentRunCompositionPresetEndpoint:
         self._plugin_source_roots = tuple(Path(root) for root in plugin_source_roots)
         self._runtime_snapshot = runtime_snapshot
 
+    def get_reasoning_effort(self, family, profile_id, revision):
+        from branespace.app.services.models.inference.reasoning import inspect_preference
+
+        return self._reasoning(inspect_preference, family, profile_id, revision)
+
+    def set_reasoning_effort(self, family, profile_id, revision, expected, effort):
+        from branespace.app.services.models.inference.reasoning import save_preference
+
+        return self._reasoning(save_preference, family, profile_id, revision, expected, effort,
+                               actor=LOCAL_OPERATOR_ACTOR_ID, command_origin=LOCAL_HTTP_COMMAND_ORIGIN)
+
+    def _reasoning(self, operation, *args, **kwargs):
+        from branespace.app.services.models.inference.reasoning import (
+            ReasoningPreferenceConflict,
+            ReasoningProfileMissing,
+        )
+
+        try:
+            return operation(self._app_home, *args, **kwargs)
+        except ReasoningProfileMissing:
+            raise AgentRunCompositionPresetEndpointNotFound("Profile unavailable.") from None
+        except ReasoningPreferenceConflict:
+            raise AgentRunCompositionPresetEndpointConflict("Profile preference changed.") from None
+        except Exception:
+            raise AgentRunCompositionPresetEndpointUnavailable("Profile preference unavailable.") from None
+
     def list_presets(
         self,
         *,

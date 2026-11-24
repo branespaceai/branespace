@@ -99,6 +99,18 @@ export interface RemoteCatalogAccessMutation extends RemoteTarget {
   readonly duplicate: boolean;
 }
 
+/** A fresh review may have a new handle and expiry while describing the same access. */
+export function sameCatalogAccess(left: RemoteCatalogAccess, right: RemoteCatalogAccess): boolean {
+  return left.sourceId === right.sourceId && left.connectionId === right.connectionId &&
+    left.authorityScopeDigest === right.authorityScopeDigest && left.selectionRevision === right.selectionRevision &&
+    left.grantRevision === right.grantRevision && left.grantStatus === right.grantStatus &&
+    left.endpoint === right.endpoint && left.clientId === right.clientId &&
+    left.authenticationClass === right.authenticationClass && left.providerPluginId === right.providerPluginId &&
+    left.providerId === right.providerId && left.callerPluginId === right.callerPluginId &&
+    left.networkPolicyClass === right.networkPolicyClass && left.dataEgressClass === right.dataEgressClass &&
+    left.riskClass === right.riskClass;
+}
+
 export interface RemoteCatalogOperation extends RemoteTarget {
   readonly operationId: string;
   readonly status: "reserved" | "dispatch_started" | "observed" | "rejected" | "unavailable";
@@ -130,7 +142,7 @@ export type RemoteCatalogLoadState = "permission_required" | "client_selection_r
 
 /** Presentation of existing Core command outcomes; never an approval or retry grant. */
 export class RemoteCatalogLoadError extends Error {
-  constructor(readonly state: RemoteCatalogLoadState) {
+  constructor(readonly state: RemoteCatalogLoadState, readonly rejectedOperation?: RemoteCatalogOperation) {
     super({
       permission_required: "Allow this connection to share its tool list before loading tools.",
       client_selection_required: "Confirm this connection’s connection method before loading tools.",
@@ -236,7 +248,10 @@ export interface RemoteToolOperations {
   revokeRemoteCatalog(options: RemoteCatalogCommand): Promise<RemoteCatalogAccessMutation>;
   discoverRemoteCatalog(options: RemoteCatalogDiscover): Promise<RemoteCatalogOperation>;
   /** Explicit Load/Refresh action. Reuses current contents and existing exact grants. */
-  loadRemoteCatalog(options: RemoteTargetRequest & { readonly refresh?: boolean }): Promise<RemoteCatalogOperation>;
+  loadRemoteCatalog(options: RemoteTargetRequest & {
+    readonly refresh?: boolean;
+    readonly expectedAccess?: RemoteCatalogAccess;
+  }): Promise<RemoteCatalogOperation>;
   inspectLatestRemoteCatalog(options: RemoteTargetRequest): Promise<RemoteCatalogLatest>;
   inspectRemoteCatalogOperation(options: RemoteTargetRequest & {
     readonly operationId: string;

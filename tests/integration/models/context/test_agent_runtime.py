@@ -402,6 +402,12 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         self.assertNotIn("Facts.", str(restored.context_compaction))
 
     def test_settled_tool_exchange_is_compacted_without_replaying_the_tool(self):
+        from branespace.app.services.models.inference.reasoning import save_preference
+
+        save_preference(
+            self.home, "function-tools", self.preset.preset_id, self.preset.revision, None, "high",
+            actor="local.node.operator", command_origin="local.cli", storage_provider=self.provider,
+        )
         self.set_tool_sequence()
         with patch(
             "branespace.app.services.agents.runs.function_tools.execution.cli_presenter._confirm_exact_cli_review",
@@ -426,6 +432,7 @@ class AgentContextRuntimeTests(SelectedWorkerFixture, unittest.TestCase):
         self.assertEqual(len(requests), 2)
         self.assertEqual(requests[-1]["tool_exchange"], [])
         self.assertIn("Facts.", str(requests[-1]["input"]))
+        self.assertEqual(self.source.control.with_suffix(".effort").read_text().splitlines(), ["high", "high"])
 
     def test_summary_failure_leaves_a_readable_failed_turn_without_main_model_retry(self):
         from branespace.app.services.models.context.summary import BoundSummaryModel

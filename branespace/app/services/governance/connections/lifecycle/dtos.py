@@ -54,6 +54,16 @@ class ConnectionDefaultResult:
     set_at: str
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class ConnectionDefinitionReview:
+    """Navigation to an active saved connection whose plugin definition changed."""
+
+    connection_id: str
+    connection_type_id: str
+    declaring_plugin_id: str
+    display_name: str
+
+
 @dataclass(frozen=True)
 class ConnectionDefaultResolutionResult:
     app_home: Path
@@ -62,6 +72,7 @@ class ConnectionDefaultResolutionResult:
     available: bool
     reason: str | None
     connection: ConnectionRecordResult | None
+    definition_review: ConnectionDefinitionReview | None = None
 
 
 @dataclass(frozen=True)

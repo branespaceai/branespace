@@ -216,7 +216,7 @@ describe("OnboardingWizard transient secret custody", () => {
         secretValues: { api_key: "replacement-key-canary" },
       } : { settings: {}, secretValues: {} });
       expect(prepareProvider).toHaveBeenCalledTimes(credential === "fetch" ? 2 : 1);
-      await waitFor(() => document.body.textContent?.includes("Defaults are saved."));
+      await waitFor(() => document.querySelector("#onboarding-step-permissions")?.textContent === "Review permissions");
       expect(labeledControl(document, "Web search action budget").value).toBe(String(budget));
     } finally { dispose(); }
   });

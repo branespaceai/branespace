@@ -11,12 +11,15 @@ import { commandError, mutationOutcomeMayBeUnknown, mutationAcceptanceWasConfirm
 import { setRunActionLabel, waitForRunControls } from "../turns/submission";
 import type { RoutingProfileSelection } from "./profiles";
 
+const MAX_FAILED_RECEIPT_CHECKS = 3;
+
 /** A route is submitted once. Polls only inspect the retained original receipt. */
 export class RoutingTurnController {
   #sending = false;
   #pending = false;
   #submissionUnconfirmed = false;
   #terminalUnknown = false;
+  #failedReceiptChecks = 0;
   #checking: BoundedRequest | undefined;
   #receipt: RoutingSubmission | undefined;
   #recovering: Promise<void> | undefined;
@@ -40,7 +43,9 @@ export class RoutingTurnController {
   }) {}
   get running(): boolean { return this.#sending; }
   get pending(): boolean { return this.#pending; }
-  get checkingReceipt(): boolean { return this.#pending && !this.#terminalUnknown; }
+  get checkingReceipt(): boolean {
+    return this.#pending && !this.#terminalUnknown && this.#failedReceiptChecks < MAX_FAILED_RECEIPT_CHECKS;
+  }
   get terminalUnknown(): boolean { return this.#pending && this.#terminalUnknown; }
   get canCancel(): boolean {
     return this.#checking !== undefined || (!this.#cancelStarted && this.#receipt !== undefined &&
@@ -70,6 +75,7 @@ export class RoutingTurnController {
     if (!goal.trim()) return;
     this.#sending = true;
     this.#receipt = undefined;
+    this.#failedReceiptChecks = 0;
     this.#submissionUnconfirmed = false;
     this.#terminalUnknown = false;
     this.#cancelStarted = false;
@@ -116,19 +122,26 @@ export class RoutingTurnController {
     }
   }
 
-  async recover(): Promise<void> {
-    if (!this.checkingReceipt || this.#sending || this.#disposed || !this.options.operations) return;
+  async recover(manual = false): Promise<void> {
+    if (!this.#pending || this.#terminalUnknown || (!manual && !this.checkingReceipt) ||
+      this.#sending || this.#disposed || !this.options.operations) return;
     if (this.#recovering) return this.#recovering;
     const request = this.options.request(8_000);
     this.#recovering = (async () => {
       try {
         const receipt = await this.options.operations!.recover({ sessionId: this.options.sessionId, signal: request.signal });
-        if (!this.#disposed && receipt) this.accept(receipt);
-      } catch { /* An unavailable read leaves the original effect fenced. */ }
-      finally {
+        if (this.#disposed) return;
+        if (receipt) this.accept(receipt);
+        else this.#failedReceiptChecks++;
+      } catch {
+        this.#failedReceiptChecks++;
+      } finally {
         request.finish(); this.#recovering = undefined;
-        if (!this.#disposed && this.checkingReceipt) { this.renderNotice(); this.options.session.scheduleSessionPoll(3_000); }
-        if (!this.#disposed) this.options.onChange();
+        if (!this.#disposed) {
+          this.renderNotice();
+          if (this.checkingReceipt) this.options.session.scheduleSessionPoll(3_000);
+          this.options.onChange();
+        }
       }
     })();
     return this.#recovering;
@@ -179,6 +192,23 @@ export class RoutingTurnController {
       return;
     }
     delete elements.result.dataset.routingUnknownAttempt;
+    if (!this.checkingReceipt) {
+      if (!elements.result.querySelector("[data-routing-recheck]")) {
+        renderNotice(elements.result, "Branespace couldn’t confirm whether this message started a turn. Your draft is still here. Check again, or open a new conversation to continue.", "warning");
+        const check = document.createElement("button");
+        check.type = "button";
+        check.className = "br-button agentic-secondary-action";
+        check.textContent = "Check again";
+        check.dataset.routingRecheck = "";
+        check.addEventListener("click", async () => {
+          check.disabled = true;
+          try { await this.recover(true); }
+          finally { check.disabled = false; }
+        });
+        elements.result.append(check);
+      }
+      return;
+    }
     const uncertain = this.#submissionUnconfirmed;
     renderNotice(elements.result, uncertain
       ? "Routing outcome is not confirmed. Checking the original request; your message will not be sent again."
@@ -197,6 +227,7 @@ export class RoutingTurnController {
 
   private accept(receipt: RoutingSubmission): void {
     this.#receipt = receipt;
+    this.#failedReceiptChecks = 0;
     this.#submissionUnconfirmed = false;
     this.#terminalUnknown = receipt.state === "outcome_unknown";
     if (receipt.state === "submitted" && receipt.submission && this.options.session.selected) {
@@ -230,7 +261,18 @@ export class RoutingTurnController {
           : receipt.reasonCode === "routing_classifier_max_output_tokens"
             ? "The routing model reached its output limit before choosing a destination. Your draft is preserved."
           : "Routing did not start a turn. Review the routing Profile and its destinations before sending again."), "warning");
-        if (preparationFailure) elements.result.append(this.profileReviewButton());
+        if (preparationFailure) {
+          if (receipt.reasonCode === "routing_target_files_unsupported" && elements.routedContext.hidden) {
+            const exclude = document.createElement("button");
+            exclude.type = "button"; exclude.className = "br-button agentic-secondary-action";
+            exclude.textContent = "Exclude files from next prompt";
+            exclude.addEventListener("click", () => {
+              if (!this.#disposed && this.options.artifacts.excludeFilesFromNextPrompt()) exclude.remove();
+            });
+            elements.result.append(exclude);
+          }
+          elements.result.append(this.profileReviewButton());
+        }
       }
     } else { this.#pending = true; this.renderNotice(); }
     this.options.onChange();
@@ -250,6 +292,10 @@ function destinationPreparationFailure(receipt: RoutingSubmission): string | und
     return "Tool preparation stopped. Your message has not been sent to the selected profile. Your draft is preserved.";
   if (receipt.state !== "failed") return undefined;
   switch (receipt.reasonCode) {
+    case "routing_target_files_unsupported":
+      return "This prompt includes files and the selected profile accepts text only. Exclude the files or choose a profile that accepts them. Your draft is preserved.";
+    case "routing_target_file_required":
+      return "The selected profile requires a file. Attach one or choose a profile that accepts text alone. Your draft is preserved.";
     case "routing_target_authorization_required":
       return "The selected profile needs permission for this message’s model, conversation context or tools. Your message has not been sent to the selected profile. Your draft is preserved. Open the routing profile and review that destination’s permissions before sending again.";
     case "routing_target_authorization_unavailable":

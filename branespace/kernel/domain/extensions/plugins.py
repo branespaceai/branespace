@@ -131,6 +131,7 @@ MAX_PLUGIN_SETTINGS_ACTION_DESCRIPTION_BYTES = 1_024
 IDENTIFIER_PATTERN = re.compile(r"^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$")
 VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+$")
 PLUGIN_EVENT_SOURCE = "kernel.plugins"
+PLUGIN_UNINSTALLED_EVENT_TYPE = "kernel.plugin.uninstalled"
 PLUGIN_INSTALLED_EVENT_TYPE = "kernel.plugin.installed"
 PLUGIN_RELEASE_REPLACED_EVENT_TYPE = "kernel.plugin.release.replaced"
 PLUGIN_ENABLED_EVENT_TYPE = "kernel.plugin.enabled"

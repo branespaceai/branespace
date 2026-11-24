@@ -167,6 +167,10 @@ async def put_plugin_settings(
             plugin_id=validated_plugin_id,
             expected_revision=replacement.expected_revision,
             settings=replacement.settings,
+            **(
+                {"expected_manifest_digest": replacement.expected_manifest_digest}
+                if replacement.expected_manifest_digest is not None else {}
+            ),
         )
     except PluginSettingsRevisionConflict:
         raise_http_error(409, "Plugin settings revision conflict.")
@@ -440,6 +444,25 @@ async def post_plugin_disable(
     )
 
 
+@plugins_router.post(
+    "/plugins/{plugin_id}/uninstall",
+    response_model=PluginLifecycleChangeResponse,
+)
+async def post_plugin_uninstall(
+    request: Request,
+    plugin_id: str,
+    services: Annotated[HttpServices, Depends(get_http_services)],
+    authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
+) -> JSONResponse:
+    return await post_plugin_lifecycle_change(
+        request=request,
+        plugin_id=plugin_id,
+        services=services,
+        authorization=authorization,
+        operation="uninstall",
+    )
+
+
 PLUGIN_AGENT_ACTIVITY_CODE = "plugin.agent_activity"
 
 
@@ -455,7 +478,12 @@ async def post_plugin_lifecycle_change(
     validated_plugin_id = require_plugin_id(plugin_id)
     identity = await parse_plugin_lifecycle_identity(request)
     command = require_plugin_lifecycle_command(services)
-    change = command.enable if operation == "enable" else command.disable
+    if operation == "uninstall":
+        change = command.uninstall
+    elif operation == "enable":
+        change = command.enable
+    else:
+        change = command.disable
     try:
         projection, cancellation = await _run_lifecycle_command_to_settlement(
             change,
@@ -468,8 +496,11 @@ async def post_plugin_lifecycle_change(
         raise_http_error(422, PLUGIN_AGENT_ACTIVITY_CODE)
     except PluginLifecycleCommandRejected:
         raise_http_error(422, f"Plugin {operation} was rejected.")
+    required = projection.changed and _plugin_runtime_change(services, validated_plugin_id)
+    if required and operation == "uninstall" and identity.expected_lifecycle_state != "enabled":
+        required = not _runtime_confirms_plugin_absent(services, validated_plugin_id)
     reconciliation = runtime_reconciliation(
-        required=projection.changed and _plugin_runtime_change(services, validated_plugin_id),
+        required=required,
         services=services,
     )
     if reconciliation == "managed_reconnect":
@@ -545,6 +576,28 @@ def require_plugin_lifecycle_command(services: HttpServices) -> PluginLifecycleC
     if command is None:
         raise_http_error(503, "Plugin lifecycle command service was not configured.")
     return command
+
+
+def _runtime_confirms_plugin_absent(services: HttpServices, plugin_id: str) -> bool:
+    reader = services.plugin_runtime_inspection_reader
+    if reader is None:
+        return False
+    try:
+        runtime = reader.inspect_runtime()
+    except Exception:
+        # Removal has already committed. Incomplete mounted evidence requires reconciliation.
+        return False
+    return (
+        runtime.started
+        and runtime.lifecycle_error is None
+        and runtime.activation_error is None
+        and runtime.source_conflict_count == runtime.source_error_count == 0
+        and runtime.activated_plugin_omitted_count == 0
+        and runtime.activated_plugin_count == len(runtime.activated_plugins)
+        and all(identity.plugin_id != plugin_id for identity in runtime.activated_plugins)
+        and all(result.state == "skipped_not_activated" for result in runtime.plugin_results
+                if result.plugin_id == plugin_id)
+    )
 
 
 def _plugin_runtime_change(services, plugin_id):

@@ -136,6 +136,9 @@ class PluginRuntimeLoadingResult:
     )
 
     _owned_storage: SelectedCoreStorage | None = field(default=None, repr=False, compare=False)
+    _declarations_for_inspection: tuple[ActivatedPluginManifestDigest, ...] = field(
+        default=(), repr=False, compare=False
+    )
 
     def close(self) -> None:
         """Release only storage selected by this loading result, after its users settle."""
@@ -244,8 +247,13 @@ def runtime_inspection_from_loading_result(
             "contract_digest",
         ),
     )
+    declarations = result._declarations_for_inspection
+    load_results = result.plugin_results + tuple(
+        PluginRuntimeLoadResult.no_runtime_entrypoint(item.plugin_id) for item in declarations
+    )
+    identities = result.activated_manifest_digests + declarations
     activated_plugins, activated_plugin_omitted_count = bounded_runtime_identity_records(
-        result.activated_manifest_digests,
+        identities,
         field_names=("plugin_id", "manifest_digest", "runtime_artifact_revision"),
     )
     provider_handlers_by_id: dict[
@@ -288,30 +296,30 @@ def runtime_inspection_from_loading_result(
                 _relevance_projection_worker_runtime_facets=(),
                 _relevance_authority_local_readiness_runtime_facets=(),
             )
-            for plugin_result in result.plugin_results
+            for plugin_result in load_results
         ),
         loaded_plugin_count=count_plugin_results(
-            result.plugin_results,
+            load_results,
             PluginRuntimeLoadState.LOADED,
         ),
         skipped_not_activated_count=count_plugin_results(
-            result.plugin_results,
+            load_results,
             PluginRuntimeLoadState.SKIPPED_NOT_ACTIVATED,
         ),
         skipped_no_runtime_entrypoint_count=count_plugin_results(
-            result.plugin_results,
+            load_results,
             PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
         ),
         failed_import_count=count_plugin_results(
-            result.plugin_results,
+            load_results,
             PluginRuntimeLoadState.FAILED_IMPORT,
         ),
         failed_entrypoint_count=count_plugin_results(
-            result.plugin_results,
+            load_results,
             PluginRuntimeLoadState.FAILED_ENTRYPOINT,
         ),
         failed_provider_validation_count=count_plugin_results(
-            result.plugin_results,
+            load_results,
             PluginRuntimeLoadState.FAILED_PROVIDER_VALIDATION,
         ),
         active_provider_count=len(result.active_capabilities.descriptors()),
@@ -331,7 +339,7 @@ def runtime_inspection_from_loading_result(
         provider_contract_sidecar_count=result.provider_contract_sidecar_count,
         provider_contract_sidecar_omitted_count=sidecar_omitted_count,
         provider_contract_sidecars=sidecars,
-        activated_plugin_count=len(result.activated_manifest_digests),
+        activated_plugin_count=len(identities),
         activated_plugin_omitted_count=activated_plugin_omitted_count,
         activated_plugins=activated_plugins,
     )

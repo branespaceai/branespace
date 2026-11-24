@@ -4,7 +4,10 @@ from contextlib import contextmanager
 from dataclasses import asdict
 
 from branespace.app.services.agents.routing_profiles import errors
-from branespace.app.services.agents.routing_profiles.reviews import RoutingProfileReviews
+from branespace.app.services.agents.routing_profiles.reviews import (
+    RoutingProfileReviews,
+    routing_profile_availability,
+)
 from branespace.app.services.agents.routing_profiles.service import RoutingProfiles
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_FAMILY,
@@ -153,6 +156,16 @@ class AppRoutingProfilesEndpoint:
         with _boundary():
             record, changed = self._profiles.mutate(command_origin="local.http", **values)
             return dict(profile=_profile(record), changed=changed)
+
+    def availability(self, *, profile_id, expected_revision, **surface):
+        self.require_surface(**surface)
+        with _boundary():
+            record = self._profiles.get(profile_id)
+            if record.status.value != "active" or record.revision != expected_revision:
+                raise errors.RoutingProfileConflict("routing_profile_revision_changed")
+            state = routing_profile_availability(self._profiles, record)
+            self.require_surface(**surface)
+            return dict(profile_id=profile_id, revision=record.revision, state=state)
 
     def review(self, *, profile_id, expected_revision, **surface):
         with _boundary():

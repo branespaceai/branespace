@@ -18,6 +18,7 @@ from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
     require_personal_scope,
 )
 from branespace.app.services.agents.sessions.personal.projections import candidate
+from branespace.app.services.models.inference.reasoning import profile_effort
 
 
 def routing_context(*, home, execution, record, profile, binding, generation_id,
@@ -53,6 +54,7 @@ def routing_context(*, home, execution, record, profile, binding, generation_id,
                 profile,
                 binding,
                 generation_id, prompt_observations=prompt_observations,
+                reasoning_effort=profile_effort(session.settings_registry, "routing", profile.profile_id),
             )
             owner.require_in_session(session, scope=context.scope)
             candidates = tuple(

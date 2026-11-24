@@ -239,6 +239,29 @@ describe("Agentic workspace interaction boundary", () => {
     }));
   });
 
+  test("automatically sends a table follow-up on a saved text-only profile with a previous image", async () => {
+    const tools = functionToolOperations();
+    tools.inspectFunctionToolGrants.mockResolvedValue(ACTIVE_GRANT_REVIEW);
+    const artifact = completedArtifactImport(new File(["fixture"], "forecast.png", { type: "image/png" })).artifact!;
+    const completed = completedSessionTurn(["Generate a forecast."], completedSubmission());
+    const priorTurn = { ...completed, outputArtifacts: [
+      { ...artifact, position: 1, sessionId: SESSION_ID, turnId: completed.turnId },
+    ] };
+    const { host } = await renderAgentic({ functionTools: tools, durableSession: sessionWithTurn(emptySession(), priorTurn),
+      sequentialCatalog: { defaultPresetId: CONVERSATION_TOOL_PROFILE.presetId, presets: [] } });
+    await waitForToolPermissionRead(tools);
+    const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
+    goal.value = "Put the data points in a table.";
+    goal.dispatchEvent(new Event("input", { bubbles: true }));
+    const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
+    expect(send.disabled).toBe(false);
+    send.click();
+    await waitFor(() => tools.submit.mock.calls.length === 1);
+    expect(tools.submit).toHaveBeenCalledWith(expect.objectContaining({
+      goalTextBlocks: ["Put the data points in a table."], attachments: [], attachmentEgressConfirmed: false,
+    }));
+  });
+
   test.each(["exclude", "context", "profile"] as const)("text-only profile explains inherited output files and recovers after explicit %s choice", async recovery => {
     const tools = functionToolOperations();
     const textProfile = CONVERSATION_TOOL_PROFILE;

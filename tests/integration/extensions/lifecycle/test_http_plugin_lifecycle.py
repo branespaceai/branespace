@@ -124,7 +124,7 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
                     requester=lambda: not rollovers.append("rollover"),
                 )
             ) as client:
-                for phase in ("install", "enable", "activate", "disable"):
+                for phase in ("install", "enable", "activate", "disable", "uninstall"):
                     with self.subTest(phase=phase):
                         before = client.get("/api/v1/plugins").json()
                         entry = plugin_entry(before)
@@ -211,6 +211,90 @@ class HttpPluginLifecycleRouteTests(unittest.TestCase):
         for response in (installed, enabled, activated, disabled):
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.headers["cache-control"], "no-store")
+
+    def test_disabled_uninstall_skips_rollover_only_with_complete_mounted_absence(self):
+        from dataclasses import replace
+        from unittest.mock import Mock
+
+        from branespace.surfaces.http.features.extensions.plugin_management.routes import (
+            _runtime_confirms_plugin_absent,
+        )
+        from branespace.surfaces.http.features.extensions.plugin_runtime.contracts import (
+            ActivatedPluginRuntimeIdentityProjection,
+        )
+
+        inspection = Mock(
+            started=True, lifecycle_error=None, activation_error=None,
+            source_error_count=0, source_conflict_count=0,
+            activated_plugin_count=0, activated_plugin_omitted_count=0,
+            activated_plugins=(), plugin_results=(),
+        )
+        services = lifecycle_http_services(command=RecordingLifecycleCommand(), requester=lambda: True)
+        reader = Mock()
+        reader.inspect_runtime.return_value = inspection
+        services = replace(services, plugin_runtime_inspection_reader=reader)
+        self.assertTrue(_runtime_confirms_plugin_absent(services, PLUGIN_ID))
+        for field, value in (
+            ("activated_plugin_omitted_count", 1),
+            ("activated_plugin_count", 1),
+            ("activated_plugins", (ActivatedPluginRuntimeIdentityProjection(PLUGIN_ID, "digest", None),)),
+            ("plugin_results", (Mock(plugin_id=PLUGIN_ID, state="loaded"),)),
+            ("source_error_count", 1),
+            ("started", False),
+        ):
+            with self.subTest(field=field), patch.object(inspection, field, value):
+                self.assertFalse(_runtime_confirms_plugin_absent(services, PLUGIN_ID))
+        reader.inspect_runtime.side_effect = RuntimeError("inspection unavailable")
+        self.assertFalse(_runtime_confirms_plugin_absent(services, PLUGIN_ID))
+
+    def test_uninstall_ends_only_one_installation_and_reinstall_starts_inactive(self):
+        def current(client):
+            return plugin_entry(client.get("/api/v1/plugins").json())
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            home = initialized_home(root)
+            sources = root / "plugins"
+            manifest = sources / "fixture" / "plugin.json"
+            write_manifest(manifest)
+            peer_id = "ai.branespace.fixture.peer"
+            peer = sources / "peer" / "plugin.json"
+            peer.parent.mkdir()
+            peer.write_bytes(manifest.read_bytes().replace(PLUGIN_ID.encode(), peer_id.encode()))
+            with TestClient(real_route_app(app_home=home, source_root=sources)) as client:
+                peer_entry = next(entry for entry in client.get("/api/v1/plugins").json()["entries"]
+                                  if entry["plugin_id"] == peer_id)
+                self.assertEqual(client.post(f"/api/v1/plugins/{peer_id}/install",
+                    headers=AUTHORIZATION, json=identity_body(peer_entry)).status_code, 200)
+                for phase in ("install", "enable", "activate"):
+                    self.assertEqual(post_transition(client, phase, current(client)).status_code, 200)
+                target = current(client)
+                url = f"/api/v1/plugins/{PLUGIN_ID}/uninstall"
+                self.assertEqual(client.post(url, json=identity_body(target)).status_code, 401)
+                removed = post_transition(client, "uninstall", target)
+                self.assertEqual(removed.status_code, 200, removed.text)
+                self.assertIsNone(removed.json()["state"])
+                self.assertEqual(post_transition(client, "uninstall", target).status_code, 409)
+            with TestClient(real_route_app(app_home=home, source_root=sources)) as client:
+                entries = client.get("/api/v1/plugins").json()["entries"]
+                self.assertTrue(next(row for row in entries if row["plugin_id"] == peer_id)["installed"])
+                self.assertFalse(current(client)["installed"])
+                self.assertTrue(current(client)["source_discovered"])
+                for phase in ("install", "enable"):
+                    self.assertEqual(post_transition(client, phase, current(client)).status_code, 200)
+                self.assertFalse(current(client)["activated"])
+                self.assertFalse(current(client)["installed_release_activated"])
+                self.assertTrue(post_transition(client, "activate", current(client)).json()["activated"])
+                manifest.unlink()  # Removing a source does not remove its installed row.
+                self.assertEqual(post_transition(client, "uninstall", current(client)).status_code, 200)
+                after = client.get("/api/v1/plugins").json()["entries"]
+                self.assertNotIn(PLUGIN_ID, [row["plugin_id"] for row in after])
+            with closing(connect_database(database_path(home))) as db:
+                history = [event.event_type for event in SQLiteEventStore(db).list_events()
+                           if event.payload.get("plugin_id") == PLUGIN_ID]
+            self.assertEqual(history.count("kernel.plugin.uninstalled"), 2)
+            self.assertEqual(history.count("kernel.plugin.activation.succeeded"), 2)
+            self.assertEqual(history[-2:], ["kernel.plugin.disabled", "kernel.plugin.uninstalled"])
 
     def test_newer_source_preserves_installed_activation_history_only_until_replacement(
         self,

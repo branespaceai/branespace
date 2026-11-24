@@ -78,7 +78,7 @@ test("late permission cannot reenable after disable or disposal", async () => {
 test("replaced alerts lose navigation; delivery errors preserve the app path", async () => {
   const desktop = setup(), old = vi.fn(), next = vi.fn(); await desktop.enable();
   desktop.show("same", "approval", old); const delayedClick = notices[0]!.onclick;
-  desktop.show("same", "completed", next); delayedClick?.();
+  desktop.show("same", "failed", next); delayedClick?.();
   expect(old).not.toHaveBeenCalled(); expect(notices[0]!.close).toHaveBeenCalledOnce();
   notices[1]!.onerror?.(); expect(desktop.status()).toContain("could not show");
   fail = true; expect(() => desktop.show("failure", "failed", next)).not.toThrow();

@@ -4,6 +4,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
+from branespace.app.services.extensions.runtime.loading.lifetime import runtime_result_handoff
 from branespace.app.services.governance.capabilities.admissions import (
     CapabilityAdmissionInspectionResult,
     CapabilityAdmissionProviderResult,
@@ -207,12 +208,13 @@ def inspect_capability_invocation_preflight(
         _permission_observation=_permission_observation,
         _permission_reader=_permission_reader,
     )
-    return result_from_admission(
-        command_name=command_decision.command_name,
-        command_origin=command_decision.origin,
-        command_reason=command_decision.reason,
-        admission=admission,
-    )
+    with runtime_result_handoff(admission.runtime_loading_result, owned=runtime_loading_result is None):
+        return result_from_admission(
+            command_name=command_decision.command_name,
+            command_origin=command_decision.origin,
+            command_reason=command_decision.reason,
+            admission=admission,
+        )
 
 
 def inspect_local_http_capability_invocation_preflight(

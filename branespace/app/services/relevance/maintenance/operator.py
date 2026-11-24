@@ -206,7 +206,10 @@ def _inspect_source(service, source, records, *, selected_storage=None, configur
         except RelevanceHostProjectionMaintenanceUnavailable:
             return replace(value, state="permission_needed"), authorization
         return replace(
-            value, can_reindex=True, job_id=None if latest is None else latest.job_id
+            value,
+            can_reindex=True,
+            job_id=None if latest is None else latest.job_id,
+            total_revisions=coordinate.corpus_revision if needs_reindex else None,
         ), authorization
     except RelevanceEmbeddingPermissionNeeded as exc:
         permission = exc.permission

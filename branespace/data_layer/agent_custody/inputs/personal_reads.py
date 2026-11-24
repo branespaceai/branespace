@@ -60,10 +60,13 @@ def input_link_rows(native, *, active_only):
 
 
 
-def deletion_presence(native, session):
-    return (f"CASE WHEN EXISTS (SELECT 1 FROM {native.table('private_conversation_deletions')} d "
-            f"WHERE d.conversation_id={session} AND d.principal_id={native.bind('deletion_principal')} "
-            f"AND d.private_space_id={native.bind('deletion_space')}) THEN 1 ELSE 0 END")
+def deletion_presence(native, session, principal, *, namespace):
+    principal_key = f"{namespace}_deletion_principal"
+    space_key = f"{namespace}_deletion_space"
+    sql = (f"CASE WHEN EXISTS (SELECT 1 FROM {native.table('private_conversation_deletions')} d "
+           f"WHERE d.conversation_id={session} AND d.principal_id={native.bind(principal_key)} "
+           f"AND d.private_space_id={native.bind(space_key)}) THEN 1 ELSE 0 END")
+    return sql, {principal_key: principal.principal_id, space_key: principal.private_space_id}
 
 
 def native_operation(method):
@@ -433,8 +436,8 @@ def input_query(native, principal, identities, inventory, *, joined_links, owner
     def projection(field):
         return 'p."' + field.upper() + '"' if dialect == "oracle" else "p." + field
 
-    parameters.update(deletion_principal=principal.principal_id, deletion_space=principal.private_space_id)
-    deletion = deletion_presence(native, projection("session_id"))
+    deletion, scope = deletion_presence(native, projection("session_id"), principal, namespace="input")
+    parameters.update(scope)
     fields = (
         [
             "s.selector_index", "s.input_id AS selector_identity",

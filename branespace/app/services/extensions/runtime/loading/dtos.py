@@ -470,6 +470,14 @@ class PluginRuntimeLoadResult:
         compare=False,
     )
 
+    @classmethod
+    def no_runtime_entrypoint(cls, plugin_id: str) -> PluginRuntimeLoadResult:
+        return cls(
+            plugin_id=plugin_id,
+            state=PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
+            detail="activated plugin has no python runtime entrypoint",
+        )
+
     @property
     def agent_run_sequential_worker_facets(self) -> tuple[Any, ...]:
         """Private process-local facets; inspection projections always clear them."""

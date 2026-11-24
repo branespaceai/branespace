@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.features.extensions.plugin_views.composition import AppPluginViewEndpoint
 from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.extensions.runtime import load_and_mount_plugin_runtime
@@ -31,7 +32,6 @@ from tests.integration.extensions.plugin_views.test_http_plugin_views import (
 )
 from tests.integration.extensions.plugin_views.test_plugin_view_catalog import _activate
 from tests.support.plugins.lifecycle import initialized_home
-from tests.support.substrate.home import sqlite_storage_provider
 
 
 class PluginViewOperationTests(unittest.TestCase):
@@ -56,11 +56,12 @@ class PluginViewOperationTests(unittest.TestCase):
         )
         asyncio.run(self.runtime.start())
         self.addCleanup(lambda: asyncio.run(self.runtime.stop()))
+        self.storage_provider = self.enterContext(select_core_storage(self.home)).conversation_storage()
         self.endpoint = AppPluginViewEndpoint(
             app_home=self.home,
             plugin_source_roots=(self.sources,),
             mounted_runtime=self.runtime,
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=self.storage_provider,
         )
         self.client = TestClient(_route_app(self.endpoint))
         self.addCleanup(self.client.close)
@@ -178,7 +179,7 @@ class PluginViewOperationTests(unittest.TestCase):
             app_home=self.home,
             plugin_source_roots=(self.sources,),
             mounted_runtime=runtime,
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=self.storage_provider,
         )
         view = next(
             view

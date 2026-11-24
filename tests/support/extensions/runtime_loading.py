@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import sys
 import tempfile
-from contextlib import closing
+from collections.abc import Iterator
+from contextlib import closing, contextmanager
 from json import dumps, loads
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from branespace.app.runtime.storage.selection import initialize_selected_core
 from branespace.bootstrap.home.paths import ensure_home
@@ -21,6 +23,9 @@ from branespace.kernel.domain.extensions.plugins import (
     PluginManifest,
 )
 from branespace.kernel.services.extensions.plugins.activation import manifest_contract_digest
+
+if TYPE_CHECKING:
+    from branespace.app.services.extensions.runtime import PluginRuntimeLoadingResult
 
 
 def write_runtime_module(plugin_dir: Path, module_name: str, source: str) -> Path:
@@ -44,14 +49,15 @@ def write_runtime_package(
     return module_path
 
 
-def runtime_result_for_single_activated_plugin(
+@contextmanager
+def single_activated_plugin_runtime(
     *,
     runtime_source: str,
     provides: tuple[str, ...],
     requires: tuple[str, ...] = (),
     risk_class: str = "low",
     plugin_id: str = "ai.branespace.fixture.activated",
-):
+) -> Iterator[PluginRuntimeLoadingResult]:
     from branespace.app.services.extensions.runtime import load_plugin_runtime_providers
 
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -75,10 +81,11 @@ def runtime_result_for_single_activated_plugin(
             install_enabled(lifecycle, manifest_path)
             append_activation_success(events, manifest_path, load_manifest(manifest_path))
 
-        return load_plugin_runtime_providers(
+        with load_plugin_runtime_providers(
             home=app_home,
             plugin_source_roots=(plugin_root,),
-        )
+        ) as runtime:
+            yield runtime
 
 
 def write_manifest(

@@ -79,7 +79,14 @@ class CatalogDiscoveryCommandTests(unittest.TestCase):
         self.assertIsNone(result.response)
         rendered = "\n".join(logs.output)
         self.assertIn("phase=catalog_result exception_families=RuntimeError", rendered)
+        self.assertIn("diagnostic_code=catalog_invalid", rendered)
         self.assertNotIn("private catalog response canary", rendered)
+        with self.assertLogs(runtime_observation.__name__, level="WARNING") as logs:
+            runtime_observation.report_catalog_review_failure(
+                ValueError("private"), phase="catalog_result", diagnostic_code="private-code"
+            )
+        self.assertIn("diagnostic_code=unavailable", logs.output[0])
+        self.assertNotIn("private-code", logs.output[0])
         with patch.object(runtime_observation.logging.getLogger(runtime_observation.__name__),
                           "warning", side_effect=RuntimeError("private logger canary")):
             for phase in ("dispatch", "credential_release", "response_admission", "catalog_result"):

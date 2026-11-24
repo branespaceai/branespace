@@ -19,7 +19,6 @@ export interface WorkspaceElements {
   readonly profileMessage: HTMLElement;
   readonly profileLoadNotice: ProfileLoadNoticeControl;
   readonly profile: ProfileMenuControl;
-  readonly modelMessage: HTMLElement;
   readonly profileName: HTMLElement;
   readonly modelSummary: HTMLElement;
   readonly egress: HTMLElement;
@@ -71,6 +70,8 @@ export interface WorkspaceElements {
   readonly attachmentLoading: HTMLElement;
   readonly attachmentStatus: HTMLElement;
   readonly attachmentCompatibility: HTMLElement;
+  readonly routedContext: HTMLElement;
+  readonly routedContextSummary: HTMLElement;
   readonly excludePromptFiles: HTMLButtonElement;
   readonly disposeAttachmentCompatibility: () => void;
   readonly attachmentList: HTMLElement;
@@ -102,7 +103,8 @@ export interface WorkspaceElements {
 }
 
 export function buildWorkspace(viewId: string, onProfileSelect: (value: string) => void = () => {},
-  onProfilesRetry: () => Promise<void> = async () => undefined): WorkspaceElements {
+  onProfilesRetry: () => Promise<void> = async () => undefined,
+  onOpenProfiles?: (origin: HTMLAnchorElement) => void): WorkspaceElements {
   const suffix = viewId.replace(/[^a-zA-Z0-9_-]/g, "-");
   const root = element("section", "agentic-workspace");
   root.setAttribute("aria-labelledby", `agentic-title-${suffix}`);
@@ -298,15 +300,8 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   );
   const profile = createProfileMenu(`run-profile-${suffix}`, onProfileSelect);
 
-  const modelMessage = element(
-    "p",
-    "agentic-model-message",
-    "",
-  );
-  modelMessage.setAttribute("role", "status");
-  modelMessage.hidden = true;
-  const profileLoadNotice = createProfileLoadNotice(onProfilesRetry);
-  form.append(profileLoadNotice.element, profileLoading, profileMessage, modelMessage);
+  const profileLoadNotice = createProfileLoadNotice(onProfilesRetry, onOpenProfiles);
+  form.append(profileLoadNotice.element, profileLoading, profileMessage);
 
   const profileSummary = element(
     "section",
@@ -630,6 +625,13 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   }), attachmentCompatibility);
   form.append(attachmentCompatibility);
 
+  const routedContext = element("div", "agentic-routed-context");
+  routedContext.hidden = true;
+  const routedContextSummary = element("span");
+  routedContext.setAttribute("role", "status");
+  routedContext.append(routedContextSummary);
+  form.append(routedContext);
+
   const goal = document.createElement("textarea");
   goal.rows = 2;
   goal.maxLength = 16_384;
@@ -733,7 +735,6 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     profileMessage,
     profileLoadNotice,
     profile,
-    modelMessage,
     profileName,
     modelSummary,
     egress,
@@ -787,6 +788,7 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     attachmentList,
     goal,
     attachmentCompatibility,
+    routedContext, routedContextSummary,
     excludePromptFiles,
     disposeAttachmentCompatibility,
     run,

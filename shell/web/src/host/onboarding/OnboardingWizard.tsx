@@ -32,7 +32,8 @@ import {
 
 import { createProviderSelection, type ProviderSelection } from "./providerSelection";
 import { applyProviderSetup, ProviderPreparationNeedsRestart } from "./applyProviderSetup";
-import { createOnboardingProfileAuthorization, discoveryRoleForStep, modelDiscoveryActivity, message, messageWithoutSecrets } from "./onboardingHelpers";
+import { createOnboardingProfileAuthorization, discoveryRoleForStep, modelDiscoveryActivity, message, messageWithoutSecrets } from "./wizard/onboardingHelpers";
+import { createOnboardingPermissionReview } from "./wizard/onboardingPermissionReview";
 
 interface OnboardingWizardProps {
   managedContexts?: ManagedContextOperations;
@@ -63,13 +64,18 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   const [repairPluginIds, setRepairPluginIds] = createSignal<readonly string[]>([]);
   const [progress, setProgress] = createSignal<string>();
   const [activity, setActivity] = createSignal<OnboardingActivity>();
-  const [relevanceReadiness, setRelevanceReadiness] = createSignal({ ready: false, busy: false });
+  const reviewingPermissions = () => expanded() && activeStep() === 4;
+  const profileHost = createMemo(() => props.agenticHost);
+  const relevanceOperations = createMemo(() => props.relevanceAuthorizations);
   const profileAuthorization = createOnboardingProfileAuthorization({
-    active: () => expanded() && activeStep() === 4,
-    host: () => props.agenticHost,
+    active: reviewingPermissions,
+    host: profileHost,
     changed: () => props.onAuthorizationChanged?.(),
   });
-  const permissionsReady = () => profileAuthorization.ready() && relevanceReadiness().ready;
+  const permissionReview = createOnboardingPermissionReview({
+    active: reviewingPermissions, profile: profileAuthorization, focus: () => props.relevanceFocus,
+    operations: relevanceOperations, changed: () => props.onAuthorizationChanged?.(),
+  });
   let controller: AbortController | undefined;
   let inspectionController: AbortController | undefined;
   let discoveryController: AbortController | undefined;
@@ -569,7 +575,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       setProgress(
         result.restartRequired
           ? "Setup is saved, but the selected providers could not be loaded. Restart Branespace, then review setup before continuing."
-          : "Defaults are saved. Review and authorize their permissions before finishing setup.",
+          : undefined,
       );
       await refresh({ preserveExpanded: true });
       if (!result.restartRequired) setActiveStep(4);
@@ -592,31 +598,20 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
   }
 
   async function complete(): Promise<void> {
-    const operations = props.relevanceAuthorizations;
-    const focus = props.relevanceFocus;
-    if (!permissionsReady() || busy() || !operations || !focus) return;
+    if (!permissionReview.ready() || busy() || !reviewingPermissions()) return;
+    const focus = permissionReview.focus(), operations = relevanceOperations(), host = profileHost();
     setBusy(true); setError(undefined); setProgress(undefined);
-    controller?.abort();
-    const current = new AbortController();
-    controller = current;
-    const timeout = window.setTimeout(() => current.abort(), 8_000);
     try {
-      // This deadline bounds relevance reads only. The profile check owns
-      // its separate discovery and authority-read deadlines.
-      const relevance = Promise.all([
-        operations.inspectRelevanceAuthorizations({ focus, signal: current.signal }),
-        operations.inspectRelevanceMaintenanceAuthorizations({ signal: current.signal }),
-      ]).finally(() => window.clearTimeout(timeout));
-      const [profileReady, [query, maintenance]] = await Promise.all([
-        profileAuthorization.refresh(),
-        relevance,
-      ]);
-      if (current.signal.aborted) throw new Error();
-      if (!profileReady || !query.routes.length || !maintenance.routes.length ||
-          !query.routes.every(route => ["authorized", "not_declared", "not_participating"].includes(route.state)) ||
-          !maintenance.routes.every(route => route.state === "authorized")) {
-        setRelevanceReadiness({ ready: false, busy: false });
-        setError("Permissions changed while setup was open. Review and refresh them before finishing.");
+      const [profileReady, routesRead] = await Promise.all([profileAuthorization.refresh(), permissionReview.refresh()]);
+      if (!reviewingPermissions()) return;
+      if (focus !== permissionReview.focus() || operations !== relevanceOperations() || host !== profileHost()) {
+        setError("The permission review changed. Check the current decisions before finishing.");
+        return;
+      }
+      if (!routesRead) throw new Error();
+      if (!profileReady || !permissionReview.ready()) {
+        permissionReview.select(undefined);
+        setError("Permissions changed while setup was open. Review the remaining permissions before finishing.");
         return;
       }
       props.onAuthorizationChanged?.();
@@ -624,7 +619,6 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     } catch {
       setError("Setup permissions could not be verified. Refresh them after reconnecting, or close setup and finish later.");
     } finally {
-      window.clearTimeout(timeout);
       setBusy(false);
     }
   }
@@ -657,7 +651,7 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
       try { await refresh({ preserveExpanded: true, preserveSelections: true }); }
       finally { setBusy(false); }
     },
-    busy: () => busy() || registryAction()?.busy === true || profileAuthorization.busy() || (activeStep() === 4 && relevanceReadiness().busy),
+    busy: () => busy() || registryAction()?.busy === true || profileAuthorization.busy() || permissionReview.busy(),
     registryStepReady,
     missingSource,
     error,
@@ -685,12 +679,9 @@ export function OnboardingWizard(props: OnboardingWizardProps) {
     complete,
     reviewPermissions: () => { setError(undefined); setProgress(undefined); setActiveStep(4); },
     profileAuthorization,
-    permissionsReady,
-    relevanceAuthorizations: () => props.relevanceAuthorizations,
-    relevanceFocus: () => props.relevanceFocus,
+    permissionReview,
+    clearPermissionNotice: () => setError(undefined),
     moduleName: props.moduleName,
-    onRelevanceReadinessChanged: setRelevanceReadiness,
-    onAuthorizationChanged: () => props.onAuthorizationChanged?.(),
   } satisfies OnboardingWizardViewModel;
 
   return (

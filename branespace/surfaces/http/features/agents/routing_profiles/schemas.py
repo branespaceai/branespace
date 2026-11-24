@@ -87,6 +87,12 @@ class ProfileMutation(Closed):
     changed: bool
 
 
+class ProfileAvailability(Closed):
+    profile_id: PresetId
+    revision: Revision
+    state: Literal["available", "needs_permission", "configuration_changed", "unavailable"]
+
+
 class Classifier(Closed):
     provider_id: Text
     provider_plugin_id: Text

@@ -12,10 +12,10 @@ from uuid import uuid4
 from fastapi.testclient import TestClient
 
 from branespace.app.server.features.agents.agent_sessions import AppAgentSessionEndpoint
-from branespace.app.services.agents.runs.function_tools.execution import native_roles
 from branespace.app.services.agents.runs.function_tools.execution.host_session import (
     FunctionToolWorkerHostSession,
 )
+from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
 from branespace.app.services.agents.runs.function_tools.inspection.runs import (
     inspect_function_tool_run,
 )
@@ -25,7 +25,6 @@ from branespace.app.services.agents.sessions.runtime.function_tool_execution imp
 )
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnState
 from branespace.kernel.domain.extensions.runtime import MoveState, RunState
-from branespace.kernel.ports.substrate.transactions import TransactionCommitOutcomeUnknownError
 from tests.integration.agents.function_tool_approval.review import test_cli_review as review
 from tests.integration.agents.function_tool_approval.worker import test_remote_worker as tools
 from tests.integration.agents.function_tool_preparation.storage import test_profile
@@ -62,10 +61,8 @@ class SelectedComputerPublicationContract(SelectedWorkerFixture):
             self.addCleanup(self.gates.begin_shutdown)
             return
         source = computer.WORKER
-        if "typed_tool_after_computer" in self._testMethodName:
-            imports, _, body = tools.WORKER_SOURCE.partition("def handle(request, context):\n")
-            source = imports + source[: source.index("    return")] + body
-        elif "model_after_computer" in self._testMethodName:
+        typed_tool = "typed_tool_after_computer" in self._testMethodName
+        if typed_tool or "model_after_computer" in self._testMethodName:
             from tests.integration.models.context.agent_fixture import (
                 with_context_install,
                 with_context_profile,
@@ -78,17 +75,25 @@ class SelectedComputerPublicationContract(SelectedWorkerFixture):
             ))
             self.enterContext(patch.object(
                 profile.options_fixture, "_install",
-                with_context_install(profile.options_fixture._install),
+                with_context_install(profile.options_fixture._install, expand_tool_result=False),
             ))
-            source = source.replace(
-                "    return",
-                "    base = context.seal_base_blocks(tuple(request['goal']))\n"
-                "    context.invoke_bound_tool_model_inference(\n"
-                "        layout=(*context.conversation_history_handles, *base), "
-                "generation={}, transcript=None)\n"
-                "    return",
-                1,
+            selection = (
+                "    result_handles = context.settled_result_context(\n"
+                "        role='computer_execution', operation_ordinal=1)\n"
             )
+            if typed_tool:
+                imports, _, body = tools.WORKER_SOURCE.partition("def handle(request, context):\n")
+                body = body.replace("*base), generation=", "*base, *result_handles), generation=")
+                source = imports + source[: source.index("    return")] + selection + body
+            else:
+                source = source.replace(
+                    "    return", selection
+                    + "    base = context.seal_base_blocks(tuple(request['goal']))\n"
+                    "    context.invoke_bound_tool_model_inference(\n"
+                    "        layout=(*context.conversation_history_handles, *base, *result_handles), "
+                    "generation={}, transcript=None)\n"
+                    "    return", 1,
+                )
         with patch.object(computer, "WORKER", source):
             computer.SelectedComputerWorkerContract.setup_computer(self, setup)
 
@@ -140,20 +145,20 @@ class SelectedComputerPublicationContract(SelectedWorkerFixture):
 
     def test_computer_publication_retains_its_captured_provider(self):
         custody = self.consume()
-        open_session = type(self.provider).session
+        write = RunStorage.write
         observed = []
 
         @contextmanager
-        def session(provider, **values):
-            observed.append((provider, values.get("readonly", False)))
-            with open_session(provider, **values) as storage:
-                yield storage
+        def observe_write(storage, operation):
+            observed.append((storage.provider, operation))
+            with write(storage, operation) as phase:
+                yield phase
 
-        with patch.object(type(self.provider), "session", session):
+        with patch.object(RunStorage, "write", observe_write):
             turn = execute_function_tool_cli_turn(custody, computer_process_gates=self.gates)
-        self.assertTrue(
-            any(provider is self.provider and not readonly for provider, readonly in observed)
-        )
+        self.assertIn((self.provider, "move.intent"), observed)
+        self.assertIn((self.provider, "move.terminal"), observed)
+        self.assertTrue(all(provider is self.provider for provider, _ in observed))
         self.assert_published(turn)
 
     def test_computer_run_publishes_its_answer_through_selected_storage(self):
@@ -161,6 +166,13 @@ class SelectedComputerPublicationContract(SelectedWorkerFixture):
 
     def test_model_after_computer_preserves_exact_delegation_revision(self):
         self.assert_published(self.execute(), model_calls=1)
+        request = self.source.requests()[0]
+        self.assertEqual(request["tool_exchange"], [])
+        exchange = json.loads(request["input"][-1]["text"])["tool_exchange"]
+        proposal, result = exchange
+        self.assertEqual(proposal["tool_alias"], "computer_execution")
+        self.assertEqual(proposal["model_call_id"], result["settled_move_id"])
+        self.assertEqual(result["result"]["response"]["outcome"], "cancelled")
 
     def test_image_after_computer_uses_advanced_revision_and_publishes_private_bytes(self):
         turn = self.execute()
@@ -229,6 +241,13 @@ class SelectedComputerPublicationContract(SelectedWorkerFixture):
         self.assertEqual(len(replies), 2)
         self.assertEqual(len(self.displays), 1)
         self.assert_published(turn, model_calls=2, tool=True, output=tools.FINAL["assistant_text"])
+        first, second = self.source.requests()
+        self.assertEqual(first["tool_exchange"], [])
+        self.assertTrue(second["tool_exchange"])
+        self.assertTrue(all(entry["tool_alias"] != "computer_execution" for entry in second["tool_exchange"]))
+        self.assertEqual(first["input"][-1], second["input"][-1])
+        self.assertEqual(json.loads(second["input"][-1]["text"])["tool_exchange"][-1]["tool_alias"],
+                         "computer_execution")
         proof = self.inspect(turn, after_sequence=2, page_limit=1)
         self.assertEqual(proof["record"]["known_attempt_count"], 1)
         self.assertEqual(
@@ -296,30 +315,9 @@ class SelectedComputerPublicationContract(SelectedWorkerFixture):
         self.assertEqual(self.inspect(turn)["classification"], "outcome_unknown")
 
     def lose_acknowledgement(self, event_type):
-        compose = native_roles._compose_sequential_computer_callback
-        lost = []
-
-        def altered(**values):
-            composition = compose(**values)
-            manager, events = values["transactions"], values["events"]
-            transaction = manager.transaction
-
-            @contextmanager
-            def uncertain(**options):
-                with transaction(**options) as scope:
-                    yield scope
-                    observed = events.list_events_by_type(event_types=(event_type,), limit=1)
-                if observed and not lost:
-                    lost.append(True)
-                    raise TransactionCommitOutcomeUnknownError("synthetic lost computer receipt")
-
-            self.enterContext(patch.object(manager, "transaction", uncertain))
-            return composition
-
-        with patch.object(native_roles, "_compose_sequential_computer_callback", altered):
-            turn = self.execute()
-        self.assertEqual(lost, [True])
-        return turn
+        return computer.SelectedComputerWorkerContract.launch_with_lost_acknowledgement(
+            self, event_type, launch=self.execute,
+        )
 
     def test_lost_intent_acknowledgement_cannot_publish_or_dispatch(self):
         turn = self.lose_acknowledgement(computer.INTENT)

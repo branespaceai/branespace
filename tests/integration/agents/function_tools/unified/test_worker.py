@@ -23,6 +23,7 @@ from tests.integration.agents.function_tool_preparation.coordinators import (
     test_native as native,
 )
 from tests.integration.agents.function_tool_preparation.profiles import test_preparation as profile
+from tests.integration.models.context.agent_fixture import setup_context_worker
 from tests.support.substrate.home import sqlite_storage_provider
 
 WORKER = """
@@ -32,11 +33,11 @@ def handle(request, context):
     base = context.seal_base_blocks(tuple(request['goal']))
     instructions = context.seal_transient_blocks(({
         'type':'text', 'text':'Use the selected native search for this synthetic weather question.'},))
-    layout = (*context.conversation_history_handles, *base)
     transcript = None
     for _ in range(3):
         model = context.invoke_bound_instruction_tool_model_inference(
-            instructions=instructions, layout=layout, generation={}, transcript=transcript)
+            instructions=instructions, layout=(*context.conversation_history_handles, *base),
+            generation={}, transcript=transcript)
         transcript = model.transcript
         if type(model.result) is ModelAssistantOutput:
             return {'schema_version':1,'output':[{'type':'text','text':model.result.text}]}
@@ -84,7 +85,10 @@ class UnifiedWorkerTests(unittest.TestCase):
             ),
             patch.object(worker, "WORKER_SOURCE", WORKER),
         ):
-            fixture.setUp()
+            setup_context_worker(
+                fixture, lambda case: case.setUp(public_submission=True),
+                expand_tool_result=False, context_limit=65_536,
+            )
         responses = [
             {
                 "schema_version": 2,

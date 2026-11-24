@@ -69,7 +69,7 @@ OBJECT_SCHEMA_KEYWORDS = (
 )
 PRIMITIVE_SCHEMA_KEYWORDS = frozenset({"type"}) | SCHEMA_ANNOTATIONS
 NUMBER_SCHEMA_KEYWORDS = PRIMITIVE_SCHEMA_KEYWORDS | {"minimum", "maximum"}
-STRING_SCHEMA_KEYWORDS = PRIMITIVE_SCHEMA_KEYWORDS | {"minLength", "maxLength"}
+STRING_SCHEMA_KEYWORDS = PRIMITIVE_SCHEMA_KEYWORDS | {"minLength", "maxLength", "enum"}
 SUPPORTED_SCHEMA_TYPES = frozenset({"string", "integer", "number", "boolean", "object"})
 
 
@@ -418,6 +418,21 @@ def _validate_property_schema(*, schema: Mapping[str, Any], field_path: str) -> 
             raise ConnectionContractResolutionError(
                 f"{field_path} schema string length is invalid."
             )
+        if "enum" in schema:
+            choices = schema["enum"]
+            if (
+                not isinstance(choices, list)
+                or not choices
+                or not all(isinstance(choice, str) for choice in choices)
+                or len(set(choices)) != len(choices)
+            ):
+                raise ConnectionContractResolutionError(
+                    f"{field_path} schema enum must be a nonempty list of distinct strings."
+                )
+            string_schema = {key: value for key, value in schema.items() if key != "enum"}
+            for choice in choices:
+                _validate_property_value(value=choice, schema=string_schema, field_path=field_path)
+            _validate_settings_contain_no_raw_secrets({"enum": choices})
     if property_type == "object":
         if schema.get("additionalProperties") is not False:
             raise ConnectionContractResolutionError(
@@ -488,6 +503,8 @@ def _validate_property_value(
     if property_type == "string":
         if not isinstance(value, str):
             raise ConnectionContractResolutionError(f"{field_path} must be a string.")
+        if "enum" in schema and value not in schema["enum"]:
+            raise ConnectionContractResolutionError(f"{field_path} must be a declared choice.")
         if len(value) < schema.get("minLength", 0) or len(value) > schema.get(
             "maxLength", len(value)
         ):

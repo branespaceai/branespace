@@ -426,6 +426,7 @@ class FunctionToolHttpGuardTests(unittest.TestCase):
             ("GET", PATH + "/invalid"),
             ("GET", PATH + "/invalid/tool-leaf-dependents?scope=private-sentinel"),
             ("GET", PATH + "/invalid/grant-requirements?scope=private-sentinel"),
+            ("GET", PATH + "/invalid/access-status?scope=private-sentinel"),
             ("POST", PATH + "/invalid/grant-requirements/authorize-all"),
             ("POST", PATH + "/invalid/grant-requirements/invalid/revoke"),
             ("POST", PATH),
@@ -508,6 +509,33 @@ class FunctionToolHttpGuardTests(unittest.TestCase):
                 self.assertNotIn("private-sentinel", response.text)
         self.assertEqual(self.endpoint.calls, [])
 
+    def test_access_status_accepts_the_full_exact_run_limit_range(self):
+        params = dict(
+            expected_revision=REVISION,
+            computer_allowance=2**53 - 1,
+            delegation_lifetime_seconds=86400,
+        )
+        headers = {"Branespace-Presenter-Session-Id": OPAQUE}
+        path = f"{PATH}/{ID}/access-status"
+        result = dict(
+            preset_id=ID,
+            preset_revision=REVISION,
+            presenter_session_id=OPAQUE,
+            computer_allowance=params["computer_allowance"],
+            delegation_lifetime_seconds=86400,
+            pending_permissions=0,
+        )
+        with patch.object(self.endpoint, "inspect_access_status", return_value=result) as status:
+            response = self.client.get(path, params=params, headers=headers)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json(), result)
+            self.assertEqual(status.call_args.kwargs["computer_allowance"], 2**53 - 1)
+            invalid = self.client.get(
+                path, params=params | {"computer_allowance": 2**53}, headers=headers
+            )
+            self.assertEqual(invalid.status_code, 422)
+            status.assert_called_once()
+
     def test_unknown_conflict_and_unhandled_errors_are_sanitized_and_no_store(self):
         for error, code, phrase in (
             (
@@ -536,6 +564,7 @@ class FunctionToolHttpGuardTests(unittest.TestCase):
         schema = self.client.get("/openapi.json").json()
         self.assertEqual(set(schema["paths"][PATH]), {"get", "post"})
         self.assertEqual(set(schema["paths"][PATH + "/{preset_id}"]), {"get", "put", "delete"})
+        self.assertEqual(set(schema["paths"][PATH + "/{preset_id}/access-status"]), {"get"})
         self.assertNotIn(PATH + "/default", schema["paths"])
         declared = FunctionToolPresetCreateRequest.model_json_schema()
         self.assertFalse(declared["additionalProperties"])
@@ -868,7 +897,33 @@ class FunctionToolGrantHttpTests(unittest.TestCase):
 
     def test_public_review_authorize_and_revoke_use_only_captured_selectors(self):
         events = self.f.harness.events.list_events()
+        status_path = self.path.removesuffix("grant-requirements") + "access-status"
+
+        def check_status(pending):
+            before = self.f.harness.events.list_events()
+            response = self.client.get(status_path, params=self.query)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.headers["cache-control"], "no-store")
+            self.assertEqual(
+                response.json(),
+                {
+                    "preset_id": self.f.profile.record.preset_id,
+                    "preset_revision": self.query["expected_revision"],
+                    "presenter_session_id": self.headers["Branespace-Presenter-Session-Id"],
+                    "computer_allowance": 1,
+                    "delegation_lifetime_seconds": 600,
+                    "pending_permissions": pending,
+                },
+            )
+            self.assertEqual(self.f.harness.events.list_events(), before)
+
         with patch("socket.getaddrinfo", side_effect=AssertionError("Grant HTTP performed DNS")):
+            with patch.object(
+                self.endpoint.permission_owner,
+                "inspect",
+                side_effect=AssertionError("Status created an actionable review"),
+            ):
+                check_status(6)
             response = self.client.get(self.path, params=self.query)
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.headers["cache-control"], "no-store")
@@ -927,6 +982,7 @@ class FunctionToolGrantHttpTests(unittest.TestCase):
             granted = self.client.post(self.path + "/authorize-all", json=command)
             self.assertEqual(granted.status_code, 200, granted.text)
             self.assertFalse(granted.json()["duplicate"])
+            check_status(0)
             events = self.f.harness.events.list_events()
             replay = self.client.post(self.path + "/authorize-all", json=command)
             self.assertEqual(replay.status_code, 200, replay.text)
@@ -945,5 +1001,6 @@ class FunctionToolGrantHttpTests(unittest.TestCase):
             self.assertEqual(revoked.status_code, 200, revoked.text)
             self.assertEqual(revoked.json()["operation"], "revoke")
             self.assertFalse(revoked.json()["duplicate"])
+            check_status(1)
         self.assertEqual(self.f.harness.requests(), [])
         self.assertFalse(self.f.harness.computer_calls.exists())

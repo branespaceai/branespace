@@ -6,6 +6,10 @@ Date: 2026-09-25
 
 Accepted
 
+Amended in place on 2026-11-23 at the owner's request. The conversation itself
+shows a successful reply. Successful Agent turns therefore produce neither a
+durable inbox notice nor a browser desktop alert.
+
 Clarified 2026-11-04 under the approved operation-owned storage plan: a Core
 completion adapter observes the exact committed owner evidence and publishes
 its notice in one independent selected-storage writer. It does not open a
@@ -146,8 +150,8 @@ The trusted Shell may offer opt-in desktop alerts through the browser's local
 Notifications API while the page is running. Enabling requires an explicit
 user gesture and browser permission. A browser-local preference is disposable
 presentation state, never an authority grant. Alerts use fixed host-authored
-text for confirmed approval waits and observed conversation turn completion,
-failure, cancellation or uncertain outcome; no conversation titles, prompts, output, tool
+text for confirmed approval waits and observed conversation turn failure,
+cancellation or uncertain outcome; no conversation titles, prompts, output, tool
 arguments, plugin text, credentials, or approval packets reach OS surfaces.
 Only a transition observed by the current Shell produces an alert; loading
 historical terminal state does not replay it. Repeated observations are

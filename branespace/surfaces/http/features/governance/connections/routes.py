@@ -133,6 +133,8 @@ async def put_connection(
             ),
             settings=connection_request.settings,
             secret_refs=connection_request.secret_refs,
+            **({"definition_review": connection_request.definition_review.model_dump()}
+               if connection_request.definition_review is not None else {}),
         )
     except ConnectionCommandRejected as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None

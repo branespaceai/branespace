@@ -1,16 +1,70 @@
+import { render } from "solid-js/web";
+import { GRANT_PROFILE } from "../../../../test-support/functionToolGrants";
+import { CHOICES, OPTIONS } from "../../../../test-support/functionTools";
+import type { ConnectionOperations } from "../../../contracts/connections/connections";
+import type { RemoteToolOperations } from "../../../contracts/connections/remoteTools";
+import type { FunctionToolGrantOperations } from "../../../contracts/functionTools/functionToolGrants";
+import type { FunctionToolProfileOperations } from "../../../contracts/functionTools/functionTools";
+import { SystemSurface } from "./SystemSurface";
 import { describe, expect, test, vi } from "vitest";
-import { chooseProfileOption, profileControl, profileOptions, profileValue } from "../profiles/configuration/profileTestControls";
+import { openNativeModels, chooseProfileOption, profileControl, profileOptions, profileStep, profileValue } from "../profiles/configuration/profileTestControls";
 import type { AgenticHostOperations } from "../../../contracts/agents/agentic";
 import type { OnboardingOperations } from "../../../contracts/onboarding/onboarding";
+import { ApiClientError } from "../../../bridge/transport/apiClient";
 import {
-  buttonByLabel, clickButton, fetchMock, jsonResponse, onboardingOperations,
+  activeDisposers, buttonByLabel, clickButton, fetchMock, jsonResponse, onboardingOperations,
   readProjection, renderSystem, sequentialCompositionOptions, finishProfileWizard,
-  sequentialCompositionPreset, setupSystemSurfaceFixtures, waitFor,
+  sequentialCompositionPreset, setInputValue, setupSystemSurfaceFixtures, waitFor,
   SEQUENTIAL_AGENT_PROVIDER_ID,
 } from "./systemSurfaceFixtures";
 
 describe("saved Agent model selection", () => {
   setupSystemSurfaceFixtures();
+
+  test("an unavailable compatibility check belongs to Agent & model and can be retried with the draft intact", async () => {
+    const preset = sequentialCompositionPreset();
+    const listOptions = vi.fn<OnboardingOperations["listSequentialCompositionOptions"]>()
+      .mockRejectedValueOnce(new ApiClientError("The local branespace node returned HTTP 503.", "http", 503))
+      .mockResolvedValue(sequentialCompositionOptions());
+    fetchMock.mockImplementation(async input => jsonResponse(readProjection(String(input))));
+    const operations = onboardingOperations({
+      listSequentialCompositionPresets: vi.fn().mockResolvedValue({ defaultPresetId: preset.presetId, presets: [preset] }),
+      listSequentialCompositionOptions: listOptions,
+      listEmbeddingTargetPresets: vi.fn().mockResolvedValue({ defaultPresetId: null, presets: [] }),
+      replaceSequentialCompositionPreset: vi.fn(),
+    });
+    const { host } = renderSystem(undefined, undefined, operations);
+    clickButton(host, "Profiles");
+    await waitFor(() => document.body.textContent?.includes(preset.displayName));
+    clickButton(host, `Edit ${preset.displayName}`);
+    await waitFor(() => listOptions.mock.calls.length === 1 && !buttonByLabel(document, "Next").disabled);
+    const editor = document.querySelector<HTMLElement>(".profile-wizard")!;
+    expect(editor.querySelector("h3")?.textContent).toBe("Purpose");
+    expect(editor.querySelector('[role="alert"]')).toBeNull();
+    const name = editor.querySelector<HTMLInputElement>('[aria-label="Profile name"]')!;
+    setInputValue(name, "Updated profile name");
+
+    clickButton(editor, "Next");
+    expect(editor.querySelector("h3")?.textContent).toBe("Agent & model");
+    expect(editor.querySelector('[role="alert"]')?.textContent).toContain("couldn’t verify which models and resources");
+    expect(editor.textContent).not.toContain("HTTP 503");
+    expect(profileValue(profileControl(editor, "Autonomous inference model"))).toBe(preset.modelId);
+    profileStep(editor, "Review").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    expect(buttonByLabel(editor, "Finish").disabled).toBe(true);
+    profileStep(editor, "Agent & model").dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    clickButton(editor, "Next");
+    expect(editor.querySelector("h3")?.textContent).toBe("Agent & model");
+    expect(listOptions).toHaveBeenCalledOnce();
+    expect(editor.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    clickButton(editor, "Retry compatibility check");
+    await waitFor(() => listOptions.mock.calls.length === 2 && !buttonByLabel(editor, "Next").disabled);
+    expect(listOptions.mock.calls[1]![0].exactModel).toEqual({ modelProviderId: preset.modelProviderId, modelId: preset.modelId });
+    expect(editor.querySelector('[role="alert"]')).toBeNull();
+    expect(name.value).toBe("Updated profile name");
+    clickButton(editor, "Next");
+    expect(editor.querySelector("h3")?.textContent).toBe("Memory");
+    expect(operations.replaceSequentialCompositionPreset).not.toHaveBeenCalled();
+  });
 
   test("creating a profile preserves an explicitly selected provider when compatible choices change", async () => {
     const otherProvider = "ai.fixture.local.inference";
@@ -175,18 +229,20 @@ describe("saved Agent model selection", () => {
     await waitFor(() => !buttonByLabel(document, "Next").disabled);
     const editor = document.querySelector<HTMLElement>('[role="dialog"]')!;
     for (let index = 0; index < 4; index++) clickButton(editor, "Next");
-    clickButton(editor, "Fetch image and Web tools");
-    await waitFor(() => !buttonByLabel(editor, "Fetch image and Web tools").disabled);
+    expect(editor.textContent).not.toContain("hasn’t confirmed tools from apps");
+    openNativeModels(editor);
+    await waitFor(() => !buttonByLabel(editor, "Refresh models").disabled);
     expect(profileValue(profileControl(editor, "Image generation"))).toBe("");
     chooseProfileOption(profileControl(editor, "Image generation"), JSON.stringify(["fixture.image", "fixture.provider", "fixture-image-target"]));
     if (compatibility === "unverified") {
       expect(replacement).not.toHaveBeenCalled();
       expect(checkNativeToolCompatibility).not.toHaveBeenCalled();
-      expect(buttonByLabel(editor, "Go to profile step").disabled).toBe(true);
-      clickButton(editor, "Check compatibility");
+      clickButton(editor, "Next");
+      expect(editor.querySelector(".profile-wizard__progress")?.textContent).toContain("Tools & connections");
+      clickButton(editor, "Check and use model");
       await waitFor(() => !buttonByLabel(editor, "Go to profile step").disabled);
       expect(checkNativeToolCompatibility).toHaveBeenCalledOnce();
-    }
+    } else clickButton(editor, "Use model");
     finishProfileWizard(editor).click();
     await waitFor(() => replacement.mock.calls.length === 1);
     expect(replacement).toHaveBeenCalledWith(expect.objectContaining({
@@ -194,5 +250,77 @@ describe("saved Agent model selection", () => {
       imageGenerationProviderId: "fixture.image", imageGenerationProviderPluginId: "fixture.provider", imageGenerationModelId: "fixture-image-target",
       webSearchProviderId: null, webSearchProviderPluginId: null, webSearchModelId: null,
     }));
+  });
+});
+
+describe("MCP connection and profile navigation", () => {
+  setupSystemSurfaceFixtures();
+
+  test.each([false, true])("routes a catalog blocker to its account and offers its tools to a profile when discovered (%s)", async discovered => {
+    const sourceId = GRANT_PROFILE.functionToolBindings[0]!.sourceId;
+    const connectionId = `conn_${"a".repeat(32)}`;
+    const preset = { ...GRANT_PROFILE,
+      functionToolBindings: GRANT_PROFILE.functionToolBindings.map(tool => ({ ...tool, connectionId })) };
+    const profiles = { inspectFunctionToolProfile: vi.fn().mockResolvedValue(preset),
+      listFunctionToolProfiles: vi.fn().mockResolvedValue({ presets: discovered ? [preset] : [], nextAfterPresetId: null }),
+      listFunctionToolCompositionOptions: vi.fn().mockResolvedValue(CHOICES),
+      listFunctionToolOptions: vi.fn().mockResolvedValue({ ...OPTIONS, options: [] }),
+      replaceFunctionToolProfile: vi.fn(),
+    } as unknown as FunctionToolProfileOperations;
+    const connections = { listConnections: vi.fn().mockResolvedValue({ connections: [{ connectionId,
+      displayName: "Exact saved account", connectionTypeId: "fixture.mcp", status: "active", settings: {}, secretRefs: {},
+    }], defaults: [] }) } as unknown as ConnectionOperations;
+    const remote = {
+      listRemoteSources: vi.fn().mockResolvedValue({ sources: [{ sourceId, connectionId, connectionTypeId: "fixture.mcp",
+        state: "active", revision: 1, authenticationClass: "none", publicName: "Exact MCP source" }], nextAfterSourceId: null }),
+      inspectRemoteClientSelection: vi.fn().mockResolvedValue({ state: discovered ? "selected" : "unselected", revision: 1, clientId: "gateway" }),
+      listRemoteClientOptions: vi.fn().mockResolvedValue({ options: discovered ? [{ clientId: "gateway", optionId: "gateway", publicName: "Test gateway" }] : [], expiresInSeconds: 60 }),
+      inspectLatestRemoteCatalog: vi.fn().mockResolvedValue({ operation: discovered ? { sourceId, connectionId,
+        operationId: "current", status: "observed", catalogAvailable: true, dispatchStatus: "started",
+        acceptedCount: 4, expiresAtEpochMs: Date.now() + 300_000 } : null }),
+      reviewRemoteCatalogAccess: vi.fn().mockResolvedValue({ sourceId, connectionId, selectionRevision: 1, expiresInSeconds: 60, grantStatus: "active" }),
+      authorizeRemoteCatalog: vi.fn(), discoverRemoteCatalog: vi.fn(),
+    };
+    const grants = { refreshFunctionToolCatalogs: vi.fn(), inspectFunctionToolGrants: vi.fn(),
+      authorizeFunctionToolGrants: vi.fn(), revokeFunctionToolGrant: vi.fn(),
+      listRememberedToolConsents: vi.fn(), revokeRememberedToolConsent: vi.fn() } satisfies FunctionToolGrantOperations;
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => <SystemSurface pluginLifecycle={undefined} pluginSettings={undefined}
+      functionToolProfiles={profiles} functionToolGrants={grants} connections={connections}
+      remoteTools={remote as unknown as RemoteToolOperations} sectionRequest={{ id: 1, section: "profiles", profileDetails: {
+        presetId: GRANT_PROFILE.presetId, expectedRevision: GRANT_PROFILE.revision,
+        computerAllowance: 3, delegationLifetimeSeconds: 420, catalogTarget: { sourceId, connectionId },
+      } }} />, host));
+    await waitFor(() => document.body.querySelector('[aria-label="Close connection details"]') !== null);
+    expect(host.querySelector("#system-tab-connections")?.getAttribute("aria-selected")).toBe("true");
+    expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain("Exact saved account");
+    expect(remote.inspectRemoteClientSelection).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ sourceId, connectionId }));
+    if (discovered) {
+      await vi.waitFor(() => expect(buttonByLabel(document.body, "Choose tools").disabled).toBe(false));
+      clickButton(document.body, "Choose tools");
+      await waitFor(() => document.body.querySelector(".profile-wizard__intro")?.textContent?.includes("Tools for "));
+      expect(document.body.querySelector('[aria-label="Go to profile step"]')).toBeNull();
+      expect(document.body.textContent).toContain("Save and review permissions");
+      expect(host.querySelector("#system-tab-profiles")?.getAttribute("aria-selected")).toBe("true");
+      await waitFor(() => document.body.querySelector<HTMLInputElement>('.function-tool-connections tbody input')?.checked);
+      await vi.waitFor(() => expect(buttonByLabel(document.body, "Cancel profile changes").disabled).toBe(false));
+      clickButton(document.body, "Cancel profile changes");
+      clickButton(document.body, "Close setup");
+      await waitFor(() => document.body.querySelector('[aria-label="Close connection details"]') !== null);
+      expect(host.querySelector("#system-tab-connections")?.getAttribute("aria-selected")).toBe("true");
+      expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain("Exact saved account");
+    }
+    clickButton(document.body, "Close connection details");
+    buttonByLabel(host, "Profiles").click();
+    await Promise.resolve();
+    expect(host.querySelector("#system-tab-profiles")?.getAttribute("aria-selected")).toBe("true");
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    expect(profiles.inspectFunctionToolProfile).toHaveBeenCalledTimes(discovered ? 2 : 1);
+    expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    for (const method of Object.values(grants)) expect(method).not.toHaveBeenCalled();
+    if (!discovered) expect(remote.reviewRemoteCatalogAccess).not.toHaveBeenCalled();
+    expect(remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
   });
 });

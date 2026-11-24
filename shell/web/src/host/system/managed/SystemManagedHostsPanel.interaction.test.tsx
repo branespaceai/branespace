@@ -29,6 +29,11 @@ function button(label: string) {
   return result;
 }
 
+function openManualCommands() {
+  button("Storage updates").click();
+  button("Manual maintenance commands").click();
+}
+
 describe("Managed Hosts settings", () => {
   test("standard tabs defer the database read until selected and preserve the host selector mount", async () => {
     const inspect = vi.fn<CoreStorageOperations["inspect"]>().mockResolvedValue(info);
@@ -39,20 +44,26 @@ describe("Managed Hosts settings", () => {
     button("Database").click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("Connection verified"));
     expect(inspect).toHaveBeenCalledTimes(1);
+    expect(document.querySelector('[aria-label="Database connection details"]')).toBeNull();
+    const details = button("Connection details"), updates = button("Storage updates");
+    expect(details.getAttribute("aria-expanded")).toBe("false");
+    expect(updates.getAttribute("aria-expanded")).toBe("false");
+    expect(document.getElementById(updates.getAttribute("aria-describedby")!)?.textContent).toContain("Review storage…");
+    expect(document.body.textContent).not.toContain("storage-maintain");
+    details.focus(); details.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
     expect(document.querySelector('[aria-label="Database connection details"]')?.textContent).toContain("Oracle SIDFREE");
     expect(button("About Database host").getAttribute("aria-describedby")).toBeTruthy();
-    const identity = button("Provider and storage identity"), maintenance = button("Database maintenance");
-    expect(identity.closest(".br-accordion")).toBe(maintenance.closest(".br-accordion"));
-    identity.focus(); identity.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    maintenance.focus(); maintenance.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
-    expect(identity.getAttribute("aria-expanded")).toBe("true");
-    expect(maintenance.getAttribute("aria-expanded")).toBe("true");
-    expect(document.body.textContent).toContain("branespace storage-maintain --home '/private/example core'");
-    maintenance.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
-    expect(maintenance.getAttribute("aria-expanded")).toBe("false");
-    expect(identity.getAttribute("aria-expanded")).toBe("true");
-    button("Manage host connections").click();
-    expect(button("Hosts").getAttribute("aria-selected")).toBe("true");
+    updates.focus(); updates.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    expect(document.body.textContent).toContain("Review storage maintenance…");
+    expect(document.body.textContent).toContain("Apply storage update");
+    expect(document.body.textContent).toContain("--storage-setup");
+    expect(document.body.textContent).not.toContain("storage-maintain");
+    expect(document.querySelector('a[href*="/storage-setup"]')).toBeNull();
+    expect([...document.querySelectorAll("button")].some(el => el.textContent === "Apply storage update")).toBe(false);
+    updates.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    expect(updates.getAttribute("aria-expanded")).toBe("false");
+    expect(details.getAttribute("aria-expanded")).toBe("true");
+    button("Hosts").click();
     expect(selector).toHaveBeenCalledTimes(1);
   });
 
@@ -60,7 +71,7 @@ describe("Managed Hosts settings", () => {
     const [active, setActive] = createSignal(true);
     let finish!: (value: CoreStorageInfo) => void;
     const inspect = vi.fn<CoreStorageOperations["inspect"]>(() => new Promise(resolve => { finish = resolve; }));
-    mount(() => <SystemDatabasePanel operations={{ inspect }} active={active()} onOpenHosts={vi.fn()} />);
+    mount(() => <SystemDatabasePanel operations={{ inspect }} active={active()} />);
     expect(document.body.textContent).toContain("Checking this Core’s database");
     const signal = inspect.mock.calls[0]![0]!.signal!;
     setActive(false); expect(signal.aborted).toBe(true);
@@ -69,13 +80,23 @@ describe("Managed Hosts settings", () => {
     expect(document.body.textContent).not.toContain("Checked at");
   });
 
+  test("the desktop update path stays available when the running database cannot be inspected", () => {
+    mount(() => <SystemDatabasePanel active />);
+    expect(button("Check database").disabled).toBe(true);
+    expect(document.body.textContent).not.toContain("Connection verified");
+    button("Storage updates").click();
+    expect(document.body.textContent).toContain("Review storage maintenance…");
+    expect(document.body.textContent).toContain("--storage-setup");
+    expect(document.body.textContent).not.toContain("Manual maintenance commands");
+  });
+
   test("maintenance commands preserve the selected home and the copied walkthrough includes stop, restart and verification", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const inspect = vi.fn<CoreStorageOperations["inspect"]>().mockResolvedValue({ ...info, home: "/private/user's $(example) core" });
-    mount(() => <SystemDatabasePanel operations={{ inspect }} active onOpenHosts={vi.fn()} />);
+    mount(() => <SystemDatabasePanel operations={{ inspect }} active />);
     await vi.waitFor(() => expect(document.body.textContent).toContain("Connection verified"));
-    button("Database maintenance").click();
+    openManualCommands();
     const quotedHome = "'/private/user'\\''s $(example) core'";
     button("Copy maintenance command").click();
     await vi.waitFor(() => expect(writeText).toHaveBeenLastCalledWith(`branespace storage-maintain --home ${quotedHome}`));
@@ -105,9 +126,9 @@ describe("Managed Hosts settings", () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const inspect = vi.fn<CoreStorageOperations["inspect"]>().mockResolvedValue(info);
-    mount(() => <SystemDatabasePanel operations={{ inspect }} active onOpenHosts={vi.fn()} />);
+    mount(() => <SystemDatabasePanel operations={{ inspect }} active />);
     await vi.waitFor(() => expect(document.body.textContent).toContain("Connection verified"));
-    button("Database maintenance").click();
+    openManualCommands();
     document.querySelector<HTMLInputElement>(`input[value="${platform}"]`)!.click();
     const developerLanguage = /\bIDE\b|\bdevelopment\b|\bSDK\b|R&D|source checkout|repository root|\bVite\b|\bnpm\b|\.venv|virtual environment|activate[^.]*Python environment/i;
     expect(document.body.textContent).not.toMatch(developerLanguage);
@@ -144,9 +165,9 @@ describe("Managed Hosts settings", () => {
   test("a blocked clipboard keeps maintenance instructions available and permits retry", async () => {
     const writeText = vi.fn().mockRejectedValueOnce(new Error("private clipboard details")).mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
-    mount(() => <SystemDatabasePanel operations={{ inspect: async () => info }} active onOpenHosts={vi.fn()} />);
+    mount(() => <SystemDatabasePanel operations={{ inspect: async () => info }} active />);
     await vi.waitFor(() => expect(document.body.textContent).toContain("Connection verified"));
-    button("Database maintenance").click(); button("Copy walkthrough").click();
+    openManualCommands(); button("Copy walkthrough").click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("copy them manually"));
     expect(document.body.textContent).not.toContain("private clipboard details");
     expect(document.body.textContent).toContain("Start Core again");
@@ -160,9 +181,9 @@ describe("Managed Hosts settings", () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
     const home = "C:\\Users\\O'Brien\\brane home";
-    mount(() => <SystemDatabasePanel operations={{ inspect: async () => ({ ...info, home }) }} active onOpenHosts={vi.fn()} />);
+    mount(() => <SystemDatabasePanel operations={{ inspect: async () => ({ ...info, home }) }} active />);
     await vi.waitFor(() => expect(document.body.textContent).toContain("Connection verified"));
-    button("Database maintenance").click();
+    openManualCommands();
     document.querySelector<HTMLInputElement>('input[value="macos"]')!.click();
     expect(document.body.textContent).toContain("Command + Space");
     document.querySelector<HTMLInputElement>('input[value="linux"]')!.click();
@@ -185,7 +206,7 @@ describe("Managed Hosts settings", () => {
 
   test("a failed check clears previous health and offers a visible retry", async () => {
     const inspect = vi.fn<CoreStorageOperations["inspect"]>().mockResolvedValueOnce(info).mockRejectedValueOnce(new Error("raw sensitive failure"));
-    mount(() => <SystemDatabasePanel operations={{ inspect }} active onOpenHosts={vi.fn()} />);
+    mount(() => <SystemDatabasePanel operations={{ inspect }} active />);
     await vi.waitFor(() => expect(document.body.textContent).toContain("Connection verified"));
     button("Check database").click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("Database details could not be checked"));
@@ -196,8 +217,9 @@ describe("Managed Hosts settings", () => {
   });
 
   test("unreachable storage shows its configuration without claiming a verified connection", async () => {
-    mount(() => <SystemDatabasePanel operations={{ inspect: async () => ({ ...info, available: false }) }} active onOpenHosts={vi.fn()} />);
+    mount(() => <SystemDatabasePanel operations={{ inspect: async () => ({ ...info, available: false }) }} active />);
     await vi.waitFor(() => expect(document.body.textContent).toContain("Connection unavailable"));
+    button("Connection details").click();
     expect(document.body.textContent).toContain("Oracle SIDFREE");
     expect(document.body.textContent).not.toContain("Connection verified");
   });
@@ -206,16 +228,14 @@ describe("Managed Hosts settings", () => {
     const hosts = vi.fn(), registries = vi.fn();
     const operations = { list: vi.fn().mockResolvedValue([]) } as unknown as ManagedContextOperations;
     mount(() => <SystemBraneIdPanel operations={operations} active onOpenHosts={hosts} onOpenRegistries={registries} />);
-    await vi.waitFor(() => expect(document.body.textContent).toContain("No managed identity connections saved"));
+    await vi.waitFor(() => expect(document.body.textContent).toContain("No workspaces connected to an identity service"));
     expect(document.body.textContent).toContain("Personal Branespace works without a braneID account");
-    expect(document.body.textContent).toContain("public self-registration is not enabled");
-    expect(document.body.textContent).toContain("does not link this Personal Core");
     expect(document.body.textContent).not.toContain("Local development");
     expect(document.querySelector('a[href="http://127.0.0.1:5181/sign-in"]')).toBeNull();
     const link = document.querySelector<HTMLAnchorElement>('a[href="https://id.branespace.ai"]')!;
-    expect(link.rel).toBe("noopener noreferrer"); expect(link.dataset.variant).toBe("secondary");
-    button("Connect or sign in to a host").click(); expect(hosts).toHaveBeenCalledOnce();
-    button("Manage plugin registries").click(); expect(registries).toHaveBeenCalledOnce();
+    expect(link.rel).toBe("noopener noreferrer"); expect(link.target).toBe("_blank");
+    button("Manage workspaces").click(); expect(hosts).toHaveBeenCalledOnce();
+    button("Plugin registries").click(); expect(registries).toHaveBeenCalledOnce();
   });
 
   test("untrusted issuer text never becomes a script or credential-bearing link", async () => {
@@ -228,5 +248,6 @@ describe("Managed Hosts settings", () => {
     await vi.waitFor(() => expect(document.querySelectorAll('a[href="https://id.example/company"]').length).toBe(1));
     expect(document.querySelector('a[href^="javascript:"]')).toBeNull();
     expect(document.querySelector('a[href*="password"]')).toBeNull();
+    expect(document.body.textContent).not.toContain("user:password");
   });
 });

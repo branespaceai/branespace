@@ -1,4 +1,4 @@
-"""User-facing owner completions notify; routine index maintenance stays quiet."""
+"""Turn exceptions notify. Routine replies and index maintenance stay quiet."""
 
 from __future__ import annotations
 
@@ -73,36 +73,22 @@ class AgentCompletionNotificationTests(unittest.TestCase):
             idempotency_key="notification-cancel",
         )
 
-    def test_committed_response_has_one_notice_with_exact_durable_evidence(self):
-        completed, _, _ = _completed_turn_and_claimed_successor(
-            self.service,
-            preset_id=self.preset_id,
-            preset_revision=self.preset_revision,
-            suffix="notice",
-        )
-        first = notices(self.home)
-        self.assertEqual(len(first), 1)
-        notice = first[0]
-        self.assertEqual(notice.title, "Agent turn completed")
-        self.assertEqual(notice.severity, "success")
-        self.assertEqual(notice.source_key, f"{completed.turn_id}:{completed.latest_event_id}")
-        self.assertEqual(
-            {(item.target_type, item.target_id) for item in notice.evidence},
-            {
-                (RelationTargetType.BRANE, completed.conversation_id),
-                (RelationTargetType.BRANE, completed.turn_id),
-                (RelationTargetType.EVENT, completed.latest_event_id),
-            },
-        )
-        self.assertNotIn("Completed question", notice.body)
-        self.assertNotIn("Completed answer", notice.body)
-        publish_agent_turn_completion(
-            completed.turn_id, storage_provider=self.provider
-        )
-        self.assertEqual(notices(self.home), first)
+    def test_committed_response_stays_in_conversation_without_opening_the_inbox(self):
+        with patch("branespace.app.services.governance.notifications.completions.notification_storage") as inbox:
+            completed, _, _ = _completed_turn_and_claimed_successor(
+                self.service,
+                preset_id=self.preset_id,
+                preset_revision=self.preset_revision,
+                suffix="notice",
+            )
+        inbox.assert_not_called()
+        view = self.service.get_turn(session_id=completed.conversation_id, turn_id=completed.turn_id)
+        self.assertEqual(view.output_text_blocks, ("Completed answer",))
+        publish_agent_turn_completion(completed.turn_id, storage_provider=self.provider)
+        self.assertEqual(notices(self.home), ())
         with sqlite_storage_provider(self.home).session() as session, session.transaction():
             session.notifications.rebuild()
-        self.assertEqual(notices(self.home), first)
+        self.assertEqual(notices(self.home), ())
 
     def test_queued_cancellation_is_notified_once_and_never_dispatches(self):
         submitted = self.submit()
@@ -240,6 +226,15 @@ class AgentCompletionNotificationTests(unittest.TestCase):
         self.assertEqual(len(first), 1)
         self.assertEqual(first[0].severity, "error")
         self.assertNotIn("private", first[0].body)
+        self.assertEqual(first[0].source_key, f"{failed.turn_id}:{failed.latest_event_id}")
+        self.assertEqual(
+            {(item.target_type, item.target_id) for item in first[0].evidence},
+            {
+                (RelationTargetType.BRANE, failed.conversation_id),
+                (RelationTargetType.BRANE, failed.turn_id),
+                (RelationTargetType.EVENT, failed.latest_event_id),
+            },
+        )
         self.assertEqual(
             self.service.get_turn(session_id=submitted.session_id, turn_id=submitted.turn_id).state,
             "failed",

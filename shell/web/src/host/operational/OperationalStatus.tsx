@@ -22,6 +22,7 @@ export interface OperationalStatusControl {
 
 export function OperationalStatus(props: {
   operations: OperationalFailureOperations | undefined;
+  onOpenProfiles(): void;
   onOpenPlugin(pluginId: string, target: "plugin" | "settings"): void;
   children(status: OperationalStatusControl): JSX.Element;
 }) {
@@ -191,7 +192,11 @@ export function OperationalStatus(props: {
     if (operations === undefined || unavailable() || !action.available) return;
     if (action.kind !== "command") {
       closeStatus();
-      queueMicrotask(() => props.onOpenPlugin(failure.pluginId, action.kind as "plugin" | "settings"));
+      const target = action.kind;
+      queueMicrotask(() => {
+        if (target === "settings" && action.id === "open_profiles") props.onOpenProfiles();
+        else props.onOpenPlugin(failure.pluginId, target);
+      });
       return;
     }
     if (busy().has(failure.id) || failure.status === "recovering") return;

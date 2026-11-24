@@ -288,6 +288,8 @@ export interface NativeToolOption {
   readonly modelId: string;
   readonly compatibility?: "supported" | "unverified";
   readonly checkScopeDigest?: string | null;
+  readonly catalogProviderId?: string | null;
+  readonly evidence?: "checked" | "declared" | "suggested" | "account";
 }
 
 export interface NativeToolOptionsPage {
@@ -296,12 +298,27 @@ export interface NativeToolOptionsPage {
   readonly nextCursor: string | null;
 }
 
+export type NativeToolSelection = Pick<NativeToolOption, "capabilityName" | "providerId" | "providerPluginId" | "modelId">;
+
 export type NativeToolCompatibilityState = "supported" | "not_confirmed" | "outcome_unknown" | "unavailable" | "access_denied";
 
+export const reasoningLevels = ["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export type ReasoningEffort = typeof reasoningLevels[number];
+export interface ProfileReasoningScope {
+  readonly family: "model-only" | "sequential" | "function-tools" | "routing";
+  readonly profileId: string;
+  readonly revision: string;
+}
+export interface ProfileReasoningOperations {
+  read(scope: ProfileReasoningScope, signal: AbortSignal): Promise<ReasoningEffort | null>;
+  save(scope: ProfileReasoningScope, expected: ReasoningEffort | null, effort: ReasoningEffort | null, signal: AbortSignal): Promise<ReasoningEffort | null>;
+}
+
 export interface OnboardingOperations {
+  readonly profileReasoning?: ProfileReasoningOperations;
   readonly runtimeSetup?: RuntimeSetupOperations;
-  listNativeToolOptions?(options?: { signal?: AbortSignal; cursor?: string | null }): Promise<NativeToolOptionsPage>;
-  checkNativeToolCompatibility?(input: Omit<NativeToolOption, "compatibility" | "checkScopeDigest"> & {
+  listNativeToolOptions?(options?: { signal?: AbortSignal; cursor?: string | null; selections?: readonly NativeToolSelection[] }): Promise<NativeToolOptionsPage>;
+  checkNativeToolCompatibility?(input: Omit<NativeToolOption, "compatibility" | "checkScopeDigest" | "catalogProviderId" | "evidence"> & {
     readonly operationId: string;
     readonly expectedScopeDigest: string;
     readonly allowBillableCheck: true;

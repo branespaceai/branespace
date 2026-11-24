@@ -254,6 +254,7 @@ export function createFunctionToolProfileOperations(
         model_provider_id: functionToolString(options.modelProviderId),
         model_id: functionToolString(options.modelId),
       });
+      if (options.previewOnly) query.set("purpose", "preview");
       if (
         (options.presetId === undefined) !==
         (options.presetRevision === undefined)

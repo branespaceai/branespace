@@ -32,10 +32,16 @@ from branespace.kernel.domain.model_context.preparation import (
     TokenCountKind,
 )
 
-from .dispatch import model_native_payload
+from .dispatch import model_native_payload, requested_reasoning_effort, send_with_image_fallback
+from .image_input import image_free_messages, measure_image_input, send_on_model_connection
 
 __all__ = (
     "model_native_payload",
+    "image_free_messages",
+    "measure_image_input",
+    "send_on_model_connection",
+    "send_with_image_fallback",
+    "requested_reasoning_effort",
     "PreparedNativeModelRequest",
     "native_request_bytes",
     "prepared_native_model_request",

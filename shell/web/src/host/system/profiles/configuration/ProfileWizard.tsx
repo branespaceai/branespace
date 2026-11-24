@@ -17,6 +17,8 @@ export interface ProfileWizardStep {
   readonly title: string;
   readonly description: string;
   readonly issue?: string;
+  readonly issueAction?: { readonly label: string; readonly onClick: () => void };
+  readonly nextAction?: { readonly label: string; readonly onClick: () => void };
 }
 
 /** Presentation only: editors retain their drafts and own their save operations. */
@@ -39,7 +41,7 @@ export function ProfileWizard(props: {
   readonly children: JSX.Element;
 }) {
   const dialog = useProfileDialog();
-  const [issue, setIssue] = createSignal<string>();
+  const [attemptedAdvance, setAttemptedAdvance] = createSignal(false);
   const [popupOwner, setPopupOwner] = createSignal<HTMLElement>();
   let form!: HTMLFormElement;
   onMount(() => setPopupOwner(form.closest<HTMLElement>('[role="dialog"]') ?? undefined));
@@ -50,6 +52,11 @@ export function ProfileWizard(props: {
     );
   const current = () => props.steps[index()]!;
   const last = () => index() === props.steps.length - 1;
+  const issue = () => {
+    if (!attemptedAdvance() && !current().issueAction) return undefined;
+    if (current().issue) return current().issue;
+    if (last() && !props.canFinish) return props.finishIssue ?? "Complete the required choices before saving.";
+  };
   let heading: HTMLHeadingElement | undefined;
   let disposed = false;
   onCleanup(() => {
@@ -57,7 +64,7 @@ export function ProfileWizard(props: {
   });
   createEffect(() => {
     props.step;
-    setIssue(undefined);
+    setAttemptedAdvance(false);
     queueMicrotask(() => {
       if (!disposed) {
         const viewport = heading?.closest<HTMLElement>(".profile-wizard__body");
@@ -74,23 +81,21 @@ export function ProfileWizard(props: {
     if (props.busy) return;
     if (!last()) {
       if (current().issue) {
-        setIssue(current().issue);
+        setAttemptedAdvance(true);
         return;
       }
+      current().nextAction?.onClick();
       move(index() + 1);
       return;
     }
     const invalid = props.steps.find((item) => item.issue);
     if (invalid) {
       props.onStep(invalid.id);
-      setIssue(invalid.issue);
+      setAttemptedAdvance(true);
       return;
     }
     if (props.canFinish) props.onFinish();
-    else
-      setIssue(
-        props.finishIssue ?? "Complete the required choices before saving.",
-      );
+    else setAttemptedAdvance(true);
   }
   return (
     <form
@@ -105,9 +110,9 @@ export function ProfileWizard(props: {
     >
       <div class="profile-wizard__body">
         <header class="profile-wizard__intro">
-          <p class="profile-wizard__eyebrow">
+          <Show when={props.steps.length > 1}><p class="profile-wizard__eyebrow">
             Step {index() + 1} of {props.steps.length}
-          </p>
+          </p></Show>
           <h3 ref={heading} tabIndex={-1}>
             {current().title}
           </h3>
@@ -119,8 +124,16 @@ export function ProfileWizard(props: {
         <div class="profile-wizard__notices">
           <Show when={dialog?.notice()}>{message => <UiAlert severity="warning" role="alert">{message()}</UiAlert>}</Show>
         {props.notices}
-        <Show when={issue()}>
-          <UiAlert severity="warning" role="alert">{issue()}</UiAlert>
+        <Show when={issue()}>{message =>
+          <UiAlert severity="warning" role="alert" actions={
+            <Show when={current().issueAction}>{action =>
+              <Button type="button" variant="secondary" disabled={props.busy} onClick={() => action().onClick()}>
+                {action().label}
+              </Button>
+            }</Show>
+          }>
+            {message()}
+          </UiAlert>}
         </Show>
         <Show when={last() && !props.canFinish && !props.busy && props.finishIssue !== null}>
           <UiAlert severity="warning" role="status">
@@ -132,7 +145,7 @@ export function ProfileWizard(props: {
         </div>
         <div class="profile-wizard__footer">
           <div class="profile-wizard__progress">
-            <DropdownMenu placement="top-start">
+            <Show when={props.steps.length > 1}><DropdownMenu placement="top-start">
               <DropdownMenu.Trigger as={Button} variant="quiet" type="button" disabled={props.busy}
                 aria-label="Go to profile step" class="profile-wizard__step-menu">
                 Step {index() + 1} of {props.steps.length}<small>{current().title}</small><Icon name="chevron" />
@@ -146,7 +159,7 @@ export function ProfileWizard(props: {
                   </DropdownMenu.Item>
                 }</For>
               </DropdownMenu.Content></DropdownMenu.Portal>
-            </DropdownMenu>
+            </DropdownMenu></Show>
           </div>
         <Button variant="quiet"
           type="button"
@@ -172,7 +185,7 @@ export function ProfileWizard(props: {
           aria-busy={props.busy ?? false}
           disabled={props.busy || (last() && !props.canFinish)}
         >
-          {last() ? props.finishLabel ?? "Finish" : "Next"}
+          {last() ? props.finishLabel ?? "Finish" : current().nextAction?.label ?? "Next"}
           <span class="ui-async-button__spinner" aria-hidden="true" hidden={!props.busy || !last()} />
         </Button>
         </div>

@@ -416,6 +416,21 @@ class FunctionToolWebHttpBoundaryTests(unittest.TestCase):
         self.initial_path = f"{self.turn_path}/{self.turn}/initial-consent"
         self.tool_path = f"/api/v1/agent-runs/{self.job}/function-tool-operation-approval"
 
+    def test_direct_function_tool_submission_delivers_the_app_grant_to_its_owner(self):
+        grant = str(uuid4())
+        body = dict(
+            preset_id="preset_" + "a" * 32,
+            expected_revision="rev_" + "b" * 32,
+            goal=[dict(type="text", text="Preview a change")],
+            computer_allowance=1,
+            delegation_lifetime_seconds=60,
+            app_document_grant=grant,
+        )
+        with patch.object(self.endpoint, "submit", side_effect=FunctionToolWebEndpointConflict) as submit:
+            result = self.client.post(self.turn_path, json=body, headers=self.headers)
+        self.assertEqual(result.status_code, 409, result.text)
+        self.assertEqual(submit.call_args.kwargs["app_document_grant"], grant)
+
     def test_authority_origin_and_presenter_loss_reject_before_reading_command_bodies(self):
         commands = (
             self.turn_path,

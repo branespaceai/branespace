@@ -31,8 +31,9 @@ Lifecycle transitions append:
 
 - `kernel.plugin.installed`;
 - `kernel.plugin.release.replaced`;
-- `kernel.plugin.enabled`; and
-- `kernel.plugin.disabled`.
+- `kernel.plugin.enabled`;
+- `kernel.plugin.disabled`; and
+- `kernel.plugin.uninstalled`.
 
 A source release identity is the exact tuple of plugin ID, name, version,
 source root, and manifest path. Reinstalling the exact identity is idempotent.
@@ -57,6 +58,17 @@ For releases that declare executable runtime artifacts, activation stages and
 host-verifies the artifact revision before success. Repeated activation of the
 same successful release identity cannot adopt different executable bytes;
 changing the runtime artifact requires explicit release replacement.
+
+### Amendment of 2026-11-22 — uninstalling one installation
+
+An explicit operator decision can remove one exact installed plugin from the
+selected lifecycle registry. Removal and its canonical event commit together.
+An enabled installation first records disablement in that same transaction.
+Its historical events and the configured source catalog survive. A later
+installation, even of identical bytes, starts at installed with no current
+activation. The existing authority, activity admission and runtime
+reconciliation rules apply. Uninstalling a plugin grants no authority to erase
+documents, run down-migrations or remove other installations.
 
 ## Consequences
 

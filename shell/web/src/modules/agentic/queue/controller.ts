@@ -39,6 +39,7 @@ export class PromptQueueController {
     operations: PendingInputOperations; sessionId: string; elements: WorkspaceElements;
     active?: boolean; monitorAvailable?: boolean;
     capture: (text: string, signal: AbortSignal) => Promise<PendingInputCommand>;
+    prepareTextOnlyDraft: () => boolean;
     onAccepted: (text: string, steering: boolean) => void; onChange: () => void;
     onProgress?: () => void;
   }) {
@@ -288,12 +289,23 @@ export class PromptQueueController {
     if (item.state === "pending" && item.mode === "queue")
       for (const [label, action] of [["Move earlier", "earlier"], ["Move later", "later"]] as const)
         actions.append(this.button(label, () => void this.edit(item, action)));
-    if (item.state === "held") actions.append(this.button("Copy to composer", () => {
-      const goal = this.options.elements.goal;
-      goal.value = goal.value ? `${goal.value}\n\n${item.text}` : item.text;
-      this.#focusComposerOnClose = true;
-      goal.dispatchEvent(new Event("input", { bubbles: true })); dialog.close();
-    }));
+    if (item.state === "held") {
+      const copyDraft = (textOnly: boolean) => {
+        const goal = this.options.elements.goal;
+        if (textOnly && (goal.value || !this.options.prepareTextOnlyDraft())) {
+          this.#detailsFeedback.textContent = goal.value
+            ? "Finish your current draft before copying this prompt as text only."
+            : "Copy as text only needs an idle composer with no draft attachments.";
+          return;
+        }
+        goal.value = goal.value ? `${goal.value}\n\n${item.text}` : item.text;
+        this.#focusComposerOnClose = true;
+        goal.dispatchEvent(new Event("input", { bubbles: true })); dialog.close();
+      };
+      if (item.reason === "routing_target_files_unsupported")
+        actions.append(this.button("Copy as text only", () => copyDraft(true)));
+      actions.append(this.button("Copy to composer", () => copyDraft(false)));
+    }
     if (item.state === "pending" || item.state === "held") {
       const remove = this.button("Remove", () => void this.edit(item, "remove"));
       remove.dataset.variant = "danger-quiet"; actions.append(remove);

@@ -170,6 +170,7 @@ class FunctionToolPresetService:
         preset_id: str | None = None,
         preset_revision: str | None = None,
         remote_catalog_operation_ids: Sequence[str] = (),
+        purpose: str = "selection",
     ) -> FunctionToolOptionsResult:
         with _errors():
             model_contract = _model_contract(execution_profile)
@@ -181,6 +182,7 @@ class FunctionToolPresetService:
                 preset_id=preset_id,
                 preset_revision=preset_revision,
                 remote_catalog_operation_ids=remote_catalog_operation_ids,
+                preview_only=purpose == "preview",
             )
 
     def get(self, preset_id: str) -> SequentialAgentRunFunctionToolPresetResult:
@@ -349,6 +351,8 @@ class FunctionToolPresetService:
             # The canonical save is already committed. Warming is optional
             # local preparation and must never turn that success into an
             # ambiguous mutation response or acquire per-Run resources.
+            if operation == "replace" and result.preset.revision != expected_revision:
+                self._catalog.discard(tool_options_snapshot_id)
             try:
                 from branespace.app.services.agents.tools.preparation.profile import (
                     warm_function_tool_profile_configuration,

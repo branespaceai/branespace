@@ -40,7 +40,7 @@ export function NotificationCenter(props: {
       <Show when={props.desktop}>{desktop => <section class="notification-center__desktop" aria-label="Desktop alerts">
         <div><strong>Desktop alerts</strong><p role="status">{desktop().status()}</p></div>
         <div class="notification-center__tools">
-        <UiTooltip label="Alerts for new approval requests and turn outcomes while this page is running. Conversation contents stay private. Browser or system settings may delay or suppress delivery.">{id =>
+        <UiTooltip label="Get alerts for approval requests and for failed, cancelled, or uncertain turns while this page is open. Conversation contents stay private. Browser or system settings may delay or suppress delivery.">{id =>
           <Button variant="quiet" class="br-icon-button" aria-label="About desktop alerts" aria-describedby={id}><Icon name="info" /></Button>
         }</UiTooltip>
         <Button variant="secondary" size="small" disabled={!desktop().enabled() && !desktop().canEnable()}

@@ -38,6 +38,17 @@ def _key(kind: str, *parts: str) -> str:
     return f"{kind}:{digest}"
 
 
+def capability_failure_keys(
+    caller_plugin_id, provider_plugin_id, provider_id, capability_name, connection_type_id,
+    operation_identity,
+):
+    scope = _key(
+        "capability-scope-v2", caller_plugin_id, provider_plugin_id, provider_id,
+        capability_name, connection_type_id or "none", operation_identity,
+    )
+    return scope, _key("capability-v2", scope)
+
+
 def _unavailable(home: Path) -> None:
     # Reporting failure must preserve the original operation and its uncertainty.
     with suppress(Exception):
@@ -200,16 +211,14 @@ def _capture_invocation(
             raise ValueError("invalid resolution diagnostics")
         # V1 omitted operation semantics. Never look up or resolve those broad
         # episodes from this narrower evidence; their IDs and history remain intact.
-        scope = _key(
-            "capability-scope-v2",
+        scope, problem_key = capability_failure_keys(
             request.caller_plugin_id,
             request.selected_provider_plugin_id,
             request.selected_provider_id,
             request.selected_capability_name,
-            connection_type_id or "none",
+            connection_type_id,
             operation_scope_digest or request.invocation_id,
         )
-        problem_key = _key("capability-v2", scope)
         if storage_session is not None:
             history = storage_session.require_observed_history(expected_history)
             prior = None

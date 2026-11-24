@@ -42,6 +42,8 @@ class PluginLifecycleStore(Protocol):
 
     def get(self, plugin_id: str) -> PluginLifecycleRecord | None: ...
 
+    def remove(self, plugin_id: str) -> None: ...
+
     def replace_release(
         self,
         *,

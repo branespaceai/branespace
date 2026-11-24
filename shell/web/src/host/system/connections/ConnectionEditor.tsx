@@ -27,6 +27,7 @@ import { ConnectionCheckbox, ConnectionDisclosure, ConnectionSelect, ConnectionT
 
 export function ConnectionEditor(props: {
   record?: ConnectionRecord;
+  updateReview?: boolean;
   source?: RemoteSource;
   declarations: readonly ActivatedPluginConnectionType[];
   sources: readonly RemoteSource[];
@@ -149,20 +150,22 @@ export function ConnectionEditor(props: {
     {
       id: "details",
       label: "Connection details",
-      title: "Configure your connection",
-      description: mcp()
+      title: props.updateReview && original ? original.displayName : "Configure your connection",
+      description: props.updateReview && !mcp()
+        ? "Check the settings for the updated service. You can keep your current choices or change them here."
+        : mcp()
         ? "Name your MCP server and choose how to authenticate."
         : "Give this connection a name and configure the service.",
       issue: locked() ? undefined : detailsIssue(),
     },
-    {
+    ...(props.updateReview && original && !mcp() ? [] : [{
       id: "review",
       label: "Review",
       title: "Review your connection",
       description: mcp()
         ? "Review the connection, then save it to continue to sign-in and tool setup."
         : "Review the connection before saving your changes.",
-    },
+    }]),
   ];
   function choose(value: string) {
     // Catalogue refreshes can emit selection callbacks without a user choice.
@@ -286,6 +289,7 @@ export function ConnectionEditor(props: {
       step={step()}
       onStep={setStep}
       editing={!!original}
+      finishLabel={!original && mcp() && auth() === "oauth_bearer" ? "Save and set up sign-in" : undefined}
       busy={busy()}
       canFinish={
         !typeIssue() &&
@@ -333,6 +337,7 @@ export function ConnectionEditor(props: {
         <SchemaFields
           schema={type()?.settingsSchema ?? {}}
           values={settings()}
+          showDefaultHints={props.updateReview}
           disabled={locked()}
           onChange={setSettings}
         />

@@ -892,13 +892,21 @@ class LocalStorageChangeTests(unittest.TestCase):
         identity = CoreStoreIdentity(*(str(uuid4()) for _ in range(3)), "1" * 64)
         changes = local_storage_changes(identity)
         self.assertIs(local_storage_changes(identity), changes)
-        before = changes.capture(None)
-        with self.assertRaisesRegex(RuntimeError, "uncertain"), fence_local_storage_mutation(identity):
-            self.assertFalse(changes.current(before))
-            self.assertIsNone(local_storage_changes(identity).capture(None))
-            raise RuntimeError("uncertain")
-        self.assertFalse(changes.current(before))
-        self.assertTrue(changes.current(changes.capture(None)))
+        for scoped_vector_layout, retirements in ((False, 1), (True, 0)):
+            with self.subTest(scoped_vector_layout=scoped_vector_layout):
+                before = changes.capture(None)
+                generation = changes.structure_generation
+                with (
+                    self.assertRaisesRegex(RuntimeError, "uncertain"),
+                    fence_local_storage_mutation(identity, scoped_vector_layout=scoped_vector_layout),
+                ):
+                    self.assertFalse(changes.current(before))
+                    self.assertIsNone(local_storage_changes(identity).capture(None))
+                    self.assertEqual(changes.structure_generation, generation + retirements)
+                    raise RuntimeError("uncertain")
+                self.assertFalse(changes.current(before))
+                self.assertTrue(changes.current(changes.capture(None)))
+                self.assertEqual(changes.structure_generation, generation + 2 * retirements)
 
     def test_native_provider_facets_share_the_selected_owners_versions(self):
         from importlib import import_module

@@ -1,16 +1,20 @@
-import { RoutingProfileMutationError, RoutingProfileReviewError, type RoutingProfileOperations, type RoutingProfileWrite } from "../../contracts/routing/routingProfiles";
+import { RoutingProfileMutationError, RoutingProfileReviewError, type RoutingProfileAvailability, type RoutingProfileOperations, type RoutingProfileWrite } from "../../contracts/routing/routingProfiles";
 import type { WebShellPresenterSessionMetadata } from "../../contracts/governance/authority/shellAuthority";
 import { ApiClientError } from "../transport/apiClient";
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { parseRoutingAuthorization, parseRoutingCandidate, parseRoutingChoices, parseRoutingProfile, parseRoutingProfileMutation, parseRoutingProfilePage, parseRoutingReview } from "./routingProfileProjections";
-import { array, identity, integer, nullable, oneOf, profileId, profileText, revision, text } from "./routingValidation";
+import { array, identity, integer, nullable, oneOf, profileId, profileText, record, revision, text } from "./routingValidation";
 
 const ROOT = "/api/v1/routing-profiles";
 const MAX_RESPONSE_BYTES = 2_097_152;
 type Request = { readonly signal?: AbortSignal };
+type LastRoutingCheck = { revision: string; parentId: string; state?: RoutingProfileAvailability };
 /** Retains exact prepared reviews; saving or inspecting never grants authority. */
 export function createRoutingProfileOperations(client: TrustedRouteClient, current?: () => WebShellPresenterSessionMetadata): RoutingProfileOperations {
   const reviews = new Map<string, { profileId: string; revision: string; parentId: string; expiresAt: number }>();
+  // Older nodes can report availability through an explicit review. Retain only
+  // its display state, independently of the receipt used to authorize a change.
+  const lastChecks = new Map<string, LastRoutingCheck>();
   function parent() { if (!current) throw new TypeError("Routing presenter authority is unavailable."); return current(); }
   function headers() { const authority = parent(); return { "Branespace-Presenter-Session-Id": authority.presenterSessionId, Origin: authority.shellOrigin }; }
   async function command<T>(method: "post" | "put" | "delete", options: Request, prepare: () => { path: string; body: unknown; headers?: Record<string, string> }, parse: (value: unknown) => T): Promise<T> {
@@ -35,6 +39,7 @@ export function createRoutingProfileOperations(client: TrustedRouteClient, curre
     let body: ReturnType<typeof writeBody>;
     return command(existing ? "put" : "post", options, () => {
       body = writeBody(options);
+      if (existing) lastChecks.delete(existing.profileId);
       return { path: existing ? `${ROOT}/${profileId(existing.profileId)}` : ROOT, body: { ...body, ...(existing ? { expected_revision: revision(existing.expectedRevision) } : {}), idempotency_key: crypto.randomUUID() } };
     }, value => {
       const result = parseRoutingProfileMutation(value), saved = result.profile;
@@ -58,9 +63,32 @@ export function createRoutingProfileOperations(client: TrustedRouteClient, curre
       if (result.profileId !== id) throw new TypeError("Routing profile does not match the request.");
       return result;
     },
+    async inspectAvailability(options) {
+      const id = profileId(options.profileId), expected = revision(options.expectedRevision), presenter = parent().presenterSessionId;
+      const previous = lastChecks.get(id);
+      let value: unknown;
+      try {
+        value = await client.get(`${ROOT}/${id}/availability?${new URLSearchParams({ expected_revision: expected })}`, {
+          headers: headers(), signal: options.signal, maxResponseBytes: 1_024, errorDetails: { 404: ["Not Found"] },
+        });
+      } catch (error) {
+        if (options.signal?.aborted || parent().presenterSessionId !== presenter) throw error;
+        if (error instanceof ApiClientError && error.kind === "http" && error.status === 404 && error.detailCode === "Not Found") {
+          const last = lastChecks.get(id);
+          return last?.parentId === presenter && last.revision === expected && last.state ? last.state : "not_checked";
+        }
+        if (lastChecks.get(id) === previous) lastChecks.delete(id);
+        throw error;
+      }
+      const result = record(value, ["profile_id", "revision", "state"]);
+      if (options.signal?.aborted || parent().presenterSessionId !== presenter || result.profile_id !== id || result.revision !== expected)
+        throw new TypeError("Router availability does not match the current request.");
+      return oneOf(result.state, ["available", "needs_permission", "configuration_changed", "unavailable"]);
+    },
     createProfile(options) { return save(options); },
     replaceProfile(options) { return save(options, options); },
     deleteProfile(options) {
+      lastChecks.delete(options.profileId);
       return command("delete", options, () => ({ path: `${ROOT}/${profileId(options.profileId)}`, body: { expected_revision: revision(options.expectedRevision), idempotency_key: crypto.randomUUID() } }), value => {
         const result = parseRoutingProfileMutation(value);
         if (result.profile.profileId !== options.profileId || result.profile.status !== "deleted") throw new TypeError("Routing deletion differs from the request.");
@@ -70,6 +98,10 @@ export function createRoutingProfileOperations(client: TrustedRouteClient, curre
     async listChoices(options = {}) { return parseRoutingChoices(await client.get(`${ROOT}/choices`, { signal: options.signal, headers: headers(), maxResponseBytes: MAX_RESPONSE_BYTES })); },
     async review(options) {
       const id = profileId(options.profileId), expected = revision(options.expectedRevision), authority = parent();
+      const check: LastRoutingCheck = { revision: expected, parentId: authority.presenterSessionId };
+      lastChecks.delete(id);
+      if (lastChecks.size >= 100) lastChecks.delete(lastChecks.keys().next().value!);
+      lastChecks.set(id, check);
       let value: unknown;
       try {
         value = await client.get(`${ROOT}/${id}/review?${new URLSearchParams({ expected_revision: expected })}`, {
@@ -78,22 +110,28 @@ export function createRoutingProfileOperations(client: TrustedRouteClient, curre
         });
       } catch (error) {
         if (error instanceof ApiClientError && error.kind === "http" && error.status === 409) {
-          if (error.detailCode === "routing_profile_router_changed") throw new RoutingProfileReviewError("router_changed");
+          if (error.detailCode === "routing_profile_router_changed") {
+            if (!options.signal?.aborted && parent().presenterSessionId === check.parentId) check.state = "configuration_changed";
+            throw new RoutingProfileReviewError("router_changed");
+          }
           if (error.detailCode === "routing_profile_revision_changed") throw new RoutingProfileReviewError("profile_changed");
         }
         throw error;
       }
       const result = parseRoutingReview(value);
-      if (parent().presenterSessionId !== authority.presenterSessionId || result.profile.profileId !== id || result.profile.revision !== expected || result.profile.status !== "active") throw new TypeError("Routing review does not match the current request.");
+      if (options.signal?.aborted || parent().presenterSessionId !== authority.presenterSessionId || result.profile.profileId !== id || result.profile.revision !== expected || result.profile.status !== "active") throw new TypeError("Routing review does not match the current request.");
       for (const [key, retained] of reviews) if (retained.expiresAt <= Date.now() || retained.profileId === id) reviews.delete(key);
       if (reviews.size >= 32) throw new TypeError("Too many routing reviews are retained.");
       reviews.set(result.reviewId, { profileId: id, revision: expected, parentId: authority.presenterSessionId, expiresAt: Date.now() + result.expiresInSeconds * 1_000 });
+      check.state = result.destinations.some(item => item.state !== "current") ? "configuration_changed"
+        : result.requirements.every(item => item.grantStatus === "active") ? "available" : "needs_permission";
       return result;
     },
     authorize(options) {
       return command("post", options, () => {
         const reviewId = text(options.reviewId, 255), retained = reviews.get(reviewId), authority = parent();
         if (!retained || retained.profileId !== profileId(options.profileId) || retained.revision !== revision(options.expectedRevision) || retained.parentId !== authority.presenterSessionId || retained.expiresAt <= Date.now()) throw new TypeError("Routing review is unavailable.");
+        lastChecks.clear();
         reviews.delete(reviewId);
         return { path: `${ROOT}/${retained.profileId}/authorize`, headers: headers(), body: { review_id: reviewId, expected_revision: retained.revision, idempotency_key: crypto.randomUUID() } };
       }, value => {

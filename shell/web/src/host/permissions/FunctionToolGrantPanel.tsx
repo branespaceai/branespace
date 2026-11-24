@@ -27,6 +27,8 @@ export function FunctionToolGrantPanel(props: {
   readonly onAccessReview?: (review: ProfileAccessReview) => void;
   /** Continue the user's confirmed Save and review action; ordinary opening stays inert. */
   readonly reviewAfterSave?: boolean;
+  readonly checkAccessOnOpen?: boolean;
+  readonly availableAtLastCheck?: boolean;
 }) {
   const [consentBusy, setConsentBusy] = createSignal(false);
   let heading: HTMLHeadingElement | undefined;
@@ -51,6 +53,11 @@ export function FunctionToolGrantPanel(props: {
     return retention && embedding ? { scope: props.profile.memoryScopeId, retention, embedding } : undefined;
   };
   const complete = () => controller.authorizationConfirmed() || Boolean(controller.review() && !pending().length);
+  const headingText = () => {
+    if (complete()) return "Access allowed";
+    if (controller.review()) return "Confirm this profile’s access";
+    return props.availableAtLastCheck ? "Profile permissions" : "Review this profile’s access";
+  };
   createEffect(() => {
     const result: ProfileAccessReview = {
       presetId: props.profile.presetId, presetRevision: props.profile.revision, scope: "profile",
@@ -68,7 +75,7 @@ export function FunctionToolGrantPanel(props: {
     if (!disposed) heading?.focus();
   }
   onMount(() => {
-    if (props.reviewAfterSave) void reviewAccess();
+    if (props.reviewAfterSave || props.checkAccessOnOpen) void reviewAccess();
   });
   async function allowAccess() {
     await controller.authorize();
@@ -161,7 +168,7 @@ export function FunctionToolGrantPanel(props: {
       <Show when={pending().length > 0} fallback={
         <Show when={!complete()}>
           <UiAsyncButton variant={(controller.toolsChanged() && props.onReviewTools) || (controller.catalogTarget() && props.onOpenConnectionTools) ? "quiet" : "primary"} class="system-action function-tool-grants__review" disabled={!canReview()} onClick={reviewAccess}>
-            {controller.reading() ? readingLabel() : "Review current permissions"}
+            {controller.reading() ? readingLabel() : props.availableAtLastCheck ? "View permissions" : "Review current permissions"}
           </UiAsyncButton>
         </Show>
       }>
@@ -188,13 +195,13 @@ export function FunctionToolGrantPanel(props: {
       <Show when={props.reviewAfterSave}>
         <p role="status">Profile changes saved. {complete() ? "This profile’s permissions are allowed." : "Review the permissions below to finish setup."} Your draft has not been sent.</p>
       </Show>
-      <ol class="function-tool-grants__steps" aria-label="Permission review steps">
+      <Show when={!props.availableAtLastCheck}><ol class="function-tool-grants__steps" aria-label="Permission review steps">
         <li aria-current={!controller.review() && !complete() ? "step" : undefined}><span>1</span>Review access</li>
         <li aria-current={controller.review() && !complete() ? "step" : undefined}><span>2</span>Allow permissions</li>
         <li aria-current={complete() ? "step" : undefined}><Icon name="check" />Done</li>
-      </ol>
+      </ol></Show>
       <div class="function-tool-grants__heading">
-        <h5 ref={heading} tabIndex={-1}>{complete() ? "Access allowed" : controller.review() ? "Confirm this profile’s access" : "Review this profile’s access"}</h5>
+        <h5 ref={heading} tabIndex={-1}>{headingText()}</h5>
         <Show when={controller.review() || complete()}>
         <Button variant="quiet" class="system-action function-tool-grants__review" type="button" disabled={!canReview()}
           onClick={() => void reviewAccess()}
@@ -213,7 +220,7 @@ export function FunctionToolGrantPanel(props: {
       </div>
       <Show when={!props.operations}><p class="system-muted">Reconnect to review or change permissions.</p></Show>
       <Show when={!controller.validPolicy()}><UiAlert severity="warning">Open Run controls to check the saved limits, or review permissions to reload them.</UiAlert></Show>
-      <Show when={controller.review()} fallback={<Show when={!controller.reading() && !controller.notice()}><p class="system-muted">Review what this profile needs, then allow the permissions you want to use.</p></Show>}>
+      <Show when={controller.review()} fallback={<Show when={!controller.reading() && !controller.notice()}><p class="system-muted">{props.availableAtLastCheck ? "All required permissions were allowed at the last check." : "Review what this profile needs, then allow the permissions you want to use."}</p></Show>}>
         <Show when={pending().length > 0} fallback={<p class="function-tool-grants__ready" role="status">All {allowed().length} permissions are allowed. You can return to your conversation.</p>}>
           <div class="function-tool-grants__pending">
             <p><strong>{pending().length === 1 ? "1 permission needs your approval" : `${pending().length} permissions need your approval`}</strong></p>

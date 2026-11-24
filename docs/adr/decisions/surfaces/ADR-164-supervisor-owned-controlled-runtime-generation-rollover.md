@@ -69,7 +69,7 @@ the durable unverified recovery notice. There is no database repair or replay.
 
 ### Durable Success May Request Reconciliation
 The existing lifecycle command remains the sole owner of install, enable,
-disable, activation, migration, artifact staging, event append, and strict
+disable, uninstall, activation, migration, artifact staging, event append, and strict
 readback. An ordinary runtime rollover is eligible only after that command returns a
 durably proven successful projection whose closed result says that the current
 process generation requires reconciliation.
@@ -233,13 +233,10 @@ Fresh runtime inspection also exposes its host-generation UUID. The Shell unlock
 only when that UUID equals the accepted authority-generation UUID and complete inspection
 proves the command's exact lifecycle and owner-confirmed canonical-to-mounted correspondence.
 Null or omitted correspondence remains unknown and locked for activated readiness.
-An activated plugin with no Python runtime entrypoint is coherent
-only when its exact activated manifest identity and exact activation
-runtime-artifact revision, whether null or non-null, match inspection and the
-runtime result is `skipped_no_runtime_entrypoint`. A non-null revision may bind
-activated non-Python assets such as a view bundle; it neither claims a loaded
-Python runtime nor turns the skip into a failed load. Any absence proof requires
-non-truncated identity evidence.
+An activated plugin with no Python entrypoint is ready when its manifest identity and exact activation
+runtime-artifact revision, whether null or non-null, match inspection and the result is
+`skipped_no_runtime_entrypoint`. A non-null revision may identify non-Python assets such as a view bundle.
+Any absence proof requires non-truncated identity evidence.
 
 Enable reconciliation follows the fresh lifecycle/runtime projection, never the
 pre-command activation flag. A freshly activated plugin requires one exact
@@ -247,6 +244,9 @@ activated identity and coherent loaded-or-no-entrypoint readiness. A fresh
 non-activated discovered-source projection requires omission-complete `skipped_not_activated`;
 absent-source enable/disable follows the companion's exact null-or-skipped rule.
 
+Under the 2026-11-22 ADR-008 uninstall amendment, complete inventories must prove the installation
+and mounted identity are gone and the submitted source still matches. An inactive release requires
+no rollover when its mounted absence is confirmed.
 Known responses bind verification to the exact returned manifest and runtime
 artifact identities as well as the submitted source identity. When the
 response was lost, verification instead binds the submitted operation and

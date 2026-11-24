@@ -43,7 +43,7 @@ export const COMPACTION_SELECTION = {
 
 export const disposers: (() => void)[] = [];
 
-export function fixture(preset?: FunctionToolProfile, oauth = false) {
+export function fixture(preset?: FunctionToolProfile, oauth = false, fromConnection = false) {
   const profiles = {
     listFunctionToolLeafDependents: vi.fn(),
     listFunctionToolProfiles: vi.fn(),
@@ -183,6 +183,9 @@ export function fixture(preset?: FunctionToolProfile, oauth = false) {
       () => (
         <FunctionToolProfileEditor
           preset={preset ? { ...preset, ...COMPACTION_SELECTION } : undefined}
+          initialStep={fromConnection ? "tools" : undefined}
+          toolConnection={fromConnection ? { sourceId: SOURCE, connectionId: CONNECTION } : undefined}
+          reviewPermissionsAfterSave={fromConnection}
           services={services()}
           providers={COMPACTION_CATALOG}
           onSaved={saved}
@@ -244,6 +247,13 @@ export async function chooseComposition(host: HTMLElement) {
     select(host, "Function-tool computer"),
     CHOICES.computerOptions[0]!.computerSelectionId,
   );
+  browseConnectedTools(host);
+  await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
+}
+
+export function browseConnectedTools(host: HTMLElement) {
+  const browse = [...host.querySelectorAll<HTMLButtonElement>(".profile-tool-row__header button")].find(item => item.textContent === "Browse tools");
+  if (browse) browse.click();
 }
 
 export function toolLoadButton(host: HTMLElement) {
@@ -259,6 +269,8 @@ export async function loadConnection(host: HTMLElement) {
 
 export async function loadTools(host: HTMLElement) {
   await vi.waitFor(() => expect(button(host, "Go to profile step").disabled).toBe(false));
+  browseConnectedTools(host);
+  await vi.waitFor(() => expect(toolLoadButton(host).disabled).toBe(false));
   toolLoadButton(host).click();
   await vi.waitFor(() =>
     expect(input(host, "Select tool Read notes")).not.toBeNull(),

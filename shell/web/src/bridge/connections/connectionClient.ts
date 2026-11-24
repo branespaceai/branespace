@@ -109,6 +109,7 @@ export function createConnectionOperations(
       let displayName: string;
       let settings: Readonly<Record<string, JsonValue>>;
       let secretRefs: Readonly<Record<string, string>>;
+      let review: { saved_digest: string; current_digest: string; updated_at: string } | undefined;
       try {
         connectionId = connectionIdentity(options.connectionId);
         displayName = boundedString(
@@ -119,6 +120,13 @@ export function createConnectionOperations(
         );
         settings = jsonObject(options.settings, "Connection settings");
         secretRefs = secretRefMap(options.secretRefs);
+        if (options.definitionReview) {
+          review = {
+            saved_digest: digest(options.definitionReview.savedDigest, "Saved connection definition"),
+            current_digest: digest(options.definitionReview.currentDigest, "Current connection definition"),
+            updated_at: timestamp(options.definitionReview.updatedAt, "Reviewed connection update"),
+          };
+        }
       } catch (error) {
         throw refusedMutation(error);
       }
@@ -130,6 +138,7 @@ export function createConnectionOperations(
             display_name: displayName,
             settings,
             secret_refs: secretRefs,
+            ...(review ? { definition_review: review } : {}),
           },
           signal: options.signal,
           maxResponseBytes: MAX_RESPONSE_BYTES,
@@ -641,11 +650,14 @@ function classifyMutationTransportFailure(
         error.status !== undefined &&
         [400, 401, 403, 404, 409, 422].includes(error.status) &&
         !(error.status === 422 && options.ambiguousHttp422 === true)));
+  if (!definitelyRefused) return new ConnectionMutationError(
+    "outcome_unknown", "Connection update outcome is unknown. Refresh before deciding whether to retry.",
+  );
+  if (error.status === 401 || error.status === 403) return new ConnectionMutationError(
+    "refused", "Reconnect to Branespace to manage connections.",
+  );
   return new ConnectionMutationError(
-    definitelyRefused ? "refused" : "outcome_unknown",
-    definitelyRefused
-      ? "Connection update was refused by the local authority."
-      : "Connection update outcome is unknown. Refresh before deciding whether to retry.",
+    "refused", "Branespace couldn’t apply this change. Reopen the connection to review its current settings.",
   );
 }
 

@@ -27,6 +27,10 @@ _KEEP_ALL_RESULTS = object()
 _LOOKUP_ONLY = object()
 
 
+class _StageInvalidated(ValueError):
+    """The prompt's local observations changed during a coherent read."""
+
+
 @dataclass(frozen=True, slots=True)
 class _Answer:
     value: object
@@ -118,6 +122,7 @@ class PreparationObservations:
         self._event_decoding = StoredEventDecodeMemo()
         self._prompt_answers = {}
         self._discard_revision = 0
+        self._last_explicit_discard = 0
         self._untrack_prompt = None
         self._unsubscribe_prompt = (None if self._changes is None else
             self._changes.subscribe_prompt_invalidation(self.discard_prompt_facts))
@@ -193,6 +198,8 @@ class PreparationObservations:
     def discard_prompt_facts(self, changed_domains=None):
         """A human wait retires observations without retiring the prepared owner."""
         self._discard_revision += 1
+        if changed_domains is None:
+            self._last_explicit_discard = self._discard_revision
         if changed_domains is None or changed_domains >= PROMPT_DEPENDENCIES:
             # Wait/rollback/unknown discards everything. An accounted narrow
             # commit can keep pure decodes keyed by all freshly fetched bytes.
@@ -201,11 +208,9 @@ class PreparationObservations:
         self._answers.clear()
         if self._stage is not None:
             self._stage._pending.clear()
-        if changed_domains is None:
-            self._prompt_answers.clear()
-        else:
-            self._prompt_answers = {key: value for key, value in self._prompt_answers.items()
-                                    if value[2] is not None and value[2] not in changed_domains}
+        self._prompt_answers = ({} if changed_domains is None else
+            {key: value for key, value in self._prompt_answers.copy().items()
+             if value[2] is not None and value[2] not in changed_domains})
         if not self._prompt_answers and self._untrack_prompt is not None:
             self._untrack_prompt()
             self._untrack_prompt = None
@@ -249,10 +254,11 @@ class PreparationObservations:
             session._prompt_observations = previous
 
     def read_in_session(self, session, key, read, *, dependency=None, retain=None,
-                        skip_result=_KEEP_ALL_RESULTS):
+                        skip_result=_KEEP_ALL_RESULTS, allow_snapshot_result=False):
         with self.bind_session(session):
             return self._read_in_session(session, key, read, dependency=dependency,
-                                         retain=retain, skip_result=skip_result)
+                                         retain=retain, skip_result=skip_result,
+                                         allow_snapshot_result=allow_snapshot_result)
 
     def retained_in_session(self, session, key, *, dependency):
         """Look up a proven answer without opening a callback on a cache miss."""
@@ -271,7 +277,8 @@ class PreparationObservations:
             )
 
     def _read_in_session(self, session, key, read, *, dependency=None, retain=None,
-                         skip_result=_KEEP_ALL_RESULTS, history_selection=None, refresh=False):
+                         skip_result=_KEEP_ALL_RESULTS, history_selection=None, refresh=False,
+                         allow_snapshot_result=False):
         """Borrow a private derivation only under freshly acquired change proof.
 
         The calling exit separately reads its direct authorization and checks
@@ -282,6 +289,9 @@ class PreparationObservations:
         if skip_result is not _KEEP_ALL_RESULTS and skip_result is not None and skip_result is not NotImplemented:
             raise ValueError("prompt_observation_invalid_skip_result")
         discard_revision = self._discard_revision
+        # A storage notification swaps this dictionary. A reader finishing
+        # across that boundary cannot publish into the new set of answers.
+        answers = self._prompt_answers
         observe = getattr(session, "observe_prompt_reads", None)
         cut = prompt_read_cut(session, observe, self._changes)
         before = None if observe is None else observe(dependency=dependency)
@@ -290,20 +300,21 @@ class PreparationObservations:
             self.close()
             raise ValueError("prompt_observation_invalid")
         retained_key = key
-        previous = self._prompt_answers.get(key)
+        previous = answers.get(key)
         if history_selection is not None and before is not None and not refresh and previous is None:
             # A later measurement often asks for a suffix of the verified transcript.
             # Both the exact brane/object coordinates and the current history proof must match.
-            retained_key, previous = next(((coordinate, answer) for coordinate, answer in self._prompt_answers.items()
+            retained_key, previous = next(((coordinate, answer) for coordinate, answer in answers.items()
                              if type(coordinate) is tuple and len(coordinate) == 4
                              and coordinate[:3] == key[:3] and history_selection <= coordinate[3]
                              and answer[0] == before), (key, None))
-        if not refresh and before is not None and previous is not None and before == previous[0]:
+        if (not refresh and before is not None and previous is not None and before == previous[0]
+                and discard_revision == self._discard_revision):
             # Keep the bounded set of actually used derivations. Eviction has
             # no effect on other entries' independent mutation proofs.
-            self._prompt_answers[retained_key] = self._prompt_answers.pop(retained_key)
+            answers[retained_key] = answers.pop(retained_key)
             return previous[1]
-        self._prompt_answers.pop(key, None)
+        answers.pop(key, None)
         if read is _LOOKUP_ONLY:
             return NotImplemented
         transactions = getattr(session, "transactions", None)
@@ -338,20 +349,25 @@ class PreparationObservations:
                 else:
                     after = observe(dependency=dependency)
             if discard_revision != self._discard_revision:
+                # A storage notification retires reuse across reads. A fixed reader
+                # can still finish its immutable snapshot unless the prompt itself
+                # was discarded. Return its fresh result only to the current caller.
+                if (allow_snapshot_result and cut is not None and cut[0].scope is None
+                        and guarded and self._last_explicit_discard <= discard_revision):
+                    cut[0].require_read_unchanged(None, checkpoint)
+                    return result
                 raise ValueError("host_preparation_observation_discarded")
         except BaseException:
             self.discard_prompt_facts()
             raise
-        if discard_revision != self._discard_revision:
-            raise ValueError("host_preparation_observation_discarded")
         # Known unavailable sentinels need no callback or native recheck.
         # Identity comparison cannot execute a result object's equality.
         if (before is not None and before == after
                 and (skip_result is _KEEP_ALL_RESULTS or result is not skip_result) and retained
                 and discard_revision == self._discard_revision):
-            if key not in self._prompt_answers and len(self._prompt_answers) >= 32:
-                del self._prompt_answers[next(iter(self._prompt_answers))]
-            self._prompt_answers[key] = after, result, dependency
+            if key not in answers and len(answers) >= 32:
+                del answers[next(iter(answers))]
+            answers[key] = after, result, dependency
             if dependency is not None and self._untrack_prompt is None and self._changes is not None:
                 self._untrack_prompt = self._changes.track_prompt_dependency(dependency)
         return result
@@ -393,6 +409,14 @@ class PreparationObservations:
         value = self._checked_host_frontier(publication.cursor)
         if value is not NotImplemented:
             return value
+        if self._read_cancellation is None or type(self._read_cancellation) is PendingInputCancellation:
+            # This stage reads only the pending input and runtime namespace.
+            # A concurrent commit may invalidate it even during admission.
+            try:
+                with self.stage(runtime_cursor=cursor, host_only=True, _recover_discard=True) as stage:
+                    return stage.runtime_namespace(publication)
+            except _StageInvalidated:
+                pass
         with self.stage(runtime_cursor=cursor, host_only=True) as stage:
             return stage.runtime_namespace(publication)
 
@@ -437,15 +461,16 @@ class PreparationObservations:
                 raise ValueError("host_preparation_runtime_owner_changed")
             # One current database proof per host stage. Nested pure validators
             # share this cut; the next callback/effect owner opens its own cut.
-            value = self._host_runtime_changes(publication, cursors[0])
+            # A change while reading must also invalidate the next use of this value.
             version = None if self._changes is None else self._changes.capture(None)
+            value = self._host_runtime_changes(publication, cursors[0])
 
             def refresh():
                 nonlocal value, version
                 self.require_open()
                 if self._changes is None or not self._changes.current(version, publishing=True):
-                    value = self._host_runtime_changes(publication, publication.cursor)
                     version = None if self._changes is None else self._changes.capture(None)
+                    value = self._host_runtime_changes(publication, publication.cursor)
                     return (value,) * len(observed._entries)
                 return None
 
@@ -507,7 +532,7 @@ class PreparationObservations:
                 observed.close()
 
     @contextmanager
-    def stage(self, *, read_cancellation=None, runtime_cursor=None, host_only=False):
+    def stage(self, *, read_cancellation=None, runtime_cursor=None, host_only=False, _recover_discard=False):
         self.require_open()
         if self._stage is not None:
             raise ValueError("host_preparation_stage_already_open")
@@ -549,6 +574,10 @@ class PreparationObservations:
                 raise ValueError("host_preparation_cleanup_unconfirmed")
             self.require_open()
             stage.publish()
+        except _StageInvalidated:
+            if not _recover_discard:
+                self.close()
+            raise
         except BaseException:
             self.close()
             raise
@@ -569,7 +598,7 @@ class _PreparationStage:
         if self.owner._stage is not self or self.session is None:
             raise ValueError("host_preparation_stage_unavailable")
         if self.discard_revision != self.owner._discard_revision:
-            raise ValueError("host_preparation_observation_discarded")
+            raise _StageInvalidated("host_preparation_observation_discarded")
         self.session.require_coherent_read()
 
     def answer(self, key, *, dependencies, read, require_local, deadline=None):
@@ -644,24 +673,6 @@ class _PreparationStage:
                 ("permissions", "*"), ("catalog", "*"), ("oauth", "*")},
             read=read, require_local=local,
             deadline=lambda values: min((v.cutoff_ns / 1e9 for v in values), default=float("inf")))
-
-    def runtime(self, *, home, roots, mounted, generation, plugins):
-        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
-            _require_mounted_runtime_current,
-        )
-
-        publication = generation._publication_metadata
-        def local(value):
-            if (value is not generation or generation._publication_metadata is not publication
-                    or mounted.loading_result_for_host(app_home=home, source_roots=roots) is not generation
-                    or not generation.active_capabilities.sealed):
-                raise ValueError("host_preparation_runtime_changed")
-        return self.answer(("runtime", id(generation), tuple(plugins)),
-            dependencies={("plugin", key) for key in plugins}, require_local=local,
-            read=lambda session: _require_mounted_runtime_current(
-                home=home, plugin_source_roots=roots, mounted_runtime=mounted,
-                selected_plugin_ids=tuple(plugins), storage_session=session,
-            ))
 
     def roles(self, roles):
         from branespace.app.services.agents.runs.sequential.preparation.initial.surface import (

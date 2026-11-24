@@ -16,17 +16,17 @@ together; a separately installed release needs its own update.
    the guided flow, then opens **Sign-in and tools**. These are two durable
    commands: a failed source save keeps the proven connection and offers an
    explicit retry without creating another connection.
-2. **Sign-in and tools** has three steps for OAuth: **Sign in → Connection
-   method → Tools**, with **Next**, **Previous**, and **Finish**. Non-OAuth
-   connections begin at Connection method. Review the metadata request and the exact
-   service, client, permissions, and optional refresh access before signing in.
+2. **Sign-in and tools** has two stages for OAuth, **Sign in** and **Tools**.
+   Other connections begin at **Connection method**. Review the service, client,
+   permissions and optional refresh access before signing in.
    Static bearer connections use a saved secret reference and a separate
    recipient review. Credentials are never Profile settings or prompt text.
    Returning from the provider refreshes local sign-in status automatically.
-   Successful sign-in advances to Connection method. A sole compatible gateway
-   is preselected, but **Next** explicitly saves the choice. The Tools step
-   reads the current catalog-access review; allowing access and discovering
-   tools remain explicit actions. Reopen this flow with the row's **Setup**
+   After sign-in, confirm the gateway if a current choice is needed. With saved
+   access, choose **Discover tools**. For first-time access, **Allow access and
+   discover tools** saves the grant, checks its scope, and reads the tool list.
+   A rejected discovery shows the reason and any diagnostic code Core recorded.
+   Reopen this flow with the row's **Setup**
    action. **Details**, **Edit**, and confirmed **Delete** manage that same row.
 3. Create or edit an **Agent** in **Profiles**. Choose the input support and
    compatible model, then select typed tools and MCP tools in **Tools &
@@ -76,13 +76,23 @@ execution/discovery runtime and therefore supply no executable native choices.
 
 ### OAuth client setup
 
-For a new custom MCP URL, choose **OAuth → Connect → Read sign-in settings**.
-If the service advertises compatible public-client registration, the next
-review shows its exact registration endpoint, issuer, resource, callback and
-requested scopes. Choose **Register OAuth client**, then **Continue to sign-in**.
-Select the saved client, review the metadata lookup and browser ceremony, and
-finish account consent at the provider. A compatible existing registration
-skips client creation. Client registration alone does not sign in your account.
+For a new MCP URL, choose **OAuth**, then **Save and set up sign-in**. Choose
+**Read sign-in settings** to prepare Branespace’s public client when the issuer
+supports it. Account permissions are chosen at the provider. **Read settings
+and customize** lets you choose another client method or set a fixed permission limit.
+Review the client identity and choose **Save client and continue**, or **Register
+OAuth client** when creating a client at the service. A compatible
+saved client skips client creation. Confirm the client and metadata adapter,
+review the public metadata lookup, then choose **Open sign-in page**. Finish
+consent at the provider. Exact signed reviews are available under **Technical
+details** when the Shell shows a summary.
+
+After sign-in, **Allow access and discover tools** reads the catalog for this account.
+If catalog access is already allowed, choose **Discover tools**. A failed request
+shows its diagnostic code. Reopening setup puts an older failure under
+**Previous discovery**. Once tools are available, pick a Run Profile and choose
+**Choose tools** to open its tools step with this account selected. Select the
+tools you need, then **Save and review permissions** to review the saved profile.
 
 Providers such as Cloudflare can omit named scope lists; Branespace represents
 that as an empty requested set: choose permissions in the provider's consent
@@ -116,10 +126,12 @@ Whitespace, control characters, non-ASCII characters, and oversized credentials
 remain rejected. This validation applies at token receipt, credential release,
 and HTTP dispatch; it does not grant access or weaken exact recipient checks.
 
-The catalog interoperability fix requires current Core source and **MCP Gateway 0.1.3**.
-It accepts standard descriptive schema metadata, closes tool arguments to declared
-properties, and bounds long tool descriptions. Advertised output schemas remain
-inert metadata; unsupported input validation rules still reject discovery.
+**MCP Gateway 0.1.7** reads every catalog page and excludes tools with input
+constraints it cannot represent. Compatible tools remain available, including
+when another tool uses a regular expression. Every advertised tool counts
+toward the catalog limit. Duplicate identities, incomplete pagination, or a
+nonempty catalog with no usable tools reject discovery. An HTTP 401 or 403 now
+produces the diagnostic code `authorization_required`.
 An already activated gateway uses a saved runtime artifact. Replace and activate
 the plugin through its normal lifecycle, then restart a source-development Core
 with the same home and catalog roots. Restarting alone does not update that

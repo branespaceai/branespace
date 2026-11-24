@@ -201,7 +201,7 @@ class PublishedModelProviderOptionsTests(unittest.TestCase):
                 ),
             ),
         )
-        self.runtime = self.fixture.load_runtime()
+        self.runtime = self.enterContext(self.fixture.load_runtime())
         self.discovery = self.runtime._published_source_discovery
         self.activation_candidates = self.runtime._published_activation_candidates
         self.assertIsNotNone(self.discovery)

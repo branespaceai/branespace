@@ -23,7 +23,8 @@ test("production proxy supplies its validated Host, rejects spoofing and serves 
   const backend = createServer((req, res) => {
     received += 1;
     res.setHeader("Content-Type", "application/json");
-    res.end(JSON.stringify({ host: req.headers["branespace-shell-host"], origin: req.headers.origin }));
+    res.end(JSON.stringify({ host: req.headers["branespace-shell-host"], origin: req.headers.origin,
+      presenter: req.headers["branespace-presenter-session-id"], other: req.headers["branespace-untrusted"] }));
   });
   backend.listen(0, "127.0.0.1");
   await once(backend, "listening");
@@ -39,10 +40,10 @@ test("production proxy supplies its validated Host, rejects spoofing and serves 
   });
   try {
     await Promise.race([once(child.stdout!, "data"), once(child, "exit").then(() => { throw new Error("Proxy exited before listening"); })]);
-    const send = (host: string, pathname = "/api/v2/shell/browser-bindings/renewal-challenges", method = "GET") =>
+    const send = (host: string, pathname = "/api/v2/shell/browser-bindings/renewal-challenges", method = "GET", headers = {}) =>
       new Promise<{ status: number; body: string; headers: import("node:http").IncomingHttpHeaders }>((resolve, reject) => {
         const call = request({ hostname: "127.0.0.1", port, path: pathname, method,
-          headers: { Host: host, Origin: `http://127.0.0.1:${port}`, "Branespace-Shell-Host": "forged.invalid:1" } }, (reply) => {
+          headers: { Host: host, Origin: `http://127.0.0.1:${port}`, "Branespace-Shell-Host": "forged.invalid:1", ...headers } }, (reply) => {
           let body = "";
           reply.setEncoding("utf8"); reply.on("data", (chunk) => { body += chunk; });
           reply.on("end", () => resolve({ status: reply.statusCode!, body, headers: reply.headers }));
@@ -54,6 +55,12 @@ test("production proxy supplies its validated Host, rejects spoofing and serves 
     expect(JSON.parse(accepted.body)).toEqual({ host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}` });
     expect((await send("forged.invalid:1")).status).toBe(421);
     expect(received).toBe(1);
+    const profile = "/api/v1/agent-run-sequential-function-tool-composition-presets/example";
+    for (const [suffix, method] of [["access-status", "GET"], ["grant-requirements/authorize-all", "POST"]] as const) {
+      const reply = await send(`127.0.0.1:${port}`, `${profile}/${suffix}`, method,
+        { "Branespace-Presenter-Session-Id": "fixture-presenter", "Branespace-Untrusted": "drop" });
+      expect(JSON.parse(reply.body)).toEqual({ host: `127.0.0.1:${port}`, origin: `http://127.0.0.1:${port}`, presenter: "fixture-presenter" });
+    }
     const document = await send(`127.0.0.1:${port}`, "/");
     expect(document.status).toBe(200);
     expect(document.body).toContain("Production test");

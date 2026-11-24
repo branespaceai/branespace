@@ -32,6 +32,7 @@ from branespace.app.services.governance.connections.lifecycle.contract_resolutio
     resolve_activated_connection_type,
     resolve_activated_connection_type_in_session,
 )
+from branespace.app.services.governance.connections.lifecycle.dtos import ConnectionDefinitionReview
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.model_context.metadata import parse_model_context_facts
 from branespace.kernel.domain.models.model_embedding import (
@@ -56,6 +57,7 @@ from .dtos import (
     MODEL_PROVIDER_OPTIONS_SCHEMA_ID,
     MODEL_PROVIDER_OPTIONS_UNAVAILABLE,
     MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON,
+    ModelProviderConnectionReviewNeeded,
     ModelProviderOption,
     ModelProviderOptionsError,
     ModelProviderOptionsQuery,
@@ -624,12 +626,19 @@ def _query_selected_model_provider_options(
         requested_model_id=requested_model_id,
         max_options=max_options,
     )
+    connection_review = None
+
+    def record_definition_review(review: ConnectionDefinitionReview) -> None:
+        nonlocal connection_review
+        connection_review = review
+
     context = ModelProviderOptionsContext(
         app_home=app_home,
         storage_provider=storage_provider,
         plugin_source_roots=plugin_source_roots,
         selected_provider_plugin_id=provider.provider_plugin_id,
         bound_connection_type_id=authority.connection_type_id,
+        _on_definition_review=record_definition_review,
         _source_discovery=_source_discovery,
         _activation_candidates=_activation_candidates,
     )
@@ -668,6 +677,8 @@ def _query_selected_model_provider_options(
     except _RequestedModelOptionSubstitutedError:
         raise
     except Exception:
+        if connection_review is not None:
+            raise ModelProviderConnectionReviewNeeded(connection_review) from None
         raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON) from None
     finally:
         context._invalidate_operation_scope()

@@ -160,13 +160,18 @@ describe("browser-local update scope", () => {
     for (const ids of [["plugin one"], ["plugin.one", "../bad"], Array.from({ length: 65 }, (_, i) => `plugin.p${i}`)]) controller.open(ids);
     await tick(); expect(api.inspectUpdateSetup).not.toHaveBeenCalled(); expect(controller.hasPendingUpdate()).toBe(false);
   });
-  test("needs-review and unavailable stay separate with actionable items selected first", async () => {
+  test("only a current item with an available action can open a review", async () => {
     const unavailable = row("unavailable", "unavailable"), review = row("permissions", "review");
     const api = operations("home-one", snapshot(unavailable, row("ready", "ready"), review));
-    const { controller } = mount(() => api); controller.openAll(); await tick();
+    const onOpen = vi.fn(async () => {});
+    const { controller } = mount(() => api, onOpen); controller.openAll(); await tick();
     expect(controller.needsReview()).toEqual([review]); expect(controller.unavailable()).toEqual([unavailable]);
-    expect(controller.selected()).toEqual(review);
-    controller.select(unavailable); await controller.review(); expect(controller.selected()).toEqual(unavailable);
+    expect(controller.pending()[0]).toEqual(review);
+    await controller.review(unavailable);
+    await controller.review({ ...review });
+    expect(onOpen).not.toHaveBeenCalled();
+    await controller.review(review);
+    expect(onOpen).toHaveBeenCalledExactlyOnceWith(review);
   });
   test("closing/disposal ignores a late successful read and retains the unfinished hint", async () => {
     const result = deferred<UpdateSetupSnapshot>(), api = operations(); api.inspectUpdateSetup.mockReturnValue(result.promise);
@@ -182,7 +187,7 @@ describe("browser-local update scope", () => {
     const child = deferred<void>(), onOpen = vi.fn(() => child.promise), old = operations();
     const [current, setCurrent] = createSignal<UpdateSetupOperations>(old);
     const { controller } = mount(current, onOpen); controller.open(["plugin.one"]); await tick();
-    const navigation = controller.review(); const replacement = operations("home-two"); setCurrent(replacement); await tick();
+    const navigation = controller.review(controller.pending()[0]!); const replacement = operations("home-two"); setCurrent(replacement); await tick();
     child.resolve(); await navigation; await tick();
     expect(controller.navigating()).toBe(false); expect(controller.scope()).toBe("choose");
     expect(replacement.inspectUpdateSetup).not.toHaveBeenCalled();
@@ -192,7 +197,7 @@ describe("browser-local update scope", () => {
     const child = deferred<void>(), onOpen = vi.fn(() => child.promise), old = operations();
     const [current, setCurrent] = createSignal<UpdateSetupOperations>(old);
     const { controller } = mount(current, onOpen); controller.open(["plugin.one"]); await tick();
-    const navigation = controller.review(), replacement = operations("home-one", snapshot(row("ready")));
+    const navigation = controller.review(controller.pending()[0]!), replacement = operations("home-one", snapshot(row("ready")));
     setCurrent(replacement); await tick();
     expect(replacement.inspectUpdateSetup).not.toHaveBeenCalled();
     child.resolve(); await navigation;

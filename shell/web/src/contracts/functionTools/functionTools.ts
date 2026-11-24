@@ -26,6 +26,7 @@ export interface FunctionToolOption {
   readonly bindingId: string;
   readonly selectionKey: string;
   readonly reviewDigest: string;
+  readonly toolScopeDigest?: string;
   readonly sourceClass: "typed_capability" | "remote_mcp";
   readonly sourceId: string;
   readonly providerId: string;
@@ -52,6 +53,7 @@ export interface FunctionToolOption {
 
 export interface FunctionToolOptions {
   readonly snapshotId: string;
+  readonly modelScopeDigest?: string;
   readonly modelProviderId: string;
   readonly modelId: string;
   readonly modelContractId:
@@ -222,6 +224,7 @@ export interface FunctionToolProfileOperations {
       readonly presetId?: string;
       readonly presetRevision?: string;
       readonly remoteCatalogOperationIds?: readonly string[];
+      readonly previewOnly?: boolean;
     },
   ): Promise<FunctionToolOptions>;
 }

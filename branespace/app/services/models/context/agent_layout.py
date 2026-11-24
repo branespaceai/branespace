@@ -54,15 +54,23 @@ class AgentContextLayout:
             raise ContextBudgetError("exact conversation history handle must occur once")
         return cls(source.context_owner, (*units, *tool_units), layout, build_request, updates, restore_exchange)
 
+    def settled_exchange(self):
+        return tuple(entry for _, text in self.layout.settled_results
+                     for entry in json.loads(text)["tool_exchange"])
+
     def render(self, units, *, refresh=True):
         # Raw remaining exchanges retain their native pairing. Derived summaries
         # are labelled context in the engine's explicit history slot.
         history = tuple(unit for unit in units if unit.role != "tool_exchange")
         exchange_texts = tuple(unit.materialized_text for unit in units if unit.role == "tool_exchange")
-        exchange = tuple(entry for text in exchange_texts for entry in json.loads(text)["tool_exchange"])
+        settled = dict(getattr(self.layout, "settled_results", ()))
+        # The engine places settled native results at their transient handles.
+        # Only calls from the model's declared tool catalogue belong on its wire.
+        settled_texts = set(settled.values())
+        exchange = tuple(entry for text in exchange_texts if text not in settled_texts
+                         for entry in json.loads(text)["tool_exchange"])
         if self.restore_exchange is not None:
             exchange = self.restore_exchange(exchange)
-        settled = dict(getattr(self.layout, "settled_results", ()))
         raw = set(exchange_texts)
         texts = tuple(
             history_text(history, refresh=refresh) if reference.kind == "history" else text

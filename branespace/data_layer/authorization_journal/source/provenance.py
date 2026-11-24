@@ -286,5 +286,5 @@ def read_activation_configuration(store, session, *, plugin_ids, dependencies, d
     if observation is None:
         return read()
     result = observation.read_in_session(session,
-        ('oauth_activation', type(store), plugin_ids), read, dependency='authorization')
+        ('oauth_activation', type(store), plugin_ids), read, dependency='authorization', allow_snapshot_result=True)
     return detached(result)

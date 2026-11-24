@@ -1,6 +1,11 @@
 """Single-use native request custody inside a reauthorized provider operation."""
 
-from branespace.kernel.domain.model_context.native_request import PreparedNativeModelRequest
+from hashlib import sha256
+
+from branespace.kernel.domain.model_context.native_request import (
+    PreparedNativeModelRequest,
+    native_request_bytes,
+)
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
 
 
@@ -10,6 +15,7 @@ class NativeModelRequestCustody:
             raise TypeError("invalid prepared native model request")
         self._prepared = prepared
         self.consumed = False
+        self._fallback_consumed = False
         self.authority_denied = False
 
     def require_authority(self, guard):
@@ -32,6 +38,25 @@ class NativeModelRequestCustody:
             raise ValueError("prepared model revision changed before dispatch")
         self.consumed = True
         return to_json_compatible(self._prepared.native_request)
+
+    def consume_image_fallback(self, payload, native, input_tokens, *, model_revision=None):
+        # The plugin bound these exact alternative bytes before the first release.
+        # The original admitted count is a conservative ceiling under the same counter.
+        self._prepared.require_core_request(payload)
+        primary = self._prepared.measurement
+        if (
+            not self.consumed or self._fallback_consumed or self.authority_denied
+            or self._prepared.image_fallback_digest is None
+            or self._prepared.facts.model_revision != model_revision
+            or type(input_tokens) is not int or primary.input_tokens is None
+            or not 0 <= input_tokens <= primary.input_tokens
+        ):
+            raise ValueError("native image fallback is unavailable")
+        reduced = to_json_compatible(native)
+        if sha256(native_request_bytes(reduced)).hexdigest() != self._prepared.image_fallback_digest:
+            raise ValueError("native image fallback changed after preparation")
+        self._fallback_consumed = True
+        return reduced
 
     def require_consumed(self):
         if not self.consumed:

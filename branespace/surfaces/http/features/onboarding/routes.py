@@ -48,9 +48,15 @@ async def query_native_tool_options(
 ) -> JSONResponse:
     _require_authority(services, authorization)
     query = await _native_tool_request(request, NativeToolCatalogRequest)
+    include_evidence = (
+        request.headers.get("accept") == "application/json; profile=tool-model-evidence"
+    )
     try:
         result = await run_in_threadpool(
-            _require_reader(services).query_native_tool_options, cursor=query.cursor
+            _require_reader(services).query_native_tool_options,
+            cursor=query.cursor,
+            **({"selections": tuple(item.model_dump() for item in query.selections)} if query.selections else {}),
+            **({"include_evidence": True} if include_evidence else {}),
         )
         response = NativeToolCandidatesResponse(
             options=[asdict(item) for item in result.options],
@@ -73,7 +79,13 @@ async def query_native_tool_options(
             headers={"Cache-Control": "no-store"},
         ) from None
     return JSONResponse(
-        content=response.model_dump(mode="json"), headers={"Cache-Control": "no-store"}
+        content=response.model_dump(
+            mode="json",
+            exclude=None
+            if include_evidence and not query.selections
+            else {"options": {"__all__": {"evidence", "catalog_provider_id"}}},
+        ),
+        headers={"Cache-Control": "no-store"},
     )
 
 

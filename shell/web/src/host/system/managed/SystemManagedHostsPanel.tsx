@@ -32,8 +32,7 @@ export function SystemManagedHostsPanel(props: {
         refreshKey={props.refreshKey} onOpenHosts={() => setTab("hosts")} onOpenRegistries={props.onOpenRegistries} />
     </Tabs.Content>
     <Tabs.Content class="br-tab-panel" value="database" forceMount hidden={tab() !== "database"}>
-      <SystemDatabasePanel operations={props.storage} active={props.active && tab() === "database"} refreshKey={props.refreshKey}
-        onOpenHosts={() => setTab("hosts")} />
+      <SystemDatabasePanel operations={props.storage} active={props.active && tab() === "database"} refreshKey={props.refreshKey} />
     </Tabs.Content>
   </Tabs>;
 }

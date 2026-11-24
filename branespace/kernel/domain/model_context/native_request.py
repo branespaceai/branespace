@@ -22,6 +22,7 @@ class PreparedNativeModelRequest:
     native_request: Mapping[str, Any]
     facts: ModelContextFacts
     measurement: ModelRequestMeasurement
+    image_fallback_digest: str | None = None
 
     def __post_init__(self):
         if (
@@ -33,6 +34,13 @@ class PreparedNativeModelRequest:
             or type(self.measurement) is not ModelRequestMeasurement
         ):
             raise ContextBudgetError("invalid prepared native model request")
+        alternative = self.image_fallback_digest
+        if alternative is not None and (
+            type(alternative) is not str or len(alternative) != 64
+            or any(c not in "0123456789abcdef" for c in alternative)
+            or alternative == self.measurement.request_digest
+        ):
+            raise ContextBudgetError("invalid native image fallback")
         native = freeze_json_like(to_json_compatible(self.native_request))
         self.measurement.require_request(native_request_bytes(native))
         object.__setattr__(self, "native_request", native)
@@ -43,7 +51,7 @@ class PreparedNativeModelRequest:
 
 
 def prepared_native_model_request(
-    *, core_request, native_request, facts, input_tokens, kind, method
+    *, core_request, native_request, facts, input_tokens, kind, method, image_fallback=None
 ):
     """SDK builder; tokenization and capacity discovery remain provider-owned."""
     native_bytes = native_request_bytes(native_request)
@@ -51,6 +59,9 @@ def prepared_native_model_request(
         core_request_digest=sha256(native_request_bytes(core_request)).hexdigest(),
         native_request=native_request,
         facts=facts,
+        image_fallback_digest=(
+            sha256(native_request_bytes(image_fallback)).hexdigest() if image_fallback is not None else None
+        ),
         measurement=ModelRequestMeasurement(
             sha256(native_bytes).hexdigest(),
             input_tokens,

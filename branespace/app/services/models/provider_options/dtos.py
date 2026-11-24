@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from branespace.app.services.governance.connections.lifecycle.dtos import ConnectionDefinitionReview
 from branespace.kernel.domain.model_context.budgets import ModelContextFacts
 
 MODEL_PROVIDER_OPTIONS_SCHEMA_ID = "model.provider_options.v1"
@@ -17,6 +18,12 @@ MODEL_PROVIDER_OPTIONS_MAX_OPTIONS = 256
 
 class ModelProviderOptionsError(RuntimeError):
     """Raised with a fixed reason when exact provider options cannot be trusted."""
+
+
+class ModelProviderConnectionReviewNeeded(ModelProviderOptionsError):
+    def __init__(self, review: ConnectionDefinitionReview) -> None:
+        super().__init__(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+        self.review = review
 
 
 @dataclass(frozen=True, slots=True)

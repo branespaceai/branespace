@@ -3,6 +3,11 @@
 from collections.abc import Callable
 from datetime import UTC, datetime
 
+from branespace.app.services.agents.tools.native.check_reporting import (
+    check_status_context,
+    is_cleared_check_warning,
+    reconcile_compatibility_check_warnings,
+)
 from branespace.app.services.operational_failures.native_cleanup import (
     ACTIONS as CLEANUP_ACTIONS,
 )
@@ -27,6 +32,7 @@ from branespace.app.services.operational_failures.uncertainty import (
 from branespace.data_layer.sqlite.operational_failures.reporting_health import (
     read_reporting_gap,
 )
+from branespace.kernel.domain.extensions.plugins import PluginLifecycleState
 from branespace.kernel.domain.substrate.operational_failures import (
     OperationalFailureConflict,
     OperationalStatusUnavailable,
@@ -137,8 +143,10 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
     unavailable = None
     if lifecycle is None:
         unavailable = "This plugin is no longer installed. Its history remains available."
-    elif lifecycle.state.value != "enabled":
-        unavailable = "This plugin is disabled. Review its settings before recovery."
+    elif lifecycle.state == PluginLifecycleState.DISABLED:
+        unavailable = "This plugin is currently disabled."
+    elif lifecycle.state != PluginLifecycleState.ENABLED:
+        unavailable = "This plugin is installed and has not been enabled."
     elif not mounted:
         unavailable = "This plugin is not available in the current runtime."
     if failure.operation == CLEANUP_OPERATION:
@@ -167,6 +175,13 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
         if query
         else _DETAILS[failure.diagnostic_code]
     )
+    check = check_status_context(owner.session, failure)
+    choose_model = check is not None and failure.diagnostic_code == "resource_unavailable" and not unknown
+    if choose_model:
+        detail = (
+            "The provider reported that the requested resource was unavailable during this check. "
+            "You can choose another model in Tools & connections."
+        )
     if request is not None and request.status == "failed":
         detail += " The latest recovery attempt failed; the problem remains active."
     elif request is not None and request.status == "inconclusive":
@@ -196,25 +211,24 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
                 ),
             }
         )
+    navigation = ()
     if lifecycle is not None:
-        actions.extend(
-            (
-                {
-                    "id": "settings",
-                    "label": "Open settings",
-                    "kind": "settings",
-                    "available": True,
-                    "unavailable_reason": None,
-                },
-                {
-                    "id": "plugin",
-                    "label": "Disable plugin…",
-                    "kind": "plugin",
-                    "available": lifecycle.state.value == "enabled",
-                    "unavailable_reason": None,
-                },
+        if lifecycle.state == PluginLifecycleState.ENABLED and mounted:
+            navigation = (
+                ("settings", "Open settings", "settings"),
+                ("plugin", "Disable plugin…", "plugin"),
             )
-        )
+        else:
+            navigation = (("view_plugin", "View plugin", "plugin"),)
+    if choose_model:
+        navigation = (("open_profiles", "Open profiles", "settings"), *navigation[:1])
+    actions.extend(
+        {
+            "id": action_id, "label": label, "kind": kind,
+            "available": True, "unavailable_reason": None,
+        }
+        for action_id, label, kind in navigation
+    )
     cleanup = failure.operation == CLEANUP_OPERATION
     indexing = failure.operation == "relevance.projection.host_local.v1"
     return {
@@ -225,12 +239,16 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
         else ("recovering" if pending else "outcome_unknown" if unknown else "unresolved"),
         "plugin_id": failure.plugin_id,
         "operation": failure.operation,
-        "scope_label": "Index storage"
+        "scope_label": check[1]
+        if check
+        else "Index storage"
         if cleanup
         else "Related items"
         if indexing or query
         else "Affected operation",
-        "title": "Unused index cleanup needs attention"
+        "title": f"{check[0]} compatibility check"
+        if check
+        else "Unused index cleanup needs attention"
         if cleanup
         else "Related-item query outcome unconfirmed"
         if query and unknown
@@ -247,12 +265,14 @@ def _failure_view(failure, *, owner, mounted_runtime, lifecycle):
     }
 
 
-def _history_item(event):
+def _history_item(event, session):
     payload = event.payload
     kind = event.event_type.rsplit(".", 1)[-1]
     request = payload.get("request")
     if kind == "observed":
         detail = _DETAILS[payload["observation"]["diagnostic_code"]]
+    elif kind == "resolved" and is_cleared_check_warning(session, event):
+        detail = "The editor check finished with a rejection. Its warning was cleared using the saved result."
     elif kind == "resolved" or (request is not None and request["resolution_applied"]):
         detail = "The issue was resolved with recovery evidence. Original operation outcomes remain in history."
     elif kind == "recovery_requested":
@@ -267,6 +287,13 @@ def _history_item(event):
             "succeeded": "Recovery completed; this issue still needs attention.",
         }[request["status"]]
     return {"id": event.id, "timestamp": event.created_at, "kind": kind, "detail": detail}
+
+
+def _reconcile_existing_failures(provider, history):
+    for reconcile in (
+        reconcile_existing_tool_failures, reconcile_existing_query_failures, reconcile_compatibility_check_warnings,
+    ):
+        reconcile(storage_provider=provider, expected_history=history)
 
 
 class AppOperationalEndpoint:
@@ -292,8 +319,7 @@ class AppOperationalEndpoint:
         try:
             with self._storage(readonly=True) as owner:
                 self._history = owner.history
-            for reconcile in (reconcile_existing_tool_failures, reconcile_existing_query_failures):
-                reconcile(storage_provider=self._provider, expected_history=self._history)
+            _reconcile_existing_failures(self._provider, self._history)
             with self._storage(readonly=True) as owner, owner.snapshot():
                 owner.store.audit()
         except Exception:
@@ -367,8 +393,7 @@ class AppOperationalEndpoint:
             raise OperationalRequestConflict
         try:
             # These existing owners inspect retained facts, never dispatch work.
-            for reconcile in (reconcile_existing_tool_failures, reconcile_existing_query_failures):
-                reconcile(storage_provider=self._provider, expected_history=self._history)
+            _reconcile_existing_failures(self._provider, self._history)
             with self._storage() as owner:
                 acknowledge_coverage(owner, home=self.home, gap_id=gap_id,
                                      expected_history_digest=history_digest,
@@ -389,7 +414,7 @@ class AppOperationalEndpoint:
                 store.history(failure_id, limit=1, after=events[-1].sequence)
             )
             return {
-                "items": [_history_item(event) for event in events],
+                "items": [_history_item(event, owner.session) for event in events],
                 "next_cursor": str(events[-1].sequence) if more else None,
             }
 

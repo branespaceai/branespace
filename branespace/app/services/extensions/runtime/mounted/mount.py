@@ -225,11 +225,17 @@ class MountedPluginRuntime:
         # lifetime with the mount even after its loading result is replaced.
         self._owned_storage = self._loading_result._owned_storage
 
-    def _close_owned_storage(self):
+    def _close_owned_storage(self, *, error: BaseException | None = None) -> None:
         with self._stop_lock:
             if self._owned_storage is not None:
-                self._owned_storage.close()
-                self._owned_storage = None
+                try:
+                    self._owned_storage.close()
+                except BaseException:
+                    if error is None:
+                        raise
+                    error.add_note("Selected storage cleanup could not be confirmed.")
+                else:
+                    self._owned_storage = None
 
     @property
     def runtime_inspection(self) -> PluginRuntimeInspectionResult:
@@ -462,13 +468,20 @@ class MountedPluginRuntime:
         return self._operation_scope_registry.open_scope()
 
     async def stop(self) -> None:
+        scopes_stopped = False
         try:
-            self._operation_scope_registry.stop()
-        finally:
             try:
-                self._close_profile_preparations()
+                self._operation_scope_registry.stop()
+                scopes_stopped = True
             finally:
-                self._computer_resources.stop()
+                try:
+                    self._close_profile_preparations()
+                finally:
+                    self._computer_resources.stop()
+        except BaseException as error:
+            if scopes_stopped:
+                self._close_owned_storage(error=error)
+            raise
         self._close_owned_storage()
 
     def _open_stop_binding(self) -> _MountedPluginRuntimeStopBinding:
@@ -521,14 +534,21 @@ class MountedPluginRuntime:
             scope_evidence = None
             catalog_evidence = None
             try:
-                scope_evidence = binding._operation_scope_registry._stop_with_evidence(
-                    expected_inactive_scope=binding._runtime_scope,
-                )
-            finally:
-                self._close_profile_preparations()
-                catalog_evidence = binding._catalog._stop_with_evidence(
-                    stop_owner=binding._catalog_stop_owner,
-                )
+                try:
+                    scope_evidence = binding._operation_scope_registry._stop_with_evidence(
+                        expected_inactive_scope=binding._runtime_scope,
+                    )
+                finally:
+                    try:
+                        self._close_profile_preparations()
+                    finally:
+                        catalog_evidence = binding._catalog._stop_with_evidence(
+                            stop_owner=binding._catalog_stop_owner,
+                        )
+            except BaseException as error:
+                if scope_evidence is not None and catalog_evidence is not None:
+                    self._close_owned_storage(error=error)
+                raise
             if catalog_evidence is None:
                 return None
             receipt = (binding, scope_evidence, catalog_evidence)

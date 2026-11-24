@@ -71,6 +71,16 @@ class RoutingProfilesEndpoint(Protocol):
         **values,
     ) -> dict: ...
 
+    def availability(
+        self,
+        *,
+        profile_id: str,
+        expected_revision: str,
+        authority_scope: str,
+        shell_origin: str | None,
+        presenter_session_id: str,
+    ) -> dict: ...
+
     def review(
         self,
         *,

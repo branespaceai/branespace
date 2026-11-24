@@ -38,6 +38,34 @@ from branespace.kernel.services.extensions.plugins.source_catalog import (
 
 
 class PluginLifecycleSQLiteIntegrationTests(unittest.TestCase):
+    def test_failed_uninstall_rolls_back_disablement_removal_and_events(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            home = ensure_home(Path(directory) / "home")
+            initialize_database(home)
+            with closing(connect_database(database_path(home))) as db:
+                events = SQLiteEventStore(db)
+                store = SQLitePluginLifecycleStore(db)
+                service = PluginLifecycleService(lifecycle=store, events=events, transactions=SQLiteUnitOfWork(db))
+                source = source_catalog_with(plugin_id="ai.branespace.fixture.provider")
+                plugin_id = source.records[0].manifest.id
+                service.install_from_source_catalog(plugin_id=plugin_id, source_catalog=source, actor_id=None)
+                enabled = service.enable_plugin(plugin_id=plugin_id, actor_id=None)
+                history = events.list_events()
+                append = events.append
+
+                def fail_removal_event(**kwargs):
+                    if kwargs["event_type"] == "kernel.plugin.uninstalled":
+                        raise RuntimeError("injected event write failure")
+                    return append(**kwargs)
+
+                with (
+                    patch.object(events, "append", side_effect=fail_removal_event),
+                    self.assertRaisesRegex(RuntimeError, "injected"),
+                ):
+                    service.uninstall_plugin(plugin_id=plugin_id, actor_id=None)
+                self.assertEqual(store.get(plugin_id), enabled)
+                self.assertEqual(events.list_events(), history)
+
     def test_installed_activation_history_rejects_inactive_or_unmatched_latest_outcomes(
         self,
     ) -> None:
@@ -564,6 +592,24 @@ class PluginActivationCurrentProjectionTests(unittest.TestCase):
                     self.connection.execute("ROLLBACK TO SAVEPOINT corrupt_projection")
                     self.connection.execute("RELEASE SAVEPOINT corrupt_projection")
         self.assertEqual(self.lifecycle.current_activation_facts()[0].activation_event, latest)
+
+    def test_backfill_cannot_restore_activation_from_an_uninstalled_release(self):
+        from branespace.data_layer.sqlite.extensions.plugins.store import (
+            complete_activation_projection,
+        )
+
+        self.append()
+        service = PluginLifecycleService(
+            lifecycle=self.lifecycle, events=self.events, transactions=SQLiteUnitOfWork(self.connection),
+        )
+        previous = service.uninstall_plugin(plugin_id=self.plugin_id, actor_id=None)
+        self.lifecycle.install(
+            plugin_id=previous.plugin_id, name=previous.name, version=previous.version,
+            source_root=previous.source_root, manifest_path=previous.manifest_path,
+        )
+        self.connection.execute("UPDATE plugin_lifecycle SET activation_projection_complete=0")
+        complete_activation_projection(self.connection)
+        self.assertIsNone(self.lifecycle.current_activation_facts()[0].activation_event)
 
     def test_explicit_backfill_restores_latest_failure_and_marks_complete_atomically(self):
         from branespace.data_layer.sqlite.extensions.plugins.store import (

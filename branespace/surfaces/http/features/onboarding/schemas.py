@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from branespace.surfaces.http.features.onboarding.contracts import (
     OnboardingApplyProjection,
@@ -51,6 +51,8 @@ class NativeToolOptionsResponse(BaseModel):
 
 
 class NativeToolCandidateResponse(NativeToolOptionResponse):
+    evidence: Literal["checked", "declared", "suggested", "account"] = "declared"
+    catalog_provider_id: str | None = Field(default=None, min_length=1, max_length=255)
     compatibility: Literal["supported", "unverified"]
     check_scope_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
 
@@ -66,6 +68,16 @@ class NativeToolCandidatesResponse(BaseModel):
 class NativeToolCatalogRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     cursor: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}:[1-9][0-9]{0,9}$")
+    selections: list[NativeToolOptionResponse] | None = Field(default=None, min_length=1, max_length=2)
+
+    @model_validator(mode="after")
+    def exact_selections(self):
+        if self.selections and (
+            self.cursor is not None
+            or len({item.capability_name for item in self.selections}) != len(self.selections)
+        ):
+            raise ValueError("Saved native tools require one exact selection per capability.")
+        return self
 
     @field_validator("cursor")
     @classmethod

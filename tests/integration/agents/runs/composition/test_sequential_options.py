@@ -6,6 +6,7 @@ import tempfile
 import unittest
 from contextlib import closing
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 
@@ -21,6 +22,10 @@ from branespace.app.services.agents.runs.sequential.inspection.options import (
     _ModelWitness,
     query_sequential_run_composition_options,
 )
+from branespace.app.services.computer_executions.direct.queries import (
+    list_mounted_computer_resources,
+)
+from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
 from branespace.app.services.models.provider_options import (
     MODEL_PROVIDER_OPTION_AVAILABLE,
     MODEL_PROVIDER_OPTIONS_READY,
@@ -50,11 +55,13 @@ from tests.integration.substrate.persistence import test_conversation_storage as
 from tests.integration.substrate.persistence import test_runtime_storage as _runtime_base
 from tests.support.agents.sequential.runtime import (
     AGENT_PROVIDER_ID,
+    COMPUTER_PLUGIN_ID,
     SequentialRuntimeFixture,
     sequential_runtime_fixture,
 )
 from tests.support.memory.operations.operation_plan_dependencies import (
     MODEL_INFER_PROVIDER_ID,
+    MODEL_PROVIDER_PLUGIN_ID,
     RETENTION_MODEL_ID,
 )
 from tests.support.memory.operations.operation_plans import (
@@ -368,6 +375,55 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
             )
             self.assertEqual(_grant_snapshot(fixture), grants_before)
             self.assertEqual(_provider_call_snapshot(fixture), provider_calls_before)
+
+    def test_participant_disabled_during_inspection_invalidates_the_options(self) -> None:
+        disabled_plugins = []
+
+        def inspect_then_disable(plugin_id, **values):
+            records = list_mounted_computer_resources(**values)
+            change = disable_plugin(
+                home=values["home"],
+                storage_provider=values["storage_provider"],
+                plugin_id=plugin_id,
+                command_origin="local.cli",
+            )
+            if change.changed:
+                disabled_plugins.append(plugin_id)
+            return records
+
+        for plugin_id in (MODEL_PROVIDER_PLUGIN_ID, PROVIDER_ONE_PLUGIN_ID, COMPUTER_PLUGIN_ID):
+            with (
+                self.subTest(plugin_id=plugin_id),
+                tempfile.TemporaryDirectory() as temporary,
+                sequential_runtime_fixture(
+                    Path(temporary), handler_source=_HANDLER_SOURCE, memory_mode="bound"
+                ) as fixture,
+                patch(
+                    "branespace.app.services.agents.runs.sequential.inspection.options."
+                    "list_model_provider_options_from_mounted_runtime",
+                    side_effect=lambda **values: _model_options_result(
+                        fixture, requested_provider_id=values["provider_id"]
+                    ),
+                ),
+            ):
+                candidate = SequentialRunMemoryScopeCandidate(
+                    _provider_id(1, "recall"), _provider_id(1, "observe"), _MEMORY_SCOPE_ID
+                )
+                options = _query(fixture, memory_scope_candidates=(candidate,)).options
+                assert options is not None
+                self.assertTrue(options.model_options)
+                self.assertTrue(options.memory_bound_options)
+                self.assertTrue(options.computer_options)
+
+                with patch(
+                    "branespace.app.services.agents.runs.sequential.inspection.options."
+                    "list_mounted_computer_resources",
+                    side_effect=partial(inspect_then_disable, plugin_id),
+                ):
+                    result = _query(fixture, memory_scope_candidates=(candidate,))
+                self.assertIn(plugin_id, disabled_plugins)
+                self.assertIs(result.state, SequentialRunCompositionOptionsState.UNAVAILABLE)
+                self.assertIsNone(result.options)
 
     def test_explicit_agent_has_no_fallback_and_failures_are_sanitized(self) -> None:
         with (
@@ -714,7 +770,6 @@ class SelectedSequentialOptionsContract:
         from branespace.app.services.agents.sequential_presets.storage import (
             select_sequential_profile_storage,
         )
-        from branespace.app.services.extensions.management.lifecycle.commands import disable_plugin
         from branespace.app.services.extensions.runtime import (
             load_plugin_runtime_providers,
             mount_plugin_runtime,
@@ -739,9 +794,15 @@ class SelectedSequentialOptionsContract:
             agent_provider = agent_plugin + ".agent_run.sequential_trusted_host"
             model_plugin = "ai.branespace.provider.openai"
             model_provider = model_plugin + ".default"
-            for plugin in (agent_plugin, model_plugin, sequential.COMPUTER_PLUGIN_ID):
+            compaction_plugin = "ai.branespace.context.compaction"
+            for plugin in (
+                model_plugin,
+                compaction_plugin,
+                sequential.COMPUTER_PLUGIN_ID,
+                agent_plugin,
+            ):
                 result = _runtime_base.RuntimeStorageContract.activate(self, plugin, roots)
-                self.assertTrue(result.activated)
+                self.assertTrue(result.activated, result.failure_detail)
             runtime = load_plugin_runtime_providers(
                 home=self.home,
                 storage_provider=self.provider,
@@ -857,7 +918,7 @@ class SelectedSequentialOptionsContract:
 )
 class SQLiteSelectedSequentialOptionsTests(SelectedSequentialOptionsContract, unittest.TestCase):
     setUp = _runtime_base.SQLiteRuntimeStorageTests.setUp
-    reopen = _storage_base.SQLiteConversationStorageTests.reopen
+    reopen = _runtime_base.SQLiteRuntimeStorageTests.reopen
 
 
 @unittest.skipUnless(

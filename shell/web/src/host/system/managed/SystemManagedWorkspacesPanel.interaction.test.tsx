@@ -38,11 +38,18 @@ function fixture() {
   };
 }
 async function reviewed() {
+  if (!document.querySelector('[aria-label="Configuration source"]')) button("Connect workspace").click();
   button("Paste JSON").click();
   const input = document.querySelector("textarea")!;
   input.value = JSON.stringify(configuration); input.dispatchEvent(new Event("input", { bubbles: true }));
   button("Review configuration").click();
   await vi.waitFor(() => expect(document.body.textContent).toContain("Configuration digest"));
+}
+async function expandWorkspace() {
+  await vi.waitFor(() => expect(document.querySelector(".managed-workspaces__name")?.textContent).toContain("company"));
+  const trigger = document.querySelector<HTMLButtonElement>(".managed-workspaces__connection .br-accordion__trigger")!;
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  trigger.click();
 }
 async function started() {
   await reviewed(); button("Trust and sign in").click();
@@ -52,6 +59,9 @@ async function started() {
 describe("explicit local managed workspace ceremony", () => {
   test("file import opens a focused review without starting sign-in", async () => {
     const operations = fixture(); mount(() => <SystemManagedWorkspacesPanel operations={operations} active />);
+    expect(document.querySelector('[aria-label="Configuration source"]')).toBeNull();
+    expect(document.querySelector('input[type="file"]')).toBeNull();
+    button("Connect workspace").click();
     expect(button("Import file").getAttribute("aria-selected")).toBe("true");
     expect(document.querySelector("textarea")).toBeNull();
     const input = document.querySelector<HTMLInputElement>('input[type="file"]')!;
@@ -66,12 +76,19 @@ describe("explicit local managed workspace ceremony", () => {
     button("Discard review").click(); button("Paste JSON").click();
     expect(document.querySelector("textarea")?.value).toBe(JSON.stringify(configuration));
   });
-  test("configuration tabs preserve a draft and do not start review", () => {
+  test("configuration tabs preserve a draft until Back and return focus to Connect", async () => {
     const operations = fixture(); mount(() => <SystemManagedWorkspacesPanel operations={operations} active />);
+    button("Connect workspace").click();
+    await vi.waitFor(() => expect(document.activeElement).toBe(button("Choose configuration file…")));
     button("Paste JSON").click(); const input = document.querySelector("textarea")!;
     input.value = "draft"; input.dispatchEvent(new Event("input", { bubbles: true }));
     button("Import file").click(); expect(document.querySelector("textarea")).toBeNull();
     button("Paste JSON").click(); expect(document.querySelector("textarea")?.value).toBe("draft");
+    button("Back to workspaces").click();
+    await vi.waitFor(() => expect(document.activeElement).toBe(button("Connect workspace")));
+    expect(document.querySelector('[aria-label="Configuration source"]')).toBeNull();
+    button("Connect workspace").click(); button("Paste JSON").click();
+    expect(document.querySelector("textarea")?.value).toBe("");
     expect(operations.review).not.toHaveBeenCalled(); expect(operations.start).not.toHaveBeenCalled();
   });
   test("saved-workspace loading never claims an empty result", async () => {
@@ -83,10 +100,22 @@ describe("explicit local managed workspace ceremony", () => {
     finish([]); await vi.waitFor(() => expect(document.body.textContent).toContain("No managed workspaces saved"));
   });
   test("onboarding disposal requests cancellation of its owned unfinished ceremony", async () => {
-    const operations = fixture(); mount(() => <SystemManagedWorkspacesPanel operations={operations} active cancelOnDispose />);
+    const operations = fixture(); mount(() => <SystemManagedWorkspacesPanel operations={operations} active onboarding />);
     await started();
     disposers.pop()!();
     expect(operations.cancel).toHaveBeenCalledExactlyOnceWith(operations.start.mock.calls[0]![0].attempt_id);
+  });
+  test("a failed list stays distinct from an empty list until refresh succeeds", async () => {
+    const operations = fixture(); operations.list.mockRejectedValueOnce(new Error("offline"));
+    mount(() => <SystemManagedWorkspacesPanel operations={operations} active />);
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Couldn’t load saved workspaces"));
+    expect(document.body.textContent).not.toContain("No managed workspaces saved");
+    button("Connect workspace").click(); button("Back to workspaces").click();
+    expect(document.body.textContent).toContain("Couldn’t load saved workspaces");
+    button("Refresh saved workspaces").click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("No managed workspaces saved"));
+    expect(document.body.textContent).not.toContain("Couldn’t load saved workspaces");
+    expect(operations.start).not.toHaveBeenCalled();
   });
   test("reports an installation without optional identity support honestly", async () => {
     const operations = fixture(); operations.list.mockRejectedValue({ detailCode: "managed_context.identity_unavailable" });
@@ -98,7 +127,6 @@ describe("explicit local managed workspace ceremony", () => {
     const operations = fixture(); mount(() => <SystemManagedWorkspacesPanel operations={operations} active />);
     await reviewed();
     expect(operations.start).not.toHaveBeenCalled(); expect(operations.complete).not.toHaveBeenCalled();
-    expect(document.body.textContent).toContain("Personal uses your selected database and needs no braneID account.");
     for (const value of Object.values(configuration).filter(value => value !== null)) expect(document.body.textContent).toContain(value);
     button("Trust and sign in").click();
     await vi.waitFor(() => expect(operations.start).toHaveBeenCalledOnce());
@@ -146,7 +174,8 @@ describe("explicit local managed workspace ceremony", () => {
     first.list.mockResolvedValue([context]);
     const [operations, setOperations] = createSignal<ManagedContextOperations | undefined>(first);
     mount(() => <SystemManagedWorkspacesPanel operations={operations()} active />);
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Leave workspace"));
+    await expandWorkspace();
+    button("Connect workspace").click();
     button("Paste JSON").click();
     const input = document.querySelector("textarea")!; input.value = JSON.stringify(configuration); input.dispatchEvent(new Event("input", { bubbles: true }));
     button("Review configuration").click(); setOperations(undefined); finish(review); await Promise.resolve();
@@ -156,7 +185,7 @@ describe("explicit local managed workspace ceremony", () => {
   test("leave requires confirmation, and rejoin reviews the saved configuration and binds its revision", async () => {
     const operations = fixture(); operations.list.mockResolvedValue([context]);
     mount(() => <SystemManagedWorkspacesPanel operations={operations} active />);
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Leave workspace"));
+    await expandWorkspace();
     button("Leave workspace").click(); expect(operations.leave).not.toHaveBeenCalled();
     button("Confirm leave").click(); await vi.waitFor(() => expect(document.body.textContent).toContain("Workspace left."));
     expect(operations.leave).toHaveBeenCalledExactlyOnceWith(id, 1);
@@ -168,16 +197,17 @@ describe("explicit local managed workspace ceremony", () => {
   test("uncertain leave blocks replay even if a list still reports active", async () => {
     const operations = fixture(); operations.list.mockResolvedValue([context]); operations.leave.mockRejectedValue(new Error("lost"));
     mount(() => <SystemManagedWorkspacesPanel operations={operations} active />);
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Leave workspace"));
+    await expandWorkspace();
     button("Leave workspace").click(); button("Confirm leave").click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("leave outcome is uncertain"));
-    button("Inspect saved workspaces").click(); await vi.waitFor(() => expect(document.body.textContent).toContain("does not prove an earlier command has stopped"));
+    button("Refresh saved workspaces").click(); await vi.waitFor(() => expect(document.body.textContent).toContain("does not prove an earlier command has stopped"));
     expect(button("Confirm leave").disabled).toBe(true); expect(operations.leave).toHaveBeenCalledOnce();
     operations.list.mockResolvedValue([{ ...context, state: "left", revision: 2 }]);
-    button("Inspect saved workspaces").click(); await vi.waitFor(() => expect(document.body.textContent).toContain("Workspace left."));
+    button("Refresh saved workspaces").click(); await vi.waitFor(() => expect(document.body.textContent).toContain("Workspace left."));
   });
   test("invalid or oversized import does not invoke review or sign-in", async () => {
     const operations = fixture(); mount(() => <SystemManagedWorkspacesPanel operations={operations} active />);
+    button("Connect workspace").click();
     button("Paste JSON").click();
     const input = document.querySelector("textarea")!; input.value = "a".repeat(24_577); input.dispatchEvent(new Event("input", { bubbles: true }));
     button("Review configuration").click();

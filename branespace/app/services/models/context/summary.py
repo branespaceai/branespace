@@ -86,6 +86,7 @@ class BoundSummaryModel:
         require_current,
         vault=None,
         usage_scope=None,
+        reasoning_effort=None,
     ):
         self.home, self.roots, self.runtime, self.storage = home, roots, runtime, storage_provider
         self.usage_scope = usage_scope
@@ -170,6 +171,7 @@ class BoundSummaryModel:
             raise ContextBudgetError("summary model must be the resolved leaf")
         self.initial = self._prepare(self.initial_payload)
         self.measurement = ModelMeasurementSession(
+            reasoning_effort=reasoning_effort,
             home=home,
             roots=roots,
             storage_provider=storage_provider,
@@ -294,6 +296,7 @@ class BoundSummaryModel:
                 expected_command_origin=self.origin,
                 expected_authority_scope=self.scope,
                 native_model_request=plan,
+                model_reasoning_effort=self.measurement.reasoning_effort,
                 operation_authority_guard=guard,
                 connection_record_validator=self.measurement.validate_connection,
             )

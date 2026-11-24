@@ -115,25 +115,38 @@ def model_options_inputs(home, runtime_snapshot, storage_provider=None, **inputs
     return {**inputs, "storage_provider": provider, "revalidate": revalidate}
 
 
-def published_model_inputs(app_home, source_roots, runtime, selected, *, mounted_runtime=None):
-    # These are inert route inputs. model_options_storage owns the fresh
-    # admission before any resolver, connection or credential access.
+def published_model_currentness(app_home, source_roots, runtime, plugin_ids, *, mounted_runtime):
     publication = _retain_published_runtime_participant(
         home=app_home,
         plugin_source_roots=source_roots,
         runtime_snapshot=runtime,
-        selected_plugin_ids=(selected.provider.provider_plugin_id,),
+        selected_plugin_ids=plugin_ids,
         mounted_runtime=mounted_runtime,
     )
     if publication is None:
+        return None
+    return _PublishedModelCurrentness(publication, runtime, app_home, tuple(source_roots))
+
+
+def published_model_inputs(app_home, source_roots, runtime, selected, *, mounted_runtime=None):
+    # These are inert route inputs. model_options_storage owns the fresh
+    # admission before any resolver, connection or credential access.
+    currentness = published_model_currentness(
+        app_home,
+        source_roots,
+        runtime,
+        (selected.provider.provider_plugin_id,),
+        mounted_runtime=mounted_runtime,
+    )
+    if currentness is None:
         return {}
-    discovery, candidates = publication._connection_inputs(selected.authority.connection_type_id)
+    discovery, candidates = currentness.publication._connection_inputs(
+        selected.authority.connection_type_id
+    )
     return {
         "_source_discovery": discovery,
         "_activation_candidates": candidates,
-        "revalidate": _PublishedModelCurrentness(
-            publication, runtime, app_home, tuple(source_roots)
-        ),
+        "revalidate": currentness,
     }
 
 

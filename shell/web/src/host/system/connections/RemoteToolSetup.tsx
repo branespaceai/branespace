@@ -4,12 +4,19 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack }
 import type { ConnectionRecord } from "../../../contracts/connections/connections";
 import type { OAuthAuthorizationStatus, OAuthConnectionOperations } from "../../../contracts/connections/oauthConnections";
 import { OAuthConnectionSetup } from "./OAuthConnectionSetup";
+import { createFunctionToolProfilesController } from "../profiles/functionTools/functionToolProfilesController";
+import type { FunctionToolProfile, FunctionToolProfileOperations } from "../../../contracts/functionTools/functionTools";
 import {
   RemoteCatalogAccessReviewError, RemoteCatalogLoadError, RemoteToolMutationError, type RemoteCatalogAccess, type RemoteCatalogOperation,
   type RemoteClientOptions, type RemoteClientSelection, type RemoteSource,
-  type RemoteToolOperations,
+  type RemoteTarget, type RemoteToolOperations,
 } from "../../../contracts/connections/remoteTools";
 import { UiAlert, UiAsyncButton, UiLoadingIndicator, UiKeyValueTable } from "../../ui/UiPrimitives";
+
+export interface ConnectionProfileDestination {
+  readonly profile: FunctionToolProfile;
+  readonly target: RemoteTarget;
+}
 
 interface RemoteToolSetupProps {
   readonly source: RemoteSource;
@@ -22,10 +29,12 @@ interface RemoteToolSetupProps {
   readonly onBusyChange?: (busy: boolean) => void;
   readonly onCatalogChange?: (operation: RemoteCatalogOperation | null | undefined) => void;
   readonly onDone?: () => void;
-  readonly onOpenProfiles?: () => void;
+  readonly onOpenProfiles?: (destination?: ConnectionProfileDestination) => void;
+  readonly profileOperations?: FunctionToolProfileOperations;
   readonly onOpenPlugins?: () => void;
   readonly doneLabel?: string;
   readonly preferToolsStep?: boolean;
+  readonly takeSignInRequest?: () => boolean;
 }
 
 export function RemoteToolSetup(props: RemoteToolSetupProps) {
@@ -38,12 +47,14 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
   const [access, setAccess] = createSignal<RemoteCatalogAccess>();
   const [gatewayReviewRequired, setGatewayReviewRequired] = createSignal(false);
   const [operation, setOperation] = createSignal<RemoteCatalogOperation | null>();
+  const [attemptedOperationId, setAttemptedOperationId] = createSignal<string>();
   const [oauthStatus, setOAuthStatus] = createSignal<OAuthAuthorizationStatus>();
   const [rejectedAuthorization, setRejectedAuthorization] = createSignal<{
     authorizationId: string | null; generation: number | null;
   }>();
   const [loading, setLoading] = createSignal(false);
-  const [busy, setBusy] = createSignal(false);
+  const [activity, setActivity] = createSignal<string>();
+  const busy = () => activity() !== undefined;
   const [oauthBusy, setOAuthBusy] = createSignal(false);
   const [error, setError] = createSignal<string | RemoteCatalogAccessReviewError | RemoteCatalogLoadError | RemoteToolMutationError>();
   const [oauthInspectionRevision, setOAuthInspectionRevision] = createSignal(0);
@@ -54,8 +65,10 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
   const [accessDeadline, setAccessDeadline] = createSignal(0);
   let generation = 0;
   let recoveryScope: string | undefined;
+  let recoveryOperations: RemoteToolOperations | undefined;
   let readController: AbortController | undefined;
   let commandController: AbortController | undefined;
+  let openedTools = false;
   const clock = window.setInterval(() => setNow(Date.now()), 1_000);
 
   const candidates = createMemo(() => props.connections.filter((connection) =>
@@ -89,12 +102,19 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
     return value instanceof RemoteCatalogAccessReviewError && value.reason === "catalog_caller_unavailable";
   };
   const savedGatewayName = createMemo(() => options()?.options.find((item) => item.clientId === selection()?.clientId)?.publicName ?? "Saved gateway unavailable");
+  const usesOAuth = () => props.source.authenticationClass === "oauth_bearer";
+  const soleGateway = () => {
+    const choices = options()?.options;
+    return usesOAuth() && choices?.length === 1 ? choices[0] : undefined;
+  };
   const steps = createMemo(() => [
-    ...(props.source.authenticationClass === "oauth_bearer" ? [{ id: "signin" as const, title: "Sign in" }] : []),
-    { id: "gateway" as const, title: "Connection method" }, { id: "tools" as const, title: "Tools" },
+    usesOAuth() ? { id: "signin" as const, title: "Sign in" } : { id: "gateway" as const, title: "Connection method" },
+    { id: "tools" as const, title: "Tools" },
   ]);
-  const catalogReady = createMemo(() => operation()?.catalogAvailable === true &&
+  const toolsStep = () => selection()?.state === "selected" && !gatewayReviewRequired() ? "tools" : "gateway";
+  const catalogReady = createMemo(() => operation()?.status === "observed" && operation()?.dispatchStatus !== "unknown" && operation()?.catalogAvailable === true &&
     (operation()?.expiresAtEpochMs ?? 0) > now());
+  const showResult = () => !busy() && !loading() && !unknownAttempt() && !errorMessage();
   createEffect(() => props.onBusyChange?.(busy() || oauthBusy()));
 
   function navigate(next: Step) {
@@ -105,7 +125,8 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
     if (next === "gateway" && !freshOptions() && !loading()) void refresh();
   }
 
-  function showCatalog(value: RemoteCatalogOperation | null | undefined) {
+  function showCatalog(value: RemoteCatalogOperation | null | undefined, fromRequest = false) {
+    if (fromRequest) setAttemptedOperationId(value?.operationId);
     setOperation(value);
     props.onCatalogChange?.(value);
   }
@@ -131,11 +152,21 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
     props.source.revision;
     connection()?.updatedAt;
     const nextRecoveryScope = JSON.stringify([scope?.sourceId, scope?.connectionId, props.source.revision, connection()?.updatedAt]);
-    if (nextRecoveryScope !== recoveryScope) {
-      recoveryScope = nextRecoveryScope;
-      setGatewayReviewRequired(false);
-      setRejectedAuthorization(undefined);
+    if (nextRecoveryScope === recoveryScope && recoveryOperations === operations) {
+      untrack(async () => {
+        if (busy() || oauthBusy() || unknownAttempt()) return;
+        const expected = generation;
+        await refresh(operations, scope);
+        if (expected === generation && step() === "tools" && !catalogReady() && !error()) await review();
+      });
+      return;
     }
+    recoveryScope = nextRecoveryScope;
+    recoveryOperations = operations;
+    setGatewayReviewRequired(false);
+    setRejectedAuthorization(undefined);
+    setAttemptedOperationId(undefined);
+    openedTools = false;
     generation += 1;
     readController?.abort();
     commandController?.abort();
@@ -147,7 +178,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
     setError(undefined);
     setFeedback(undefined);
     setLoading(false);
-    setBusy(false);
+    setActivity(undefined);
     setUnknownAttempt(undefined);
     setStep(props.source.authenticationClass === "oauth_bearer" ? "signin" : "gateway");
     if (operations !== undefined && scope !== undefined) untrack(() => void refresh(operations, scope));
@@ -156,23 +187,22 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
   // Reading a completed browser callback advances presentation, never permissions.
   createEffect((previous: boolean | undefined) => {
     const ready = oauthReady();
-    const pending = busy() || oauthBusy();
+    const pending = busy() || oauthBusy() || loading();
     if (props.source.authenticationClass === "oauth_bearer") {
       if (!ready) setStep("signin");
       else if (!previous) {
         if (pending) return false;
-        untrack(() => navigate(props.preferToolsStep && selection()?.state === "selected" ? "tools" : "gateway"));
+        untrack(() => navigate(toolsStep()));
       }
     }
     return ready;
   });
 
-  let openedTools = false;
   createEffect(() => {
     if (props.preferToolsStep && !openedTools && !loading() && !busy() && !oauthBusy() &&
         oauthReady() && selection()?.state === "selected") {
       openedTools = true;
-      untrack(() => navigate("tools"));
+      untrack(() => { if (step() !== "tools") navigate("tools"); });
     }
   });
 
@@ -237,7 +267,8 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
     try {
       const result = await operations.reviewRemoteCatalogAccess({ ...scope, signal: controller.signal });
       if (expected !== generation || controller !== readController) return;
-      if (result.selectionRevision !== selection()?.revision) {
+      if (result.connectionId !== scope.connectionId || result.sourceId !== scope.sourceId ||
+          result.selectionRevision !== selection()?.revision) {
         setError("The gateway choice changed. Refresh before reviewing catalog access.");
         return;
       }
@@ -246,6 +277,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
       setRejectedAuthorization(undefined);
       setAccessDeadline(Math.min(Date.now() + result.expiresInSeconds * 1_000,
         result.recipientReview === undefined ? Infinity : Date.parse(result.recipientReview.expires_at)));
+      return result;
     } catch (caught) {
       if (expected !== generation || controller !== readController) return;
       if (caught instanceof RemoteCatalogAccessReviewError) {
@@ -265,13 +297,13 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
     }
   }
 
-  async function attempt(action: (signal: AbortSignal) => Promise<{ message: string | undefined; apply: () => void }>, timeoutMs = 60_000) {
+  async function attempt(label: string, action: (signal: AbortSignal) => Promise<{ message: string | undefined; apply: () => void }>, timeoutMs = 60_000) {
     if (busy() || props.disabled) return false;
     const expected = generation;
     const controller = new AbortController();
     commandController = controller;
     const timeout = window.setTimeout(() => controller.abort(), timeoutMs);
-    setBusy(true);
+    setActivity(label);
     setError(undefined);
     setFeedback(undefined);
     try {
@@ -284,6 +316,12 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
     } catch (caught) {
       if (expected !== generation) return false;
       if (caught instanceof RemoteCatalogLoadError) {
+        const rejected = caught.rejectedOperation;
+        if (rejected?.status === "rejected" && rejected.connectionId === target()?.connectionId && rejected.sourceId === target()?.sourceId) {
+          showCatalog(rejected, true);
+          setUnknownAttempt(undefined);
+          return false;
+        }
         setError(caught);
         if (caught.state === "oauth_recovery_required" || caught.state === "oauth_reauthorization_required") {
           setOAuthStatus(undefined); setStep("signin");
@@ -303,7 +341,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
         setOAuthInspectionRevision(value => value + 1);
       } else {
         setError(failure.message);
-        if (failure.outcome === "outcome_unknown") setUnknownAttempt(() => async () => { await attempt(action, timeoutMs); });
+        if (failure.outcome === "outcome_unknown") setUnknownAttempt(() => async () => { await attempt(label, action, timeoutMs); });
       }
       setAccess(undefined);
       setOptions(undefined);
@@ -312,7 +350,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
       window.clearTimeout(timeout);
       if (commandController === controller) {
         commandController = undefined;
-        setBusy(false);
+        setActivity(undefined);
       }
     }
   }
@@ -328,7 +366,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
     if (clear && chosen.state !== "selected") return;
     const request = { ...scope, expectedRevision: chosen.revision, idempotencyKey: crypto.randomUUID() };
     const save = clear ? undefined : { ...request, snapshotId: available!.snapshotId, optionId: option!.optionId };
-    const saved = await attempt(async (signal) => {
+    const saved = await attempt("Saving gateway…", async (signal) => {
       const result = clear
         ? await operations.clearRemoteClientSelection({ ...request, signal })
         : await operations.saveRemoteClientSelection({ ...save!, signal });
@@ -350,12 +388,14 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
     const operations = props.operations;
     const scope = target();
     const reviewed = access();
-    if (operations === undefined || scope === undefined || reviewed === undefined || locked()) return;
+    if (operations === undefined || scope === undefined || reviewed === undefined || locked() ||
+        (action !== "revoke" && unresolved())) return;
+    const expected = generation;
     if (!freshAccess()) {
       if (action !== "discover" || reviewed.grantStatus !== "active" || unresolved()) return;
-      await attempt(async signal => {
+      await attempt("Discovering tools…", async signal => {
         const result = await operations.loadRemoteCatalog({ ...scope, refresh: true, signal });
-        return { message: undefined, apply: () => showCatalog(result) };
+        return { message: undefined, apply: () => showCatalog(result, true) };
       }, 120_000);
       return;
     }
@@ -364,16 +404,26 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
       expectedGrantRevision: reviewed.grantRevision, idempotencyKey: crypto.randomUUID() };
     // Core's 60-second discovery budget starts after admission. Allow the
     // preceding review checks and subsequent result inspection to finish too.
-    const saved = await attempt(async (signal) => {
+    const label = { discover: "Discovering tools…", authorize: "Saving catalog access…", revoke: "Revoking catalog access…" }[action];
+    const saved = await attempt(label, async (signal) => {
       if (action === "discover") {
         const result = await operations.discoverRemoteCatalog({ ...request, expectedGrantRevision: reviewed.grantRevision!, signal });
-        return { message: undefined, apply: () => showCatalog(result) };
+        return { message: undefined, apply: () => showCatalog(result, true) };
       }
       const result = action === "authorize" ? await operations.authorizeRemoteCatalog({ ...request, recipientReview: reviewed.recipientReview, signal }) : await operations.revokeRemoteCatalog({ ...request, signal });
-      return { message: result.action === "authorize" ? "Catalog access allowed. You can now load tools." : "Catalog access removed.",
+      return { message: result.action === "revoke" ? "Catalog access removed." : undefined,
         apply: () => setAccess(undefined) };
     }, action === "discover" ? 120_000 : 60_000);
-    if (saved && action !== "discover") await review();
+    if (!saved || action === "discover" || generation !== expected) return;
+    const current = await review();
+    if (action !== "authorize" || generation !== expected || !current || access() !== current) return;
+    if (current.grantStatus !== "active" || current.grantRevision === null || !freshAccess() ||
+        current.clientId !== reviewed.clientId || current.endpoint !== reviewed.endpoint ||
+        current.authorityScopeDigest !== reviewed.authorityScopeDigest || current.selectionRevision !== reviewed.selectionRevision) {
+      setError("Tool access changed during setup. Review the current access before loading tools.");
+      return;
+    }
+    await catalogAction("discover");
   }
 
   function nextGateway() {
@@ -394,9 +444,9 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
       </Show>
       <nav class="remote-tools__steps" aria-label="MCP setup steps"><ol>
         <For each={steps()}>{(item, index) => <li>
-          <Button variant="secondary" type="button" aria-current={step() === item.id ? "step" : undefined}
-            disabled={busy() || oauthBusy() || item.id !== "signin" && (!oauthReady() || reauthorizationRequired()) || item.id === "tools" && selection()?.state !== "selected"}
-            onClick={() => navigate(item.id)}>
+          <Button variant="quiet" type="button" aria-current={(usesOAuth() && step() === "gateway" ? "tools" : step()) === item.id ? "step" : undefined}
+            disabled={busy() || oauthBusy() || item.id !== "signin" && (!oauthReady() || reauthorizationRequired()) || !usesOAuth() && item.id === "tools" && selection()?.state !== "selected"}
+            onClick={() => navigate(usesOAuth() && item.id === "tools" ? toolsStep() : item.id)}>
             <span aria-hidden="true">{index() + 1}</span>{item.title}{item.id === "signin" && reauthorizationRequired() ? " · Needs review" : ""}
           </Button>
         </li>}</For>
@@ -404,23 +454,27 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
       <Show when={target() !== undefined}>
         <Show when={props.source.authenticationClass === "oauth_bearer"}>
           <section class="remote-tools__step" hidden={step() !== "signin"} aria-label="Sign-in step">
-            <header><h3>Connect your account</h3><p>Review the connection, then authorize access on the service’s own sign-in page.</p></header>
+            <header><h3>Connect your account</h3></header>
+            <Show when={oauthRecoveryRequired()}><p role="status">{errorMessage()}</p></Show>
             <OAuthConnectionSetup connectionId={selectedConnectionId()} operations={props.oauthOperations} embedded
               sourceId={props.source.sourceId} sourceRevision={props.source.revision}
               refreshRevision={props.refreshRevision + oauthInspectionRevision()} nowEpochMs={now()} onStatusChange={showOAuthStatus} onBusyChange={setOAuthBusy}
-              reauthorizationRequired={reauthorizationRequired()} />
+              reauthorizationRequired={reauthorizationRequired()} takeSignInRequest={props.takeSignInRequest} />
             <Show when={oauthReady() && !reauthorizationRequired()}><div class="remote-tools__footer">
-              <Button variant="secondary" class="system-action" type="button" disabled={busy() || oauthBusy()} onClick={() => navigate("gateway")}>Next</Button>
+              <Button variant="secondary" class="system-action" type="button" disabled={busy() || oauthBusy()} onClick={() => navigate(toolsStep())}>Continue to tools</Button>
             </div></Show>
           </section>
         </Show>
         <section class="remote-tools__step" hidden={step() !== "gateway"} aria-label="Connection method step">
-          <header><h3>Choose a connection method</h3><p>A gateway connects Branespace to this MCP server. Confirm the available method to continue.</p></header>
+          <header><h3>{soleGateway() ? "Tool access" : "Connect a gateway"}</h3>
+            <Show when={!soleGateway()}><p>Choose which plugin will read this server’s tool list.</p></Show></header>
           <Show when={loading()}><UiLoadingIndicator label="Reading connection methods…" variant="linear" /></Show>
-          <ConnectionSelect label="Gateway" ariaLabel="MCP gateway" value={optionId()} disabled={locked() || !freshOptions()}
+          <Show when={soleGateway()} fallback={<ConnectionSelect label="Gateway" ariaLabel="MCP gateway" value={optionId()} disabled={locked() || !freshOptions()}
             onChange={setOptionId} placeholder="Choose a gateway"
-            options={(options()?.options ?? []).map(item => ({ value: item.optionId, label: item.publicName }))} />
-          <Show when={selection()?.state === "selected"}><p>Current method: {savedGatewayName()}</p></Show>
+            options={(options()?.options ?? []).map(item => ({ value: item.optionId, label: item.publicName }))} />}>
+            {gateway => <p><strong>{gateway().publicName}</strong> will read this server’s tool list.</p>}
+          </Show>
+          <Show when={!soleGateway() && selection()?.state === "selected"}><p>Current method: {savedGatewayName()}</p></Show>
           <Show when={!freshOptions()}>
             <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={busy() || loading()} onClick={() => refresh()}>Reload connection methods</UiAsyncButton>
           </Show>
@@ -437,15 +491,17 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
               <Button variant="quiet" class="system-action system-action--quiet" type="button" disabled={busy() || oauthBusy()} onClick={() => navigate("signin")}>Previous</Button>
             </Show>
             <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked() || !freshOptions() || optionId() === "" || selection() === undefined}
-              onClick={nextGateway}>{gatewayReviewRequired() ? "Confirm gateway choice" : "Next"}</UiAsyncButton>
+              onClick={nextGateway}>{gatewayReviewRequired() ? "Confirm gateway choice" : usesOAuth() ? "Review tool access" : "Next"}</UiAsyncButton>
           </div>
         </section>
         <section class="remote-tools__step" hidden={step() !== "tools"} aria-label="Tools step">
-          <header><h3>{catalogReady() ? operation()?.acceptedCount === 0 ? "No usable tools were found" : "Your tools are ready" : "Choose access to this server"}</h3>
+          <header><h3>{catalogReady() ? operation()?.acceptedCount === 0 ? "No usable tools were found" :
+            operation()?.acceptedCount == null ? "Tools available" :
+            `${operation()!.acceptedCount} ${operation()!.acceptedCount === 1 ? "tool" : "tools"} available` : "Discover tools"}</h3>
             <p>{catalogReady() ? operation()?.acceptedCount === 0
               ? "Review the server’s available tools and account permissions, then discover tools again."
-              : "Select this connection’s tools in a Run Profile to use them in conversations."
-              : "Review access before Branespace reads the server’s available tools. Running a tool uses your separate conversation or Profile permissions."}</p>
+              : "Choose a Run Profile to select tools and review their permissions."
+              : "Read the available tools from this server, then choose which ones to use in a Run Profile."}</p>
           </header>
           <Show when={loading()}><UiLoadingIndicator label="Checking tool access…" variant="linear" /></Show>
           <Show when={(!access() || !freshAccess() && access()?.grantStatus !== "active") && (!catalogReady() || operation()?.acceptedCount === 0)}>
@@ -456,7 +512,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
             <section class="remote-tool-review" aria-label="Catalog access review">
               <UiKeyValueTable label="Catalog access details" compact>
                 <tr><th scope="row">Server</th><td>{reviewed().endpoint}</td></tr>
-                <tr><th scope="row">Access</th><td>{reviewed().grantStatus === "active" ? "Allowed" : "Needs your approval"}</td></tr>
+                <tr><th scope="row">Branespace catalog access</th><td>{reviewed().grantStatus === "active" ? "Allowed" : "Needs your approval"}</td></tr>
               </UiKeyValueTable>
               <Show when={reviewed().recipientReview}>{(recipient) => <section aria-label="Credential recipient review">
                 <p>This server receives the connection’s credential. Continue only if you trust it to keep that credential private. Response scans cannot guarantee confidentiality.</p>
@@ -473,18 +529,44 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
               <div class="remote-tools__actions">
                 <Show when={reviewed().grantStatus !== "active"} fallback={
                   <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked() || unresolved()}
-                    onClick={() => catalogAction("discover")}>Discover tools</UiAsyncButton>
+                    onClick={() => catalogAction("discover")}>{activity() === "Discovering tools…" ? activity() : "Discover tools"}</UiAsyncButton>
                 }>
-                  <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked() || !freshAccess()}
-                    onClick={() => catalogAction("authorize")}>{reviewed().recipientReview === undefined ? "Allow catalog access" : "Trust recipient and allow catalog access"}</UiAsyncButton>
+                  <UiAsyncButton variant="primary" class="system-action" type="button" disabled={locked() || !freshAccess() || unresolved()}
+                    onClick={() => catalogAction("authorize")}>{reviewed().recipientReview === undefined ? "Allow access and discover tools" : "Trust recipient and discover tools"}</UiAsyncButton>
                 </Show>
               </div>
             </section>
           }</Show>
-          <Show when={operation() != null}>
-            <p role="status">{catalogStatus(operation()!, now())}</p>
+          <Show when={showResult() && operation() != null && (!catalogReady() || operation()?.acceptedCount === 0)}>
+            <Show when={operation()!.status === "rejected"} fallback={<p role="status">
+              {catalogStatus(operation()!, now())}
+              <Show when={operation()!.diagnosticCode}>{code => <> Diagnostic code <code>{code()}</code></>}</Show>
+            </p>}>
+              <Show when={operation()!.operationId === attemptedOperationId()} fallback={
+                <ConnectionDisclosure title="Previous discovery">
+                  <p>{catalogStatus(operation()!, now())}</p>
+                  <Show when={operation()!.diagnosticCode}>{code => <small>Diagnostic code <code>{code()}</code></small>}</Show>
+                </ConnectionDisclosure>
+              }>
+                <UiAlert severity="error" title="Tool discovery failed">
+                <p>{catalogStatus(operation()!, now())}</p>
+                <Show when={operation()!.diagnosticCode}>{code => <small>Diagnostic code <code>{code()}</code></small>}</Show>
+                <Show when={usesOAuth() && operation()!.diagnosticCode === "authorization_required"}>
+                  <Button variant="secondary" class="system-action" type="button" disabled={busy() || oauthBusy()} onClick={() => navigate("signin")}>Review account sign-in</Button>
+                </Show>
+                </UiAlert>
+              </Show>
+            </Show>
           </Show>
+          <Show when={catalogReady() && operation()?.acceptedCount !== 0 && !unknownAttempt() && props.onOpenProfiles && props.profileOperations}>{profiles =>
+            <ConnectionProfileChoice operations={profiles()} disabled={locked()}
+              onChoose={profile => { const scope = target(); if (scope) props.onOpenProfiles?.({ profile, target: scope }); }}
+              onManage={() => props.onOpenProfiles?.()} />
+          }</Show>
           <ConnectionDisclosure title="Tool access options"><div class="remote-tools__advanced-body">
+            <Show when={usesOAuth()}><Button variant="quiet" class="system-action system-action--quiet" type="button" disabled={busy() || oauthBusy()} onClick={() => navigate("gateway")}>Change gateway</Button></Show>
+            <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={busy() || loading() || props.operations === undefined}
+              onClick={() => refresh()}>Refresh saved state</UiAsyncButton>
             <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={locked() || selection()?.state !== "selected"}
               onClick={() => review()}>Refresh catalog access</UiAsyncButton>
             <Show when={access()?.grantStatus === "active"}>
@@ -493,8 +575,8 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
             </Show>
           </div></ConnectionDisclosure>
           <div class="remote-tools__footer">
-            <Button variant="quiet" class="system-action system-action--quiet" type="button" disabled={busy() || oauthBusy()} onClick={() => navigate("gateway")}>Previous</Button>
-            <Show when={catalogReady() && operation()?.acceptedCount !== 0 && props.onOpenProfiles !== undefined}>
+            <Show when={!usesOAuth()}><Button variant="quiet" class="system-action system-action--quiet" type="button" disabled={busy() || oauthBusy()} onClick={() => navigate("gateway")}>Previous</Button></Show>
+            <Show when={catalogReady() && operation()?.acceptedCount !== 0 && props.onOpenProfiles !== undefined && !props.profileOperations}>
               <Button variant="primary" class="system-action" type="button" disabled={locked()}
                 onClick={() => props.onOpenProfiles?.()}>Open profiles</Button>
             </Show>
@@ -503,7 +585,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
             </Show>
           </div>
         </section>
-        <Show when={errorMessage()}>{(message) => <UiAlert severity={oauthRecoveryRequired() ? "warning" : "error"}>
+        <Show when={!unknownAttempt() && (!oauthRecoveryRequired() || step() !== "signin") && errorMessage()}>{(message) => <UiAlert severity={oauthRecoveryRequired() ? "warning" : "error"}>
           {message()}
           <Show when={catalogCallerUnavailable() && props.onOpenPlugins !== undefined}>
             <Button variant="secondary" class="system-action" type="button" disabled={busy() || oauthBusy() || loading()}
@@ -518,7 +600,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
           <Button variant="secondary" class="system-action" type="button" disabled={busy() || oauthBusy() || loading()}
             onClick={() => navigate("signin")}>Review sign-in</Button>
         </Show>
-        <Show when={feedback()}>{(message) => <p class="system-success" role="status">{message()}</p>}</Show>
+        <Show when={showResult() && feedback()}>{(message) => <p class="system-success" role="status">{message()}</p>}</Show>
         <Show when={unknownAttempt()}>{(retry) => <UiAlert severity="warning" title="Request result unknown">
           Inspect the saved state. Retrying uses the same request key, which Core checks against its recorded state.
           <UiAsyncButton variant="secondary" type="button" class="system-action" disabled={busy() || oauthBusy() || loading() || props.operations === undefined}
@@ -528,7 +610,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
         </UiAlert>}</Show>
         <Show when={!sourceEnabled()}><UiAlert>This source is {props.source.state}.</UiAlert></Show>
         <Show when={connection() === undefined}><UiAlert>Saved connection unavailable. Choose an active connection to continue.</UiAlert></Show>
-        <Show when={step() !== "signin"}>
+        <Show when={step() === "gateway"}>
           <ConnectionDisclosure title="Saved setup"><div class="remote-tools__advanced-body">
             <UiAsyncButton variant="quiet" class="system-action system-action--quiet" type="button" disabled={busy() || loading() || props.operations === undefined}
               onClick={() => refresh()}>Refresh saved state</UiAsyncButton>
@@ -542,8 +624,51 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
 function catalogStatus(operation: RemoteCatalogOperation | null, now: number): string {
   if (operation === null) return "No catalog discovery recorded.";
   if (["reserved", "dispatch_started", "unavailable"].includes(operation.status)) return "Discovery is unresolved. Refresh to inspect it before starting another request.";
-  if (operation.status === "rejected") return "Catalog discovery was rejected. Review the connection and access before trying again.";
+  if (operation.status === "rejected") {
+    if (!operation.diagnosticCode) return "Core recorded a rejection without a reason. Check the server address and gateway.";
+    return {
+      authorization_required: "The server refused access to its tool list. Check the account permissions for this connection.",
+      catalog_invalid: "The gateway could not validate the tool list. Check that the gateway is up to date and supports the server’s tool definitions.",
+      catalog_limit_exceeded: "The tool list exceeds the gateway’s discovery limits. Choose a smaller catalog if the server offers one.",
+      endpoint_rejected: "The server address failed the network check. Review the HTTPS endpoint saved for this connection.",
+      credential_reflection_blocked: "The response failed the credential safety check. Review the server and the connection’s credential before using it again.",
+      provider_unavailable: "Core could not verify the saved connection or finish discovery through its gateway. Refresh the connection details and try again.",
+    }[operation.diagnosticCode];
+  }
   const counts = operation.acceptedCount == null ? "" : `${operation.acceptedCount} ${operation.acceptedCount === 1 ? "tool" : "tools"} discovered. `;
   if (!operation.catalogAvailable || (operation.expiresAtEpochMs ?? 0) <= now) return counts + "The previous tool discovery succeeded, but its live contents are unavailable or expired. Discover tools again, then select this connection’s tools in your Run Profile. Signing in does not add tools to a profile.";
-  return counts + (operation.acceptedCount === 0 ? "There are no tools to select in a Run Profile." : "Catalog discovered. Choose tools in a Run Profile.");
+  return counts;
+}
+
+function ConnectionProfileChoice(props: {
+  operations: FunctionToolProfileOperations;
+  disabled: boolean;
+  onChoose: (profile: FunctionToolProfile) => void;
+  onManage: () => void;
+}) {
+  const profiles = createFunctionToolProfilesController({ get operations() { return props.operations; } });
+  const [choice, setChoice] = createSignal("");
+  const active = createMemo(() => profiles.presets().filter(profile => profile.status === "active"));
+  const selected = createMemo(() => active().find(profile => profile.presetId === choice()) ??
+    (active().length === 1 && !profiles.nextAfter() ? active()[0] : undefined));
+  return <section class="remote-tools__profile-choice" aria-label="Use tools in a Run Profile">
+    <Show when={profiles.loading()}><UiLoadingIndicator variant="linear" label="Reading Run Profiles…" /></Show>
+    <Show when={profiles.error()}>{message => <UiAlert>
+      {message()} <UiAsyncButton variant="quiet" disabled={props.disabled} onClick={() => profiles.refresh()}>Retry</UiAsyncButton>
+    </UiAlert>}</Show>
+    <Show when={active().length}>
+      <ConnectionSelect label="Run Profile" value={selected()?.presetId ?? ""} placeholder="Choose a profile"
+        disabled={props.disabled || profiles.loading()} onChange={setChoice}
+        options={active().map(profile => ({ value: profile.presetId, label: profile.displayName }))} />
+      <Button variant="primary" type="button" class="system-action" disabled={props.disabled || !selected() || profiles.loading()}
+        onClick={() => { const profile = selected(); if (profile) props.onChoose(profile); }}>Choose tools</Button>
+    </Show>
+    <Show when={profiles.nextAfter()}>
+      <UiAsyncButton variant="quiet" disabled={props.disabled || profiles.loading()} onClick={() => profiles.refresh(true)}>Load more profiles</UiAsyncButton>
+    </Show>
+    <Show when={!profiles.loading() && !profiles.error() && !profiles.nextAfter() && !active().length}>
+      <p>Create a Run Profile with function tools to use this connection.</p>
+      <Button variant="primary" class="system-action" disabled={props.disabled} onClick={props.onManage}>Open profiles</Button>
+    </Show>
+  </section>;
 }

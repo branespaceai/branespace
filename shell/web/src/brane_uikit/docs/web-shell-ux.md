@@ -131,8 +131,10 @@ save proceeds to one permission inspection for that exact saved revision, with
 the existing explicit Allow action. A failed inspection preserves the successful
 save and offers review again; an uncertain save never advances to approval.
 Return to the originating conversation, router or update setup without sending
-the draft. Router destinations retain their explicitly saved revision until the
-user reviews and saves a new routing selection.
+the draft. In the routing editor, list changed destination profiles and their current
+models together. The primary action on the Destinations step applies those versions
+to the draft, preserving the routing descriptions and fallback. Only the final save
+changes the router. Missing destinations require an explicit edit.
 
 The profile editor's **Tools & connections** step presents saved MCP connections
 in a searchable table with sign-in status, tool-list status, selected-tool counts
@@ -143,7 +145,19 @@ profiles. Opening the editor only reads local status; it never starts discovery
 or sign-in. Failed connections retain their own actionable status while other
 selected connections finish loading. Unknown results are not retried by the batch.
 
-Connection setup opens in a separate shared dialog, preserving the profile draft
+When repairing a profile, look up its saved image and web-search models using
+the provider’s local metadata and current compatibility receipts. Show the
+specific tool and model that needs attention in the footer, with a direct
+action to review it. Browsing other models and running a billable compatibility
+check are explicit actions.
+
+When setup starts in Connections, keep discovery progress in the primary
+action and show a current failure once, beside that action. Put older failures
+in a disclosure. A current catalog shows the tool count and offers a Run
+Profile choice. Carry the account and source into that profile’s tools step.
+Return to the same connection when the user leaves the guided profile review.
+
+Connection setup opened from a profile uses a shared dialog, preserving the profile draft
 and returning focus to the originating row. A ready account and saved connection
 method advance directly to tool access. The dialog's fixed footer returns to the
 profile or uses the current list; neither action selects tools or grants their
@@ -189,6 +203,8 @@ Ongoing work tabs. Notifications are a durable local inbox, not transient toasts
 or an event log. Opening the dialog does not mark notices read. Read and dismiss
 are explicit actions; dismissed notices remain available in history. These
 actions never approve an operation or resolve an operational failure.
+Successful Agent replies appear directly in the conversation and leave the
+inbox and its unread count alone.
 Routine index updates are internal maintenance and do not publish inbox notices.
 Their progress and completion remain in existing owner records and inspection;
 failures needing attention still use operational reporting. Avoid success messages
@@ -205,7 +221,7 @@ when a read fails, and clear it when its authority is replaced.
 Offer an explicit Enable desktop alerts action in Notification Center. Request
 browser permission only from that click; keep a browser-local off switch and
 show blocked, unsupported, and delivery-error states honestly. Use generic
-host-authored text for new approval waits and observed turn outcomes, never
+host-authored text for new approval waits and failed, cancelled, or uncertain turns, never
 conversation titles or contents. Clicking an alert opens its existing view for
 review and performs no decision. Coalesce repeated observations, close resolved
 approval alerts, and do not replay historical completions. Explain that the page
@@ -213,6 +229,8 @@ must remain running and browser or OS settings can delay or suppress delivery.
 Background conversation views continue bounded read-only routing confirmation,
 title refresh, and approval discovery without requiring activation; they do not
 hold transcript streams open. Switching views never repeats a submission.
+After three consecutive unsuccessful routing receipt checks, the composer keeps
+the draft and offers **Check again** to look up the original request.
 
 Ongoing work presents the states reported by existing task owners. Show known
 source-revision counts for indexing and indeterminate progress when the owner
@@ -353,28 +371,35 @@ reload as permission to continue. This composes the existing
 [lifecycle commands](../../../../../docs/adr/decisions/surfaces/ADR-040-local-http-command-authority-and-bounded-idempotency-registry.md)
 and [runtime reconciliation](../../../../../docs/adr/decisions/surfaces/ADR-164-supervisor-owned-controlled-runtime-generation-rollover.md).
 
-**Finish update setup** is one shared UIKit wizard over Core's current combined
-readiness projection. Skip ready items, show one primary next action, and open
-the existing module settings, Profile editor or permission review for the exact
-affected item. Recheck readiness after returning from each action; opening an
-editor or closing a review is not proof of completion. Read-only refresh never
-runs compatibility probes or inference, edits a Profile, or grants permissions.
-Keep unavailable information distinct from an actionable configuration or
-permission requirement. **Later** leaves remaining work visible without changing
-its status. Existing owners retain configuration, bindings and grants, and
-successful updates do not imply finished setup.
+**Review update changes** opens directly on the affected profiles, connections,
+settings and permissions. Group rows by owner and show the model or recipient,
+data sharing, risk and current access. Mark items that are already current.
+Preselect eligible changes and leave previously revoked access unchecked.
+**Review individually** opens the existing owner workflows.
 
-**Review permissions together** reads the exact current access from those
-owners after the updates are verified. Group readable access and recipients by
-Profile or service, with individually selectable eligible owners. Skip current
-grants; distinguish previously revoked access and leave it unselected. Keep
-settings, Profile choices, tool catalogues and OAuth recovery in a separate
-actionable group. Basic text access does not include selected-file access.
-One **Allow reviewed permissions** action authorizes only the selected reviewed
-owners, sequentially through their existing grant implementations. Revalidate
-each owner before issuing its grants and reuse shared grants that are already
-current. A missing prerequisite may expose more access on a later fresh review;
-do not promise that this action completes every setup step.
+**Approve selected changes** applies the displayed changes in sequence through
+their existing owners. Show the active item and completed count in the progress
+bar. Reuse saved settings only against their reviewed revision and release.
+For a changed connection definition, show the provider, the settings and defaults,
+and the names of retained credential references. Offer to keep the saved values
+when they fit the new definition. Core rechecks both definitions and the saved
+connection in the same write transaction. Missing credentials or required values
+open the connection editor.
+For a tool profile, show the saved tool and model selections, any catalog read
+through existing connection access, and the fixed request and cost of any
+compatibility check. Opening or refreshing the dialog only reads local state.
+Keep actual configuration choices and provider sign-in actionable from their rows.
+A repair that reveals new access opens a fresh review in the same dialog.
+Show its exact scope for approval and preserve the user’s deselections.
+
+Include a separate choice for each affected index whose owner reports a required
+rebuild. Show the source, embedding destination, any external usage, and the
+number of source updates when the owner supplies it. The same approval starts
+the selected background jobs after their access is ready. Show the owner’s
+stage and reported progress. Skip current indexes and show existing jobs in
+progress. Keep a deferred rebuild with its update when access becomes available.
+A changed target needs a fresh review. Keep an update pending while an affected
+index owner is unavailable.
 
 Keep review handles and selection in memory only. Preserve partial results and
 stop on changed or expired review, authority replacement, rejection or uncertain

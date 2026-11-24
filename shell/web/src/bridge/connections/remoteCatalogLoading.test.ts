@@ -48,12 +48,29 @@ describe("explicit connection tool loading with existing access", () => {
     expect(commands.discoverRemoteCatalog).not.toHaveBeenCalled();
   });
 
+  test.each([{ grantRevision: 3 }, { authorityScopeDigest: "replacement" }, { endpoint: "https://changed.example.test/mcp" }])(
+    "a bulk review must still match before its first catalog request: %j", async change => {
+      const { commands, review, loadRemoteCatalog } = fixture();
+      commands.reviewRemoteCatalogAccess.mockResolvedValue({ ...review, ...change });
+      await expect(loadRemoteCatalog({ ...target, expectedAccess: review })).rejects.toMatchObject({ state: "conflict" });
+      expect(commands.discoverRemoteCatalog).not.toHaveBeenCalled();
+    },
+  );
+
   test("a failed read cannot trigger discovery or expose private error details", async () => {
     const { commands, loadRemoteCatalog } = fixture();
     commands.inspectLatestRemoteCatalog.mockRejectedValue(new Error("private credentials"));
     await expect(loadRemoteCatalog(target)).rejects.toMatchObject({ state: "unavailable" });
     await expect(loadRemoteCatalog(target)).rejects.not.toThrow("private credentials");
     expect(commands.discoverRemoteCatalog).not.toHaveBeenCalled();
+  });
+
+  test("a confirmed discovery rejection carries its saved diagnostic into the setup dialog", async () => {
+    const { commands, loadRemoteCatalog } = fixture();
+    const refused = operation({ status: "rejected", catalogAvailable: false, diagnosticCode: "authorization_required" });
+    commands.discoverRemoteCatalog.mockResolvedValue(refused);
+    await expect(loadRemoteCatalog(target)).rejects.toMatchObject({ state: "permission_required", rejectedOperation: refused });
+    expect(commands.discoverRemoteCatalog).toHaveBeenCalledOnce();
   });
 
   test.each(["reserved", "dispatch_started", "unavailable"] as const)("never repeats a %s operation", async status => {

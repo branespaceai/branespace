@@ -256,7 +256,11 @@ def read_prompt_authorization(session, observations, key, read, **retention):
     if type(phase) is _ClosedCommandPhase:
         value = observations.retained_in_session(session, key, dependency="authorization")
         return read() if value is NotImplemented else value
-    return observations.read_in_session(session, key, read, dependency="authorization", **retention)
+    # The fixed authorization readers acquire provenance and ceremony facts.
+    # Credential release and permission checks use their own current authority.
+    return observations.read_in_session(
+        session, key, read, dependency="authorization", allow_snapshot_result=True, **retention,
+    )
 
 
 def read_phase_authority(transactions, connection, key, read):

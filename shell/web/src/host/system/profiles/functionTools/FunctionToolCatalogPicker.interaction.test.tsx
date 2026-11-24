@@ -10,7 +10,8 @@ import { button, change, chooseComposition, disposers, fixture, input } from "./
 
 afterEach(() => { disposers.splice(0).forEach(dispose => dispose()); document.body.replaceChildren(); vi.restoreAllMocks(); });
 
-function picker(count = 5, fresh = false, savedConnections: { sourceId: string; connectionId: string | null }[] = []) {
+function picker(count = 5, fresh = false, savedConnections: { sourceId: string; connectionId: string | null }[] = [],
+  initialConnection?: { sourceId: string; connectionId: string }) {
   const sources = Array.from({ length: count }, (_, index) => ({ sourceId: `source-${index}`, connectionId: `account-${index}`,
     publicName: `Connection ${index + 1}`, connectionTypeId: "mcp", authenticationClass: "oauth_bearer", state: "active", revision: 1 }));
   const accounts = sources.map(source => ({ connectionId: source.connectionId, displayName: source.publicName, connectionTypeId: "mcp", status: "active" }));
@@ -37,7 +38,7 @@ function picker(count = 5, fresh = false, savedConnections: { sourceId: string; 
     remoteTools: { ...remote, ...createRemoteCatalogLoading(remote as unknown as RemoteToolOperations) } as unknown as RemoteToolOperations };
   disposers.push(render(() => <FunctionToolCatalogPicker
     services={services}
-    savedConnections={savedConnections} selected={selected()} onChange={setSelected} disabled={false} onBusyChange={busy} onReady={ready} />, host));
+    savedConnections={savedConnections} initialConnection={initialConnection} selected={selected()} onChange={setSelected} disabled={false} onBusyChange={busy} onReady={ready} />, host));
   const rows = () => [...host.querySelectorAll<HTMLTableRowElement>("tbody tr")];
   const chooseAll = () => rows().forEach(row => row.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
   return { host, remote, connections, selected, catalogs, rows, chooseAll, busy, ready };
@@ -51,6 +52,29 @@ async function waitReady(host: HTMLElement) {
 }
 
 describe("profile connection table", () => {
+  test.each([true, false])("opens the requested account alongside existing selections with a current catalog: %s", async fresh => {
+    const original = { sourceId: "source-0", connectionId: "account-0" };
+    const target = { sourceId: "source-2", connectionId: "account-2" };
+    const context = picker(4, fresh, [original], target);
+    await waitReady(context.host);
+    expect(context.rows().map(row => row.querySelector<HTMLInputElement>("input")!.checked)).toEqual([true, false, true, false]);
+    expect(context.selected().map(item => item.connectionId)).toEqual(fresh ? ["account-0", "account-2"] : []);
+    expect(context.remote.discoverRemoteCatalog).not.toHaveBeenCalled();
+    expect(context.remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(context.connections.prepareOAuthSetup).not.toHaveBeenCalled();
+  });
+
+  test("a catalog from another account cannot enter the requested profile draft", async () => {
+    const target = { sourceId: "source-0", connectionId: "account-0" };
+    const context = picker(1, true, [], target);
+    context.catalogs.set(target.sourceId, catalog({ ...target, connectionId: "other-account" }));
+    await waitReady(context.host);
+    expect(context.rows()[0]!.textContent).toContain("Unavailable");
+    expect(context.selected()).toEqual([]);
+    expect(context.remote.discoverRemoteCatalog).not.toHaveBeenCalled();
+    expect(context.remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
+  });
+
   test("five already prepared connections load in one action without sign-in, discovery or permissions", async () => {
     const context = picker(5, true);
     await waitReady(context.host);
@@ -63,7 +87,7 @@ describe("profile connection table", () => {
     expect(context.remote.discoverRemoteCatalog).not.toHaveBeenCalled();
     expect(context.remote.authorizeRemoteCatalog).not.toHaveBeenCalled();
     expect(context.connections.prepareOAuthSetup).not.toHaveBeenCalled();
-    expect(context.host.textContent).toContain("0 selected tools");
+    expect(context.host.textContent).toContain("0 tools in this profile");
     expect(document.querySelector(".remote-tool-setup")).toBeNull();
   });
 

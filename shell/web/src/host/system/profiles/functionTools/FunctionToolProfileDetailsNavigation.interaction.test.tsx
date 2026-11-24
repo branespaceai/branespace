@@ -1,3 +1,4 @@
+import { openNativeModels } from "../configuration/profileTestControls";
 import { DialogWindow } from "@brane-uikit";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
@@ -323,7 +324,7 @@ describe("conversation navigation to exact tool profile details", () => {
     if (scenario === "unknown save") expect(current.host.textContent).toContain("Core may have saved this change.");
   });
 
-  test("provider-change recovery explicitly fetches and checks both saved native roles before saving", async () => {
+  test("provider-change recovery shows each saved model needing review and checks only on approval", async () => {
     const profile = fixtureProfile({ ...COMPACTION_SELECTION, functionToolBindings: [{ ...TOOL_OPTIONS[0]!, ordinal: 1 }],
       imageGenerationProviderId: "image-provider", imageGenerationProviderPluginId: "image-plugin", imageGenerationModelId: "image-model",
       webSearchProviderId: "search-provider", webSearchProviderPluginId: "search-plugin", webSearchModelId: "search-model" });
@@ -341,15 +342,20 @@ describe("conversation navigation to exact tool profile details", () => {
     await vi.waitFor(() => expect(current.host.textContent).toContain("Tools or their model provider changed."));
     button(current.host, "Review profile tools").click();
     await vi.waitFor(() => expect(current.operations.listFunctionToolOptions).toHaveBeenCalledOnce());
-    expect(current.nativeToolOperations.listNativeToolOptions).not.toHaveBeenCalled();
+    expect(current.nativeToolOperations.listNativeToolOptions).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      selections: choices.map(({ capabilityName, providerId, providerPluginId, modelId }) => ({ capabilityName, providerId, providerPluginId, modelId })),
+    }));
     expect(current.nativeToolOperations.checkNativeToolCompatibility).not.toHaveBeenCalled();
     expect(button(current.host, "Cancel").disabled).toBe(false);
     button(current.host, "Next").click();
     expect(current.host.querySelector('.profile-wizard__progress')?.textContent).toContain("Tools & connections");
-    expect(current.host.textContent).toContain("Fetch image and Web tools");
+    expect(current.host.textContent).toContain("Review model");
     expect(current.operations.replaceFunctionToolProfile).not.toHaveBeenCalled();
-    button(current.host, "Fetch image and Web tools").click();
-    await vi.waitFor(() => expect(current.host.querySelectorAll('[aria-label$=" compatibility"]')).toHaveLength(2));
+    expect(current.host.textContent).toContain("Image generation needs a model review for image-model");
+    button(current.host, "Review tool model").click();
+    await vi.waitFor(() => expect(button(current.host, "Browse provider models").disabled).toBe(false));
+    openNativeModels(current.host, "Web search");
+    expect(current.host.querySelectorAll('[aria-label$=" compatibility"]')).toHaveLength(2);
     expect(current.nativeToolOperations.listNativeToolOptions).toHaveBeenCalledOnce();
     expect(current.nativeToolOperations.checkNativeToolCompatibility).not.toHaveBeenCalled();
     for (const label of ["Image generation compatibility", "Web search compatibility"]) {
@@ -357,7 +363,7 @@ describe("conversation navigation to exact tool profile details", () => {
       button(current.host, "Next").click();
       expect(current.host.querySelector('.profile-wizard__progress')?.textContent).toContain("Tools & connections");
       const panel = current.host.querySelector<HTMLElement>(`[aria-label="${label}"]`)!;
-      button(panel, "Check compatibility").click();
+      button(panel, "Check and use model").click();
       await vi.waitFor(() => expect(current.host.querySelector(`[aria-label="${label}"]`)).toBeNull());
     }
     expect(current.nativeToolOperations.checkNativeToolCompatibility).toHaveBeenCalledTimes(2);
@@ -385,8 +391,8 @@ describe("conversation navigation to exact tool profile details", () => {
     const current = fixture({ request: { ...REQUEST, target: { ...REQUEST.target, mode: "tools" } }, inspection: Promise.resolve(profile) });
     current.nativeToolOperations.listNativeToolOptions.mockRejectedValue(new Error("discovery unavailable"));
     await vi.waitFor(() => expect(current.operations.listFunctionToolOptions).toHaveBeenCalledOnce());
-    button(current.host, "Fetch image and Web tools").click();
-    await vi.waitFor(() => expect(current.host.textContent).toContain("Tool choices could not be fetched"));
+    openNativeModels(current.host);
+    await vi.waitFor(() => expect(current.host.textContent).toContain("Models could not be loaded"));
     expect(button(current.host, "Previous").disabled).toBe(false);
     expect(button(current.host, "Cancel").disabled).toBe(false);
     button(current.host, "Next").click();

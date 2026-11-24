@@ -83,6 +83,7 @@ class ModelMeasurementSession:
         require_dispatch_current=None,
         dispatch_model_guard=None,
         streaming=False,
+        reasoning_effort=None,
         vault=None,
         discovery=None,
     ):
@@ -129,6 +130,7 @@ class ModelMeasurementSession:
         if type(streaming) is not bool:
             raise ContextBudgetError("invalid model streaming selection")
         self._streaming = streaming
+        self.reasoning_effort = reasoning_effort
         if discovery is not None and type(discovery) is not ModelFactDiscovery:
             raise ContextBudgetError("invalid model fact discovery owner")
         self._discovery = discovery
@@ -165,7 +167,7 @@ class ModelMeasurementSession:
     def _fact_key(self):
         return (self.handler.provider_plugin_id, self.handler.provider_id,
                 self._release_revision, self._connection, selected_model_id(self.envelope.payload),
-                self.scope.digest)
+                self.scope.digest, self.reasoning_effort)
 
     def invalidate_discovery(self):
         if self._discovery is not None and self._discovery_key is not None:
@@ -265,6 +267,7 @@ class ModelMeasurementSession:
                 _ConnectionValidationAuthority(self._guard, self._connection_record)),
             requested_model_context_tokens=requested_context_tokens,
             model_response_streaming=self._streaming,
+            model_reasoning_effort=self.reasoning_effort,
         )
 
     def require_dispatch(self, prepared, *, model_guard=None):

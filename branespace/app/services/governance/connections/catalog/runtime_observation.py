@@ -31,6 +31,7 @@ from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyRecordState,
     CommandIdempotencyReservationState,
 )
+from branespace.kernel.domain.tools.remote.catalog import MCP_CATALOG_FAILURE_CODES
 from branespace.kernel.services.capabilities.registry import ActiveCapabilityRegistry
 from branespace.kernel.services.extensions.plugins.activated_contracts import (
     currently_activated_plugin_manifests,
@@ -92,7 +93,7 @@ def acknowledge_terminal(owner, operation, receipt):
         ) from None
 
 
-def report_catalog_review_failure(error, *, phase):
+def report_catalog_review_failure(error, *, phase, diagnostic_code=None):
     """Observe a failed local review without disclosing payloads or granting retries."""
     with suppress(Exception):
         if phase not in {
@@ -103,11 +104,12 @@ def report_catalog_review_failure(error, *, phase):
         families, sites, database_errors = failure_evidence(error)
         logging.getLogger(__name__).warning(
             "mcp_catalog_review_failure phase=%s exception_families=%s "
-            "host_sites=%s database_errors=%s",
+            "host_sites=%s database_errors=%s diagnostic_code=%s",
             phase,
             families,
             sites,
             database_errors,
+            diagnostic_code if diagnostic_code in MCP_CATALOG_FAILURE_CODES else "unavailable",
         )
 
 

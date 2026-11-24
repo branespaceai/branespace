@@ -14,7 +14,7 @@ const PLUGIN_ID = /^[a-z0-9]+(?:[._-][a-z0-9]+)*$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 export const PLUGIN_AGENT_ACTIVITY_CODE = "plugin.agent_activity";
 export const PLUGIN_AGENT_ACTIVITY_MESSAGE =
-  "Plugins can only be installed, updated, enabled, disabled, or activated " +
+  "Plugins can only be installed, updated, enabled, disabled, activated, or uninstalled " +
   "when there is no agentic activity. Please try again after all agents finish.";
 
 export function createPluginLifecycleOperations(
@@ -28,6 +28,8 @@ export function createPluginLifecycleOperations(
       mutatePlugin(client, "enable", options),
     disablePlugin: (options: PluginLifecycleMutationOptions) =>
       mutatePlugin(client, "disable", options),
+    uninstallPlugin: (options: PluginLifecycleMutationOptions) =>
+      mutatePlugin(client, "uninstall", options),
     activatePlugin: (options: PluginLifecycleMutationOptions) =>
       mutatePlugin(client, "activate", options),
   });
@@ -135,7 +137,7 @@ function parseMutationResult(
     };
   }
 
-  if (operation === "enable" || operation === "disable") {
+  if (operation === "enable" || operation === "disable" || operation === "uninstall") {
     requireExactKeys(record, [
       "plugin_id",
       "name",
@@ -152,12 +154,9 @@ function parseMutationResult(
     }
     const enabled = requireBoolean(record.enabled);
     const changed = requireBoolean(record.changed);
-    const state = requireString(record.state);
-    const targetState = operation === "enable" ? "enabled" : "disabled";
-    if (
-      (operation === "enable" && (!enabled || state !== "enabled")) ||
-      (operation === "disable" && (enabled || state !== "disabled"))
-    ) {
+    const targetState = ({ enable: "enabled", disable: "disabled", uninstall: null } as const)[operation];
+    const state = record.state;
+    if (state !== targetState || enabled !== (operation === "enable")) {
       throw new TypeError("Plugin lifecycle response transition is inconsistent.");
     }
     if (
@@ -169,12 +168,13 @@ function parseMutationResult(
     const runtimeReconciliation = requireRuntimeReconciliation(
       record.runtime_reconciliation,
     );
-    requireReconciliationCoherence(changed, runtimeReconciliation);
+    // Core can remove an inactive installation without replacing the mounted generation.
+    if (operation !== "uninstall") requireReconciliationCoherence(changed, runtimeReconciliation);
     return {
       operation,
       pluginId,
       version,
-      state,
+      state: targetState,
       activated: null,
       alreadyApplied: !changed,
       manifestDigest: null,

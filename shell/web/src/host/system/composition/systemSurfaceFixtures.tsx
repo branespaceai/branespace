@@ -531,6 +531,7 @@ function lifecycleOperations(
     installPlugin: overrides.installPlugin ?? rejected,
     enablePlugin: overrides.enablePlugin ?? rejected,
     disablePlugin: overrides.disablePlugin ?? rejected,
+    uninstallPlugin: overrides.uninstallPlugin ?? rejected,
     activatePlugin: overrides.activatePlugin ?? rejected,
   };
 }

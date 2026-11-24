@@ -217,6 +217,7 @@ class AppConnectionCommand:
         display_name: str,
         settings: Mapping[str, Any],
         secret_refs: Mapping[str, str],
+        definition_review: Mapping[str, str] | None = None,
     ) -> ConnectionCommandProjection:
         try:
             result = update_connection_from_local_http(
@@ -229,6 +230,7 @@ class AppConnectionCommand:
                 display_name=display_name,
                 settings=settings,
                 secret_refs=secret_refs,
+                definition_review=definition_review,
             )
         except ConnectionCommandError as exc:
             raise ConnectionCommandRejected(str(exc)) from None

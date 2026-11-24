@@ -364,7 +364,8 @@ def register(context):
             self.assertNotEqual(saved.payload["binding_id"], current.binding_id)
             self.assertEqual(
                 metadata,
-                {"selection_key": current.selection_key, "review_digest": current.review_digest},
+                {"selection_key": current.selection_key, "review_digest": current.review_digest,
+                 "tool_scope_digest": current.tool_scope_digest},
             )
         value = dict(selected.bindings[0].payload)
         original = tool_selection_metadata(value)
@@ -374,12 +375,17 @@ def register(context):
             ("runtime_artifact_revision", "sha256:" + "b" * 64),
             ("authorization_binding_digest", "sha256:" + "b" * 64),
             ("model_tool_compatibility_digest", "sha256:" + "b" * 64),
+            ("model_options_observation_digest", "sha256:" + "b" * 64),
             ("effective_policy", {**value["effective_policy"], "risk_floor": "critical"}),
         ):
             with self.subTest(field=field):
                 metadata = tool_selection_metadata({**value, field: changed})
                 self.assertEqual(metadata["selection_key"], original["selection_key"])
                 self.assertNotEqual(metadata["review_digest"], original["review_digest"])
+                self.assertEqual(
+                    metadata["tool_scope_digest"] == original["tool_scope_digest"],
+                    field in {"model_tool_compatibility_digest", "model_options_observation_digest"},
+                )
         other_account = tool_selection_metadata(
             {**value, "connection_binding_digest": "sha256:" + "c" * 64}
         )
@@ -399,6 +405,18 @@ def register(context):
         ):
             with self.subTest(changes=changes), self.assertRaises(FunctionToolOptionsConflict):
                 self.resolve(snapshot, ids, **changes)
+
+    def test_review_previews_do_not_consume_editor_capacity_or_authorize_a_save(self):
+        with patch("branespace.app.services.agents.tools.preparation.options.MAX_SNAPSHOTS", 1):
+            current = self.catalog.issue(**QUERY)
+            preview = self.catalog.issue(**QUERY, preview_only=True)
+            self.assertEqual(preview.model_scope_digest, current.model_scope_digest)
+            self.assertEqual(preview.options[0].review_digest, current.options[0].review_digest)
+            with self.assertRaises(FunctionToolOptionsConflict):
+                self.resolve(preview, [preview.options[0].binding_id])
+            self.assertEqual(self.resolve(current, []).bindings, ())
+            self.catalog.discard(current.tool_options_snapshot_id)
+            self.catalog.issue(**QUERY)
 
     def test_snapshot_expiry_capacity_close_and_cross_catalog_ids_fail_closed(self):
         snapshot = self.catalog.issue(**QUERY)

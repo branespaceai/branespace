@@ -29,6 +29,7 @@ from branespace.app.services.agents.sessions.personal.storage import (
     personal_operation,
     personal_turn_session,
 )
+from branespace.app.services.models.inference.reasoning import profile_effort
 from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     agent_run_execution_profile_uses_conversation_history,
 )
@@ -120,6 +121,7 @@ def read_bounded_conversation_history(
             read_verified_bodies=history_body_reader(context.session, observed, claimed.conversation_id),
             read_graph_counts=getattr(context.session, "history_graph_counts", None),
         )
+        effort = profile_effort(context.session.settings_registry, "model-only", claimed.selection.preset_id)
         if compaction:
             from branespace.app.services.models.context.sources import ConversationContextOwner
 
@@ -132,10 +134,13 @@ def read_bounded_conversation_history(
                     generation_id,
                     context_activity_sink,
                     profile_record=profile,
+                    reasoning_effort=effort,
                     prompt_observations=observed,
                     history_pin=service._execution.expected_history,
                 ),
             )
+        elif effort is not None:
+            source = replace(source, reasoning_effort=effort)
         record_context_selection(
             context.session.events,
             transaction_scope=context.scope,

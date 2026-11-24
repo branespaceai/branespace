@@ -107,9 +107,7 @@ export function createFunctionToolProfilesController(props: {
       ...previous.filter((item) => item.presetId !== preset.presetId),
       preset,
     ]);
-    setNotice(
-      "Profile saved. Core will check its bindings and permissions before a Run.",
-    );
+    setNotice("Profile saved.");
     props.onChanged?.();
   }
 

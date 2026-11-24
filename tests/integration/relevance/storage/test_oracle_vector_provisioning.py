@@ -1,6 +1,7 @@
 """Online preparation through the trusted adapter against disposable Oracle."""
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
@@ -9,6 +10,8 @@ from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
 from branespace.kernel.ports.relevance.native_vector_layouts import (
+    NativeVectorLayoutOutcomeUnknown,
+    NativeVectorLayoutPreconditionUnavailable,
     NativeVectorLayoutUnavailable,
 )
 from tests.integration.relevance.maintenance._fixtures import NOW
@@ -28,6 +31,7 @@ if ORACLE_AVAILABLE:
         create_layout_sql,
         layout_name,
     )
+    from branespace.data_layer.oracle.models.native_vector_publication import binding
     from branespace.data_layer.oracle.models.native_vector_values import from_native, to_native
     from branespace.data_layer.oracle.runtime.privileges import require_runtime_privileges
 
@@ -42,10 +46,11 @@ class OracleVectorProvisioningTests(NativeOracleVectorFixture, unittest.TestCase
             return result
 
         with (
-            patch.object(provisioning, "execute", side_effect=execute_then_lose),
-            self.assertRaises((TimeoutError, ConversationStorageError)),
+            patch.object(provisioning, "execute_ddl", side_effect=execute_then_lose),
+            self.assertRaises(NativeVectorLayoutOutcomeUnknown) as raised,
         ):
             self.provisioner.prepare_message_layout(request)
+        self.assertIsInstance(raised.exception.__cause__, TimeoutError)
 
     def test_unadmitted_version_refuses_before_layout_or_intent(self):
         request, _, _ = self.prepared_request()
@@ -120,7 +125,7 @@ class OracleVectorProvisioningTests(NativeOracleVectorFixture, unittest.TestCase
             statements.append(statement)
             return execute(connection, statement)
 
-        with patch.object(provisioning, "execute", side_effect=capture):
+        with patch.object(provisioning, "execute_ddl", side_effect=capture):
             self.provisioner.prepare_message_layout(request)
         self.assertEqual(1, len(statements))
         self.assertTrue(statements[0].startswith("GRANT SELECT, INSERT, DELETE"))
@@ -128,7 +133,7 @@ class OracleVectorProvisioningTests(NativeOracleVectorFixture, unittest.TestCase
     def test_lost_grant_acknowledgement_reconciles_without_repeating_any_ddl(self):
         request, _, _ = self.prepared_request()
         self.lose_ack(request, "GRANT ")
-        with patch.object(provisioning, "execute", side_effect=AssertionError("DDL repeated")):
+        with patch.object(provisioning, "execute_ddl", side_effect=AssertionError("DDL repeated")):
             self.provisioner.prepare_message_layout(request)
 
     def test_partial_grants_without_an_entered_grant_step_are_not_adopted(self):
@@ -218,9 +223,10 @@ class OracleVectorProvisioningTests(NativeOracleVectorFixture, unittest.TestCase
                     session_lock(other, self.owner.namespace, "initialization"),
                 ):
                     self.fail("general maintenance overlapped online DDL")
+                slot = binding(other, request.job_id)
                 with (
                     self.assertRaises(CoreStorageUnavailable),
-                    session_lock(other, self.owner.namespace, "vector:" + request.job_id),
+                    session_lock(other, self.owner.namespace, f"vector-slot:{slot['scope_digest']}:{slot['slot']}"),
                 ):
                     self.fail("another owner overlapped the exact object")
             with self.provider.session() as session, session.transaction():
@@ -234,7 +240,7 @@ class OracleVectorProvisioningTests(NativeOracleVectorFixture, unittest.TestCase
                 )
             return execute(connection, statement)
 
-        with patch.object(provisioning, "execute", side_effect=during_ddl):
+        with patch.object(provisioning, "execute_ddl", side_effect=during_ddl):
             self.provisioner.prepare_message_layout(request)
         self.assertEqual(2, len(concurrent))
         with (
@@ -243,6 +249,63 @@ class OracleVectorProvisioningTests(NativeOracleVectorFixture, unittest.TestCase
             self.assertRaises(CoreStorageUnavailable),
         ):
             self.provisioner.prepare_message_layout(request)
+
+    def test_online_index_preparation_during_run_receipt_checkout_keeps_the_request(self):
+        from branespace.app.services.governance.local_access.command_idempotency import (
+            read_command_idempotency,
+            reserve_command_idempotency,
+        )
+        from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
+        from branespace.kernel.domain.governance.command_idempotency import (
+            CommandIdempotencyReservationState,
+            CommandIdempotencyScope,
+            command_idempotency_request_digest,
+        )
+
+        request, _, _ = self.prepared_request()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.current()
+        owner = OracleConnectionOwner(
+            self.runtime, expected_revision=self.revision, expected_history=history
+        )
+        self.addCleanup(owner.close)
+        selected = replace(
+            self.provider, connection_owner=owner, expected_revision=self.revision, expected_history=history
+        )
+        scope = CommandIdempotencyScope(
+            command_name="agent.run.invoke", command_origin="http.local",
+            authority_scope="test.principal", capability_name="agent.run",
+        )
+        key = str(uuid4())
+        audit = owner._audit_transport
+
+        def overlap(connection):
+            audit(connection)
+            # A background Job finishes its own layout after the receipt connection
+            # has been audited, before the pool hands it to the foreground writer.
+            try:
+                worker.submit(self.provisioner.prepare_message_layout, request).result(timeout=20)
+            except NativeVectorLayoutPreconditionUnavailable:
+                # Even an unavailable vector pool must leave foreground writes usable.
+                self.assertFalse(self.steps(request))
+
+        with (
+            ThreadPoolExecutor(max_workers=1) as worker,
+            patch.object(owner, "_audit_transport", side_effect=overlap) as opened,
+        ):
+            reserved = reserve_command_idempotency(
+                scope=scope, idempotency_key=key,
+                request_digest=command_idempotency_request_digest(scope=scope, payload={}),
+                now="2026-09-04T12:00:00Z", expires_at="2026-09-05T12:00:00Z",
+                selected_provider_id=None, invocation_id=None,
+                storage_provider=selected, expected_history=history,
+            )
+        opened.assert_called_once()
+        self.assertEqual(reserved.state, CommandIdempotencyReservationState.RESERVED)
+        self.assertEqual(
+            read_command_idempotency(scope=scope, idempotency_key=key, storage_provider=selected),
+            reserved.record,
+        )
 
     def test_acquisition_changed_during_ddl_leaves_intent_for_current_owner(self):
         request, _, _ = self.prepared_request()

@@ -5,7 +5,18 @@ from contextlib import suppress
 from typing import Any
 from uuid import UUID
 
+from branespace.app.services.agents.runs.core.invocation import (
+    HANDLER_MISSING_REASON,
+    INITIALIZATION_UNAVAILABLE_REASON,
+    NOT_ROUTED_REASON,
+)
+from branespace.app.services.agents.runs.core.model_authority import (
+    AUTHORITY_SERVICE_UNAVAILABLE_REASON,
+)
 from branespace.app.services.agents.sessions import AgentSessionActivityHub
+from branespace.app.services.governance.local_access.http_agent_runs.commands import (
+    IDEMPOTENCY_UNAVAILABLE_REASON,
+)
 from branespace.kernel.domain.agents.sessions.session_turns import AgentSessionTurnRecord
 from branespace.surfaces.http.features.agents.agent_runs.model_profiles.contracts import (
     AgentRunCommandProjection,
@@ -43,6 +54,27 @@ _SAFE_AGENT_RUN_FAILURE_REASONS: Mapping[str, str] = {
     ),
 }
 
+_RUN_SETUP_FAILURES = {
+    ("not_routed", NOT_ROUTED_REASON): (
+        "agent_run_binding_unavailable",
+        "Core couldn’t use this profile’s agent or model provider. "
+        "Check that both are enabled in Settings → Plugins.",
+    ),
+    ("handler_missing", HANDLER_MISSING_REASON): (
+        "agent_run_handler_unavailable",
+        "A plugin selected for this profile can’t handle this request. "
+        "Check the agent and model provider in Settings → Profiles.",
+    ),
+    ("unavailable", AUTHORITY_SERVICE_UNAVAILABLE_REASON): (
+        "agent_run_authority_unavailable",
+        "Core couldn’t check this profile’s permissions. Check the node in Settings → Health.",
+    ),
+    ("unavailable", INITIALIZATION_UNAVAILABLE_REASON): (
+        "agent_run_initialization_unavailable",
+        "Core couldn’t initialize or verify the run in its database. Check storage in Settings → Health.",
+    ),
+}
+
 
 def _projection_matches_claim(
     projection: AgentRunCommandProjection,
@@ -62,19 +94,20 @@ def _safe_agent_run_failure(
     # Projection reasons cross a plugin/provider boundary. Only Core-owned,
     # bounded reason codes are safe to persist in a user-visible conversation;
     # arbitrary provider text may contain credentials or response content.
+    has_execution_evidence = any(
+        (
+            projection.job_id,
+            projection.run_id,
+            projection.move_id,
+            projection.child_model_invocation_id,
+            projection.model_invocation_terminal_event_id,
+        )
+    )
     if (
         projection.invocation_state == "admission_denied"
         and projection.invocation_reason == "exact agent run authority is required."
         and projection.result_state not in {"completed", "outcome_unknown"}
-        and not any(
-            (
-                projection.job_id,
-                projection.run_id,
-                projection.move_id,
-                projection.child_model_invocation_id,
-                projection.model_invocation_terminal_event_id,
-            )
-        )
+        and not has_execution_evidence
     ):
         return (
             "agent_run_authority_denied",
@@ -82,6 +115,26 @@ def _safe_agent_run_failure(
             "review conversation permissions: Text for messages "
             "without files, or Text and selected files for messages with files. "
             "Submit a new turn. No Agent Run started.",
+        )
+    if projection.result_reason == projection.invocation_reason and projection.result_state in {
+        projection.invocation_state,
+        "failed",
+    }:
+        setup = _RUN_SETUP_FAILURES.get((projection.invocation_state, projection.invocation_reason))
+        if setup is not None:
+            return setup
+    if (
+        projection.result_state == "unavailable"
+        and projection.result_reason == IDEMPOTENCY_UNAVAILABLE_REASON
+        and projection.invocation_state is None
+        and projection.invocation_reason is None
+        and projection.idempotency_state is None
+        and projection.agent_run_invocation_id is None
+        and not has_execution_evidence
+    ):
+        return (
+            "agent_run_request_storage_unavailable",
+            "Core couldn’t record the run request in its database. Check storage in Settings → Health.",
         )
     for candidate in (projection.invocation_reason, projection.result_reason):
         if candidate is not None and candidate in _SAFE_AGENT_RUN_FAILURE_REASONS:

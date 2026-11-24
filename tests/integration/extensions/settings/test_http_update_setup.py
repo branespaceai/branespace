@@ -14,14 +14,27 @@ from unittest.mock import Mock, patch
 from fastapi.testclient import TestClient
 
 from branespace.app.server.features.extensions.update_setup.endpoint import AppUpdateSetupEndpoint
+from branespace.app.server.features.governance.connections.composition import AppConnectionCommand
 from branespace.app.services.agents.sequential_presets import function_tool_grant_reviews
 from branespace.app.services.extensions.management.settings import replace_plugin_settings
 from branespace.app.services.extensions.management.update_setup.service import UpdateSetupInspection
+from branespace.app.services.governance.connections import (
+    create_connection,
+    resolve_global_default_connection,
+)
+from branespace.app.services.governance.connections.lifecycle.contract_resolution import (
+    resolve_activated_connection_type,
+)
+from branespace.app.services.relevance.maintenance.authorization_ceremony import (
+    RelevanceMaintenanceAuthorizationRouteInspection,
+    RelevanceMaintenanceAuthorizationState,
+)
 from branespace.data_layer.sqlite.database.manager import connect_readonly_database
 from branespace.kernel.domain.agents.presets.composition_presets import new_preset_id
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
 )
+from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 from branespace.kernel.domain.substrate.status import KernelStatus
 from branespace.kernel.services.composition_presets.sequential_agent_run import (
     SequentialAgentRunCompositionPresetService,
@@ -85,6 +98,10 @@ class HttpUpdateSetupTests(unittest.TestCase):
                 services=HttpServices(
                     status_service=StaticStatusService(KernelStatus(checks=())),
                     local_http_command_authority_verifier=self.verifier,
+                    connection_command=AppConnectionCommand(
+                        storage_provider=self.fixture.provider, app_home=self.fixture.home,
+                        plugin_source_roots=(self.fixture.sources,),
+                    ),
                     update_setup_endpoint=self.endpoint,
                 )
             )
@@ -157,6 +174,125 @@ class HttpUpdateSetupTests(unittest.TestCase):
         self.assertEqual(row["target"]["kind"], "connection")
         self.assertNotIn("Private connection setting", result.text)
         self.assertNotIn("SETUP_PRIVATE_KEY", result.text)
+        self.assertEqual(self.database_digest(), before)
+
+    def test_renewing_a_saved_connection_checks_the_reviewed_definition_and_configuration(self):
+        record, declaration = self.fixture.account()
+        declaration["settings_schema"]["properties"]["budget"] = {"type": "integer", "default": 4}
+        self.fixture.upgrade(setup_fixture.MODEL)
+        resolved = resolve_activated_connection_type(
+            self.fixture.home, (self.fixture.sources,), record.connection_type_id,
+            storage_provider=self.fixture.provider,
+        )
+        review = {"saved_digest": record.connection_type_digest, "current_digest": resolved.digest,
+                  "updated_at": record.updated_at}
+        body = {"display_name": record.display_name, "settings": dict(record.settings),
+                "secret_refs": dict(record.secret_refs), "definition_review": review}
+        path = f"/api/v1/connections/{record.connection_id}"
+        for index, change in enumerate((
+            {"definition_review": review | {"current_digest": record.connection_type_digest}},
+            {"definition_review": review | {"saved_digest": resolved.digest}},
+            {"definition_review": review | {"updated_at": "stale"}},
+            {"secret_refs": {}}, {"settings": dict(record.settings) | {"budget": 8}},
+        )):
+            with self.subTest(index=index):
+                headers = HEADERS | {"Idempotency-Key": f"stale-{index}"}
+                response = self.client.put(path, headers=headers, json=body | change)
+                self.assertEqual(response.status_code, 422, response.text)
+        with self.fixture.provider.session(readonly=True) as session, session.read_snapshot():
+            prior = session.connections.get(record.connection_id)
+            self.assertEqual(prior.connection_type_digest, record.connection_type_digest)
+            self.assertEqual(prior.updated_at, record.updated_at)
+        response = self.client.put(path, headers=HEADERS | {"Idempotency-Key": "renew-reviewed"}, json=body)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["connection"]["secret_refs"], record.secret_refs)
+        self.assertEqual(response.json()["connection"]["settings"], record.settings)
+        self.assertEqual(response.json()["connection"]["connection_type_digest"], resolved.digest)
+        snapshot = self.get(ids=(setup_fixture.MODEL,)).json()
+        current = next(row for row in snapshot["items"] if row["owner_id"] == record.connection_id)
+        self.assertEqual(current["state"], "ready")
+
+    def test_indexing_sources_share_their_connection_review_but_keep_independent_failures(self):
+        record, declaration = self.fixture.account()
+        spare = create_connection(
+            home=self.fixture.home,
+            storage_provider=self.fixture.provider,
+            plugin_source_roots=(self.fixture.sources,),
+            connection_type_id=record.connection_type_id,
+            display_name="Other account",
+            settings=record.settings,
+            secret_refs=record.secret_refs,
+            command_origin="local.cli",
+        )
+        declaration["settings_schema"]["properties"]["new_option"] = {"type": "string"}
+        self.fixture.upgrade(setup_fixture.MODEL)
+        review = resolve_global_default_connection(
+            home=self.fixture.home,
+            storage_provider=self.fixture.provider,
+            plugin_source_roots=(self.fixture.sources,),
+            connection_type_id=record.connection_type_id,
+        ).definition_review
+        sources = ("fixture.index.first", "fixture.index.second", "fixture.index.offline")
+        self.inspection.maintenance = Mock()
+        self.inspection.maintenance.inspect.return_value = SimpleNamespace(
+            routes=tuple(
+                RelevanceMaintenanceAuthorizationRouteInspection(
+                    source_plugin_id=source,
+                    state=RelevanceMaintenanceAuthorizationState.UNAVAILABLE,
+                    reason_code=(
+                        "relevance.maintenance.route_unavailable"
+                        if source == sources[-1]
+                        else "relevance.maintenance.connection_definition_changed"
+                    ),
+                    connection_review=None if source == sources[-1] else review,
+                )
+                for source in sources
+            )
+        )
+        declarations = [
+            SimpleNamespace(
+                source_plugin_id=source,
+                relevance_routes=(SimpleNamespace(kind=RelevanceRouteKind.HOST_LOCAL_PROJECTION),),
+            )
+            for source in sources
+        ]
+        before = self.database_digest()
+        with patch(
+            "branespace.app.services.extensions.management.update_setup.relevance."
+            "list_activated_relevance_sources",
+            return_value=declarations,
+        ):
+            for updates in (sources, (*sources, setup_fixture.MODEL)):
+                with self.subTest(updates=updates):
+                    response = self.get(ids=updates)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    items = response.json()["items"]
+                    accounts = {
+                        row["owner_id"]: row for row in items if row["owner_kind"] == "connection"
+                    }
+                    if setup_fixture.MODEL in updates:
+                        self.assertEqual(set(accounts), {record.connection_id, spare.connection_id})
+                        self.assertEqual(
+                            accounts[spare.connection_id]["reason_codes"],
+                            ["connection_definition_changed"],
+                        )
+                    else:
+                        self.assertEqual(set(accounts), {record.connection_id})
+                    target = accounts[record.connection_id]
+                    self.assertEqual(target["target"]["connection_id"], record.connection_id)
+                    self.assertEqual(target["state"], "connection_review")
+                    self.assertIn("indexing_connection_definition_changed", target["reason_codes"])
+                    self.assertEqual(
+                        [
+                            (row["owner_id"], row["state"])
+                            for row in items
+                            if row["owner_kind"] == "semantic_indexing"
+                        ],
+                        [(sources[-1], "unavailable")],
+                    )
+                    self.assertFalse(response.json()["complete"])
+                    self.assertNotIn("Private connection setting", response.text)
+                    self.assertNotIn("SETUP_PRIVATE_KEY", response.text)
         self.assertEqual(self.database_digest(), before)
 
     def test_classifier_update_checks_other_provider_destination_before_completing_setup(self):

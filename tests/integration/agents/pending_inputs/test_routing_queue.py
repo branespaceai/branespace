@@ -927,6 +927,9 @@ class RoutingQueueTests(unittest.TestCase):
     def test_immediate_failure_and_unknown_receipts_keep_distinct_hold_reasons(self):
         for state, reason, expected in (
             ("failed", "routing_catalog_preparation_expired", "routing_catalog_preparation_expired"),
+            ("failed", "routing_target_files_unsupported", "routing_target_files_unsupported"),
+            ("failed", "routing_target_file_required", "routing_target_file_required"),
+            ("outcome_unknown", "routing_target_files_unsupported", "routing_outcome_unknown"),
             ("outcome_unknown", "routing_catalog_tools_changed", "routing_outcome_unknown"),
             ("cancelled", "routing_catalog_tools_changed", "routing_cancelled"),
             ("failed", "private/internal/detail", "routing_failed"),

@@ -476,7 +476,7 @@ def _invoke_prepared_agent_run(
             storage_provider=storage_provider,
         )
 
-    def host_attempt(payload: Any, *, context_layout=None) -> AgentRunBoundModelAttemptResult:
+    def host_attempt(payload: Any, *, context_layout=None, reasoning_effort=None) -> AgentRunBoundModelAttemptResult:
         return invoke_bound_model_for_agent(
             app_home=app_home,
             source_roots=source_roots,
@@ -489,6 +489,7 @@ def _invoke_prepared_agent_run(
             activity_sink=activity_sink,
             storage_provider=storage_provider,
             context_layout=context_layout,
+            reasoning_effort=reasoning_effort,
         )
 
     history_materialization_authority_revalidator: (
@@ -773,6 +774,7 @@ def invoke_bound_model_for_agent(
     activity_sink: Callable[[str, Mapping[str, Any]], None] | None = None,
     storage_provider=None,
     context_layout=None,
+    reasoning_effort=None,
 ) -> AgentRunBoundModelAttemptResult:
     try:
         request = (
@@ -933,6 +935,7 @@ def invoke_bound_model_for_agent(
         intent_payload_factory=intent_payload,
         pre_provider_revalidation=revalidate_before_provider,
         activity_sink=activity_sink,
+        reasoning_effort=reasoning_effort if native is None else native.reasoning_effort,
         native_model_request=None if native is None else native.native_request,
         native_authority_guard=None if native is None else native_guard,
         connection_record_validator=validate_connection,

@@ -93,8 +93,23 @@ class OnboardingUpgradeRecoveryTests(unittest.TestCase):
                     self.assertEqual(response.status_code, 200, response.text)
                     return response.json()
 
-                self.assertTrue(entry()["activated"])
-                self.assertFalse(entry()["runtime_reconciliation_required"])
+                conversations = entry()
+                self.assertTrue(conversations["activated"])
+                self.assertFalse(conversations["runtime_loaded"])
+                self.assertFalse(conversations["runtime_reconciliation_required"])
+                runtime = runtime_document(client)
+                self.assertEqual(
+                    [
+                        item["state"]
+                        for item in runtime["plugin_results"]
+                        if item["plugin_id"] == CONVERSATIONS_PLUGIN_ID
+                    ],
+                    ["skipped_no_runtime_entrypoint"],
+                )
+                self.assertEqual(
+                    activated_runtime_identity(runtime, CONVERSATIONS_PLUGIN_ID)["manifest_digest"],
+                    conversations["source_manifest_digest"],
+                )
                 unchanged = command("activate")
                 self.assertTrue(unchanged["already_activated"])
                 self.assertFalse(unchanged["event_appended"])

@@ -245,7 +245,9 @@ export class FunctionToolReceiptControls {
       page.knownUnsuccessfulCount +
       native.reduce((sum, item) => sum + item.unsuccessful, 0);
     const unresolved = native.reduce((sum, item) => sum + item.unresolved, 0);
-    const counts = activityCounts({ succeeded, unsuccessful, unresolved });
+    const soleNativeKind = page.knownAttemptCount === 0 && native.length === 1 ? native[0]?.kind : undefined;
+    const label = soleNativeKind ? NATIVE_LABELS[soleNativeKind] : "Tools";
+    const counts = activityCounts({ succeeded, unsuccessful, unresolved }, soleNativeKind);
     entry.root.hidden =
       !uncertain && !unavailable && page.state === "completed" &&
       succeeded + unsuccessful + unresolved === 0 &&
@@ -257,7 +259,7 @@ export class FunctionToolReceiptControls {
       : unavailable
         ? "Tools · inspection unavailable"
         : counts
-          ? `Tools · ${counts}`
+          ? `${label} · ${counts}`
           : "Tools";
     entry.status.textContent = uncertain
       ? "The Run outcome is uncertain. An unresolved attempt has no settled receipt and is not counted as succeeded or unsuccessful. Inspect the Run before taking further action."
@@ -286,9 +288,16 @@ export class FunctionToolReceiptControls {
   }
 }
 
-function activityCounts(counts: Omit<NativeToolActivity, "kind">): string {
+const NATIVE_LABELS = {
+  web_search: "Web search",
+  image_generation: "Image generation",
+  computer_execution: "Computer actions",
+  computer_artifact_acquisition: "File access",
+} as const;
+
+function activityCounts(counts: Omit<NativeToolActivity, "kind">, kind?: NativeToolActivity["kind"]): string {
   return [
-    counts.succeeded ? `${counts.succeeded} succeeded` : "",
+    counts.succeeded ? `${counts.succeeded} ${kind === "computer_execution" ? "completed" : "succeeded"}` : "",
     counts.unsuccessful ? `${counts.unsuccessful} unsuccessful` : "",
     counts.unresolved ? `${counts.unresolved} awaiting confirmation` : "",
   ].filter(Boolean).join(" · ");
@@ -297,13 +306,7 @@ function activityCounts(counts: Omit<NativeToolActivity, "kind">): string {
 function nativeActivityRow(activity: NativeToolActivity): HTMLLIElement {
   const row = document.createElement("li");
   const heading = document.createElement("strong");
-  const labels = {
-    web_search: "Web search",
-    image_generation: "Image generation",
-    computer_execution: "Computer actions",
-    computer_artifact_acquisition: "File access",
-  } as const;
-  heading.textContent = `${labels[activity.kind]} · ${activityCounts(activity)}`;
+  heading.textContent = `${NATIVE_LABELS[activity.kind]} · ${activityCounts(activity, activity.kind)}`;
   row.append(heading);
   return row;
 }

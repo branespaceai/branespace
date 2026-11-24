@@ -1,27 +1,90 @@
 @layer br.layout {
-  .managed-hosts { max-width: 800px; width: 100%; margin-inline: auto; }
-  .managed-hosts__section { display: grid; gap: 1.25rem; padding-top: .25rem; min-width: 0; }
-  .managed-hosts__heading, .managed-hosts__group, .managed-hosts__copy, .managed-hosts__footer { display: grid; gap: .65rem; min-width: 0; }
+  .managed-hosts { min-width: 0; }
+  .managed-hosts > .br-tab-list { padding-inline: 0; }
+  .managed-hosts > .br-tab-panel { padding: 1.25rem 0 0; }
+  .managed-hosts__section { display: grid; gap: .9rem; min-width: 0; }
   .managed-hosts :is(h3, h4, p) { margin: 0; }
-  .managed-hosts h3 { font-size: .9rem; font-weight: 550; }
-  .managed-hosts h4 { font-size: .825rem; font-weight: 550; }
-  .managed-hosts p { font-size: .8rem; line-height: 1.65; color: var(--br-text-secondary); }
-  .managed-hosts .br-caption { font-size: .75rem; color: var(--br-text-muted); }
-  .managed-hosts__actions, .managed-hosts__status { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; }
-  .managed-hosts__status { font-size: .9rem; }
-  .managed-hosts__group + .managed-hosts__group, .managed-hosts__footer { padding-top: 1.25rem; border-top: 1px solid var(--br-border); }
-  .managed-hosts__group > .br-button, .managed-hosts__footer > .br-button { justify-self: start; }
-  .managed-hosts__identity { display: grid; justify-items: start; gap: .5rem; padding-block: .5rem; font-size: .8rem; overflow-wrap: anywhere; }
-  .managed-hosts__field-label { display: flex; align-items: center; gap: .25rem; }
-  .managed-hosts .ui-key-value-table { table-layout: fixed; width: 100%; }
+  .managed-hosts h3 { font-size: 1rem; font-weight: 600; }
+  .managed-hosts h4 { font-size: .86rem; font-weight: 600; }
+  .managed-hosts p { max-width: 62ch; color: var(--br-text-secondary); font-size: .82rem; line-height: 1.55; }
+  .managed-hosts .br-caption { color: var(--br-text-muted); font-size: .75rem; }
+  .managed-hosts .ui-alert { margin: 0; }
+  .managed-hosts .ui-alert p + p { margin-top: .5rem; }
   .managed-hosts :is(td, code) { overflow-wrap: anywhere; }
-  .managed-hosts__command { padding: .75rem; border-radius: var(--br-radius-control); background: var(--br-inset); white-space: pre-wrap; font-size: .75rem; }
-  .managed-hosts__maintenance { display: grid; gap: 1rem; padding-bottom: 1rem; min-width: 0; }
-  .managed-hosts__maintenance .br-segmented { justify-self: start; max-width: 100%; flex-wrap: wrap; }
+  .managed-hosts__bar, .managed-hosts__summary, .managed-hosts__identity {
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .6rem 1rem;
+  }
+  .managed-hosts__bar > div, .managed-hosts__summary-text, .managed-hosts__identity > div,
+  .managed-hosts__update-trigger > span { display: grid; gap: .35rem; min-width: 0; }
+  .managed-hosts__summary {
+    padding: .85rem 1rem; border: 1px solid var(--br-border); border-radius: var(--br-radius-panel);
+    background: var(--br-surface);
+  }
+  .managed-hosts__status, .managed-hosts__actions, .managed-hosts__links {
+    display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .75rem;
+  }
+  .managed-hosts__status strong { font-size: .94rem; }
+  .managed-hosts__home { overflow-wrap: anywhere; }
+  .managed-hosts__home code { margin-inline-start: .4rem; font-size: .77rem; }
+  .managed-hosts__links { padding-block-start: .5rem; border-block-start: 1px solid var(--br-border); }
+  .managed-hosts__identities { display: grid; gap: .5rem; }
+  .managed-hosts__identity { padding: .65rem 0; overflow-wrap: anywhere; border-top: 1px solid var(--br-border); }
+  .managed-hosts__identity strong { font-size: .82rem; }
+  .managed-hosts__identity small, .managed-hosts__update-trigger small { color: var(--br-text-secondary); font-size: .77rem; font-weight: 400; }
+  .managed-hosts__disclosures { border-top: 1px solid var(--br-border); }
+  .managed-hosts__disclosures .br-accordion__trigger { color: var(--br-text); font-weight: 550; }
+  .managed-hosts__update-help { display: grid; gap: .75rem; padding-bottom: .75rem; }
+  .managed-hosts__update-help p { padding: 0; }
+  .managed-hosts .ui-key-value-table { table-layout: fixed; width: 100%; }
+  .managed-hosts .ui-key-value-table :is(th, td) { padding-block: .4rem; vertical-align: baseline; }
+  .managed-hosts .ui-key-value-table th { width: 16.5rem; padding-inline-end: .75rem; overflow-wrap: anywhere; }
+  @media (max-width: 640px) {
+    .managed-hosts .ui-key-value-table th { width: 42%; }
+  }
+  .managed-hosts__field-label { display: inline-flex; align-items: center; gap: .25rem; }
+  :is(.managed-hosts__field-label, .managed-hosts__option-label) .br-icon-button { --br-icon-button-size: 1.6rem; }
+  @media (pointer: coarse) {
+    :is(.managed-hosts__field-label, .managed-hosts__option-label) .br-icon-button { --br-icon-button-size: 2rem; }
+  }
+  .managed-hosts .managed-workspaces { width: 100%; margin-inline: 0; }
+  .managed-hosts .managed-workspaces__saved { border-top: 0; padding-top: 0; }
+  .managed-hosts .managed-workspaces__source { max-width: 45rem; }
+  .managed-hosts .ui-async-button:not(.br-icon-button):has(> .br-icon:first-child) { padding-inline: .8rem; }
+  .managed-hosts .ui-async-button:not(.br-icon-button):has(> .br-icon:first-child) > .ui-async-button__spinner { inset-inline: .8rem auto; }
+  .managed-hosts .ui-async-button[aria-busy="true"] > .br-icon:first-child { visibility: hidden; }
+
+  /* Maintenance walkthrough: the two choices, warnings, the copy action, then numbered steps. */
+  .managed-hosts__maintenance { display: grid; gap: 1.1rem; min-width: 0; padding: .15rem 0 1.25rem; }
   .managed-hosts__maintenance p { padding: 0; }
-  .managed-hosts__maintenance-steps { display: grid; gap: 1.5rem; margin: 0; padding-left: 1.5rem; font-size: .825rem; }
-  .managed-hosts__maintenance-steps li { padding-left: .25rem; min-width: 0; }
-  .managed-hosts__maintenance-steps li::marker { color: var(--br-text-secondary); font-weight: 550; }
-  .managed-hosts__maintenance-steps li > * + *, .managed-hosts__maintenance .ui-alert p + p { margin-top: .65rem; }
-  .managed-hosts__maintenance .managed-hosts__command { margin: 0; }
+  .managed-hosts__options { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 1rem 2rem; }
+  .managed-hosts__option { display: grid; gap: .45rem; min-width: 0; }
+  .managed-hosts__option-label { display: flex; align-items: center; gap: .25rem; min-height: 1.5rem; }
+  .managed-hosts .managed-hosts__option-label > h4 { color: var(--br-text-secondary); font-size: .72rem; font-weight: 500; }
+  .managed-hosts__option .br-segmented { justify-self: start; max-width: 100%; flex-wrap: wrap; }
+  .managed-hosts__copy { display: grid; gap: .5rem; min-width: 0; }
+  .managed-hosts__maintenance > .managed-hosts__copy { justify-self: start; }
+
+  .managed-hosts__steps { display: grid; margin: 0; padding: .25rem 0 0; list-style: none; counter-reset: maintenance-step; }
+  .managed-hosts__step { position: relative; display: grid; gap: .5rem; min-width: 0; padding-block: 0 1.5rem; padding-inline: 2.6rem 0; counter-increment: maintenance-step; }
+  .managed-hosts__step:last-child { padding-block-end: .25rem; }
+  /* With list-style none the number is generated text, so screen readers hear it too ("1 Prepare your terminal"). */
+  .managed-hosts__step::before {
+    content: counter(maintenance-step);
+    position: absolute; inset-block-start: -.2rem; inset-inline-start: 0;
+    display: grid; place-items: center; box-sizing: border-box; width: 1.75rem; height: 1.75rem;
+    border: 1px solid color-mix(in srgb, var(--br-accent) 45%, var(--br-border)); border-radius: 50%;
+    background: color-mix(in srgb, var(--br-accent) 12%, var(--br-surface)); color: var(--br-text);
+    font-size: .72rem; font-weight: 600; font-variant-numeric: tabular-nums;
+  }
+  /* A border, not a background, so the connector also survives forced colors. */
+  .managed-hosts__step::after { content: ""; position: absolute; inset-block: 1.85rem .35rem; inset-inline-start: calc(.875rem - .5px); border-inline-start: 1px solid var(--br-border); }
+  .managed-hosts__step:last-child::after { display: none; }
+  .managed-hosts__step > h4 { line-height: 1.35rem; }
+  .managed-hosts .managed-hosts__note { color: var(--br-text-muted); font-size: .72rem; }
+
+  .managed-hosts__command-block { position: relative; display: grid; gap: .45rem; min-width: 0; }
+  .managed-hosts__command-block:not(:has(.br-caption, .ui-alert)) { gap: 0; }
+  .managed-hosts__command { margin: 0; padding-block: .65rem; padding-inline: .85rem 6rem; border: 1px solid var(--br-border); border-radius: var(--br-radius-control); background: var(--br-inset); color: var(--br-text); font-family: var(--br-font-mono); font-size: .74rem; line-height: 1.6; white-space: pre-wrap; }
+  .managed-hosts__command-block .managed-hosts__copy-button { position: absolute; inset-block-start: .35rem; inset-inline-end: .35rem; }
+  .managed-hosts__copy-button .br-icon { width: .85rem; height: .85rem; }
 }

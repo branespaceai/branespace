@@ -7,7 +7,7 @@ import {
 } from "solid-js";
 import { createModelPresetMutations } from "./modelPresetMutations";
 import { discoverProfileModels } from "./modelDiscovery";
-import type { NativeToolBindings } from "../configuration/NativeToolFields";
+import type { NativeToolBindings } from "../nativeTools/NativeToolFields";
 
 import { agenticRuntimeOperations } from "../../../../bridge/agents/agenticClient";
 import { ApiClientError, startRequestDeadline } from "../../../../bridge/transport/apiClient";
@@ -34,6 +34,12 @@ const QUERY_DEADLINE_MS = 20_000;
 const DISCOVERY_DEADLINE_MS = 60_000;
 const MUTATION_DEADLINE_MS = 8_000;
 
+function profileReadError(error: unknown, unavailableMessage: string): string {
+  return error instanceof ApiClientError && error.kind === "http" && error.status === 503
+    ? unavailableMessage
+    : profileErrorMessage(error);
+}
+
 export interface SystemProfilesControllerProps {
   profiles: ContractProfileCatalog | undefined;
   error: string | undefined;
@@ -56,6 +62,7 @@ export function createSystemProfilesController(
     createSignal<string>();
   const [sequentialOptions, setSequentialOptions] =
     createSignal<SequentialCompositionOptions>();
+  const [sequentialOptionsError, setSequentialOptionsError] = createSignal<string>();
   const [runFamily, setRunFamily] = createSignal<"sequential" | "model-only">(
     "sequential",
   );
@@ -225,7 +232,9 @@ export function createSystemProfilesController(
     } catch (error) {
       if (!disposed && providerController === controller) {
         setAgenticProviders(undefined);
-        setProviderError(profileErrorMessage(error));
+        setProviderError(profileReadError(
+          error, "Branespace couldn’t load the installed providers. Choose “Refresh profiles” to try again.",
+        ));
       }
     } finally {
       clearDeadline();
@@ -311,7 +320,9 @@ export function createSystemProfilesController(
       }
     } catch (error) {
       if (sequence === presetSequence) {
-        const message = failureMessage ?? profileErrorMessage(error);
+        const message = failureMessage ?? profileReadError(
+          error, "Branespace couldn’t load the saved profiles. Choose “Refresh profiles” to try again.",
+        );
         setCompositionPresetError(message);
         setSequentialPresetError(message);
         setEmbeddingPresetError(message);
@@ -425,27 +436,30 @@ export function createSystemProfilesController(
         !memoryCandidate.memoryObserveProviderId ||
         !memoryCandidate.memoryScopeId)
     ) {
-      setSequentialPresetError(
+      setSequentialOptions(undefined);
+      setSequentialOptionsError(
         "Choose matching Memory providers and enter a collection name before validation.",
       );
       return;
     }
 
     setBusyPresetId("sequential-options");
-    setSequentialPresetError(undefined);
+    setSequentialOptionsError(undefined);
     setModelDiscoveryWarning(undefined);
     optionController?.abort();
     const controller = new AbortController();
     optionController = controller;
     const clearDeadline = startRequestDeadline(controller, DISCOVERY_DEADLINE_MS);
+    const selectedProvider = modelProviderId();
+    const selectedModel = modelId().trim();
+    const current = () => !disposed && optionController === controller && agentProviderId() === providerId &&
+      modelProviderId() === selectedProvider && modelId().trim() === selectedModel;
     try {
-      const selectedProvider = modelProviderId();
-      const selectedModel = modelId().trim();
       const exactModel = selectedProvider && selectedModel
         ? { modelProviderId: selectedProvider, modelId: selectedModel } : undefined;
       if (fetchModels && props.agenticHost && modelProviderId()) {
         const catalog = await discoverProfileModels(props.agenticHost, selectedProvider, controller.signal);
-        if (disposed || optionController !== controller || modelProviderId() !== selectedProvider) return;
+        if (!current()) return;
         controller.signal.throwIfAborted();
         setModelOptions(catalog.options);
         setModelDiscoveryWarning(catalog.warning);
@@ -456,8 +470,7 @@ export function createSystemProfilesController(
         exactModel,
         signal: controller.signal,
       });
-      if (disposed || optionController !== controller || agentProviderId() !== providerId ||
-        modelProviderId() !== selectedProvider || modelId().trim() !== selectedModel) return;
+      if (!current()) return;
       controller.signal.throwIfAborted();
       if (includeMemory && options.memoryBoundOptions.length === 0) {
         throw new Error(
@@ -489,9 +502,12 @@ export function createSystemProfilesController(
         );
       }
     } catch (error) {
-      if (!disposed && optionController === controller) {
+      if (current()) {
         setSequentialOptions(undefined);
-        setSequentialPresetError(profileErrorMessage(error));
+        setSequentialOptionsError(profileReadError(
+          error,
+          "Branespace couldn’t verify which models and resources are available for this profile. Check that its providers are enabled, then try again.",
+        ));
       }
     } finally {
       clearDeadline();
@@ -906,6 +922,7 @@ export function createSystemProfilesController(
     replaceSequentialPreset,
     runFamily,
     sequentialOptions,
+    sequentialOptionsError,
     sequentialPresetError,
     sequentialPresets,
     setAgenda,
@@ -939,6 +956,7 @@ export function createSystemProfilesController(
         setBusyPresetId(undefined);
       }
       setSequentialOptions(undefined);
+      setSequentialOptionsError(undefined);
     },
   };
 }

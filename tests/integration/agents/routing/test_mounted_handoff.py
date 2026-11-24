@@ -8,14 +8,16 @@ from contextlib import contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from threading import Event, Thread
-from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import create_autospec, patch
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
 
 from branespace.app.server.application.local_storage import compose_agent_session_service
 from branespace.app.server.features.agents.agent_sessions.composition import AppAgentSessionEndpoint
+from branespace.app.server.features.agents.agent_sessions.function_tools import (
+    AppFunctionToolWebEndpoint,
+)
 from branespace.app.server.features.agents.agent_sessions.routing import AppRoutingSessionEndpoint
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
 from branespace.surfaces.http.application.asgi import create_asgi_app
@@ -49,12 +51,14 @@ class MountedRoutingHandoffContract:
             command_origin="local.http", authority_scope=scope, idempotency_key="new-session"
         ).session.session_id
         endpoint = AppAgentSessionEndpoint(service=service, worker=None)
+        tools = create_autospec(AppFunctionToolWebEndpoint, instance=True)
+        tools.require_surface.side_effect = lambda **surface: surface
         routing = AppRoutingSessionEndpoint(
             app_home=fixture.home,
             plugin_source_roots=(fixture.root,),
             mounted_runtime=fixture.mounted,
             session_endpoint=endpoint,
-            function_tool_endpoint=SimpleNamespace(require_surface=lambda **surface: surface),
+            function_tool_endpoint=tools,
             execution=service._execution,
         )
         self.addCleanup(routing.close)

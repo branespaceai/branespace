@@ -56,17 +56,22 @@ export function FailureRow(props: {
             onClick={() => props.onCheckRecovery()}
           />
         </Show>
-        <For each={props.failure.actions}>{(action) => (
-          <FailureActionButton label={action.label}
-            icon={actionPresentation(action).icon}
-            description={[actionPresentation(action).description,
+        <For each={props.failure.actions}>{(action) => {
+          if (action.kind === "settings" && action.id === "open_profiles") {
+            return <Button variant="quiet" size="small" disabled={props.unavailable || !action.available}
+              onClick={() => props.onAction(action)}>{action.label}</Button>;
+          }
+          const presentation = actionPresentation(action);
+          return <FailureActionButton label={action.label}
+            icon={presentation.icon}
+            description={[presentation.description,
               !action.available ? action.unavailableReason : null].filter(Boolean).join(" ")}
-            danger={action.kind === "plugin" || action.id === "rebuild_index" || action.id === "clean_unused_index"}
+            danger={presentation.danger}
             disabled={!action.available || props.unavailable ||
               (action.kind === "command" && (props.busy || props.failure.status === "recovering"))}
             onClick={() => action.id === "rebuild_index" ? setConfirmRebuild(action) : props.onAction(action)}
-          />
-        )}</For>
+          />;
+        }}</For>
         <span class="operational-row-actions__divider" aria-hidden="true" />
         <FailureActionButton label="View history" icon="file"
           description="Show this issue's recorded events and recovery attempts."
@@ -118,13 +123,16 @@ function FailureActionButton(props: {
   }</UiTooltip>;
 }
 
-function actionPresentation(action: OperationalAction): { icon: IconName; description: string } {
+function actionPresentation(action: OperationalAction): { icon: IconName; description: string; danger?: boolean } {
   if (action.kind === "settings") return { icon: "sliders", description: "Open settings for this plugin." };
-  if (action.kind === "plugin") return { icon: "stop", description: "Open plugin controls to review disabling this plugin." };
+  if (action.kind === "plugin") {
+    if (action.id === "view_plugin") return { icon: "eye", description: "Show this plugin in Settings → Plugins." };
+    return { icon: "stop", description: "Open plugin controls to review disabling this plugin.", danger: true };
+  }
   switch (action.id) {
     case "retry_indexing": return { icon: "reset", description: "Retry related-item indexing using current permissions." };
-    case "rebuild_index": return { icon: "layers", description: "Review discarding the unfinished index and starting a new build." };
-    case "clean_unused_index": return { icon: "trash", description: "Remove an unused index left by an earlier attempt." };
+    case "rebuild_index": return { icon: "layers", description: "Review discarding the unfinished index and starting a new build.", danger: true };
+    case "clean_unused_index": return { icon: "trash", description: "Remove an unused index left by an earlier attempt.", danger: true };
     case "check_index_cleanup": return { icon: "search", description: "Check whether the previously requested index cleanup finished." };
     case "check_indexing_outcome": return { icon: "search", description: "Check the result of the previous indexing attempt." };
     case "check_request_outcome": return { icon: "search", description: "Check the result of the previous request." };

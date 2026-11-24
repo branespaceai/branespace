@@ -1,11 +1,10 @@
 import { createSignal, onCleanup } from "solid-js";
 
 const PREFERENCE = "branespace.desktop-notifications.v1";
-export type DesktopAlertKind = "approval" | "completed" | "failed" | "cancelled" | "outcome_unknown";
+export type DesktopAlertKind = "approval" | "failed" | "cancelled" | "outcome_unknown";
 export type DesktopNotifications = ReturnType<typeof createDesktopNotifications>;
 const COPY: Record<DesktopAlertKind, string> = {
   approval: "A conversation needs your approval. Open Branespace to review it.",
-  completed: "A conversation turn completed. Open Branespace to view the result.",
   failed: "A conversation turn failed. Open Branespace to inspect its status.",
   cancelled: "A conversation turn was cancelled. Open Branespace to inspect its status.",
   outcome_unknown: "A conversation turn has an uncertain outcome. Open Branespace to review it.",

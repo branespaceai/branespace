@@ -195,7 +195,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         )
         self.assertEqual(next_step["step"], "registration")
         self.assertIsNone(self.inspect())
-        self.complete_sign_in(next_step)
+        self.complete_sign_in(next_step, client_setup_id=ready["client_setup"]["operation_id"])
 
     def test_changed_source_after_sign_in_and_restart_offers_fresh_client_review(self):
         self._register_client_and_sign_in()
@@ -322,8 +322,18 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             expected_source_revision=self.source.revision,
             replace_existing=False,
         )
+        changed = self.setup.select(
+            **self.target,
+            request_id=next_step["request_id"],
+            option_id=next_step["registrations"]["items"][0]["option_id"],
+            allow_refresh=False,
+            expected_client_setup_id=str(uuid4()),
+        )
+        self.assertEqual(changed["step"], "registration")
+        self.assertEqual(changed["request_id"], next_step["request_id"])
         self.complete_sign_in(
             next_step,
+            client_setup_id=ready["client_setup"]["operation_id"],
             client_id=client_id,
             documents=(resource, server),
             include_issuer=False,
@@ -538,6 +548,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
         next_step,
         *,
         client_id="disposable-public-client",
+        client_setup_id=None,
         documents=None,
         include_issuer=True,
         oidc_only=False,
@@ -550,6 +561,7 @@ class OAuthClientSetupTests(OAuthDiscoveryScenario, unittest.TestCase):
             request_id=next_step["request_id"],
             option_id=next_step["registrations"]["items"][0]["option_id"],
             allow_refresh=False,
+            expected_client_setup_id=client_setup_id,
         )
         review = self.setup.select(
             **self.target,

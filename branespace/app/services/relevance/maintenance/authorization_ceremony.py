@@ -10,6 +10,7 @@ from pathlib import Path
 from branespace.app.services.extensions.management.lifecycle.queries import (
     configuration_facts_for_session,
 )
+from branespace.app.services.governance.connections.lifecycle.dtos import ConnectionDefinitionReview
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.extensions.relevance_declarations import RelevanceRouteKind
 from branespace.kernel.domain.governance.permissions import PermissionValidationError
@@ -52,6 +53,7 @@ from .authorization import (
     active_relevance_host_projection_maintenance_grant,
 )
 from .contracts import (
+    RelevanceConnectionReviewNeeded,
     RelevanceEmbeddingPermission,
     RelevanceEmbeddingPermissionNeeded,
     RelevanceHostProjectionMaintenanceUnavailable,
@@ -84,6 +86,7 @@ class RelevanceMaintenanceAuthorizationRouteInspection:
     )
     embedding_permission: RelevanceEmbeddingPermission | None = field(default=None, repr=False)
     settings_review: RelevanceSettingsReview | None = None
+    connection_review: ConnectionDefinitionReview | None = None
 
     def __post_init__(self) -> None:
         if (
@@ -93,6 +96,10 @@ class RelevanceMaintenanceAuthorizationRouteInspection:
         ):
             raise ValueError("relevance maintenance authorization route is invalid")
         if self.state is RelevanceMaintenanceAuthorizationState.UNAVAILABLE:
+            if (self.connection_review is not None) != (
+                self.reason_code == "relevance.maintenance.connection_definition_changed"
+            ):
+                raise ValueError("connection review prerequisite is inconsistent")
             if (self.settings_review is not None) != (
                 self.reason_code == "relevance.maintenance.settings_release_stale"
             ):
@@ -112,7 +119,10 @@ class RelevanceMaintenanceAuthorizationRouteInspection:
             ):
                 raise ValueError("unavailable maintenance authorization is invalid")
             return
-        if self.embedding_permission is not None or self.settings_review is not None:
+        if any(
+            value is not None
+            for value in (self.embedding_permission, self.settings_review, self.connection_review)
+        ):
             raise ValueError("ready maintenance route cannot have a missing prerequisite")
         scope = self.authority_scope
         if (
@@ -263,6 +273,15 @@ class RelevanceMaintenanceAuthorizationCeremony:
                         state=RelevanceMaintenanceAuthorizationState.UNAVAILABLE,
                         reason_code="relevance.maintenance.embedding_permission_needed",
                         embedding_permission=exc.permission,
+                    )
+                )
+            except RelevanceConnectionReviewNeeded as exc:
+                routes.append(
+                    RelevanceMaintenanceAuthorizationRouteInspection(
+                        source_plugin_id=source.source_plugin_id,
+                        state=RelevanceMaintenanceAuthorizationState.UNAVAILABLE,
+                        reason_code="relevance.maintenance.connection_definition_changed",
+                        connection_review=exc.review,
                     )
                 )
             except RelevanceSettingsReviewNeeded as exc:

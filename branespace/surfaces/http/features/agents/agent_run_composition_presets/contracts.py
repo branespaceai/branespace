@@ -81,6 +81,12 @@ class AgentRunCompositionPresetListProjection:
 
 
 class AgentRunCompositionPresetEndpoint(Protocol):
+    def get_reasoning_effort(self, family: str, profile_id: str, revision: str) -> str | None: ...
+
+    def set_reasoning_effort(
+        self, family: str, profile_id: str, revision: str, expected: str | None, effort: str | None
+    ) -> str | None: ...
+
     def list_presets(
         self,
         *,

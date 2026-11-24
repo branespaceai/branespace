@@ -3,8 +3,10 @@
 from dataclasses import dataclass
 from threading import RLock
 from time import monotonic
+from typing import NamedTuple
 from uuid import uuid4
 
+from branespace.app.services.agents.routing.inspection import RouterBindingUnavailable
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyReservationState,
 )
@@ -35,6 +37,28 @@ class RoutingReview:
     deadline: float
 
 
+class _RoutingAccess(NamedTuple):
+    requests: tuple
+    states: tuple
+    destinations: tuple
+    configurations: tuple
+    request_profiles: tuple
+
+
+def _read_current_access(profiles, record):
+    binding = profiles.binding(record.document.router_provider_id)
+    with profiles.read() as session:
+        binding.require_runtime_current(profiles.home, profiles.roots, storage_session=session)
+        if profiles.get(record.profile_id, session=session) != record:
+            raise RoutingProfileConflict("routing_profile_revision_changed")
+        binding.require_session_current(session)
+        requests, configurations, destinations, request_profiles = routing_review_requirements(
+            record, binding, session
+        )
+        states = routing_grant_states(session.scoped_permissions, requests)
+    return _RoutingAccess(requests, states, destinations, configurations, request_profiles)
+
+
 class RoutingProfileReviews:
     def __init__(self, profiles, *, require_presenter, clock=monotonic):
         self._profiles, self._presenter, self._clock = profiles, require_presenter, clock
@@ -45,17 +69,7 @@ class RoutingProfileReviews:
         record = self._profiles.get(profile_id)
         if record.revision != expected_revision:
             raise RoutingProfileConflict("routing_profile_revision_changed")
-        binding = self._profiles.binding(record.document.router_provider_id)
-        with self._profiles.read() as session:
-            binding.require_runtime_current(self._profiles.home, self._profiles.roots,
-                                            storage_session=session)
-            if self._profiles.get(profile_id, session=session) != record:
-                raise RoutingProfileConflict("routing_profile_revision_changed")
-            binding.require_session_current(session)
-            requests, configurations, destinations, request_profiles = routing_review_requirements(
-                record, binding, session
-            )
-            states = routing_grant_states(session.scoped_permissions, requests)
+        access = _read_current_access(self._profiles, record)
         self._presenter(mutation=False, **surface)
         with self._lock:
             self._expire()
@@ -64,11 +78,11 @@ class RoutingProfileReviews:
             review = RoutingReview(
                 str(uuid4()),
                 record,
-                requests,
-                states,
-                tuple(destinations),
-                configurations,
-                request_profiles,
+                access.requests,
+                access.states,
+                access.destinations,
+                access.configurations,
+                access.request_profiles,
                 surface["presenter_session_id"],
                 self._clock() + 60,
             )
@@ -205,6 +219,31 @@ class RoutingProfileReviews:
         with self._lock:
             self._closed = True
             self._reviews.clear()
+
+
+def routing_profile_availability(profiles, record):
+    """Inspect the saved routing configuration and its grants without preparing consent."""
+    with profiles.read() as session:
+        if profiles.get(record.profile_id, session=session) != record:
+            raise RoutingProfileConflict("routing_profile_revision_changed")
+        # A changed destination can be repaired even when the router cannot be loaded.
+        try:
+            resolve_routing_candidates(record.document.candidates, session=session)
+        except RoutingProfileConflict:
+            return "configuration_changed"
+    try:
+        access = _read_current_access(profiles, record)
+    except RouterBindingUnavailable:
+        return "unavailable"
+    except RoutingProfileConflict as exc:
+        if exc.args == ("routing_profile_router_changed",):
+            return "configuration_changed"
+        raise
+    if any(target is None for _, target in access.destinations):
+        return "configuration_changed"
+    if any(grant is None or grant.status.value != "active" for grant, _ in access.states):
+        return "needs_permission"
+    return "available"
 
 
 def routing_review_requirements(record, binding, session):

@@ -19,6 +19,16 @@ class FunctionToolGrantReviewQuery(BaseModel):
     delegation_lifetime_seconds: int = Field(ge=1, le=MAX_EXACT_INTEGER)
 
 
+class FunctionToolAccessStatusResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, from_attributes=True)
+    preset_id: PresetId
+    preset_revision: PresetRevision
+    presenter_session_id: OpaqueId
+    computer_allowance: int = Field(ge=1, le=MAX_EXACT_INTEGER)
+    delegation_lifetime_seconds: int = Field(ge=1, le=MAX_EXACT_INTEGER)
+    pending_permissions: int = Field(ge=0, le=72)
+
+
 class FunctionToolAuthorizeAllRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     grant_requirements_snapshot_id: OpaqueId

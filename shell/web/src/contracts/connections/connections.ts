@@ -75,6 +75,7 @@ export interface ConnectionOperations extends Partial<OAuthConnectionOperations>
     readonly displayName: string;
     readonly settings: Readonly<Record<string, JsonValue>>;
     readonly secretRefs: Readonly<Record<string, string>>;
+    readonly definitionReview?: { savedDigest: string; currentDigest: string; updatedAt: string };
     readonly signal?: AbortSignal;
   }): Promise<ConnectionRecord>;
 

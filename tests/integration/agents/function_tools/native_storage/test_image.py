@@ -129,8 +129,9 @@ def handler(request, context):
             worker = worker.replace(
                 "    return",
                 "    base = context.seal_base_blocks(tuple(request['goal']))\n"
+                "    image = context.settled_result_context(role='image_generation', operation_ordinal=1)\n"
                 "    context.invoke_bound_tool_model_inference(\n"
-                "        layout=(*context.conversation_history_handles, *base), "
+                "        layout=(*context.conversation_history_handles, *base, *image), "
                 "generation={}, transcript=None)\n"
                 "    return",
                 1,
@@ -235,6 +236,12 @@ def handler(request, context):
 
     def test_model_after_image_retains_both_move_proofs_and_one_published_image(self):
         self.assert_published(execute_function_tool_cli_turn(self.consume()), model=True)
+        request = self.source.requests()[0]
+        self.assertEqual(request["tool_exchange"], [])
+        _, result = json.loads(request["input"][-1]["text"])["tool_exchange"]
+        self.assertEqual(result["tool_alias"], "image_generation")
+        self.assertEqual(result["result"]["artifact"]["display_name"], "generated.png")
+        self.assertNotIn("data_base64", request["input"][-1]["text"])
 
     def assert_unpublished(self, turn, state):
         self.assertIs(turn.state, state)

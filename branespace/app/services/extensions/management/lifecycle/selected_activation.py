@@ -16,10 +16,6 @@ from branespace.app.services.governance.authorizations.registration.plugins impo
 )
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.domain_records.storage import RecordSchemaUnavailable
-from branespace.kernel.domain.extensions.plugins import (
-    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-)
 from branespace.kernel.ports.external_authorizations.registrations import (
     RegistrationPersistenceUnavailable,
     RegistrationPublicationConflict,
@@ -28,6 +24,9 @@ from branespace.kernel.services.extensions.plugins.activation import (
     PluginActivationService,
     activation_candidate_for,
     preflight_record_for,
+)
+from branespace.kernel.services.extensions.plugins.activation_current import (
+    ACTIVATION_HISTORY_EVENT_TYPES,
 )
 from branespace.kernel.services.extensions.plugins.activation_preflight import (
     build_activation_preflight_report,
@@ -108,10 +107,7 @@ def activate_selected_plugin(
             activation_candidates=candidates,
             source_conflicts=discovery.conflicts,
             read_existing_activation_events=lambda: session.events.list_events_by_type(
-                event_types=(
-                    PLUGIN_ACTIVATION_SUCCEEDED_EVENT_TYPE,
-                    PLUGIN_ACTIVATION_FAILED_EVENT_TYPE,
-                )
+                event_types=ACTIVATION_HISTORY_EVENT_TYPES
             ),
             actor_id=actor_id,
             runtime_artifact_phase_result=phase,

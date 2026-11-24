@@ -91,7 +91,9 @@ def saved_catalog_facts(owner, *, revision, snapshot_id, readiness_revision, sel
         latest = observations.retained_in_session(storage, key(None), dependency="catalog")
         if type(latest) is SavedCatalogFacts and latest.lineage[1] == readiness_revision:
             return latest
-    return observations.read_in_session(storage, key(readiness_revision), read, dependency="catalog", skip_result=None)
+    return observations.read_in_session(
+        storage, key(readiness_revision), read, dependency="catalog", skip_result=None, allow_snapshot_result=True,
+    )
 
 
 def checked_selection(owner, read, *, expected, generation, storage, observations, published_inputs):
@@ -115,7 +117,7 @@ def checked_selection(owner, read, *, expected, generation, storage, observation
     # The sealed selection can be reachable from a callback. Its actual values,
     # not object identity or an unchecked digest property, form the private key.
     key = ("catalog.selection", id(owner), id(generation), _selection_value(expected))
-    return observations.read_in_session(storage, key, check, dependency="catalog")
+    return observations.read_in_session(storage, key, check, dependency="catalog", allow_snapshot_result=True)
 
 
 def _selection_value(selection):
@@ -171,7 +173,7 @@ def saved_preparation(owner, *, saved, record, snapshot_id, generation, storage,
     result = observations.read_in_session(storage, (
         "catalog.preparation", id(owner), id(generation), snapshot_id,
         record["authority_scope"]["remote_source_id"], record["connection_id"], saved.payload["option_id"],
-    ), read, dependency="catalog")
+    ), read, dependency="catalog", allow_snapshot_result=True)
     if not materialized:
         current = namespace.consume(home=owner._authority._home, roots=owner._authority._roots,
             mounted=owner._mounted, selected=(result[2][0].owner.plugin_id,), strict=True)
@@ -209,7 +211,7 @@ def catalog_participants(owner, selection, generation, *, storage, scope, observ
 
         result = observations.read_in_session(storage,
             ("catalog.participants", id(owner), id(generation), _selection_value(selection)), read,
-            dependency="catalog")
+            dependency="catalog", allow_snapshot_result=True)
         if not materialized:
             current = namespace.consume(home=owner._home, roots=owner._roots,
                 mounted=owner._mounted, selected=(result[0].owner.plugin_id,), strict=True)

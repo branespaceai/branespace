@@ -1,29 +1,10 @@
-import type { AgentRunAuthorityGrantKind, AgentSessionExecutionProfile, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ModelOnlyRunAuthorityInput, ModelOption, ProviderAccountModel } from "../../../contracts/agents/agentic";
+import type { AgentRunAuthorityGrantKind, AgentSessionExecutionProfile, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ModelOnlyRunAuthorityInput, ProviderAccountModel } from "../../../contracts/agents/agentic";
 import type { SequentialCompositionPreset, SequentialCompositionPresetV2, SequentialCompositionPresetV3, SequentialCompositionPresetV4, SequentialCompositionPresetV5 } from "../../../contracts/onboarding/onboarding";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
 import { clearNode, element } from "../workspace/view";
 import type { WorkspaceElements } from "../workspace/view";
 
-
-export function renderModelPending(
-  elements: WorkspaceElements,
-  _savedModelId: string,
-): void {
-  delete elements.modelMessage.dataset.visible;
-  elements.modelMessage.textContent = "Checking saved model…";
-  elements.modelMessage.hidden = true;
-}
-
-export function renderModelCatalog(
-  elements: WorkspaceElements,
-  _options: readonly ModelOption[],
-  _savedModelId: string,
-): void {
-  delete elements.modelMessage.dataset.visible;
-  elements.modelMessage.textContent = "";
-  elements.modelMessage.hidden = true;
-}
 
 export function renderProviderAccountCatalog(
   elements: WorkspaceElements,
@@ -32,32 +13,22 @@ export function renderProviderAccountCatalog(
 ): string | undefined {
   const savedModel = models.find((model) => model.modelId === savedModelId);
   if (savedModel === undefined || savedModel.classification === "account_available") {
-    elements.modelMessage.textContent =
-      "This profile’s saved model is unavailable for this account. " +
-      "Choose another profile or edit it in Settings → Profiles.";
-    elements.modelMessage.dataset.visible = "true";
-    elements.modelMessage.hidden = false;
+    elements.profileLoadNotice.showProfileIssue(
+      "Saved model unavailable",
+      savedModel
+        ? "Your provider lists this model. Its compatibility with this profile is unconfirmed."
+        : "The saved model is missing from your provider’s model list for this account.",
+    );
     return undefined;
   }
-  delete elements.modelMessage.dataset.visible;
-  elements.modelMessage.textContent = "";
-  elements.modelMessage.hidden = true;
   return savedModelId;
-}
-
-export function renderModelFallback(
-  elements: WorkspaceElements,
-  _savedModelId: string,
-): void {
-  delete elements.modelMessage.dataset.visible;
-  elements.modelMessage.textContent = "";
-  elements.modelMessage.hidden = true;
 }
 
 export function renderAuthorityPending(
   elements: WorkspaceElements,
   message: string,
 ): void {
+  elements.profileLoadNotice.clearProfileIssue();
   renderAuthorizationCopy(elements);
   elements.runDetailsSummary.textContent = "Authorization pending";
   renderAuthorityDormant(elements);
@@ -144,6 +115,7 @@ export function renderAuthorityError(
   elements: WorkspaceElements,
   message: string,
 ): void {
+  elements.profileLoadNotice.clearProfileIssue();
   placeAuthorityInPrompt(elements, false);
   elements.authorityHeading.textContent = "Authorization unavailable";
   elements.authorityGuidance.textContent =
@@ -169,31 +141,11 @@ export function authorityInspectionRequiresProfileRepair(
 export function renderAuthorityProfileRepairRequired(
   elements: WorkspaceElements,
 ): void {
-  placeAuthorityInPrompt(elements, false);
-  elements.authorityHeading.textContent = "Run profile needs repair";
-  elements.authorityStatus.textContent =
-    "This exact run profile could not be prepared from its current plugin and runtime bindings.";
-  elements.authorityGuidance.textContent =
-    "Open System → Profiles, edit this profile, choose the intended current bindings, then save it. Saving does not grant authorization or start a run.";
-  elements.runDetailsSummary.textContent = "Run profile repair required";
-  elements.runDetails.hidden = false;
-  elements.runDetails.open = true;
-  elements.authorize.hidden = true;
-  elements.revoke.hidden = true;
-}
-
-export function renderProfileUnavailable(
-  elements: WorkspaceElements,
-  message: string,
-): void {
-  placeAuthorityInPrompt(elements, false);
-  elements.runDetailsSummary.textContent = "Profile unavailable";
-  elements.runDetails.hidden = false;
-  elements.runDetails.open = true;
-  elements.authorityHeading.textContent = "Run profile unavailable";
-  elements.authorityStatus.textContent = message;
-  elements.authorityGuidance.textContent =
-    "This is a profile-binding problem, not an authorization decision. Review this profile in System → Profiles or choose another available profile.";
+  renderAuthorityDormant(elements);
+  elements.profileLoadNotice.showProfileIssue(
+    "Run profile needs repair",
+    "Check the agent, model and tools saved in this profile, then save your changes.",
+  );
   elements.authorize.hidden = true;
   elements.revoke.hidden = true;
 }

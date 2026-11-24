@@ -28,3 +28,20 @@
     .profile-agenda-toolbar__primary > .br-field { flex-basis: 100%; }
   }
 }
+
+@layer br.layout {
+  .profile-tool-row { border-top: 1px solid var(--br-border); }
+  .profile-tool-row__header { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; gap: 12px; align-items: center; padding-block: 14px; }
+  .profile-tool-row__header > .br-icon { color: var(--br-text-muted); }
+  .profile-tool-row__header h3 { margin: 0; font-size: 1rem; }
+  .profile-tool-row__summary { display: block; color: var(--br-text-muted); font-size: .875rem; overflow-wrap: anywhere; }
+  .profile-tool-row__body:not([hidden]) { display: grid; gap: 10px; padding: 0 0 18px 36px; }
+  .profile-tool-row__body p { margin: 0; }
+  .profile-tool-row__decision { display: grid; gap: 8px; }
+  .profile-tool-row__actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+  @media (max-width: 480px) {
+    .profile-tool-row__header { grid-template-columns: minmax(0, 1fr) auto; }
+    .profile-tool-row__header > .br-icon { display: none; }
+    .profile-tool-row__body:not([hidden]) { padding-inline-start: 0; }
+  }
+}

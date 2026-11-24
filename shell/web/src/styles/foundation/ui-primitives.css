@@ -196,7 +196,7 @@
   }
 }
 
-.system-action.ui-async-button {
+.ui-async-button {
   position: relative;
   /* Reserve the spinner's space so waiting never changes the button's size. */
   padding-inline: calc(16px + 1em);

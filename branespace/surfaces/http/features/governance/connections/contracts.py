@@ -100,6 +100,7 @@ class ConnectionCommand(Protocol):
         display_name: str,
         settings: Mapping[str, Any],
         secret_refs: Mapping[str, str],
+        definition_review: Mapping[str, str] | None = None,
     ) -> ConnectionCommandProjection: ...
 
     def disable(

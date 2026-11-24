@@ -48,6 +48,22 @@ def inspect_relevance_setup(service, updated, edges, plugins, session_id, turn_i
                 observed.add(source_id)
                 label = plugins[source_id].name if source_id in plugins else source_id
                 state, reason = _state(route.state.value)
+                if route.connection_review is not None:
+                    review = route.connection_review
+                    rows.append(
+                        item(
+                            "connection",
+                            review.connection_id,
+                            review.display_name,
+                            "connection_review",
+                            {review.declaring_plugin_id},
+                            reason="indexing_connection_definition_changed",
+                            plugin_id=review.declaring_plugin_id,
+                            connection_id=review.connection_id,
+                            connection_type_id=review.connection_type_id,
+                        )
+                    )
+                    continue
                 if route.settings_review is not None:
                     review = route.settings_review
                     rows.append(

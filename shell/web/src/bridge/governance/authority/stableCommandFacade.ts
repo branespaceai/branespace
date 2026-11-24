@@ -36,6 +36,7 @@ export function createCommandFacade(
     "installPlugin",
     "enablePlugin",
     "disablePlugin",
+    "uninstallPlugin",
     "activatePlugin",
   ] as const;
   const facade = createOperationFacade(
@@ -47,6 +48,7 @@ export function createCommandFacade(
     ["installPlugin", "install"],
     ["enablePlugin", "enable"],
     ["disablePlugin", "disable"],
+    ["uninstallPlugin", "uninstall"],
     ["activatePlugin", "activate"],
   ] as const) {
     Object.defineProperty(facade, key, {

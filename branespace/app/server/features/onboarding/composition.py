@@ -117,7 +117,9 @@ class AppOnboardingReader:
     def runtime_setup_cancel(self, **request):
         return self._runtime_setup.cancel(**request)
 
-    def query_native_tool_options(self, *, cursor=None) -> NativeToolCandidatePageProjection:
+    def query_native_tool_options(
+        self, *, cursor=None, include_evidence=False, selections=()
+    ) -> NativeToolCandidatePageProjection:
         from branespace.app.services.agents.tools.native.discovery import (
             discover_native_tool_options,
         )
@@ -131,6 +133,8 @@ class AppOnboardingReader:
             source_roots=self._plugin_source_roots,
             mounted_runtime=self._mounted_runtime,
             cursor=cursor,
+            include_evidence=include_evidence and not selections,
+            selections=selections,
         )
         return NativeToolCandidatePageProjection(
             options=tuple(NativeToolCandidateProjection(**asdict(item)) for item in page.options),

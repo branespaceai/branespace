@@ -45,6 +45,7 @@ ROUTING_HOLD_DETAILS = frozenset({
     "routing_catalog_tools_changed", "routing_catalog_authorization_required",
     "routing_catalog_unavailable", "routing_catalog_preparation_expired",
     "routing_target_authorization_required", "routing_target_authorization_unavailable",
+    "routing_target_files_unsupported", "routing_target_file_required",
     "routing_classifier_max_output_tokens",
 })
 

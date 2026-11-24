@@ -188,7 +188,7 @@ describe("durable browser-binding key custody", () => {
     ).not.toThrow();
   });
 
-  test("persists and reads back an exact absent-source lifecycle subject", async () => {
+  test.each(["enable", "uninstall"] as const)("persists and reads back an absent-source %s subject", async (operation) => {
     const binding = await activeBinding();
     const durable = managedRuntimeDatabase(binding, undefined);
     vi.stubGlobal("indexedDB", {
@@ -201,7 +201,7 @@ describe("durable browser-binding key custody", () => {
       SUPERVISOR_LIFETIME_ID,
       RUNTIME_GENERATION_ID,
       {
-        operation: "enable",
+        operation,
         pluginId: "ai.branespace.example",
         sourceDiscovered: false,
         sourceVersion: null,
@@ -216,7 +216,7 @@ describe("durable browser-binding key custody", () => {
 
     expect(durable.slot()).toMatchObject({
       hold_id: holdId,
-      operation: "enable",
+      operation,
       source_discovered: false,
       source_version: null,
       source_manifest_digest: null,
@@ -234,7 +234,7 @@ describe("durable browser-binding key custody", () => {
       hold: {
         holdId,
         subject: {
-          operation: "enable",
+          operation,
           sourceDiscovered: false,
           sourceVersion: null,
           sourceManifestDigest: null,

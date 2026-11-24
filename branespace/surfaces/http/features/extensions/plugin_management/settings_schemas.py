@@ -21,6 +21,7 @@ class PluginSettingsReplaceRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
 
     expected_revision: str | None = Field(min_length=1, max_length=255)
+    expected_manifest_digest: str | None = Field(default=None, pattern=r"^sha256:[0-9a-f]{64}$")
     settings: dict[str, Any]
 
 

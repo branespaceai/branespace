@@ -2,6 +2,8 @@
 
 import asyncio
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from branespace.app.server.features.agents.agent_runs.composition import (
@@ -12,24 +14,17 @@ from branespace.app.server.features.agents.agent_sessions import AgentSessionWor
 from branespace.kernel.domain.model_context.persistence import CONTEXT_GENERATION_PUBLISHED
 from tests.integration.substrate.persistence import test_conversation_storage as native
 from tests.integration.substrate.persistence import test_runtime_storage as runtime_fixture
+from tests.integration.substrate.restore.oracle.fixture import OracleRestoreFixture
 from tests.support.agents.sequential.selected_runtime import (
     SelectedStandardAgentFixture,
     _ExecutionModel,
 )
 
 
-class FirstPartyBasicContextTests(SelectedStandardAgentFixture, unittest.TestCase):
-    reopen = native.SQLiteConversationStorageTests.reopen
-
-    def setUp(self):
-        from branespace.app.runtime.storage.selection import select_core_storage
-
-        runtime_fixture.SQLiteRuntimeStorageTests.setUp(self)
-        selected = select_core_storage(self.home)
-        self.addCleanup(selected.close)
-        self.provider = selected.conversation_storage()
-
-    def run_conversation(self, *, summary_stop_reason="stop", context_window=32768, outputs=None):
+class BasicConversationFixture(SelectedStandardAgentFixture):
+    def run_conversation(
+        self, *, summary_stop_reason="stop", context_window=32768, outputs=None, prompt="Hello."
+    ):
         model = _ExecutionModel()
         self.prepare_case(model=model)
         model.server.basic_inference = True
@@ -93,7 +88,7 @@ class FirstPartyBasicContextTests(SelectedStandardAgentFixture, unittest.TestCas
                         preset_id=self.basic.preset_id,
                         preset_revision=self.basic.revision,
                         model_id=None,
-                        text_blocks=("Hello.",),
+                        text_blocks=(prompt,),
                         command_origin="local.http",
                         authority_scope=self.authority,
                         idempotency_key=str(uuid4()),
@@ -128,6 +123,18 @@ class FirstPartyBasicContextTests(SelectedStandardAgentFixture, unittest.TestCas
         self.assertEqual(original.output_text_blocks, (outputs[0],))
         return model, turns
 
+
+class FirstPartyBasicContextTests(BasicConversationFixture, unittest.TestCase):
+    reopen = native.SQLiteConversationStorageTests.reopen
+
+    def setUp(self):
+        from branespace.app.runtime.storage.selection import select_core_storage
+
+        runtime_fixture.SQLiteRuntimeStorageTests.setUp(self)
+        selected = select_core_storage(self.home)
+        self.addCleanup(selected.close)
+        self.provider = selected.conversation_storage()
+
     def test_onboarded_basic_compacts_without_changing_original_messages(self):
         model, turns = self.run_conversation()
         self.assertGreater(model.server.summary_calls, 0)
@@ -148,3 +155,15 @@ class FirstPartyBasicContextTests(SelectedStandardAgentFixture, unittest.TestCas
                 event_types=(CONTEXT_GENERATION_PUBLISHED,)
             )
         self.assertEqual(len(published), 1, "only the first turn may publish a generation")
+
+
+class OracleBasicReplyTests(BasicConversationFixture, OracleRestoreFixture):
+    def setUp(self):
+        super().setUp()
+        self.home = Path(self.enterContext(TemporaryDirectory()))
+        self.provider = OracleRestoreFixture.provider(self)
+
+    def test_direct_greeting_publishes_one_reply_without_a_queued_input(self):
+        model, turns = self.run_conversation(prompt="hi", outputs=("Hello!",))
+        self.assertIsNotNone(turns[0].output_message_id)
+        self.assertEqual(model.server.calls, ["/api/generate"])

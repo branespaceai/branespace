@@ -433,9 +433,52 @@ class OperationalStatusTests(unittest.TestCase):
         command = next(action for action in row["actions"] if action["kind"] == "command")
         self.assertFalse(command["available"])
         self.assertIn("current runtime", command["unavailable_reason"])
-        self.assertEqual(
-            {action["kind"] for action in row["actions"]}, {"command", "settings", "plugin"}
+        self.assertEqual([action["id"] for action in row["actions"]], ["retry_indexing", "view_plugin"])
+
+    def test_navigation_follows_current_plugin_state_without_changing_the_image_failure(self):
+        failure = self.observe(replace(
+            self.observation, operation="image.generate", diagnostic_code="resource_unavailable",
+            actions=(),
+        ))
+        endpoint = self.endpoint()
+        client = self.enterContext(_client(endpoint))
+        plugin_id = self.observation.plugin_id
+        lifecycle = SQLitePluginLifecycleStore(self.connection)
+
+        def check(expected_actions, detail=None):
+            response = client.get(STATUS, headers=AUTHORIZATION)
+            self.assertEqual(response.status_code, 200, response.text)
+            [row] = response.json()["failures"]
+            self.assertEqual(row["id"], failure.failure_id)
+            self.assertEqual(row["revision"], failure.revision)
+            self.assertEqual(row["plugin_id"], plugin_id)
+            self.assertEqual(row["status"], "unresolved")
+            self.assertIn("The selected resource is unavailable.", row["detail"])
+            if detail is not None:
+                self.assertIn(detail, row["detail"])
+            self.assertEqual([(a["label"], a["kind"]) for a in row["actions"]], expected_actions)
+            self.assertTrue(all(a["available"] for a in row["actions"]))
+
+        view_plugin = [("View plugin", "plugin")]
+        check([], "no longer installed")
+        lifecycle.install(
+            plugin_id=plugin_id, name="Example", version="1.0.0",
+            source_root="/fixture", manifest_path="/fixture/plugin.json",
         )
+        check(view_plugin, "has not been enabled")
+        lifecycle.update_state(plugin_id=plugin_id, state=PluginLifecycleState.ENABLED)
+        check(view_plugin, "current runtime")
+        endpoint.mounted = SimpleNamespace(loading_result=SimpleNamespace(
+            active_capabilities=SimpleNamespace(has_plugin=lambda candidate: candidate == plugin_id),
+            _publication_metadata=SimpleNamespace(history=endpoint._history),
+        ))
+        check([("Open settings", "settings"), ("Disable plugin…", "plugin")])
+        endpoint.mounted.loading_result._publication_metadata.history = None
+        check(view_plugin, "current runtime")
+        endpoint.mounted.loading_result._publication_metadata.history = endpoint._history
+        lifecycle.update_state(plugin_id=plugin_id, state=PluginLifecycleState.DISABLED)
+        check(view_plugin, "currently disabled")
+        self.assertEqual(len(endpoint.history(failure_id=failure.failure_id)["items"]), 1)
 
     def test_history_pages_keep_failed_recovery_and_final_resolution(self):
         failure = self.observe()

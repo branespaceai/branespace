@@ -35,12 +35,13 @@ function mount(current = operations()) {
   const host = document.createElement("div");
   document.body.append(host);
   const navigate = vi.fn();
+  const openProfiles = vi.fn();
   const [authority, setAuthority] = createSignal<OperationalFailureOperations | undefined>(current);
-  disposers.push(render(() => <OperationalStatus operations={authority()} onOpenPlugin={navigate}>
+  disposers.push(render(() => <OperationalStatus operations={authority()} onOpenPlugin={navigate} onOpenProfiles={openProfiles}>
     {(status) => <button aria-label={`Operational status: ${status.label}`} data-attention-count={status.attentionCount}
       data-unresolved-count={status.issueCount} onClick={status.open}>Open status</button>}
   </OperationalStatus>, host));
-  return { host: document.body, current, navigate, setAuthority };
+  return { host: document.body, current, navigate, openProfiles, setAuthority };
 }
 
 function button(host: ParentNode, label: string): HTMLButtonElement {
@@ -193,6 +194,23 @@ describe("global operational status", () => {
     expect(historyDialog(host)).toBeNull();
   });
 
+  test("names the checked model and opens profiles without issuing another check", async () => {
+    const check = { ...failure, title: "Image generation compatibility check", scopeLabel: "Model fixture-image",
+      actions: [{ id: "open_profiles", kind: "settings", label: "Open profiles", available: true, unavailableReason: null }] } as const;
+    const current = operations(snapshot([check]));
+    const { host, navigate, openProfiles } = mount(current);
+    await ready(host);
+    const row = host.querySelector("[data-operational-failure]")!;
+    expect(row.textContent).toContain(check.scopeLabel);
+    button(row, "View history").click();
+    await vi.waitFor(() => expect(historyDialog(host)?.textContent).toContain(check.scopeLabel));
+    button(historyDialog(host)!, "Close history").click();
+    button(row, "Open profiles").click();
+    await vi.waitFor(() => expect(openProfiles).toHaveBeenCalledOnce());
+    expect(navigate).not.toHaveBeenCalled();
+    expect(current.requestOperationalRecovery).not.toHaveBeenCalled();
+  });
+
   test("copies the history shown as plain text and says when the clipboard refuses", async () => {
     const writeText = vi.fn<(text: string) => Promise<void>>().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
@@ -202,7 +220,7 @@ describe("global operational status", () => {
     await vi.waitFor(() => expect(button(host, "Copy history").disabled).toBe(false));
     button(host, "Copy history").click();
     await vi.waitFor(() => expect(historyDialog(host)?.querySelector('[role="status"]')?.textContent).toBe("History copied."));
-    expect(writeText).toHaveBeenCalledExactlyOnceWith(`${failure.title}\n${failure.pluginId} · ${failure.operation}\n\n2026-09-17T08:00:00Z  Indexing could not start.`);
+    expect(writeText).toHaveBeenCalledExactlyOnceWith(`${failure.title}\n${failure.scopeLabel}\n${failure.pluginId} · ${failure.operation}\n\n2026-09-17T08:00:00Z  Indexing could not start.`);
     writeText.mockRejectedValueOnce(new Error("synthetic private browser failure"));
     button(host, "Copy history").click();
     await vi.waitFor(() => expect(historyDialog(host)?.textContent).toContain("Could not copy."));

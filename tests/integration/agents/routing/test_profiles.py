@@ -20,7 +20,10 @@ from branespace.app.services.agents.routing_profiles.errors import (
     RoutingProfileConflict,
     RoutingProfileUnavailable,
 )
-from branespace.app.services.agents.routing_profiles.reviews import RoutingProfileReviews
+from branespace.app.services.agents.routing_profiles.reviews import (
+    RoutingProfileReviews,
+    routing_profile_availability,
+)
 from branespace.app.services.agents.routing_profiles.service import RoutingProfiles
 from branespace.app.services.extensions.management.update_setup.contracts import item
 from branespace.app.services.extensions.management.update_setup.permission_contracts import (
@@ -343,6 +346,9 @@ class RoutingProfilesTests(unittest.TestCase):
         self.binding = SimpleNamespace(
             **(vars(self.binding) | {"runtime_artifact_revision": "sha256:" + "3" * 64})
         )
+        self.assertEqual(
+            routing_profile_availability(self.profiles, record), "configuration_changed"
+        )
         with self.assertRaises(RoutingProfileConflict):
             self.review(record)
 
@@ -424,6 +430,9 @@ class RoutingProfilesTests(unittest.TestCase):
                 transactions=SQLiteUnitOfWork(database),
             )
             grants.revoke(**asdict(request.grant), actor_id="fixture")
+            self.assertEqual(
+                routing_profile_availability(self.profiles, record), "needs_permission"
+            )
             grants.grant_many(requests=(request,), actor_id="fixture")
         with self.assertRaises(RoutingProfileConflict):
             self.authorize(record, current, "aba")
@@ -561,6 +570,27 @@ class RoutingProfilesTests(unittest.TestCase):
             )
             self.assertEqual(reviewed.status_code, 200, reviewed.text)
             self.assertEqual(len(reviewed.json()["requirements"]), 2)
+
+            def availability():
+                result = client.get(
+                    path + "/availability",
+                    headers=headers,
+                    params={"expected_revision": record["revision"]},
+                )
+                self.assertEqual(result.status_code, 200, result.text)
+                self.assertIn("no-store", result.headers["Cache-Control"])
+                return result.json()
+
+            coordinates = {"profile_id": record["profile_id"], "revision": record["revision"]}
+            self.assertEqual(client.get(path + "/availability", headers=headers).status_code, 422)
+            stale = client.get(
+                path + "/availability",
+                headers=headers,
+                params={"expected_revision": "rev_" + "0" * 32},
+            )
+            self.assertEqual(stale.status_code, 409)
+            self.assertEqual(stale.json()["detail"], {"code": "routing_profile_revision_changed"})
+            self.assertEqual(availability(), coordinates | {"state": "needs_permission"})
             granted = client.post(
                 path + "/authorize",
                 headers=headers,
@@ -572,6 +602,7 @@ class RoutingProfilesTests(unittest.TestCase):
             )
             self.assertEqual(granted.status_code, 200, granted.text)
             self.assertTrue(granted.json()["authorized"])
+            self.assertEqual(availability(), coordinates | {"state": "available"})
             deleted = client.request(
                 "DELETE",
                 path,
@@ -706,6 +737,9 @@ class RoutingProfilesTests(unittest.TestCase):
             )
         review = self.review(record)
         self.assertEqual(review.destinations, ((self.candidate, None),))
+        self.assertEqual(
+            routing_profile_availability(self.profiles, record), "configuration_changed"
+        )
         with self.assertRaises(RoutingProfileConflict):
             self.authorize(record, review)
 
@@ -717,7 +751,9 @@ class RoutingProfileDisconnectTests(unittest.IsolatedAsyncioTestCase):
         from branespace.surfaces.http.application.services import HttpServices
         from tests.support.http.fakes import FakeAuthorityVerifier, StaticStatusService
 
-        self.endpoint = Mock(spec=("require_surface", "list_profiles", "choices", "get", "review"))
+        self.endpoint = Mock(
+            spec=("require_surface", "list_profiles", "choices", "get", "review", "availability")
+        )
         self.endpoint.list_profiles.return_value = {
             "profiles": [],
             "limit": 50,
@@ -787,6 +823,7 @@ class RoutingProfileDisconnectTests(unittest.IsolatedAsyncioTestCase):
                 (base + "/choices", b""),
                 (profile, b""),
                 (profile + "/review", b"expected_revision=rev_" + b"2" * 32),
+                (profile + "/availability", b"expected_revision=rev_" + b"2" * 32),
             ):
                 with self.subTest(path=path):
                     status, headers, body = await self.request(path, disconnected=True, query=query)
@@ -795,8 +832,8 @@ class RoutingProfileDisconnectTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(
                         body, {"detail": "Request disconnected before validation completed."}
                     )
-            self.assertEqual(self.endpoint.require_surface.call_count, 4)
-            for name in ("list_profiles", "choices", "get", "review"):
+            self.assertEqual(self.endpoint.require_surface.call_count, 5)
+            for name in ("list_profiles", "choices", "get", "review", "availability"):
                 getattr(self.endpoint, name).assert_not_called()
             status, _, body = await self.request(base)
             self.assertEqual(status, 200)

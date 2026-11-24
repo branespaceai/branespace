@@ -54,7 +54,7 @@ export function FailureHistory(props: { failure: OperationalFailure; operations:
 
   return (
     <DialogWindow class="operational-history-dialog" bodyClass="operational-history-dialog__body" size="small"
-      title="Issue history" description={props.failure.title} closeLabel="Close history" onClose={props.onClose}
+      title="Issue history" description={`${props.failure.title} · ${props.failure.scopeLabel}`} closeLabel="Close history" onClose={props.onClose}
       headerActions={<UiTooltip label={copyState() === "copied" ? "Copied to clipboard" : partial() ? "Copy this page to clipboard" : "Copy history to clipboard"}>{id =>
         <Button variant="quiet" class="br-icon-button" aria-label="Copy history" aria-describedby={id}
           disabled={!page()?.items.length} onClick={() => void copy()}><Icon name={copyState() === "copied" ? "check" : "copy"} /></Button>
@@ -95,7 +95,7 @@ export function formatObservationTime(value: string): string {
 }
 
 function historyText(failure: OperationalFailure, page: OperationalHistoryPage, partial: boolean): string {
-  return [failure.title, `${failure.pluginId} · ${failure.operation}`, "",
+  return [failure.title, failure.scopeLabel, `${failure.pluginId} · ${failure.operation}`, "",
     ...page.items.map(item => `${item.timestamp}  ${item.detail}`),
     ...(partial ? ["", "This is one page of a longer history."] : [])].join("\n");
 }

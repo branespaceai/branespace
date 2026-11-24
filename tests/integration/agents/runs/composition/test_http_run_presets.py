@@ -53,6 +53,70 @@ class HttpAgentRunCompositionPresetSchemaTests(unittest.TestCase):
 
 
 class HttpAgentRunCompositionPresetRouteTests(unittest.TestCase):
+    def test_reasoning_preferences_are_independent_revision_checked_and_durable(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            home = ensure_home(Path(tmpdir) / ".branespace")
+            initialize_selected_core(home)
+            endpoint = AppAgentRunCompositionPresetEndpoint(
+                app_home=home,
+                plugin_source_roots=(),
+                runtime_snapshot=PluginRuntimeLoadingResult.empty(),
+            )
+            with TestClient(route_app(endpoint=endpoint)) as client:
+
+                def create(name):
+                    result = client.post(
+                        PATH, headers=AUTHORIZATION, json=document_body(display_name=name)
+                    )
+                    self.assertEqual(result.status_code, 200, result.text)
+                    preset = result.json()["preset"]
+                    return f"{PATH}/{preset['preset_id']}/reasoning-effort/model-only", preset[
+                        "revision"
+                    ]
+
+                first, revision = create("Fast")
+                second, other_revision = create("Thorough")
+                current = {"expected_revision": revision, "expected_effort": None, "effort": "high"}
+                self.assertEqual(client.put(first, json=current).status_code, 401)
+
+                def read(path, rev):
+                    response = client.get(path, headers=AUTHORIZATION, params={"revision": rev})
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.headers["cache-control"], "no-store")
+                    return response.json()["effort"]
+
+                self.assertIsNone(read(first, revision))
+                changed = client.put(first, headers=AUTHORIZATION, json=current)
+                self.assertEqual(changed.status_code, 200, changed.text)
+                self.assertEqual(read(first, revision), "high")
+                self.assertIsNone(read(second, other_revision))
+                self.assertEqual(
+                    client.put(first, headers=AUTHORIZATION, json=current).status_code, 409
+                )
+                self.assertEqual(
+                    client.put(
+                        first, headers=AUTHORIZATION, json=current | {"effort": "bogus"}
+                    ).status_code,
+                    422,
+                )
+                self.assertEqual(
+                    client.put(
+                        first,
+                        headers=AUTHORIZATION,
+                        json=current | {"expected_revision": other_revision},
+                    ).status_code,
+                    409,
+                )
+                self.assertEqual(
+                    client.put(
+                        first,
+                        headers=AUTHORIZATION,
+                        json=current | {"expected_effort": "high", "effort": None},
+                    ).status_code,
+                    200,
+                )
+                self.assertIsNone(read(first, revision))
+
     def test_real_endpoint_supports_cas_default_tombstone_and_no_store(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)

@@ -1,4 +1,4 @@
-import { Badge, Button } from "@brane-uikit";
+import { Button } from "@brane-uikit";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import { withDeadline } from "../../../../composition/lifecycle";
 import type { RoutingCandidate, RoutingProfile, RoutingProfileOperations } from "../../../../contracts/routing/routingProfiles";
@@ -8,12 +8,14 @@ import { ProfileIconAction } from "../configuration/ProfileControls";
 import type { ProfileRunType } from "../configuration/ProfileWizard";
 import { RoutingProfileEditor } from "./RoutingProfileEditor";
 import { RoutingProfileReview } from "./RoutingProfileReview";
+import { createRoutingAvailability, RoutingProfileStatus } from "./RoutingProfileStatus";
 import { createRoutingProfilesController } from "./routingProfilesController";
 import type { ProfileAccessReview } from "../../../permissions/profileAccessReview";
 
 /** Presentation of router configuration; execution and destination authority remain separate. */
 export function createRoutingProfiles(props: {
   readonly operations?: RoutingProfileOperations;
+  readonly profileReasoning?: import("../../../../contracts/onboarding/onboarding").ProfileReasoningOperations;
   readonly query?: string;
   readonly request?: RoutingProfileNavigationRequest;
   readonly requestMode?: "edit" | "permissions";
@@ -39,7 +41,11 @@ export function createRoutingProfiles(props: {
   let active: AbortController | undefined;
   let generation = 0;
   const profiles = createMemo(() => controller.presets().filter(item => `${item.displayName} Router ${item.routerProviderId}`.toLowerCase().includes((props.query ?? "").trim().toLowerCase())));
-  function remember(event?: MouseEvent) { origin = event?.currentTarget instanceof HTMLElement ? event.currentTarget : document.activeElement instanceof HTMLElement ? document.activeElement : undefined; }
+  function remember(event?: MouseEvent) {
+    const target = event?.currentTarget instanceof HTMLElement ? event.currentTarget : document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    origin = target?.closest(".profile-inventory__status-action")
+      ? target.closest("tr")?.querySelector<HTMLButtonElement>(".profile-inventory__row-actions button") ?? target : target;
+  }
   function close() { setEditor(undefined); setDetails(undefined); setDeleting(undefined); setNavigationError(undefined); setRecovery(undefined); const target = origin; origin = undefined; queueMicrotask(() => target?.focus()); }
   createEffect(() => {
     const request = props.request;
@@ -99,16 +105,25 @@ export function createRoutingProfiles(props: {
     total: () => controller.presets().length,
     destinationReturned(profileChanged = false) { if (profileChanged && details()) setDestinationRefresh(value => value + 1); },
     create(name = "") { remember(); if (!props.operations) { setNavigationError("Routing profiles are unavailable. Reconnect before creating a router."); return; } setEditor({ name }); },
-    rows: () => <For each={profiles()}>{profile => <tr data-profile-id={profile.profileId}>
-      <th scope="row"><strong class="profile-inventory__name">{profile.displayName}</strong><span class="profile-inventory__secondary">Router</span></th>
-      <td>{providerDisplayName(profile.routerProviderId, profile.routerPluginId)}<span class="profile-inventory__secondary">{profile.candidates.length} destinations</span></td>
-      <td><Badge class="br-badge" data-tone="success">Saved</Badge></td><td><span class="system-muted">—</span></td>
-      <td><div class="profile-inventory__row-actions">
-        <ProfileIconAction icon="eye" label={`View details for ${profile.displayName}`} onClick={event => { remember(event); setDetails(profile); }} />
-        <ProfileIconAction icon="edit" primary label={`Edit ${profile.displayName}`} disabled={controller.busy()} onClick={event => { remember(event); setEditor({ profile }); }} />
-        <ProfileIconAction icon="trash" danger label={`Delete ${profile.displayName}`} disabled={controller.busy()} onClick={event => { remember(event); setDeleting(profile); }} />
-      </div></td>
-    </tr>}</For>,
+    rows: () => {
+      const availability = createRoutingAvailability(controller, () => props.operations, () => !!details());
+      return <For each={profiles()}>{profile => {
+        const review = (event: MouseEvent) => { remember(event); setDetails(profile); };
+        const edit = (event: MouseEvent) => { remember(event); setEditor({ profile }); };
+        return <tr data-profile-id={profile.profileId}>
+          <th scope="row"><strong class="profile-inventory__name">{profile.displayName}</strong><span class="profile-inventory__secondary">Router</span></th>
+          <td>{providerDisplayName(profile.routerProviderId, profile.routerPluginId)}<span class="profile-inventory__secondary">{profile.candidates.length} destinations</span></td>
+          <RoutingProfileStatus state={availability(profile)} name={profile.displayName} busy={controller.busy()}
+            onCheck={review} onEdit={edit} onRetry={() => void controller.refresh()} />
+          <td><span class="system-muted">—</span></td>
+          <td><div class="profile-inventory__row-actions">
+            <ProfileIconAction icon="eye" label={`View details for ${profile.displayName}`} onClick={review} />
+            <ProfileIconAction icon="edit" primary label={`Edit ${profile.displayName}`} disabled={controller.busy()} onClick={edit} />
+            <ProfileIconAction icon="trash" danger label={`Delete ${profile.displayName}`} disabled={controller.busy()} onClick={event => { remember(event); setDeleting(profile); }} />
+          </div></td>
+        </tr>;
+      }}</For>;
+    },
     dialogs: () => <>
       <Show when={controller.error()}>{message => <ProfileError message={message()} />}</Show>
       <Show when={controller.nextAfter()}><Button variant="quiet" disabled={controller.loading()} onClick={() => void controller.refresh(true)}>Load more Router profiles</Button></Show>
@@ -124,7 +139,7 @@ export function createRoutingProfiles(props: {
         </Show></div>}>
         <Show when={navigationError()}>{message => <ProfileError message={message()} />}</Show>
         <Show when={loadingDetails()}><p role="status">Reading routing profile…</p></Show>
-        <Show when={props.operations && details()} keyed>{profile => <RoutingProfileReview profile={profile} operations={props.operations!} onBusyChange={setBusy} onChanged={props.onChanged} actionHost={actionHost()} onReturn={closeDetails}
+        <Show when={props.operations && details()} keyed>{profile => <RoutingProfileReview profileReasoning={props.profileReasoning} profile={profile} operations={props.operations!} onBusyChange={setBusy} onChanged={props.onChanged} actionHost={actionHost()} onReturn={closeDetails}
           onEdit={() => void recoverReview(profile.profileId, "edit")} onReload={() => void recoverReview(profile.profileId, "review")}
           destinationReviews={destinationReviews()} refreshRevision={destinationRefresh()} onOpenDestination={openDestination} />}</Show>
       </ProfileDialog></Show>

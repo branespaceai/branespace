@@ -90,6 +90,38 @@ describe("OAuth connection status bridge", () => {
     expect(post).toHaveBeenCalledTimes(2);
   });
 
+  test("binds save-and-use to the reviewed setup and keeps manual client selection compatible", async () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const post = vi.fn().mockResolvedValue({ schema_version: 1, connection_id: CONNECTION, request_id: null,
+      step: "idle", options: null, review: null, registrations: null });
+    const operations = createOAuthConnectionOperations({ post } as unknown as TrustedRouteClient, {
+      current: () => ({ metadata: { presenterSessionId: id } as WebShellPresenterSessionMetadata, generation: id }), sign: vi.fn(),
+    });
+    const input = { connectionId: CONNECTION, requestId: id, optionId: id, allowRefresh: false };
+    await operations.selectOAuthSetup(input);
+    expect(post.mock.calls[0][1].body).not.toHaveProperty("expected_client_setup_id");
+    await operations.selectOAuthSetup({ ...input, expectedClientSetupId: id });
+    expect(post.mock.calls[1][1].body).toMatchObject({ option_id: id, expected_client_setup_id: id, allow_refresh: false });
+  });
+
+  test("an older Core can show its current client without replaying the rejected selection", async () => {
+    const id = "11111111-1111-4111-8111-111111111111";
+    const raw = { schema_version: 1, connection_id: CONNECTION, request_id: id, step: "registration", options: null,
+      review: null, registrations: { expires_at_epoch_ms: Date.now() + 60_000, items: [{ option_id: id, registration_id: id,
+        client_id: "current-client", issuer: "https://issuer.example", protected_resource: "https://resource.example/mcp" }] } };
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response(null, { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(raw), { headers: { "Content-Type": "application/json" } }));
+    const operations = createOAuthConnectionOperations({
+      post: (path, options) => postJson(path, { ...options, apiBase: "http://127.0.0.1:8765", fetchImpl }),
+    } as TrustedRouteClient, {
+      current: () => ({ metadata: { presenterSessionId: id } as WebShellPresenterSessionMetadata, generation: id }), sign: vi.fn(),
+    });
+    const state = await operations.selectOAuthSetup({ connectionId: CONNECTION, requestId: id, optionId: id,
+      allowRefresh: false, expectedClientSetupId: id });
+    expect(state.registrationOptions?.items[0].clientId).toBe("current-client");
+    expect(fetchImpl.mock.calls.map(([path]) => String(path).split("/").at(-1))).toEqual(["select", "inspect"]);
+  });
+
   test("parses missing registration as a diagnostic without a request or effect", () => {
     const raw = {
       schema_version: 1, connection_id: CONNECTION, request_id: null,

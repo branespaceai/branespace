@@ -1,7 +1,8 @@
+import { Button } from "@brane-uikit";
 import { Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
 import { startRequestDeadline } from "../../../../bridge/transport/apiClient";
 import {
-  TEXT_FUNCTION_TOOLS, FunctionToolOptionsReadError,
+  OPTIONAL_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, FunctionToolOptionsReadError,
   type AgentToolSelection, type FunctionToolExecutionProfile, type FunctionToolOptions,
 } from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolProfileServices } from "../functionTools/functionToolProfilesController";
@@ -28,14 +29,18 @@ export function AgentToolsFields(props: {
   readonly presetRevision?: string;
   readonly disabled: boolean;
   readonly onChange: (draft: AgentToolsDraft) => void;
+  readonly onChooseModel?: () => void;
   readonly onBusyChange: (busy: boolean) => void;
 }) {
-  const [profile, setProfile] = createSignal<FunctionToolExecutionProfile>(TEXT_FUNCTION_TOOLS);
+  const [selectedInputMode, setSelectedInputMode] = createSignal<FunctionToolExecutionProfile>();
+  const [compatibleMode, setCompatibleMode] = createSignal<FunctionToolExecutionProfile>(OPTIONAL_CONTEXT_FUNCTION_TOOLS);
+  const profile = () => selectedInputMode() ?? compatibleMode();
   const [catalogs, setCatalogs] = createSignal<readonly SelectedFunctionCatalog[]>([]);
   const [selected, setSelected] = createSignal<readonly SelectedFunctionTool[]>([]);
   const [options, setOptions] = createSignal<FunctionToolOptions>();
   const [loading, setLoading] = createSignal(false);
   const [catalogBusy, setCatalogBusy] = createSignal(false);
+  const [incompatible, setIncompatible] = createSignal<{ engineSupported: boolean; example?: string }>();
   const [error, setError] = createSignal<string>();
   const [expires, setExpires] = createSignal(0);
   const [now, setNow] = createSignal(Date.now());
@@ -45,9 +50,9 @@ export function AgentToolsFields(props: {
   const fresh = () => !!options() && now() < expires();
   createEffect(() => {
     props.services; props.agentProviderId; props.modelProviderId; props.modelId;
-    props.presetId; props.presetRevision; profile(); catalogs();
+    props.presetId; props.presetRevision; selectedInputMode(); catalogs();
     read?.abort(); read = undefined;
-    setLoading(false); setOptions(undefined); setExpires(0); setError(undefined);
+    setLoading(false); setOptions(undefined); setExpires(0); setError(undefined); setIncompatible(undefined);
     setSelected((items) => items.map((item) => ({ ...item, current: false })));
   });
   createEffect(() => props.onBusyChange(loading() || catalogBusy()));
@@ -84,17 +89,26 @@ export function AgentToolsFields(props: {
       item.option.sourceClass === "remote_mcp" && item.option.sourceId === catalog.sourceId &&
       (item.option.connectionId === null || item.option.connectionId === catalog.connectionId)));
     const active = (read = new AbortController());
-    let clearDeadline = startRequestDeadline(active, 8_000);
-    setLoading(true); setExpires(0); setError(undefined);
+    let clearDeadline = () => {};
+    setLoading(true); setExpires(0); setError(undefined); setIncompatible(undefined);
     try {
-      const choices = await operations.listFunctionToolCompositionOptions({
-        executionProfile: profile(), signal: active.signal,
-      });
-      if (read !== active || active.signal.aborted) return;
-      if (!choices.agentOptions.some((item) => item.providerId === props.agentProviderId) ||
-          !choices.modelOptions.some((item) => item.providerId === props.modelProviderId && item.modelId === props.modelId)) {
-        setError("The selected engine or model does not support these tools and conversation inputs. Choose a compatible engine and model in Agent & model.");
-        return;
+      const explicitMode = selectedInputMode();
+      const modes: FunctionToolExecutionProfile[] = explicitMode ? [explicitMode] : [OPTIONAL_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS];
+      for (const mode of modes) {
+        clearDeadline();
+        clearDeadline = startRequestDeadline(active, 8_000);
+        const choices = await operations.listFunctionToolCompositionOptions({ executionProfile: mode, signal: active.signal });
+        if (read !== active || active.signal.aborted) return;
+        const engineSupported = choices.agentOptions.some(item => item.providerId === props.agentProviderId);
+        const providerModels = choices.modelOptions.filter(item => item.providerId === props.modelProviderId);
+        if (engineSupported && providerModels.some(item => item.modelId === props.modelId)) {
+          setCompatibleMode(mode);
+          break;
+        }
+        if (mode === modes[modes.length - 1]) {
+          setIncompatible({ engineSupported, example: engineSupported ? providerModels[0]?.modelId : undefined });
+          return;
+        }
       }
       // Each read gets its own deadline; model discovery must not consume the tool list's time.
       clearDeadline();
@@ -128,18 +142,30 @@ export function AgentToolsFields(props: {
   }
 
   return <Show when={props.services?.profiles} fallback={<p class="system-muted">Tool management is unavailable in this connection. You can save this Agent profile and add tools later.</p>}>
+    <Show when={incompatible()}>{issue => <>
+      <p role="status">{issue().engineSupported
+        ? `Branespace hasn’t confirmed tools from apps or connections for ${props.modelId} with these conversation inputs.`
+        : "This agent engine doesn’t offer tools from apps or connections with these conversation inputs."}
+        {issue().example && ` Your provider lists ${issue().example} for these tools.`} You can skip these tools.</p>
+      <Show when={props.onChooseModel}><Button type="button" variant="secondary" onClick={() => props.onChooseModel?.()}>
+        {issue().engineSupported ? "Choose a compatible chat model" : "Choose a compatible engine"}
+      </Button></Show>
+    </>}</Show>
     <Show when={error()}>{(message) => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
-    <FunctionToolCatalogPicker services={props.services} selected={catalogs()}
-      disabled={props.disabled || loading()} onChange={setCatalogs} onBusyChange={setCatalogBusy} onReady={connectionReady} />
-    <FunctionToolSelectionFields options={options()} catalogs={catalogs()} selected={selected()}
-      fresh={fresh()} disabled={props.disabled || catalogBusy()} loading={loading()}
-      canLoad={!!props.agentProviderId && !!props.modelProviderId && !!props.modelId}
-      onLoad={() => void loadTools()} onChange={setSelected} />
+    <div hidden={Boolean(incompatible())}>
+      <FunctionToolCatalogPicker services={props.services} selected={catalogs()}
+        selectedTools={selected().filter(item => item.option.sourceClass === "remote_mcp").map(item => item.option)}
+        disabled={props.disabled || loading()} onChange={setCatalogs} onBusyChange={setCatalogBusy} onReady={connectionReady} />
+      <FunctionToolSelectionFields options={options()} catalogs={catalogs()} selected={selected()}
+        fresh={fresh()} disabled={props.disabled || catalogBusy()} loading={loading()}
+        canLoad={!!props.agentProviderId && !!props.modelProviderId && !!props.modelId}
+        onLoad={() => void loadTools()} onChange={setSelected} />
+    </div>
     <ProfileDisclosure title="Conversation inputs" class="function-tool-input-options">
     <div class="profile-editor-fields">
       <ProfileSelect label="Conversation inputs for tools" value={profile()} disabled={props.disabled || loading() || catalogBusy()}
         options={functionToolInputOptions()}
-        onChange={value => setProfile(value as FunctionToolExecutionProfile)} />
+        onChange={value => setSelectedInputMode(value as FunctionToolExecutionProfile)} />
     </div>
     </ProfileDisclosure>
   </Show>;

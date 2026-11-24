@@ -3,6 +3,8 @@ import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMou
 import { Portal } from "solid-js/web";
 import { withDeadline } from "../../../../composition/lifecycle";
 import { RoutingProfileReviewError, type RoutingCandidate, type RoutingProfile, type RoutingProfileOperations, type RoutingProfileReview as Review } from "../../../../contracts/routing/routingProfiles";
+import type { ProfileReasoningOperations } from "../../../../contracts/onboarding/onboarding";
+import { ProfileReasoningEffort } from "../configuration/ProfileReasoningEffort";
 import { ProfileDisclosure } from "../configuration/ProfileControls";
 import { UiAlert, UiAsyncButton, UiKeyValueTable, UiLoadingIndicator, UiTooltip } from "../../../ui/UiPrimitives";
 import { providerDisplayName } from "../../../ui/providerLabels";
@@ -11,6 +13,7 @@ import { profileAccessScopeLabel, type ProfileAccessReview } from "../../../perm
 
 export function RoutingProfileReview(props: {
   readonly profile: RoutingProfile;
+  readonly profileReasoning?: ProfileReasoningOperations;
   readonly operations: RoutingProfileOperations;
   readonly onBusyChange?: (busy: boolean) => void;
   readonly onChanged?: () => void;
@@ -153,6 +156,9 @@ export function RoutingProfileReview(props: {
           </tr>}</For></tbody>
         </table></div>
       </section>
+      <Show when={snapshot().requirements.some(item => item.role === "classifier_model") && props.profileReasoning}>{operations =>
+        <ProfileReasoningEffort operations={operations()} scope={{ family: "routing", profileId: props.profile.profileId, revision: props.profile.revision }} />
+      }</Show>
       <section class="routing-access__section" aria-label="Router permissions">
         <h3>Routing and context permissions</h3>
         <p>The router receives the current request and destination definitions. Core prepares canonical conversation history for its classifier using this Profile’s selected strategy. Compaction and summary recipients for the router and destination profiles are listed below. Attachment contents and Memory are excluded from routing.</p>

@@ -19,12 +19,13 @@ function setup(snapshot: PendingInputSnapshot) {
     edit: vi.fn(async () => current),
     control: vi.fn(async o => current = { ...current, paused: o.paused, revision: current.revision + 1 }),
   };
-  const accepted = vi.fn();
+  const accepted = vi.fn(), prepareTextOnlyDraft = vi.fn(() => true);
   queue = new PromptQueueController({ operations: ops, sessionId: "session-1", elements,
+    prepareTextOnlyDraft,
     capture: async text => ({ input_id: "new-input", mode: "queue", family: "ordinary",
       submission: { goal: [{ type: "text", text }] } }), onAccepted: accepted,
     onChange: () => queue?.updateControls(false) });
-  return { elements, ops, accepted, set: (value: PendingInputSnapshot) => { current = value; } };
+  return { elements, ops, accepted, prepareTextOnlyDraft, set: (value: PendingInputSnapshot) => { current = value; } };
 }
 const tick = () => new Promise(resolve => setTimeout(resolve, 0));
 const button = (root: ParentNode, label: string) => [...root.querySelectorAll<HTMLButtonElement>("button")]
@@ -132,6 +133,28 @@ describe("Core-owned prompt queue", () => {
     expect(dialog.textContent).toContain(explanation);
     expect(dialog.textContent).toContain("No chat request was sent to that profile");
     expect(dialog.textContent).toContain("This saved prompt will not run again automatically");
+    expect(ops.enqueue).not.toHaveBeenCalled();
+    expect(ops.control).not.toHaveBeenCalled();
+  });
+  it("copies a held file mismatch as text only after the user chooses it", async () => {
+    const { ops, elements, prepareTextOnlyDraft } = setup({ revision: 3, paused: true, steeringTurnId: null,
+      items: [{ ...item, state: "held", reason: "routing_target_files_unsupported" }] });
+    await tick();
+    const dialog = await details();
+    expect(dialog.textContent).toContain("The selected profile accepts text only");
+    expect(prepareTextOnlyDraft).not.toHaveBeenCalled();
+    elements.goal.value = "Draft in progress";
+    button(dialog, "Copy as text only").click();
+    expect(elements.goal.value).toBe("Draft in progress");
+    expect(prepareTextOnlyDraft).not.toHaveBeenCalled();
+    elements.goal.value = "";
+    prepareTextOnlyDraft.mockReturnValueOnce(false);
+    button(dialog, "Copy as text only").click();
+    expect(dialog.textContent).toContain("no draft attachments");
+    expect(elements.goal.value).toBe("");
+    button(dialog, "Copy as text only").click(); await tick();
+    expect(prepareTextOnlyDraft).toHaveBeenCalledTimes(2);
+    expect(elements.goal.value).toBe(item.text);
     expect(ops.enqueue).not.toHaveBeenCalled();
     expect(ops.control).not.toHaveBeenCalled();
   });

@@ -39,6 +39,7 @@ const commands: TrustedCommandOperations = {
   installPlugin: vi.fn(),
   enablePlugin: vi.fn(),
   disablePlugin: vi.fn(),
+  uninstallPlugin: vi.fn(),
   activatePlugin: vi.fn(),
   listPluginRegistries: vi.fn(),
   inspectPluginRegistry: vi.fn(),

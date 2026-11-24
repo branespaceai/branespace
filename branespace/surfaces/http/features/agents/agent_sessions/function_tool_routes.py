@@ -59,7 +59,7 @@ from .function_tool_schemas import (
     FunctionToolPresenterResponse,
     FunctionToolPresenterRetirementResponse,
     FunctionToolSubmissionReceiptResponse,
-    FunctionToolTurnSubmitRequest,
+    InteractiveFunctionToolTurnSubmitRequest,
     RememberedToolConsentPage,
     RememberedToolConsentQuery,
     RememberedToolConsentResponse,
@@ -144,13 +144,13 @@ async def submit_function_tool_turn(session_id: str, request: Request, controls:
     services, endpoint, surface = controls
     _id(session_id)
     key = _key(request, services)
-    body = await _body(request, FunctionToolTurnSubmitRequest, maximum=2_000_000)
+    body = await _body(request, InteractiveFunctionToolTurnSubmitRequest, maximum=2_000_000)
     projection = await _call(
         endpoint.submit,
         **surface,
         session_id=session_id,
         preset_id=body.preset_id,
-        **({"app_document_grant":body.app_document_grant} if body.app_document_grant else {}),
+        **({"app_document_grant": body.app_document_grant} if body.app_document_grant else {}),
         expected_revision=body.expected_revision,
         text_blocks=tuple(block.text for block in body.goal),
         attachments=tuple(item.model_dump() for item in body.attachments),

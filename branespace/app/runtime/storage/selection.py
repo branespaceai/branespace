@@ -5,7 +5,7 @@ import logging
 import sys
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from functools import lru_cache
+from functools import lru_cache, partial
 from inspect import getattr_static
 from pathlib import Path
 from types import FunctionType, MemberDescriptorType
@@ -273,6 +273,10 @@ class SelectedCoreStorage:
     def conversation_storage(self) -> ConversationStorageProvider:
         return self._services.conversations
 
+    def deferred_trace_storage(self):
+        """Capture an exact storage scope for an explicitly requested later trace."""
+        return partial(_open_deferred_trace_storage, self.home, self.binding)
+
     def plugin_configuration_storage(self) -> PluginConfigurationProvider:
         return self._services.configuration
 
@@ -325,6 +329,22 @@ def conversation_storage_scope(home, storage_provider=None, *, preserve_result=N
         yield storage_provider
         return
     selected = select_core_storage(home)
+    with _owned_conversation_storage(selected, preserve_result) as provider:
+        yield provider
+
+
+@contextmanager
+def _open_deferred_trace_storage(home, binding, requested_home):
+    if requested_home != home:
+        raise CoreStorageUnavailable("The invocation belongs to a different home.")
+    selected = select_core_storage(home, expected_binding=binding)
+    # A normal exit means the trace consumer already has its terminal result.
+    with _owned_conversation_storage(selected, lambda: True) as provider:
+        yield provider
+
+
+@contextmanager
+def _owned_conversation_storage(selected, preserve_result):
     try:
         yield selected.conversation_storage()
     except BaseException as error:
@@ -341,7 +361,10 @@ def conversation_storage_scope(home, storage_provider=None, *, preserve_result=N
 
 
 def select_core_storage(
-    home: Path, *, vault: BootCredentialResolver | None = None
+    home: Path,
+    *,
+    vault: BootCredentialResolver | None = None,
+    expected_binding: CoreStorageBinding | None = None,
 ) -> SelectedCoreStorage:
     home = resolve_home(home)
     services = None
@@ -351,6 +374,8 @@ def select_core_storage(
             raise CoreStorageUnavailable(
                 "Core storage initialization is incomplete; run branespace init for this home."
             )
+        if expected_binding is not None and current != expected_binding:
+            raise CoreStorageUnavailable("The selected storage binding has changed.")
         provider = _selected_provider(current, home)
         require_settled_maintenance(home, current)
         services = provider.compose(home, current, vault)

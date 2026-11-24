@@ -634,6 +634,48 @@ class SelectedPlannerContract(PlannerStageInputsContract):
         )
         self.assertFalse(self.call_log.exists(), "inspection performed an embedding")
 
+    def test_setup_rechecks_indexing_after_the_selected_embedding_connection_review(self):
+        from branespace.app.services.extensions.management.update_setup.service import (
+            UpdateSetupInspection,
+        )
+        from branespace.app.services.governance.connections.lifecycle.dtos import (
+            ConnectionDefinitionReview,
+        )
+        from branespace.app.services.models.provider_options.dtos import (
+            ModelProviderConnectionReviewNeeded,
+        )
+
+        self.prepare()
+        review = ConnectionDefinitionReview(
+            "conn_fixture",
+            "fixture.embedding.account",
+            embedding.FIXTURE_PROVIDER_PLUGIN_ID,
+            "Embedding account",
+        )
+        inspection = UpdateSetupInspection(
+            home=self.home,
+            plugin_source_roots=(self.catalog,),
+            storage_provider=self.storage,
+            mounted_runtime=self.mounted,
+            maintenance_authorization=self.composition.maintenance_authorization_ceremony,
+        )
+        selected = (MESSAGE_SOURCE_PLUGIN_ID,)
+        with patch(
+            "branespace.app.services.models.embedding.multimodal_binding.resolve_model_provider_option",
+            side_effect=ModelProviderConnectionReviewNeeded(review),
+        ):
+            blocked = inspection.inspect(updated_plugin_ids=selected)
+            (row,) = blocked.items
+            self.assertEqual(
+                (row.state, row.target.connection_id), ("connection_review", review.connection_id)
+            )
+            self.assertFalse(blocked.complete)
+        (row,) = inspection.inspect(updated_plugin_ids=selected).items
+        self.assertEqual(
+            (row.state, row.target.source_plugin_id), ("permissions", MESSAGE_SOURCE_PLUGIN_ID)
+        )
+        self.assertFalse(self.call_log.exists(), "inspection performed an embedding")
+
     def test_exact_http_grants_allow_real_ranking_and_private_source_count_without_embedding(self):
         self.prepare()
         authorization = self.authorize()

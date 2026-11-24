@@ -17,6 +17,7 @@ from branespace.app.server.features.substrate_inspection.notifications import (
 )
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
+    fail_unpublished_function_tool_turn,
 )
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
 from branespace.app.services.governance.notifications.completions import (
@@ -47,13 +48,19 @@ class SelectedCompletionContract(SelectedWorkerFixture):
     consume = SelectedLaunchContract.consume
     terminal = cli_review.FunctionToolCliReviewTests.terminal
 
-    def test_lost_conversation_ownership_cannot_publish_completion_or_repeat_work(self):
+    def interrupted_turn(self):
+        custody = self.consume()
+        claimed = custody._turn
+        custody.close()
+        return fail_unpublished_function_tool_turn(self.sessions, claimed, unknown=True)
+
+    def test_lost_conversation_ownership_cannot_publish_outcome_or_repeat_work(self):
         with patch(
             "branespace.app.services.governance.notifications.completions._publish_completion",
             side_effect=NotificationPublicationError("disposable notice outage"),
         ):
-            turn = execute_function_tool_cli_turn(self.consume())
-        self.assertIs(turn.state, AgentSessionTurnState.COMPLETED)
+            turn = self.interrupted_turn()
+        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         with self.reopen().session() as storage, storage.transaction():
             storage._connection.execute("DELETE FROM resource_ownerships")
         with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
@@ -63,11 +70,25 @@ class SelectedCompletionContract(SelectedWorkerFixture):
         with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
             self.assertEqual(storage.events.list_events(), before)
             self.assertEqual(storage.turns.get(turn.turn_id), turn)
-        self.assertEqual(len(self.source.requests()), 1)
+        self.assertEqual(self.source.requests(), [])
 
-    def test_actual_turn_completion_publishes_once_and_http_attention_survives_reopen(self):
+    def test_successful_reply_leaves_the_http_inbox_empty_after_reopen(self):
         turn = execute_function_tool_cli_turn(self.consume())
         self.assertIs(turn.state, AgentSessionTurnState.COMPLETED)
+        self.assertIsNotNone(turn.output_message_id)
+        self.assertEqual(len(self.source.requests()), 1)
+        endpoint = AppNotificationCenterEndpoint(app_home=self.home, storage_provider=self.reopen())
+        with http._client(endpoint) as client:
+            response = client.get(http.INBOX, headers=http.AUTH)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["items"], [])
+            self.assertEqual(response.json()["unread_count"], 0)
+        with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
+            self.assertEqual(storage.events.list_events_by_type(event_types=(PUBLISHED,)), ())
+
+    def test_uncertain_turn_publishes_once_and_http_attention_survives_reopen(self):
+        turn = self.interrupted_turn()
+        self.assertIs(turn.state, AgentSessionTurnState.OUTCOME_UNKNOWN)
         publish_agent_turn_completion(turn.turn_id, storage_provider=self.reopen())
         with self.reopen().session(readonly=True) as storage, storage.read_snapshot():
             events = storage.events.list_events_by_type(event_types=(PUBLISHED,))
@@ -80,7 +101,7 @@ class SelectedCompletionContract(SelectedWorkerFixture):
             self.assertEqual(body["unread_count"], 1)
             self.assertEqual(len(body["items"]), 1)
             notice = body["items"][0]
-            self.assertEqual(notice["title"], "Agent turn completed")
+            self.assertEqual(notice["title"], "Agent turn outcome is unknown")
             route = f"{http.INBOX}/{notice['notification_id']}/attention"
             for action in ("read", "dismiss", "read"):
                 response = client.post(route, headers=http.AUTH, json={"action": action})
@@ -91,7 +112,7 @@ class SelectedCompletionContract(SelectedWorkerFixture):
         self.assertEqual(reopened.notifications()["items"], [])
         self.assertEqual(reopened.notifications()["unread_count"], 0)
         self.assertEqual(reopened.notifications(include_dismissed=True)["items"], [dismissed])
-        self.assertEqual(len(self.source.requests()), 1)
+        self.assertEqual(self.source.requests(), [])
 
     def test_unavailable_inbox_does_not_change_completed_turn_or_repeat_model(self):
         with self.reopen().session() as storage, storage.transaction():

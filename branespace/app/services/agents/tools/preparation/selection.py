@@ -37,6 +37,7 @@ _TRANSIENT_FIELDS = frozenset(
 
 
 def tool_selection_metadata(binding: Mapping[str, Any]) -> dict[str, str]:
+    reviewed = {key: value for key, value in binding.items() if key not in _TRANSIENT_FIELDS}
     return {
         "selection_key": tool_value_digest(
             "agent.tool.editor_selection.v1",
@@ -44,7 +45,15 @@ def tool_selection_metadata(binding: Mapping[str, Any]) -> dict[str, str]:
         ),
         "review_digest": tool_value_digest(
             "agent.tool.editor_review.v1",
-            {key: value for key, value in binding.items() if key not in _TRANSIENT_FIELDS},
+            reviewed,
+        ),
+        # Lets a reviewer distinguish a model release change from a change to
+        # the tool, its schema, account, policy, provider release or credential binding.
+        "tool_scope_digest": tool_value_digest(
+            "agent.tool.editor_tool_scope.v1",
+            {key: value for key, value in reviewed.items() if key not in (
+                "model_tool_compatibility_digest", "model_options_observation_digest",
+            )},
         ),
     }
 

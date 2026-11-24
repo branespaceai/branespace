@@ -371,18 +371,14 @@ def _load_plugin_runtime_providers(
         _publication_metadata=publication_metadata,
         plugin_results=tuple(plugin_results),
         active_capabilities=active_capabilities,
-        activated_manifest_digests=tuple(
-            sorted(
-                (
-                    ActivatedPluginManifestDigest(
-                        plugin_id=activated.plugin_id,
-                        manifest_digest=activated.manifest_digest,
-                        runtime_artifact_revision=activated.runtime_artifact_revision,
-                    )
-                    for activated in activated_plugins
-                ),
-                key=lambda identity: identity.plugin_id,
-            )
+        activated_manifest_digests=tuple(_release_identity(plugin) for plugin in activated_plugins),
+        # Bounded loading selects executable participants. Inventory also needs
+        # the exact activations whose manifests require no executable at all.
+        _declarations_for_inspection=tuple(
+            _release_identity(plugin)
+            for plugin in activation_namespace
+            if plugin.plugin_id not in activated_by_plugin_id
+            and plugin.manifest.entrypoints.get("python") is None
         ),
         provider_handlers=provider_handlers,
         provider_contract_sidecars=provider_contract_sidecars,
@@ -453,6 +449,14 @@ def _load_plugin_runtime_providers(
     )
 
 
+def _release_identity(activated: ActivatedPluginManifest) -> ActivatedPluginManifestDigest:
+    return ActivatedPluginManifestDigest(
+        plugin_id=activated.plugin_id,
+        manifest_digest=activated.manifest_digest,
+        runtime_artifact_revision=activated.runtime_artifact_revision,
+    )
+
+
 def _included_plugin_ids(plugin_ids: Iterable[str] | None) -> frozenset[str] | None:
     if plugin_ids is None:
         return None
@@ -488,11 +492,7 @@ def load_runtime_contribution(
     entrypoint = activated.manifest.entrypoints.get("python")
     if entrypoint is None:
         return _empty_runtime_contribution(
-            PluginRuntimeLoadResult(
-                plugin_id=activated.plugin_id,
-                state=PluginRuntimeLoadState.SKIPPED_NO_RUNTIME_ENTRYPOINT,
-                detail="activated plugin has no python runtime entrypoint",
-            )
+            PluginRuntimeLoadResult.no_runtime_entrypoint(activated.plugin_id)
         )
 
     runtime_manifest_path = activated.manifest_path

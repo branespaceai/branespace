@@ -109,6 +109,10 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
     def digest(self):
         return hashlib.sha256(self.runtime.connection.serialize()).hexdigest()
 
+    def read_grant_revision(self, grant):
+        with self.storage.session(readonly=True) as session, session.read_snapshot():
+            return session.scoped_permissions.get_current_with_event_revision(**asdict(grant))
+
     def create_profile(self, name, **changes):
         return self.runtime.preset_service.create(
             preset_id="preset_" + uuid4().hex,
@@ -141,6 +145,19 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
     def assert_no_effects(self):
         self.assertEqual(self.runtime.requests(), [])
         self.assertFalse(self.runtime.computer_calls.exists())
+
+    def test_expired_tool_catalog_identifies_the_saved_profile_for_renewal(self):
+        with patch.object(
+            self.grants,
+            "inspect_status",
+            side_effect=function_tool_authority.FunctionToolAuthorityCatalogExpired("expired"),
+        ):
+            reviewed = self.review()
+        row = next(item for item in reviewed["entries"] if item["owner_key"] == self.owner())
+        self.assertEqual((row["state"], row["reason_code"]), ("needs_attention", "profile_catalog_expired"))
+        self.assertEqual(row["target"]["profile_revision"], self.runtime.preset.revision)
+        self.assertEqual(row["requirements"], [])
+        self.assert_no_effects()
 
     def test_one_review_applies_multiple_owners_with_shared_grants_and_keeps_blocked_owner(self):
         second = self.create_profile("Second eligible Agent")
@@ -435,8 +452,7 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
         response = self.authorize(review, self.owner())
         self.assertEqual(response.status_code, 409, response.text)
         self.assertEqual(self.digest(), before)
-        with self.storage.session(readonly=True) as session, session.read_snapshot():
-            current, _ = session.scoped_permissions.get_current_with_event_revision(**asdict(grant))
+        current, _ = self.read_grant_revision(grant)
         self.assertEqual(current.status.value, "revoked")
         self.assert_no_effects()
 
@@ -461,14 +477,12 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         review = self.review()
         grant = self.grants.inspect_status(**self.request).inspection.requirements[0].grant
+        prior, prior_revision = self.read_grant_revision(grant)
         with self.storage.session() as session:
             service = ScopedPermissionGrantService(
                 grants=session.scoped_permissions,
                 events=session.events,
                 transactions=session.transactions,
-            )
-            prior, prior_revision = session.scoped_permissions.get_current_with_event_revision(
-                **asdict(grant)
             )
             service.revoke(**asdict(grant), actor_id="fixture.explicit-revocation")
             service.grant(
@@ -476,9 +490,7 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
                 authority_scope=prior.authority_scope,
                 actor_id="fixture.separate-consent",
             )
-            current, current_revision = session.scoped_permissions.get_current_with_event_revision(
-                **asdict(grant)
-            )
+        current, current_revision = self.read_grant_revision(grant)
         self.assertEqual(current.status, prior.status)
         self.assertNotEqual(current_revision, prior_revision)
         before = self.digest()
@@ -539,14 +551,12 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
 
         def grant_then_independent_reactivation(**values):
             result = original(**values)
+            prior, prior_revision = self.read_grant_revision(grant)
             with self.storage.session() as session:
                 service = ScopedPermissionGrantService(
                     grants=session.scoped_permissions,
                     events=session.events,
                     transactions=session.transactions,
-                )
-                prior, prior_revision = session.scoped_permissions.get_current_with_event_revision(
-                    **asdict(grant)
                 )
                 service.revoke(**asdict(grant), actor_id="fixture.explicit-revocation")
                 service.grant(
@@ -554,9 +564,7 @@ class HttpUpdateSetupPermissionTests(unittest.TestCase):
                     authority_scope=prior.authority_scope,
                     actor_id="fixture.separate-consent",
                 )
-                current, revision = session.scoped_permissions.get_current_with_event_revision(
-                    **asdict(grant)
-                )
+            current, revision = self.read_grant_revision(grant)
             self.assertEqual(current.status, prior.status)
             self.assertNotEqual(revision, prior_revision)
             return result
