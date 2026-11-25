@@ -9,6 +9,7 @@ import { isTerminalSessionTurn } from "../sessions/snapshot";
 import type { WorkspaceElements } from "../workspace/view";
 import { commandError, mutationOutcomeMayBeUnknown, mutationAcceptanceWasConfirmed, renderNotice } from "../workspace/feedback";
 import { setRunActionLabel, waitForRunControls } from "../turns/submission";
+import { routerFailureFeedback } from "./failureFeedback";
 import type { RoutingProfileSelection } from "./profiles";
 
 const MAX_FAILED_RECEIPT_CHECKS = 3;
@@ -256,11 +257,15 @@ export class RoutingTurnController {
       this.#pending = false;
       const elements = this.options.getElements();
       const preparationFailure = destinationPreparationFailure(receipt);
-      if (elements) { setRunActionLabel(elements.run, "Send"); renderNotice(elements.result,
-        preparationFailure ?? (receipt.state === "cancelled" ? "Routing stopped. Your draft is preserved."
+      const routingFailure = receipt.state === "failed" ? routerFailureFeedback(receipt.reasonCode) : undefined;
+      if (elements) {
+        setRunActionLabel(elements.run, "Send");
+        const message = preparationFailure ?? (routingFailure ? `${routingFailure.explanation} Your draft is preserved.`
+          : receipt.state === "cancelled" ? "Routing stopped. Your draft is preserved."
           : receipt.reasonCode === "routing_classifier_max_output_tokens"
             ? "The routing model reached its output limit before choosing a destination. Your draft is preserved."
-          : "Routing did not start a turn. Review the routing Profile and its destinations before sending again."), "warning");
+          : "Routing did not start a turn. Review the routing Profile and its destinations before sending again.");
+        renderNotice(elements.result, message, "warning");
         if (preparationFailure) {
           if (receipt.reasonCode === "routing_target_files_unsupported" && this.options.artifacts.submissionAttachmentCount() > 0) {
             const exclude = document.createElement("button");

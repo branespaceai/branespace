@@ -1,7 +1,10 @@
 import type { PendingInput } from "../../../contracts/agents/pendingInputs";
+import { routerFailureFeedback } from "../routing/failureFeedback";
 
 /** Closed presentation of Core's hold reasons; a hold is not an approval request. */
 export function heldFeedback(item: PendingInput): { label: string; explanation: string } {
+  const routing = routerFailureFeedback(item.reason);
+  if (routing) return routing;
   switch (item.reason) {
     case "routing_target_files_unsupported": return { label: "Text-only profile",
       explanation: "This prompt includes files. The selected profile accepts text only. You can use the prompt as text or choose a profile that accepts files." };

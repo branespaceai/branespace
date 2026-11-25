@@ -30,6 +30,8 @@ from branespace.kernel.domain.agents.routing.contract import (
 from branespace.kernel.domain.capabilities.capability_routing import CapabilityRouteRequest
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 from branespace.kernel.services.capabilities.routing import CapabilityRoutePolicy
 
 from .inspection import RouterBinding, inspect_router_binding
@@ -119,7 +121,7 @@ def invoke_profile_route(
                 scope=scope,
             )
             try:
-                context.require_current()
+                _wait_for_entry_authority(context)
                 raw = scope._run_while_active(
                     lambda: binding.route._handler_callable(request, context=context)
                 )
@@ -161,6 +163,30 @@ def invoke_profile_route(
                 context.child_id if context is not None and context.used else None
             ),
         )
+
+
+def _wait_for_entry_authority(context: _RoutingContext) -> None:
+    """Retry only the host's read before the routing plugin receives the request."""
+    while True:
+        try:
+            context.require_current()
+        except ScopedPermissionGrantReadError as error:
+            # The joined grant reader preserves the lease refusal as its cause.
+            if not isinstance(error.__cause__, TransactionAdmissionBusy):
+                raise
+        except TransactionAdmissionBusy:
+            pass
+        else:
+            context._live()
+            return
+
+        # A full admission queue can refuse immediately. Yield between reads
+        # and stay within this same attempt's cancellation and time budget.
+        remaining = max(0, context.deadline - monotonic_ns()) / 1_000_000_000
+        if context.cancellation.wait(min(0.1, remaining)):
+            context._fail("cancelled", "routing_cancelled")
+        if monotonic_ns() >= context.deadline:
+            context._fail("failed", "routing_storage_busy")
 
 
 class _RoutingContext:
