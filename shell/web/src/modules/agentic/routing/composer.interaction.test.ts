@@ -544,6 +544,23 @@ describe("routing in the existing Composer", () => {
     expect(operations.profiles.authorize).not.toHaveBeenCalled(); expect(all.submitAgentSessionTurn).not.toHaveBeenCalled();
   });
 
+  test.each([
+    ["routing_storage_busy", "waiting for database access"],
+    ["routing_unavailable", "before choosing a destination"],
+  ])("explains %s while keeping the routed draft available to send", async (reasonCode, message) => {
+    const operations = routing();
+    operations.submit.mockResolvedValue({ ...receipt("failed"), reasonCode });
+    const { host } = await renderAgentic({ routing: operations });
+    await selectRouter(host);
+    const goal = writeGoal(host);
+    queryButton(host, "Send")!.click();
+    await waitFor(() => host.textContent?.includes(message));
+    expect(goal.disabled).toBe(false);
+    expect(goal.value).toBe("Please help");
+    expect(operations.submit).toHaveBeenCalledOnce();
+    expect(operations.recover).not.toHaveBeenCalled();
+  });
+
   test("unknown catalog-shaped reasons retain the generic outcome warning", async () => {
     const operations = routing();
     operations.submit.mockResolvedValue({ ...receipt("outcome_unknown"), reasonCode: "routing_catalog_unavailable" });

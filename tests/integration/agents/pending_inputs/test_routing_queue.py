@@ -896,6 +896,9 @@ class RoutingQueueTests(unittest.TestCase):
     def test_old_generic_hold_projects_exact_canonical_reason_without_rewriting_it(self):
         self.check_generic_hold("failed", "routing_catalog_unavailable")
 
+    def test_old_router_unavailable_hold_shows_which_stage_stopped(self):
+        self.check_generic_hold("failed", "routing_unavailable")
+
     def test_old_unknown_hold_projects_the_exact_catalog_outcome_without_rewriting_it(self):
         self.check_generic_hold("outcome_unknown", "routing_catalog_outcome_unknown")
 
@@ -934,6 +937,8 @@ class RoutingQueueTests(unittest.TestCase):
 
     def test_immediate_failure_and_unknown_receipts_keep_distinct_hold_reasons(self):
         for state, reason, expected in (
+            ("failed", "routing_storage_busy", "routing_storage_busy"),
+            ("outcome_unknown", "routing_storage_busy", "routing_outcome_unknown"),
             ("failed", "routing_catalog_preparation_expired", "routing_catalog_preparation_expired"),
             ("failed", "routing_target_files_unsupported", "routing_target_files_unsupported"),
             ("failed", "routing_target_file_required", "routing_target_file_required"),

@@ -117,6 +117,19 @@ describe("Core-owned prompt queue", () => {
     expect(dialog.textContent).toContain("Check the conversation before submitting again");
     expect(ops.enqueue).not.toHaveBeenCalled();
   });
+  it.each([
+    ["routing_unavailable", "Router unavailable", "before choosing a destination"],
+    ["routing_storage_busy", "Storage busy", "waiting for database access"],
+  ])("shows the routing hold %s with a way to reuse the prompt", async (reason, label, explanation) => {
+    const { ops } = setup({ revision: 3, paused: true, steeringTurnId: null,
+      items: [{ ...item, state: "held", reason }] });
+    await tick();
+    expect(queue!.panel.textContent).toContain(label);
+    const dialog = await details();
+    expect(dialog.textContent).toContain(explanation);
+    expect(button(dialog, "Copy to composer")).toBeDefined();
+    expect(ops.enqueue).not.toHaveBeenCalled();
+  });
   it("explains a tool refresh that stopped a prompt before the profile received it", async () => {
     const { ops } = setup({ revision: 3, paused: true, steeringTurnId: null,
       items: [{ ...item, state: "held", reason: "routing_catalog_outcome_unknown" }] });
