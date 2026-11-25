@@ -6,8 +6,7 @@ Date: 2026-10-05
 
 Accepted
 
-Owner-approved 2026-11-25 with ADR-161. Oracle conversation search provisions one native
-table per configured embedding space during explicit setup or storage maintenance.
+Owner-approved 2026-11-25 with ADR-161. The Oracle conversation-search amendment covers provisioning per configured embedding space.
 Owner-approved 2026-11-18 with ADR-159/160: native visit boundaries replace repeated fixed-read witnesses and prompt-time structural audits; direct exit authority and writer predicates stay current.
 The 2026-11-16 prompt-owned change proof replaces the 2026-11-12 timed host-only and 2026-11-15 writer-only limits. Unchanged derived facts need no repeated acquisition or reconstruction.
 With ADR-095/105/138, the owner-approved 2026-11-14 context delta amendment uses this same canonical writer and current-boundary discipline on all engines.
@@ -258,12 +257,9 @@ model/revision, preprocessing, normalization and metric space; dimensions alone 
 identifiers and variable-width/scoped indexes or fixed-width child tables. Native FKs preserve source/version/generation integrity;
 canonical application tables cannot be altered.
 
-Under the owner-approved 2026-11-25 amendment with ADR-161, Oracle conversation search
-uses one recognizably named, fixed-dimension embeddings table and one database-maintained
-cosine index per configured semantic space. Explicit configuration or storage maintenance
-owns creation and upgrades. Chat, projection catch-up, publication and search use DML and
-reads. An upgrade verifies retained vectors before retiring the old physical layouts.
-Current source eligibility, scope, logical generation and history still govern every read.
+Oracle conversation search uses one clearly named, fixed-dimension embeddings table and one database-maintained cosine index per configured semantic space.
+Explicit configuration or storage maintenance creates and upgrades them. Chat, projection catch-up, publication and search use DML and reads.
+An upgrade verifies retained vectors before retiring the old physical layouts. Current source eligibility, scope, logical generation and history govern every read.
 
 Adapters using reusable serving slots share immutable artifacts and at most two slots per exact source/provider, corpus, facets,
 privacy/tenant and vector/index-semantic scope. Persist generation-to-serving bindings and membership in the selected DB. Names,
@@ -391,18 +387,12 @@ independent trust custody; recognized restored history remains fenced.
 The kernel owns neutral primitives, ports and rules; app composition selects providers. Native DB code stays in `branespace.data_layer`
 or admitted infrastructure, never kernel/surfaces/bootstrap. Bootstrap owns setup/binding/credentials, not integrations.
 
-- ADR-001's plain SQL, `BEGIN IMMEDIATE` and atomic forward migrations remain SQLite
-  mechanics; other adapters own checksummed forward migration/recovery, without assumed DDL rollback.
-- ADR-002's canonical append-only events are storage-independent. SQLite triggers
-  remain valid; other adapters enforce equivalent append-only and committed-prefix semantics.
-- ADR-010 grants persist through the selected adapter. Local authority, exact tuple,
-  lifecycle, CLI-only generic mutation, registered risk and fixed recovery remain unchanged.
-- ADR-013 confines ordinary plugin changes to their logically owned data through admitted storage contracts. Infrastructure
-  owns native migrations; plugin SQL gains no access to shared Core or other-plugin tables.
-- ADR-016 retains feature activation/loading; admitted startup storage keeps its separate pre-Core
-  lifecycle and cannot be disabled through feature activation.
-- ADR-143 known deletion exclusions survive recognized restoration; old-history
-  cleanup requires separate current-history admission by its existing owner.
+- ADR-001 specifies plain SQL, `BEGIN IMMEDIATE` and atomic forward migrations for SQLite. Other adapters own checksummed forward migration and recovery without assuming DDL rollback.
+- ADR-002 keeps canonical events append-only. SQLite triggers remain valid. Each adapter enforces append-only and committed-prefix semantics.
+- ADR-010 grants persist through the selected adapter. Local authority, exact tuple, lifecycle, CLI-only generic mutation, registered risk and fixed recovery remain unchanged.
+- ADR-013 confines ordinary plugin changes to their logically owned data through admitted storage contracts. Infrastructure owns native migrations. Plugin SQL excludes shared Core and other-plugin tables.
+- ADR-016 governs feature loading and activation. Startup storage has an independent pre-Core lifecycle outside feature activation and deactivation.
+- ADR-143 preserves known deletion exclusions across recognized restores. The existing owner needs separate current-history admission to clean up old history.
 
 ## Consequences
 

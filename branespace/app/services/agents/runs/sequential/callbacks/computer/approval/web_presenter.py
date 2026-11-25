@@ -62,15 +62,7 @@ from .request_consent import (
     append_command_consent,
     require_consumed_consent,
 )
-from .validation import (
-    require_timestamp as _require_timestamp,
-)
-from .validation import (
-    require_uuid as _require_uuid,
-)
-from .validation import (
-    utc_timestamp as _utc_timestamp,
-)
+from .validation import require_timestamp, require_uuid, utc_timestamp
 
 
 class _PresenterWake(StrEnum):
@@ -152,14 +144,14 @@ class _SequentialWebComputerOperationInspectionAttestation:
             "worker_generation_id",
             "presenter_session_id",
         ):
-            _require_uuid(field_name, getattr(self, field_name))
+            require_uuid(field_name, getattr(self, field_name))
         if type(self.prior_effect_or_commit_uncertainty_recorded) is not bool:
             raise TypeError("Web computer operation inspection attestation is invalid.")
         if self.prior_effect_or_commit_uncertainty_recorded:
             if self.approval_id is not None or self.approval_state is not None:
                 raise TypeError("Web computer operation inspection attestation is invalid.")
         else:
-            _require_uuid("approval_id", self.approval_id)
+            require_uuid("approval_id", self.approval_id)
             if self.approval_state not in {"prepared", "approved"}:
                 raise TypeError("Web computer operation inspection attestation is invalid.")
         return self
@@ -261,10 +253,10 @@ class SequentialWebComputerOperationApprovalPresenter:
             raise TypeError("Web computer operation presenter affinity is invalid.")
         self._storage_provider = storage_provider
         self._history = expected_history
-        self._challenge_id = _require_uuid("challenge_id", challenge_id)
+        self._challenge_id = require_uuid("challenge_id", challenge_id)
         self._identity = identity
         self._context = context
-        self._timestamp_now = _utc_timestamp if timestamp_now is None else timestamp_now
+        self._timestamp_now = utc_timestamp if timestamp_now is None else timestamp_now
         self._utc_now = _default_utc_now if utc_now is None else utc_now
         if not callable(self._timestamp_now) or not callable(self._utc_now):
             raise TypeError("Web computer operation presenter clocks are invalid.")
@@ -373,7 +365,7 @@ class SequentialWebComputerOperationApprovalPresenter:
         """Return the sole live packet only to its exact session selector."""
 
         try:
-            exact_session_id = _require_uuid(
+            exact_session_id = require_uuid(
                 "presenter_session_id",
                 presenter_session_id,
             )
@@ -663,7 +655,7 @@ class SequentialWebComputerOperationApprovalPresenter:
             transitioned = False
             with runtime_currentness_transaction(storage) as scope:
                 self._require_history(storage, scope=scope)
-                transitioned_at = _require_timestamp("transitioned_at", self._timestamp_now())
+                transitioned_at = require_timestamp("transitioned_at", self._timestamp_now())
                 current = approvals.access_by_id(
                     scope=scope,
                     approval_id=approval_id,
@@ -974,7 +966,7 @@ def _decision_result(
 
 
 def _timestamp(field_name: str, value: object) -> datetime:
-    exact = _require_timestamp(field_name, value)
+    exact = require_timestamp(field_name, value)
     return datetime.strptime(exact, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
 
 
