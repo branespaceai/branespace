@@ -116,6 +116,9 @@ def render_operation_review(owner, binding, arguments, ordinal, *, phase=None):
                 (
                     "Profile: " + _quoted(owner._remember_context["profile_id"]),
                     "Conversation: " + _quoted(owner._remember_context["conversation_id"]),
+                    *(("Allow for this request covers this tool and source until the current prompt "
+                       "finishes. Later calls can use different arguments and perform actions this tool permits.",)
+                      if "request" in remember_scopes else ()),
                     "Allow once approves only this request. Always allow for this conversation or "
                     "Remember for this Profile also permits future arguments to this exact "
                     "MCP tool and connection until revoked."

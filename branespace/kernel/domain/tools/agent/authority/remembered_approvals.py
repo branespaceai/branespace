@@ -13,6 +13,7 @@ from branespace.kernel.domain.tools.agent.authority.approvals import (
 from branespace.kernel.domain.tools.agent.authority.execution_authority import (
     TypedToolExecutionAuthorityScope,
 )
+from branespace.kernel.domain.tools.agent.declarations.bindings import CONNECTION_COMMITMENT_FIELDS
 from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     bounded_text,
@@ -27,6 +28,7 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
 
 REMEMBERED_TOOL_APPROVAL_SCHEMA = "agent.tool.remembered_approval.v1"
 TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA = "agent.tool.typed_remembered_approval.v1"
+REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA = "agent.tool.request_remembered_approval.v1"
 REMEMBERED_TOOL_APPROVAL_EVENT = "kernel.agent_tool.remembered_approval.transitioned"
 _FIELDS = {
     "schema_id",
@@ -44,6 +46,8 @@ _FIELDS = {
     "tool_name",
     "source_id",
 }
+# Only standing consents have a profile_id in the Profile management index.
+_REQUEST_FIELDS = (_FIELDS - {"profile_id"}) | {"source_profile_id"}
 _OBSERVATIONS = {
     "binding_id",
     "ordinal",
@@ -102,12 +106,18 @@ class RememberedToolApproval:
             value = bounded_json_value(self.payload, maximum_bytes=16_384)
             if (
                 not isinstance(value, Mapping)
-                or set(value) != _FIELDS
+                or set(value) != (_REQUEST_FIELDS if value.get("scope") == "request" else _FIELDS)
                 or value["schema_id"]
-                not in {REMEMBERED_TOOL_APPROVAL_SCHEMA, TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA}
+                not in {
+                    REMEMBERED_TOOL_APPROVAL_SCHEMA,
+                    TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA,
+                    REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA,
+                }
                 or type(value["schema_version"]) is not int
                 or value["schema_version"] != 1
-                or value["scope"] not in {"conversation", "profile"}
+                or value["scope"] not in {"request", "conversation", "profile"}
+                or (value["scope"] == "request")
+                != (value["schema_id"] == REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA)
                 or value["state"] not in {"active", "revoked"}
                 or type(value["revision"]) is not int
                 or value["revision"] != (1 if value["state"] == "active" else 2)
@@ -117,23 +127,35 @@ class RememberedToolApproval:
             ):
                 raise ValueError
             require_correlation_id(value["consent_id"])
-            validate_preset_id(value["profile_id"])
+            validate_preset_id(
+                value["source_profile_id" if value["scope"] == "request" else "profile_id"]
+            )
             if value["conversation_id"] is not None:
                 require_correlation_id(value["conversation_id"])
             require_digest(value["tool_identity_digest"])
             bounded_text(value["tool_name"], 1024, minimum=1)
             bounded_text(value["source_id"], 1024, minimum=1)
             source = ToolOperationApproval(value["source_approval"])
+            typed = source.payload["source_class"] == "typed_capability"
+            standing_schema = (
+                TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA if typed else REMEMBERED_TOOL_APPROVAL_SCHEMA
+            )
             if (
-                source.payload["schema_id"] != TOOL_OPERATION_APPROVAL_SCHEMA_ID
+                value["scope"] == "request"
+                and (
+                    source.payload["presenter_origin"] != "local.http"
+                    or source.payload["presenter_decision_proof_digest"] is None
+                )
+                or source.payload["schema_id"] != TOOL_OPERATION_APPROVAL_SCHEMA_ID
                 or source.payload["state"] != "approved"
-                or (
-                    source.payload["source_class"] != "typed_capability"
-                    or source.payload["authentication_class"] != "none"
+                or value["schema_id"]
+                not in (standing_schema, REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA)
+                or source.payload["source_class"] not in ("typed_capability", "remote_mcp")
+                or typed
+                and (
+                    source.payload["authentication_class"] != "none"
                     or source.payload["leaf_scope_schema_id"]
                     != TypedToolExecutionAuthorityScope.schema_id
-                    if value["schema_id"] == TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA
-                    else source.payload["source_class"] != "remote_mcp"
                 )
                 or not (
                     tool_timestamp(source.payload["issued_at"])
@@ -154,10 +176,16 @@ class RememberedToolApproval:
         return tool_value_digest(self.payload["schema_id"], self.payload)
 
     @property
+    def source_profile_id(self):
+        return self.payload[
+            "source_profile_id" if self.payload["scope"] == "request" else "profile_id"
+        ]
+
+    @property
     def operation_schema_id(self):
         return (
             TYPED_TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
-            if self.payload["schema_id"] == TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA
+            if self.payload["source_approval"]["source_class"] == "typed_capability"
             else TOOL_REMEMBERED_OPERATION_APPROVAL_SCHEMA_ID
         )
 
@@ -170,6 +198,38 @@ class RememberedToolApproval:
 
     def require_operation(self, approval):
         value = approval.payload
+        source = self.payload["source_approval"]
+        if self.payload["scope"] == "request" and (
+            value["approval_id"] == source["approval_id"]
+            or value["call_ordinal"] <= source["call_ordinal"]
+            or any(
+                value[field] != source[field]
+                for field in (
+                    "job_id",
+                    "run_id",
+                    "worker_generation",
+                    "presenter_session_id",
+                    "presenter_origin",
+                    "saved_profile_tool_binding_set_digest",
+                    "saved_profile_tool_binding_digest",
+                    "destination_model",
+                    "agent_use_scope_digest",
+                    "leaf_scope_digest",
+                    "execution_profile",
+                    "provider",
+                    "source_class",
+                    "authentication_class",
+                    "endpoint_digest",
+                    "leaf_scope_schema_id",
+                    "leaf_consumer_requirement_digest",
+                    "effect_class",
+                    "data_egress_class",
+                    "result_disclosure_class",
+                    *CONNECTION_COMMITMENT_FIELDS,
+                )
+            )
+        ):
+            raise AgentToolContractValidationError("remembered_tool_approval_mismatch")
         if (
             not approval.remembered
             or value["schema_id"] != self.operation_schema_id

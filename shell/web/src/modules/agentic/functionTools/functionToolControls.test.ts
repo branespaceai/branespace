@@ -203,16 +203,18 @@ test("a failed approval observation offers recovery without claiming a pending d
 
 test.each([
   ["Allow once", undefined],
+  ["Allow for this request", "request"],
   ["Always allow for this conversation", "conversation"],
   ["Remember for this Profile", "profile"],
 ] as const)("%s sends only the explicitly selected consent scope", async (label, scope) => {
   const { operations, controls, button } = render();
   operations.observeInitial.mockResolvedValueOnce(running());
-  operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: { ...toolReview("tool-review"), rememberScopes: ["conversation", "profile"] } });
+  operations.observeOperation.mockResolvedValueOnce({ revision: 1, state: "pending", review: { ...toolReview("tool-review"), rememberScopes: ["request", "conversation", "profile"] } });
   controls.start("turn");
   await vi.waitFor(() => expect(button(label).hidden).toBe(false));
   expect(operations.decideOperation).not.toHaveBeenCalled();
-  if (scope) button("Approval details").click();
+  if (scope === "conversation" || scope === "profile") button("Approval details").click();
+  if (scope === "request") expect(button(label).closest<HTMLElement>(".agentic-tool-consent__actions")?.hidden).toBe(false);
   button(label).click(); button(label).click();
   expect(operations.decideOperation).toHaveBeenCalledTimes(1);
   const request = operations.decideOperation.mock.calls[0][0];

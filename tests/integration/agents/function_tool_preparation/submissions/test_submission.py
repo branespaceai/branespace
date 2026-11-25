@@ -420,6 +420,7 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
         expected_state="completed",
         expected_model_calls=2,
         terminal_from_history=False,
+        remember_scope=None,
     ):
         alias = self.f.roles.profile.record.document.function_tool_bindings.bindings[
             0
@@ -539,6 +540,11 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
             )
             signer = run_fixture.approval_fixture.RemoteToolOperationReviewTests()
             signer.session = session
+            proof_args = {}
+            if remember_scope is not None:
+                self.assertIn(remember_scope, pending["remember_scopes"])
+                proof_args = {"schema_id": "agent.run.web_shell_tool_operation_presenter_proof.v2",
+                              "remember_scope": remember_scope}
             decision = dict(
                 **tool_surface,
                 run_id=review.approval.payload["run_id"],
@@ -546,7 +552,7 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
                 approval_id=pending["approval_id"],
                 approval_revision=pending["approval_revision"],
                 decision="approve",
-                presenter_proof=to_json_compatible(signer.proof(review).payload),
+                presenter_proof=to_json_compatible(signer.proof(review, **proof_args).payload),
                 idempotency_key=str(uuid4()),
                 wait_ms=30_000,
             )

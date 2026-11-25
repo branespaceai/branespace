@@ -67,12 +67,13 @@ test("preserves MCP conversation and Profile choices and one-time typed approval
 });
 
 test.each([
+  ["typed_capability", "request"], ["remote_mcp", "request"],
   ["typed_capability", "conversation"], ["remote_mcp", "conversation"], ["remote_mcp", "profile"],
 ] as const)("signs one explicit %s %s choice over the existing v2 proof without replay", async (source, scope) => {
   const f = await fixture();
   try {
     await f.submit(); f.running(); await f.ops.observeInitial(coordinates);
-    const response = typedResponse(source === "remote_mcp" ? ["conversation", "profile"] : ["conversation"]);
+    const response = typedResponse(source === "remote_mcp" ? ["request", "conversation", "profile"] : ["request", "conversation"]);
     response.approval.source_class = source;
     f.setOperation(response);
     await f.ops.observeOperation(coordinates);
@@ -114,6 +115,8 @@ test.each(["pending", "approved", "denied", "rejected", "outcome_unknown"] as co
 );
 
 test.each([
+  ["unadvertised request choice", ["conversation"], "approve", "request"],
+  ["request-scoped denial", ["request"], "deny", "request"],
   ["unadvertised typed Profile choice", ["conversation"], "approve", "profile"],
   ["unadvertised conversation choice", [], "approve", "conversation"],
   ["remembered denial", ["conversation"], "deny", "conversation"],

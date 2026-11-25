@@ -281,7 +281,7 @@ describe("Agentic Core HTTP adapter", () => {
     host.clear();
   });
 
-  test("uses a refreshed presenter to inspect and decide one exact computer operation", async () => {
+  test.each([false, true])("signs the selected computer scope, request-scoped %s", async (remember) => {
     const get = vi.fn<TrustedRouteClient["get"]>(async (path, options) => {
       if (path === "/api/v1/agent-run-sequential-composition-presets?limit=100") {
         return sequentialPresetCatalogResponse();
@@ -304,8 +304,9 @@ describe("Agentic Core HTTP adapter", () => {
       ) {
         expect(options?.headers).toEqual({
           "Branespace-Presenter-Session-Id": CURRENT_PRESENTER_ID,
+          Accept: "application/json; profile=request-approval",
         });
-        return computerOperationApprovalResponse();
+        return { ...computerOperationApprovalResponse(), ...(remember ? { can_remember_for_request: true } : {}) };
       }
       throw new Error(`unexpected GET ${path}`);
     });
@@ -344,11 +345,18 @@ describe("Agentic Core HTTP adapter", () => {
       sessionId: SESSION_ID,
       turnId: TURN_ID,
     });
+    if (!remember) {
+      await expect(operations.decideAgentSessionComputerOperation?.({
+        sessionId: SESSION_ID, turnId: TURN_ID, approvalId: APPROVAL_ID, decision: "approve", rememberForRequest: true,
+      })).rejects.toThrow("no longer current");
+      expect(sign).not.toHaveBeenCalled();
+    }
     const outcome = await operations.decideAgentSessionComputerOperation?.({
       sessionId: SESSION_ID,
       turnId: TURN_ID,
       approvalId: APPROVAL_ID,
       decision: "approve",
+      ...(remember ? { rememberForRequest: true } : {}),
     });
 
     expect(presets?.defaultPresetId).toBe(SEQUENTIAL_PRESET_ID);
@@ -356,6 +364,7 @@ describe("Agentic Core HTTP adapter", () => {
       state: "pending",
       operation: {
         approvalId: APPROVAL_ID,
+        ...(remember ? { canRememberForRequest: true } : {}),
         executable: "/usr/bin/env",
         arguments: ["lp", "-d", "HP30138B534DD6", "summary.pdf"],
         cwd: "/tmp/branespace-work/outputs",
@@ -368,6 +377,7 @@ describe("Agentic Core HTTP adapter", () => {
     expect(sign).toHaveBeenCalledWith(
       expect.objectContaining({
         presenter_session_id: CURRENT_PRESENTER_ID,
+        target_kind: remember ? "computer_operation_for_request" : "computer_operation",
         target_id: APPROVAL_ID,
         target_commitment: APPROVAL_COMMITMENT,
         presenter_nonce: "A".repeat(43),

@@ -60,7 +60,7 @@ Builds on ADR-023, ADR-097, ADR-121, ADR-122, ADR-137, ADR-139, ADR-162, and ADR
 
 Accepted jointly with ADR-160 on the owner's reviewed instruction; release qualification is separate.
 Amended in place on 2026-09-20 on the owner's instruction: saved response-operator selection is also available to ADR-147 ordinary conversations through their distinct reviewed host operation. Function-tool support is not an operator requirement; existing construction identities, consent and packages remain exact.
-Amended on the owner's instruction: explicit MCP consent may persist for a conversation or selected Profile (2026-09-09); SDK execution-context typed tools may remember consent for the exact conversation and Profile (2026-09-28), preserving MCP identities and scopes.
+Amended on the owner's instruction: explicit MCP consent may persist for a conversation or selected Profile (2026-09-09); SDK execution-context typed tools may remember consent for the exact conversation and Profile (2026-09-28), preserving MCP identities and scopes. On 2026-11-25, either tool class may also receive explicit Web Shell consent for the current request.
 Amended with ADR-170 on 2026-09-30 with owner approval: catalog freshness admits a new Run; its immutable selected definitions then use the original approved Run lifetime. No existing operation or Run is extended. This replaces the 2026-09-13 per-Run catalog-expiry rule, not its saved-lineage, mismatch, preflight or stable-context grant rules.
 Amended 2026-09-14 on the owner's instruction: original undelegated, unconstructed accepted Shell turns use ADR-147's no-additional-effect initiation; direct initial endpoints and independent effect consent remain unchanged.
 Amended 2026-09-15 on the owner's instruction: immutable prepared configuration is invalidated by committed selected-dependency changes. Edits outside the plugin lifecycle leave the loaded release in use; explicit replacement publishes a new generation. Fresh operational authority and per-Run custody remain separate.
@@ -365,14 +365,12 @@ The 2026-09-14 no-additional-effect initiation amendment permits only an already
 All computer predicates and selected tool bindings must require `per_operation`; finite request-set delegation and response construction are excluded. Memory/native roles retain their exact independent grants and custody; direct CLI/HTTP initial endpoints retain their ceremony.
 Fresh turn, Profile, binding, presenter and private launch-custody checks remain. No effect consent is granted or remembered, and no plan, deadline or uncertain outcome is renewed or replayed. MCP operation consent remains exact or independently explicitly remembered below.
 
-Ordinary grants never approve model-authored arguments. Operation consent defaults to exact approval with
-every argument in bounded Core rendering. Users may explicitly allow future validated arguments, including
-writes, for an exact MCP tool/connection in this conversation or selected Profile, or for an SDK execution-context
-typed tool in this conversation and Profile only. Typed eligibility requires a v2 binding, no connection authentication
-and the exact execution authority leaf; native computer operations and OAuth ceremonies are excluded.
-Consent is durable, inspectable and revocable. Changed provider, policy, definition, service authority, endpoint,
-authorization or model recipient needs fresh consent; catalog freshness alone does not. Risk, grants, dispatch and
-no-replay rules remain. Finite typed-read Run allowances remain separate; other calls require exact approval.
+Operation consent defaults to exact approval of every argument in bounded Core rendering. Ordinary grants never approve model-authored arguments.
+Explicit consent may cover future validated arguments, including writes, for one exact MCP tool/connection in a conversation or selected Profile, or an SDK execution-context typed tool in its conversation and Profile.
+The local Web Shell also offers one-request consent for either eligible tool. Each call retains separate admission, live grants and settlement. Run, worker or presenter replacement ends this scope.
+Typed eligibility requires a v2 binding, no connection authentication and the exact execution authority leaf. Computer operations and OAuth use their own ceremonies.
+Standing consent is durable, inspectable and revocable. Changes to provider, policy, definition, service authority, endpoint, authorization or model recipient require new consent. Catalog freshness alone does not invalidate consent.
+Risk, dispatch and no-replay rules continue to apply. Finite typed-read Run allowances are separate. Other calls require exact approval.
 
 Web decisions require phase-specific authenticated presenter proof over the operation, rendering, request
 commitment, Origin, session, challenge, nonce, and expiry. HTTP bearer authority is not human consent. CLI

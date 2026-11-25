@@ -349,6 +349,10 @@ async def function_tool_operation_approval(job_id: str, request: Request, contro
         or response.presenter_session_id != query.tool_presenter_session_id
     ):
         _response_unavailable()
+    if request.headers.get("accept") != "application/json; profile=request-approval":
+        response = response.model_copy(update={
+            "remember_scopes": [scope for scope in response.remember_scopes if scope != "request"]
+        })
     return _json(response)
 
 

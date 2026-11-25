@@ -499,6 +499,7 @@ export interface AgentSessionTurnCancellationOutcome {
 }
 
 export interface AgentSessionComputerOperationApproval {
+  readonly canRememberForRequest?: true;
   readonly approvalId: string;
   readonly executable: string;
   readonly arguments: readonly string[];
@@ -735,6 +736,7 @@ export interface AgenticViewOperations {
     turnId: string;
     approvalId: string;
     decision: "approve" | "deny";
+    rememberForRequest?: true;
     signal?: AbortSignal;
   }): Promise<AgentSessionComputerOperationDecisionOutcome>;
   renameAgentSession?(options: {

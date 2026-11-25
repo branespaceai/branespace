@@ -100,7 +100,18 @@ class FunctionToolWebHttpWorkerTests(endpoint_fixture.FunctionToolHostedWebEndpo
         self.endpoint = _HttpControls(self, self.client)
 
     def test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow(self):
-        super().test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow()
+        read = self.endpoint.tool_approval
+
+        def negotiated_review(**query):
+            modern = read(**query)
+            legacy = read(**(query | {"wait_ms": 0}), request_scope=False)
+            self.assertEqual(legacy["approval_id"], modern["approval_id"])
+            self.assertEqual(legacy["remember_scopes"], ["conversation", "profile"])
+            self.assertEqual(modern["remember_scopes"], ["request", *legacy["remember_scopes"]])
+            return modern
+
+        with patch.object(self.endpoint, "tool_approval", negotiated_review):
+            self.exercise_hosted_tool_worker(retire=False, remember_scope="request")
         completed = self.f.f.sessions.get_session(session_id=self.f.f.session_id).turns[-1]
         activity = self.activity_hub.snapshot(session_id=self.f.f.session_id, after_by_turn={})
         expected = [
@@ -306,8 +317,10 @@ class _HttpControls:
             headers=headers,
         )
 
-    def tool_approval(self, **query):
+    def tool_approval(self, *, request_scope=True, **query):
         headers = self.headers(query)
+        if request_scope:
+            headers["Accept"] = "application/json; profile=request-approval"
         job = query.pop("job_id")
         return self.request(
             "GET",

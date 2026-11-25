@@ -4441,3 +4441,16 @@ together against final exact clean Core and plugin pins, and the complete
 scoped conformance matrix and external review pass. Source candidates, public
 surfaces, exact proofs, pins, and test matrices remain conformance evidence;
 none is release authority by itself.
+
+## Request-limited Web Shell command approval (2026-11-25)
+
+An explicit request-scoped decision signs a distinct computer target kind and
+the exact original approval commitment. The live presenter may remember the
+reviewed command on its exact Run, generation, delegation, predicate,
+resource, principal and output flow. The contract, executable, argument vector
+and working directory must match. Fresh T0, presenter, cancellation, T1,
+deadline and allowance checks apply to every invocation. Consent becomes
+usable after its acknowledged decision and consumption. Each repeat stores a
+content-free receipt pointing to the original signed choice in the same approval
+transaction. A presenter rotation requires a new choice. Denial, closure and
+uncertain outcomes cannot create or restore it.

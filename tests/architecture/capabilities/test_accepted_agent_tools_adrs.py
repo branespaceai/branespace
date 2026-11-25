@@ -45,6 +45,21 @@ def json_section(number: int, heading: str):
 
 
 class AcceptedAgentToolsAdrTests(unittest.TestCase):
+    def test_request_scoped_web_consent_is_bounded_in_both_contracts(self):
+        for filename, phrases in (
+            ("2026-07-26-dynamic-sequential-agent-run-and-computer-delegation-contract.md", (
+                "request-scoped decision signs a distinct computer target kind",
+                "executable, argument vector and working directory must match",
+            )),
+            (COMPANIONS[159], (
+                "same Job, Run, worker generation, presenter, binding, tool identity and model recipient",
+                "A new turn, Run or presenter does not acquire a prior request's consent",
+            )),
+        ):
+            contract = " ".join((ADR_DIRECTORY / "companions" / filename).read_text().split())
+            for phrase in phrases:
+                self.assertIn(phrase, contract)
+
     def test_result_disclosure_does_not_renew_remote_invocation_readiness(self):
         text = " ".join(companion(159).split())
         for phrase in (

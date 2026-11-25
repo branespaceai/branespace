@@ -1,6 +1,7 @@
 """Event-derived remembered consent survives refresh and revocation fences new admission."""
 
 import io
+import json
 import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
 from unittest.mock import patch
@@ -109,12 +110,11 @@ class RememberedApprovalStoreTests(unittest.TestCase):
             }
         )
         self.assertEqual(fresh.require_operation(derived, current=True), record)
-        # This storage fixture deliberately has no private conversation or person.
-        # The real owned CLI/HTTP workflow is covered by the native worker contract.
-        with self.assertRaises(RememberedConsentManagementUnavailable):
-            list_remembered_tool_consents(
-                storage_provider=sqlite_storage_provider(f.home), profile_id=PROFILE
-            )
+        # The initialized operator owns no private turn for this storage-only receipt.
+        visible = list_remembered_tool_consents(
+            storage_provider=sqlite_storage_provider(f.home), profile_id=PROFILE
+        )
+        self.assertEqual(visible, {"profile_id": PROFILE, "approvals": [], "next_cursor": None})
         self.assertEqual(fresh.list_for_profile(PROFILE)[0].payload["tool_name"], "remote_update")
         arguments = dict(
             storage_provider=sqlite_storage_provider(f.home),
@@ -165,8 +165,15 @@ class RememberedApprovalStoreTests(unittest.TestCase):
             stdout, stderr = io.StringIO(), io.StringIO()
             with redirect_stdout(stdout), redirect_stderr(stderr):
                 status = main(["agent-tools", "remembered-approvals", *command])
-            self.assertEqual(status, 1)
-            self.assertEqual(stdout.getvalue(), "")
+            if command[0] == "list":
+                self.assertEqual(status, 0, stderr.getvalue())
+                self.assertEqual(
+                    json.loads(stdout.getvalue()), {"profile_id": PROFILE, "approvals": [], "next_cursor": None}
+                )
+            else:
+                self.assertEqual(status, 1)
+                self.assertEqual(stdout.getvalue(), "")
+            self.assertNotIn(record.payload["consent_id"], stdout.getvalue() + stderr.getvalue())
         self.assertEqual(self.store.get(record.payload["consent_id"]).payload["state"], "active")
 
     def test_only_freshness_coordinates_are_excluded_from_identity(self):

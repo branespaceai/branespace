@@ -5,11 +5,13 @@ import {
   requireArray,
   requireExactRecord,
   requireIdentity,
+  requireRecord,
   requireSequence,
   requireString,
 } from "./agenticProjectionValidation";
 
 export interface RetainedComputerOperationApproval {
+  readonly canRememberForRequest?: true;
   readonly sessionId: string;
   readonly turnId: string;
   readonly challengeId: string;
@@ -33,7 +35,9 @@ export function parseComputerOperationApprovalQuery(
   state: "pending" | "none" | "unavailable" | "outcome_unknown";
   material?: RetainedComputerOperationApproval;
 } {
+  const hasScope = Object.hasOwn(requireRecord(value, "Computer approval"), "can_remember_for_request");
   const record = requireExactRecord(value, [
+    ...(hasScope ? ["can_remember_for_request"] : []),
     "schema_id",
     "schema_version",
     "state",
@@ -42,7 +46,8 @@ export function parseComputerOperationApprovalQuery(
   ]);
   if (
     record.schema_id !== "agent.run.computer_operation_approval_query_result.v1" ||
-    record.schema_version !== 1
+    record.schema_version !== 1 ||
+    (hasScope && (record.state !== "pending" || record.can_remember_for_request !== true))
   ) {
     throw new TypeError("Computer-operation approval query is invalid.");
   }
@@ -169,6 +174,7 @@ export function parseComputerOperationApprovalQuery(
   }
   const material: RetainedComputerOperationApproval = {
     ...owner,
+    ...(hasScope ? { canRememberForRequest: true as const } : {}),
     approvalId,
     approvalPlanCommitment,
     fingerprint,

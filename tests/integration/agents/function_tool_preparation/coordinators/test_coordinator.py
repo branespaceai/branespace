@@ -81,12 +81,13 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
         self.presenter = self.session = None
         self.hosts = []
 
-    def execute(self, *, decision="approve", behavior=None, remember_scope=None):
+    def execute(self, *, decision="approve", behavior=None, remember_scope=None, additional_decisions=()):
+        initial_requests = list(self.h.requests())
         attached = Event()
         original = FunctionToolWorkerHostSession.invoke_bound_tool_model_inference
 
         def ready(*, presenter, session):
-            self.assertEqual(self.h.requests(), [])
+            self.assertEqual(self.h.requests(), initial_requests)
             self.assertNotEqual(session.presenter_session_id, self.f.session.presenter_session_id)
             self.assertEqual(session.shell_origin, self.f.session.shell_origin)
             self.presenter, self.session = presenter, session
@@ -107,37 +108,44 @@ class FunctionToolWebCoordinatorTests(unittest.TestCase):
                     presenter_session_id=self.session.presenter_session_id,
                     shell_origin=self.session.shell_origin,
                 )
-                snapshot = self.presenter.wait_for_approval(
-                    **selectors, after_revision=0, wait_ms=30_000
-                )
-                self.assertEqual(snapshot.state, "pending")
-                signer = approval_fixture.RemoteToolOperationReviewTests()
-                signer.session = self.session
-                approval = snapshot.review.approval.payload
-                self.assertEqual(approval["job_id"], self.turn.job_id)
-                self.assertEqual(approval["run_id"], self.turn.run_id)
-                receipt = self.presenter.submit_decision(
-                    **selectors,
-                    run_id=approval["run_id"],
-                    worker_generation=approval["worker_generation"],
-                    approval_id=snapshot.approval_id,
-                    approval_revision=snapshot.approval_revision,
-                    proof=signer.proof(
-                        snapshot.review,
-                        decision=decision,
-                        **(
-                            {
-                                "schema_id": "agent.run.web_shell_tool_operation_presenter_proof.v2",
-                                "remember_scope": remember_scope,
-                            }
-                            if remember_scope is not None
-                            else {}
+                revision = 0
+                for choice, scope in ((decision, remember_scope), *additional_decisions):
+                    while True:
+                        snapshot = self.presenter.wait_for_approval(
+                            **selectors, after_revision=revision, wait_ms=30_000,
+                        )
+                        self.assertGreater(snapshot.approval_revision, revision, "Expected a fresh tool review")
+                        revision = snapshot.approval_revision
+                        if snapshot.state == "pending":
+                            break
+                        self.assertNotEqual(snapshot.state, "closed")
+                    signer = approval_fixture.RemoteToolOperationReviewTests()
+                    signer.session = self.session
+                    approval = snapshot.review.approval.payload
+                    self.assertEqual(approval["job_id"], self.turn.job_id)
+                    self.assertEqual(approval["run_id"], self.turn.run_id)
+                    receipt = self.presenter.submit_decision(
+                        **selectors,
+                        run_id=approval["run_id"],
+                        worker_generation=approval["worker_generation"],
+                        approval_id=snapshot.approval_id,
+                        approval_revision=snapshot.approval_revision,
+                        proof=signer.proof(
+                            snapshot.review,
+                            decision=choice,
+                            **(
+                                {
+                                    "schema_id": "agent.run.web_shell_tool_operation_presenter_proof.v2",
+                                    "remember_scope": scope,
+                                }
+                                if scope is not None
+                                else {}
+                            ),
                         ),
-                    ),
-                    idempotency_key=str(uuid4()),
-                    wait_ms=30_000,
-                )
-                self.assertEqual(receipt.state, "approved" if decision == "approve" else "denied")
+                        idempotency_key=str(uuid4()),
+                        wait_ms=30_000,
+                    )
+                    self.assertEqual(receipt.state, "approved" if choice == "approve" else "denied")
                 return receipt
             except BaseException:
                 if self.presenter is not None:

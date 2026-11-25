@@ -161,6 +161,7 @@ class SequentialComputerOperationApprovalQueryResponse(StrictSchema):
     state: Literal["pending", "none", "unavailable", "outcome_unknown"]
     approval_id: CanonicalUuid | None
     packet: SequentialComputerOperationApprovalPacketResponse | None
+    can_remember_for_request: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_nullable_cross_product(
@@ -169,7 +170,9 @@ class SequentialComputerOperationApprovalQueryResponse(StrictSchema):
         pending = self.state == "pending"
         if pending and (self.approval_id is None or self.packet is None):
             raise ValueError("operation approval query nullable fields are inconsistent.")
-        if not pending and (self.approval_id is not None or self.packet is not None):
+        if not pending and (
+            self.approval_id is not None or self.packet is not None or self.can_remember_for_request is not None
+        ):
             raise ValueError("operation approval query nullable fields are inconsistent.")
         if pending and self.packet is not None and self.packet.plan.approval_id != self.approval_id:
             raise ValueError("operation approval query ids differ.")
@@ -179,6 +182,7 @@ class SequentialComputerOperationApprovalQueryResponse(StrictSchema):
     def from_projection(
         cls,
         projection: SequentialComputerOperationApprovalQueryProjection,
+        *, request_scope: bool = False,
     ) -> SequentialComputerOperationApprovalQueryResponse:
         if type(projection) is not SequentialComputerOperationApprovalQueryProjection:
             raise TypeError("operation approval query result is unavailable.")
@@ -201,6 +205,7 @@ class SequentialComputerOperationApprovalQueryResponse(StrictSchema):
                 "state": projection.state.value,
                 "approval_id": projection.approval_id,
                 "packet": packet_payload,
+                **({"can_remember_for_request": True} if request_scope and domain_packet is not None else {}),
             }
         )
         if packet_payload is not None:
@@ -229,7 +234,8 @@ class SequentialComputerOperationApprovalDecisionSchema(StrictSchema):
     ) -> SequentialComputerOperationApprovalDecisionSchema:
         proof = self.presenter_proof
         if proof is not None and (
-            proof.target_kind != "computer_operation"
+            proof.target_kind not in ("computer_operation", "computer_operation_for_request")
+            or proof.target_kind == "computer_operation_for_request" and proof.decision != "approve"
             or proof.target_id != self.approval_id
             or proof.target_commitment != self.approval_plan_commitment
             or proof.decision != self.decision

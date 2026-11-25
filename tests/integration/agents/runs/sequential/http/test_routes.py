@@ -650,6 +650,16 @@ class SequentialHttpRouteTests(unittest.TestCase):
             self.assertNotIn("PRIVATE", response.text)
         self.assertEqual(self.endpoint.calls, [])
 
+    def test_only_shells_requesting_scoped_approval_receive_its_control(self) -> None:
+        path = f"{CHALLENGES}/{_id(1)}/computer-operation-approval"
+        headers = {"Authorization": AUTHORIZATION, "Branespace-Presenter-Session-Id": _id(14)}
+        legacy = self.client.get(path, headers=headers)
+        modern = self.client.get(path, headers=headers | {"Accept": "application/json; profile=request-approval"})
+        self.assertEqual(legacy.status_code, 200, legacy.text)
+        self.assertEqual(modern.status_code, 200, modern.text)
+        self.assertNotIn("can_remember_for_request", legacy.json())
+        self.assertEqual(modern.json(), legacy.json() | {"can_remember_for_request": True})
+
     def test_duplicate_authority_and_required_headers_fail_before_endpoint(self) -> None:
         duplicate_authority = [
             ("Authorization", AUTHORIZATION),

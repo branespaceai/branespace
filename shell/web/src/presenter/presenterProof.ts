@@ -7,7 +7,7 @@ export interface UnsignedWebShellPresenterProof {
   readonly schema_id: "agent.run.web_shell_presenter_proof.v1";
   readonly schema_version: 1;
   readonly presenter_session_id: string;
-  readonly target_kind: "run_plan" | "computer_operation";
+  readonly target_kind: "run_plan" | "computer_operation" | "computer_operation_for_request";
   readonly target_id: string;
   readonly decision: "approve" | "deny";
   readonly target_commitment: string;

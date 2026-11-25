@@ -487,6 +487,7 @@ async function getAgentSessionComputerOperationApproval(
       signal: options.signal,
       headers: {
         "Branespace-Presenter-Session-Id": metadata.presenterSessionId,
+        Accept: "application/json; profile=request-approval",
       },
       acceptedStatuses: [503],
       maxResponseBytes: 65_536,
@@ -543,6 +544,7 @@ async function getAgentSessionComputerOperationApproval(
     state: "pending",
     operation: {
       approvalId: projection.material.approvalId,
+      ...(projection.material.canRememberForRequest ? { canRememberForRequest: true } : {}),
       executable: projection.material.executable,
       arguments: projection.material.arguments,
       cwd: projection.material.cwd,
@@ -563,6 +565,7 @@ async function decideAgentSessionComputerOperation(
     turnId: string;
     approvalId: string;
     decision: "approve" | "deny";
+    rememberForRequest?: true;
     signal?: AbortSignal;
   },
 ): Promise<AgentSessionComputerOperationDecisionOutcome> {
@@ -579,7 +582,9 @@ async function decideAgentSessionComputerOperation(
   if (
     material === undefined ||
     material.sessionId !== sessionId ||
-    material.turnId !== turnId
+    material.turnId !== turnId ||
+    (options.rememberForRequest !== undefined && (options.rememberForRequest !== true ||
+      options.decision !== "approve" || material.canRememberForRequest !== true))
   ) {
     throw new TypeError("Computer-operation approval is no longer current.");
   }
@@ -588,7 +593,7 @@ async function decideAgentSessionComputerOperation(
     schema_id: "agent.run.web_shell_presenter_proof.v1",
     schema_version: 1,
     presenter_session_id: metadata.presenterSessionId,
-    target_kind: "computer_operation",
+    target_kind: options.rememberForRequest ? "computer_operation_for_request" : "computer_operation",
     target_id: approvalId,
     decision: options.decision,
     target_commitment: material.approvalPlanCommitment,

@@ -6,6 +6,13 @@ Date: 2026-07-26
 
 Accepted
 
+Amended in place 2026-11-25 for explicit Web Shell consent to repeat a
+reviewed computer command within the current request. The same live Run,
+worker generation, presenter, delegation, predicate, resource, executable,
+arguments and working directory are required. Each invocation consumes its
+own exact approval and allowance. Closing the presenter or Run discards the
+choice. Other computer operations retain their existing approval rules.
+
 Amended in place 2026-11-05: cancellation of an exactly bound durable turn no
 longer assumes its execution authority remains ready after worker return. The
 original owner selects `operator_cancelled` for ready authority or

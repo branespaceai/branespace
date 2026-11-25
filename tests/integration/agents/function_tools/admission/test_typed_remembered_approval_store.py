@@ -6,7 +6,6 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from branespace.app.services.agents.tools.authority.consent_management import (
-    RememberedConsentManagementUnavailable,
     list_remembered_tool_consents,
 )
 from branespace.data_layer.sqlite.agents.delegations.remembered_approvals import (
@@ -133,10 +132,10 @@ class TypedRememberedApprovalStoreTests(unittest.TestCase):
             )
             self.assertEqual(fresh.get(record.payload["consent_id"]).payload["state"], "revoked")
             self.assertEqual(fresh.require_operation(derived), record)
-        with self.assertRaises(RememberedConsentManagementUnavailable):
-            list_remembered_tool_consents(
-                storage_provider=sqlite_storage_provider(f.home), profile_id=PROFILE
-            )
+        visible = list_remembered_tool_consents(
+            storage_provider=sqlite_storage_provider(f.home), profile_id=PROFILE
+        )
+        self.assertEqual(visible, {"profile_id": PROFILE, "approvals": [], "next_cursor": None})
 
     def test_reinitialization_preserves_mcp_bytes_and_admits_typed_variant(self):
         f, migrations = self.configure(typed=False)

@@ -639,7 +639,7 @@ export function createFunctionToolConversationHost(
               `&tool_presenter_session_id=${descriptor.presenter_session_id}`;
             const value = await client.get(toolPath(turn) + query, {
               signal: options.signal,
-              headers: headers(),
+              headers: { ...headers(), Accept: "application/json; profile=request-approval" },
               maxResponseBytes: 524_288,
             });
             stillCurrent(turn);
@@ -703,7 +703,7 @@ export function createFunctionToolConversationHost(
               options.rememberScope === undefined ? { ...material.unsigned, decision } : {
                 ...material.unsigned, decision,
                 schema_id: "agent.run.web_shell_tool_operation_presenter_proof.v2",
-                remember_scope: oneOf(options.rememberScope, ["conversation", "profile"] as const),
+                remember_scope: oneOf(options.rememberScope, ["request", "conversation", "profile"] as const),
               },
               key,
             );

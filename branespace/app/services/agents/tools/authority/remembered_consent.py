@@ -14,6 +14,7 @@ from branespace.kernel.domain.tools.agent.authority.execution_authority import (
 )
 from branespace.kernel.domain.tools.agent.authority.remembered_approvals import (
     REMEMBERED_TOOL_APPROVAL_SCHEMA,
+    REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA,
     TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA,
     RememberedToolApproval,
     remembered_tool_identity,
@@ -25,24 +26,41 @@ from branespace.kernel.domain.tools.agent.values.primitives import AgentToolCont
 def remembered_consent_scopes(owner, binding):
     if owner._remember_context is None or owner._remote is not None:
         return ()
+    request = ("request",) if getattr(owner, "_presenter_origin", None) == "local.http" else ()
     if binding.payload["source_class"] == "remote_mcp":
-        return ("conversation", "profile")
+        return (*request, "conversation", "profile")
     try:
         leaf = TypedToolExecutionAuthorityScope(binding)
     except AgentToolContractValidationError:
         return ()
     if owner._journal._authority[binding.digest][2] != (leaf.schema_id, leaf.digest):
         return ()
-    return ("conversation",)
+    return (
+        *request,
+        "conversation",
+    )
 
 
 def find_remembered_consent(owner, binding, *, phase=None):
     if not remembered_consent_scopes(owner, binding):
         return None
-    with (owner._snapshot() if phase is None else owner._snapshot(phase=phase)) as phase:
-        record = phase.session.tool_approvals.remembered.find_active(
-            **owner._remember_context, identity=_identity(owner, binding)
-        )
+    with owner._snapshot() if phase is None else owner._snapshot(phase=phase) as phase:
+        store = phase.session.tool_approvals.remembered
+        receipt_id = owner._request_consents.get(binding.digest)
+        if receipt_id is not None:
+            receipt = store.get(receipt_id)
+            if receipt is None:
+                raise FunctionToolAdmissionError("remembered_consent_unavailable")
+            if receipt.payload["state"] == "active":
+                if receipt.payload["scope"] != "request" or receipt.payload[
+                    "tool_identity_digest"
+                ] != _identity(owner, binding):
+                    raise FunctionToolAdmissionError("remembered_consent_revoked_or_changed")
+                _require_private(owner, receipt, phase=phase)
+                return receipt
+        record = store.find_active(**owner._remember_context, identity=_identity(owner, binding))
+        if record is not None and record.payload["scope"] == "request":
+            raise FunctionToolAdmissionError("remembered_consent_revoked_or_changed")
         if record is not None:
             _require_private(owner, record, phase=phase)
         return record
@@ -61,7 +79,9 @@ def publish_remembered_consent(owner, pending, approval, *, choice, phase, scope
     remote = binding.payload["source_class"] == "remote_mcp"
     record = RememberedToolApproval(
         {
-            "schema_id": REMEMBERED_TOOL_APPROVAL_SCHEMA
+            "schema_id": REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA
+            if choice == "request"
+            else REMEMBERED_TOOL_APPROVAL_SCHEMA
             if remote
             else TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA,
             "schema_version": 1,
@@ -69,8 +89,8 @@ def publish_remembered_consent(owner, pending, approval, *, choice, phase, scope
             "state": "active",
             "revision": 1,
             "scope": choice,
-            "profile_id": context["profile_id"],
-            "conversation_id": context["conversation_id"] if choice == "conversation" else None,
+            ("source_profile_id" if choice == "request" else "profile_id"): context["profile_id"],
+            "conversation_id": context["conversation_id"] if choice != "profile" else None,
             "tool_identity_digest": _identity(owner, binding),
             "tool_name": binding.payload["remote_tool_id"]
             if remote
@@ -95,9 +115,11 @@ def require_remembered_consent(owner, binding, approval, *, phase):
         or record is None
         or record.payload["state"] != "active"
         or record.digest != approval.payload["remembered_approval_digest"]
-        or record.payload["profile_id"] != context["profile_id"]
+        or record.source_profile_id != context["profile_id"]
         or record.payload["scope"] not in remembered_consent_scopes(owner, binding)
-        or record.payload["scope"] == "conversation"
+        or record.payload["scope"] == "request"
+        and owner._request_consents.get(binding.digest) != record.payload["consent_id"]
+        or record.payload["scope"] != "profile"
         and record.payload["conversation_id"] != context["conversation_id"]
         or record.payload["tool_identity_digest"] != _identity(owner, binding)
     ):

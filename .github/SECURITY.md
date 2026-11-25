@@ -235,6 +235,10 @@ Branespace is currently a local-first, same-user, trusted-host system:
   Future validated arguments may include writes. This consent is separate from
   ordinary grants, revocable, and invalidated by relevant binding or service changes;
   it does not lower registered risk or authorize replay of uncertain effects.
+  The local Web Shell may also remember one reviewed tool during its original
+  live request. Later arguments may exercise any effect that tool permits.
+  A separately approved computer command may repeat only with
+  the identical command and working directory on the same computer and Run.
   Arbitrary remote MCP is critical unclassified-effect work. A possible
   unconfirmed tool effect remains `outcome_unknown` and is never replayed.
   An already accepted trusted Shell Send may start the original undelegated,

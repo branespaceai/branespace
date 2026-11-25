@@ -19,7 +19,7 @@ export interface FunctionToolReadRequests {
 }
 
 export interface FunctionToolConsentReview {
-  readonly rememberScopes?: readonly ("conversation" | "profile")[];
+  readonly rememberScopes?: readonly ("request" | "conversation" | "profile")[];
   readonly reviewId: string;
   readonly fingerprint: string;
   readonly rendering: string;
@@ -125,7 +125,7 @@ export interface FunctionToolConversationOperations
   observeOperation(
     options: ObservationRequest,
   ): Promise<FunctionToolOperationObservation>;
-  decideOperation(options: DecisionRequest & { readonly rememberScope?: "conversation" | "profile" }): Promise<FunctionToolDecisionState>;
+  decideOperation(options: DecisionRequest & { readonly rememberScope?: "request" | "conversation" | "profile" }): Promise<FunctionToolDecisionState>;
   observeComputerArtifact?(options: ObservationRequest): Promise<ComputerArtifactObservation>;
   decideComputerArtifact?(options: DecisionRequest): Promise<FunctionToolDecisionState>;
   retireToolPresenter(

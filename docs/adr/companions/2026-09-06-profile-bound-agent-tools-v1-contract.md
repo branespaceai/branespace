@@ -7416,6 +7416,22 @@ non-null. No proposal may substitute a request, exceed the count, extend the
 deadline, or reuse this authority in another Run. Missing or exhausted allowance
 disables the tool before its Move; it never falls back to a new blanket grant.
 
+#### Request-limited Web Shell approval (2026-11-25)
+
+The trusted local Web Shell may sign an explicit `request` scope on a reviewed
+MCP or SDK execution-context tool using the remembered decision proof. A
+request consent records its private conversation and approved source operation.
+Each derived operation must have the same Job, Run, worker generation, presenter,
+binding, tool identity and model recipient. As for standing tool consent, the
+review explains that subsequent arguments may differ and can perform any
+action the tool permits. Each operation binds its own canonical arguments.
+Only the original Run owner
+holds the lookup for request receipts after acknowledged decision readback.
+The request receipt records its `source_profile_id`. Only standing approvals
+have a `profile_id` for the Profile permissions index. Request receipts remain
+inspectable through their source Run.
+A new turn, Run or presenter does not acquire a prior request's consent.
+
 #### Explicit remembered MCP consent (amended 2026-09-09)
 
 The owner-approved choices are **Allow once**, **Always allow for this conversation**,

@@ -79,7 +79,7 @@ class ToolOperationPresenterProof:
             ):
                 raise ValueError
             if remembered and (
-                value["remember_scope"] not in ("conversation", "profile")
+                value["remember_scope"] not in ("request", "conversation", "profile")
                 or value["decision"] != "approve"
             ):
                 raise ValueError
@@ -132,7 +132,7 @@ class ToolOperationPresenterProof:
                 or target["source_class"] == "typed_capability"
                 and target["authentication_class"] == "none"
                 and target["leaf_scope_schema_id"] == "agent.tool.execution.authority_scope.v1"
-                and self.payload["remember_scope"] == "conversation"
+                and self.payload["remember_scope"] in ("request", "conversation")
             )
             or target["presenter_origin"] != "local.http"
             or any(

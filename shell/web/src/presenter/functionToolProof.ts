@@ -28,7 +28,7 @@ export interface ToolPresenterDescriptor {
 
 export interface UnsignedToolOperationProof {
   readonly schema_id: typeof TOOL_PROOF_SCHEMA | typeof TOOL_REMEMBER_PROOF_SCHEMA;
-  readonly remember_scope?: "conversation" | "profile";
+  readonly remember_scope?: "request" | "conversation" | "profile";
   readonly schema_version: 1;
   readonly target_kind: "tool_operation";
   readonly presenter_session_id: string;

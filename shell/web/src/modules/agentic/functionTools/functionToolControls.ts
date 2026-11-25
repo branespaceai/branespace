@@ -28,6 +28,7 @@ export class FunctionToolRunControls {
   readonly #request = document.createElement("pre");
   readonly #status = document.createElement("p");
   readonly #approve = document.createElement("button");
+  readonly #forRequest = document.createElement("button");
   readonly #conversation = document.createElement("button");
   readonly #profile = document.createElement("button");
   readonly #deny = document.createElement("button");
@@ -90,6 +91,7 @@ export class FunctionToolRunControls {
     additionalActions.className = "agentic-tool-consent__actions";
     for (const [button, text] of [
       [this.#approve, "Approve"],
+      [this.#forRequest, "Allow for this request"],
       [this.#conversation, "Always allow for this conversation"],
       [this.#profile, "Remember for this Profile"],
       [this.#deny, "Deny"],
@@ -105,7 +107,8 @@ export class FunctionToolRunControls {
       ([this.#conversation, this.#profile, this.#stopApproving].includes(button) ? additionalActions : actions).append(button);
     }
     this.#approve.addEventListener("click", () => void this.decide("approve"));
-    this.#conversation.hidden = this.#profile.hidden = true;
+    this.#forRequest.hidden = this.#conversation.hidden = this.#profile.hidden = true;
+    this.#forRequest.addEventListener("click", () => void this.decide("approve", "request"));
     this.#conversation.addEventListener("click", () => void this.decide("approve", "conversation"));
     this.#profile.addEventListener("click", () => void this.decide("approve", "profile"));
     this.#deny.addEventListener("click", () => void this.decide("deny"));
@@ -369,7 +372,9 @@ export class FunctionToolRunControls {
     this.#copy.textContent =
       stage === "initial"
         ? "Review the selected model, tools, destinations and limits. Tools use the approval choices shown in the plan."
-        : "Review the complete request and destination. Allow once applies only to these exact arguments.";
+        : value.rememberScopes?.includes("request")
+          ? "Allow once for these arguments, or allow this tool to use other arguments until this prompt finishes. This includes changes the tool can make."
+          : "Review the complete request and destination. Allow once applies only to these exact arguments.";
     this.#rememberCopy.hidden = stage !== "operation" || !value.rememberScopes?.length;
     this.#rememberCopy.textContent =
       stage === "operation" && value.rememberScopes?.length
@@ -387,9 +392,10 @@ export class FunctionToolRunControls {
     this.#approve.hidden = this.#deny.hidden = false;
     this.#approve.disabled = this.#deny.disabled = false;
     this.#approve.textContent = stage === "operation" ? "Allow once" : "Approve";
+    this.#forRequest.hidden = stage !== "operation" || !value.rememberScopes?.includes("request");
     this.#conversation.hidden = stage !== "operation" || !value.rememberScopes?.includes("conversation");
     this.#profile.hidden = stage !== "operation" || !value.rememberScopes?.includes("profile");
-    this.#conversation.disabled = this.#profile.disabled = false;
+    this.#forRequest.disabled = this.#conversation.disabled = this.#profile.disabled = false;
     this.#refresh.hidden = true;
     this.#refresh.disabled = false;
     this.#stopApproving.hidden = stage !== "operation";
@@ -409,7 +415,7 @@ export class FunctionToolRunControls {
     );
   }
 
-  private async decide(decision: "approve" | "deny", rememberScope?: "conversation" | "profile"): Promise<void> {
+  private async decide(decision: "approve" | "deny", rememberScope?: "request" | "conversation" | "profile"): Promise<void> {
     const review = this.#review;
     if (
       !review ||
@@ -427,7 +433,7 @@ export class FunctionToolRunControls {
     this.setToolAttention(false);
     this.#decisionReviewId = review.value.reviewId;
     this.#approve.disabled = this.#deny.disabled = true;
-    this.#conversation.disabled = this.#profile.disabled = true;
+    this.#forRequest.disabled = this.#conversation.disabled = this.#profile.disabled = true;
     this.#stopApproving.disabled = true;
     this.#status.textContent = "Submitting your decision…";
     clearTimeout(this.#expiry);
@@ -591,8 +597,8 @@ export class FunctionToolRunControls {
     this.#details.hidden = true;
     this.#rememberCopy.hidden = true;
     this.#approve.disabled = this.#deny.disabled = true;
-    this.#conversation.hidden = this.#profile.hidden = true;
-    this.#conversation.disabled = this.#profile.disabled = true;
+    this.#forRequest.hidden = this.#conversation.hidden = this.#profile.hidden = true;
+    this.#forRequest.disabled = this.#conversation.disabled = this.#profile.disabled = true;
     this.setToolAttention(false);
   }
   private setToolAttention(pending: boolean): void {

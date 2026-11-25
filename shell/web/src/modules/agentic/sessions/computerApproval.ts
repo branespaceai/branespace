@@ -231,12 +231,14 @@ export class ComputerApprovalController {
     }
     if (this.#checkApproval.hidden) this.#checkApproval.hidden = false;
     if (elements.operationApprovalActions.hidden) elements.operationApprovalActions.hidden = false;
+    if (!elements.allowOperationForRequest.hidden) elements.allowOperationForRequest.hidden = true;
     if (!elements.approveOperation.hidden) elements.approveOperation.hidden = true;
     if (!elements.denyOperation.hidden) elements.denyOperation.hidden = true;
   }
 
   async decideComputerOperation(
     decision: "approve" | "deny",
+    rememberForRequest = false,
   ): Promise<void> {
     const elements = this.options.getElements();
     const command = this.options.operations?.decideAgentSessionComputerOperation;
@@ -246,6 +248,7 @@ export class ComputerApprovalController {
       elements === undefined ||
       typeof command !== "function" ||
       operation === undefined ||
+      (rememberForRequest && (decision !== "approve" || !operation.canRememberForRequest)) ||
       turnId === null ||
       turnId === undefined ||
       this.#computerOperationDecisionInFlight ||
@@ -258,12 +261,13 @@ export class ComputerApprovalController {
     this.clearComputerOperationPoll();
     this.#computerOperationRequest?.abort();
     this.#computerOperationRequest = undefined;
+    elements.allowOperationForRequest.disabled = true;
     elements.approveOperation.disabled = true;
     elements.denyOperation.disabled = true;
     setComputerOperationApprovalStatus(
       elements,
       decision === "approve"
-        ? "Approving this operation once…"
+        ? (rememberForRequest ? "Allowing this command for this request…" : "Approving this operation once…")
         : "Denying this operation…",
     );
     const request = this.options.request(SESSION_COMMAND_DEADLINE_MS);
@@ -273,6 +277,7 @@ export class ComputerApprovalController {
         turnId,
         approvalId: operation.approvalId,
         decision,
+        ...(rememberForRequest ? { rememberForRequest: true } : {}),
         signal: request.signal,
       });
       if (this.options.isDisposed() || this.options.getSession()?.summary.activeTurnId !== turnId) return;
@@ -289,7 +294,7 @@ export class ComputerApprovalController {
       hideComputerOperationApproval(elements);
       if (elements.sessionStatus.hidden) elements.sessionStatus.textContent =
         result.state === "approved"
-          ? "Approved once. The agent is continuing…"
+          ? (rememberForRequest ? "Command allowed for this request." : "Approved once. The agent is continuing…")
           : result.state === "denied"
             ? "Operation denied."
             : "The operation approval was already settled.";
@@ -353,10 +358,12 @@ export function renderComputerOperationApproval(
   if (presentationChanged) {
     elements.operationApprovalHeading.textContent =
       COMPUTER_OPERATION_APPROVAL_TITLE;
-    elements.operationApprovalCopy.textContent =
-      COMPUTER_OPERATION_APPROVAL_COPY;
+    elements.operationApprovalCopy.textContent = operation.canRememberForRequest
+      ? "This command can change files or access networks and devices. Allow it once, or allow repeats with the same arguments and working directory until this prompt finishes."
+      : COMPUTER_OPERATION_APPROVAL_COPY;
     elements.operationApprovalFacts.hidden = false;
     elements.operationApprovalActions.hidden = false;
+    elements.allowOperationForRequest.hidden = !operation.canRememberForRequest;
     elements.approveOperation.hidden = false;
     elements.denyOperation.hidden = false;
     elements.operationApprovalCommand.textContent = [
@@ -375,6 +382,9 @@ export function renderComputerOperationApproval(
     elements.operationApproval.dataset.approvalId = operation.approvalId;
   }
   setComputerOperationApprovalStatus(elements, "");
+  if (elements.allowOperationForRequest.disabled !== !operation.canRememberForRequest) {
+    elements.allowOperationForRequest.disabled = !operation.canRememberForRequest;
+  }
   if (elements.approveOperation.disabled) elements.approveOperation.disabled = false;
   if (elements.denyOperation.disabled) elements.denyOperation.disabled = false;
   if (elements.operationApproval.hidden) elements.operationApproval.hidden = false;
@@ -400,6 +410,7 @@ export function renderComputerOperationApprovalIssue(
       : "The last computer-operation approval could not be refreshed. Approval and denial stay disabled until its current status is available.";
     elements.operationApprovalFacts.hidden = true;
     elements.operationApprovalActions.hidden = true;
+    elements.allowOperationForRequest.disabled = true;
     elements.approveOperation.disabled = true;
     elements.denyOperation.disabled = true;
     delete elements.operationApproval.dataset.approvalId;
@@ -435,6 +446,7 @@ export function sameComputerOperationApprovalPresentation(
   return (
     current !== undefined &&
     current.approvalId === next.approvalId &&
+    current.canRememberForRequest === next.canRememberForRequest &&
     current.executable === next.executable &&
     current.cwd === next.cwd &&
     current.resourceReference === next.resourceReference &&

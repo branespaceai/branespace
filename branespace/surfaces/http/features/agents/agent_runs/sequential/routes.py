@@ -307,6 +307,7 @@ async def post_sequential_run_start(
 )
 async def get_sequential_computer_operation_approval(
     challenge_id: str,
+    request: Request,
     services: Annotated[HttpServices, Depends(get_http_services)],
     authorization: Annotated[list[str] | None, Header(alias="Authorization")] = None,
     origin: Annotated[list[str] | None, Header(alias="Origin")] = None,
@@ -329,7 +330,9 @@ async def get_sequential_computer_operation_approval(
         )
         if type(projection) is not SequentialComputerOperationApprovalQueryProjection:
             raise TypeError
-        response = SequentialComputerOperationApprovalQueryResponse.from_projection(projection)
+        response = SequentialComputerOperationApprovalQueryResponse.from_projection(
+            projection, request_scope=request.headers.get("accept") == "application/json; profile=request-approval"
+        )
         status_code = operation_query_status_code(projection.state)
     except HTTPException:
         raise

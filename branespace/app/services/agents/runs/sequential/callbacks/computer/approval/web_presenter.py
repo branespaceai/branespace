@@ -46,6 +46,7 @@ from branespace.kernel.domain.agents.sequential.computer.sequential_computer_ope
     deny_sequential_computer_operation_approval,
     validate_sequential_computer_operation_approval_packet_record,
 )
+from branespace.kernel.domain.substrate.events import Event
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
@@ -54,6 +55,12 @@ from .approval import (
     SequentialComputerOperationApprovalOwnerIdentity,
     SequentialComputerOperationApprovalUnavailable,
     _SequentialComputerOperationApprovalClassificationRequired,
+)
+from .request_consent import (
+    REQUEST_TARGET,
+    RequestCommandConsents,
+    append_command_consent,
+    require_consumed_consent,
 )
 from .validation import (
     require_timestamp as _require_timestamp,
@@ -180,11 +187,13 @@ class _SequentialWebComputerOperationInspectionAttestation:
 class _DurableDecision:
     result_state: SequentialHttpOperationApprovalDecisionState
     approval: SequentialComputerOperationApproval = field(repr=False)
+    consent_event: Event | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True, slots=True, repr=False)
 class _SettledApproval:
     approval: SequentialComputerOperationApproval = field(repr=False)
+    target_kind: str = "computer_operation"
 
     def target(
         self,
@@ -196,7 +205,7 @@ class _SettledApproval:
         record = self.approval.payload
         return WebShellPresenterProofTarget(
             presenter_session_id=session.presenter_session_id,
-            target_kind="computer_operation",
+            target_kind=self.target_kind,
             target_id=record["approval_id"],
             decision=decision.value,
             target_commitment=record["approval_plan_commitment"],
@@ -225,6 +234,7 @@ class SequentialWebComputerOperationApprovalPresenter:
         "_owner_thread_id",
         "_pending",
         "_settled",
+        "_command_consents",
         "_timestamp_now",
         "_utc_now",
         "_wake",
@@ -261,6 +271,7 @@ class SequentialWebComputerOperationApprovalPresenter:
         self._owner_thread_id = get_ident()
         self._condition = Condition()
         self._pending: _PendingApproval | None = None
+        self._command_consents = RequestCommandConsents()
         self._settled: dict[str, _SettledApproval] = {}
         self._wake = _PresenterWake.WAITING
         self._inspection_uncertainty_recorded = False
@@ -291,7 +302,8 @@ class SequentialWebComputerOperationApprovalPresenter:
 
         exact = _revalidate_packet(packet)
         self._require_packet_owner(exact)
-        if self._current_session() is None:
+        session = self._current_session()
+        if session is None:
             raise SequentialComputerOperationApprovalUnavailable(
                 "Web computer operation presenter session is unavailable."
             )
@@ -302,6 +314,24 @@ class SequentialWebComputerOperationApprovalPresenter:
                 raise SequentialComputerOperationApprovalOutcomeUnknown(
                     "Web computer operation presenter owner is unavailable."
                 )
+            consent = self._command_consents.find(exact, presenter=session)
+            if consent is not None and not self._inspection_uncertainty_recorded:
+                try:
+                    outcome = self._context.registry.apply_while_command_presenter_active(
+                        session=session,
+                        approval_cas=partial(self._decide_pending, exact,
+                            SequentialRunApprovalDecisionValue.APPROVE, presenter=session, source=consent),
+                    )
+                except Exception:
+                    self._inspection_uncertainty_recorded = True
+                    raise SequentialComputerOperationApprovalOutcomeUnknown(
+                        "The repeated command approval could not be confirmed."
+                    ) from None
+                if outcome is not None:
+                    self._settled[outcome.approval.approval_id] = _SettledApproval(outcome.approval)
+                    if outcome.result_state is SequentialHttpOperationApprovalDecisionState.APPROVED:
+                        return True
+                    raise _SequentialComputerOperationApprovalClassificationRequired
             self._pending = pending
             self._wake = _PresenterWake.WAITING
             try:
@@ -454,7 +484,7 @@ class SequentialWebComputerOperationApprovalPresenter:
                     command.approval_id,
                     SequentialHttpOperationApprovalDecisionState.UNAVAILABLE,
                 )
-            if pending is not None and (
+            if pending is not None and settled is None and (
                 pending.packet.plan.payload["approval_id"] == command.approval_id
             ):
                 wakes_current_pending = True
@@ -469,8 +499,10 @@ class SequentialWebComputerOperationApprovalPresenter:
                     session=current_session,
                     shell_origin=self._context.shell_origin,
                     decision=command.decision,
+                    target_kind=command.presenter_proof.target_kind,
                 )
-                durable = partial(self._decide_pending, packet, command)
+                durable = partial(self._decide_pending, packet, command.decision,
+                                  presenter=current_session if target.target_kind == REQUEST_TARGET else None)
             elif settled is not None and (
                 settled.approval.payload["approval_plan_commitment"]
                 == command.approval_plan_commitment
@@ -521,8 +553,10 @@ class SequentialWebComputerOperationApprovalPresenter:
                     command.approval_id,
                     SequentialHttpOperationApprovalDecisionState.OUTCOME_UNKNOWN,
                 )
-            self._settled[command.approval_id] = _SettledApproval(outcome.approval)
             if wakes_current_pending:
+                self._settled[command.approval_id] = _SettledApproval(outcome.approval, target.target_kind)
+                if outcome.consent_event is not None:
+                    self._command_consents.remember(packet, presenter=current_session, event=outcome.consent_event)
                 wake = _wake_from_approval(outcome.approval)
                 if wake is _PresenterWake.OUTCOME_UNKNOWN:
                     self._inspection_uncertainty_recorded = True
@@ -582,6 +616,7 @@ class SequentialWebComputerOperationApprovalPresenter:
             if self._closed:
                 return
             self._closed = True
+            self._command_consents.clear()
             if self._wake not in {
                 _PresenterWake.DENIED,
                 _PresenterWake.CLASSIFY,
@@ -597,8 +632,11 @@ class SequentialWebComputerOperationApprovalPresenter:
     def _decide_pending(
         self,
         packet: SequentialComputerOperationApprovalPacket,
-        command: SequentialHttpOperationApprovalDecisionCommand,
+        decision: SequentialRunApprovalDecisionValue,
+        *, presenter=None, source=None,
     ) -> _DurableDecision:
+        approval_id = packet.plan.payload["approval_id"]
+        event = None
         with self._storage_provider.session() as storage:
             approvals = storage.sequential_computer_approvals
             replacement: SequentialComputerOperationApproval | None = None
@@ -608,7 +646,7 @@ class SequentialWebComputerOperationApprovalPresenter:
                 transitioned_at = _require_timestamp("transitioned_at", self._timestamp_now())
                 current = approvals.access_by_id(
                     scope=scope,
-                    approval_id=command.approval_id,
+                    approval_id=approval_id,
                     observed_at=transitioned_at,
                 )
                 if current is None:
@@ -618,19 +656,23 @@ class SequentialWebComputerOperationApprovalPresenter:
                     packet=packet,
                 )
                 if current.state is SequentialComputerOperationApprovalState.PREPARED:
+                    if source is not None:
+                        require_consumed_consent(
+                            storage, source, packet, plan_presenter_expiry=self._context.session.expires_at,
+                        )
                     replacement = (
                         approve_sequential_computer_operation_approval(
                             current,
-                            approval_id=command.approval_id,
-                            approval_plan_commitment=command.approval_plan_commitment,
+                            approval_id=approval_id,
+                            approval_plan_commitment=packet.approval_plan_commitment,
                             presenter_nonce=packet.plan.payload["presenter_nonce"],
                             transitioned_at=transitioned_at,
                         )
-                        if command.decision is SequentialRunApprovalDecisionValue.APPROVE
+                        if decision is SequentialRunApprovalDecisionValue.APPROVE
                         else deny_sequential_computer_operation_approval(
                             current,
-                            approval_id=command.approval_id,
-                            approval_plan_commitment=command.approval_plan_commitment,
+                            approval_id=approval_id,
+                            approval_plan_commitment=packet.approval_plan_commitment,
                             presenter_nonce=packet.plan.payload["presenter_nonce"],
                             transitioned_at=transitioned_at,
                         )
@@ -644,18 +686,22 @@ class SequentialWebComputerOperationApprovalPresenter:
                         != replacement
                     ):
                         raise RuntimeError("operation approval decision CAS is uncertain.")
+                    if presenter is not None:
+                        event = append_command_consent(storage, scope, packet, presenter=presenter, source=source)
                     transitioned = True
                 else:
                     replacement = current
                 self._require_history(storage, scope=scope)
             with storage.read_snapshot():
                 self._require_history(storage)
-                if replacement is None or approvals.get_by_id(command.approval_id) != replacement:
+                if event is not None and storage.events.get_event(event.id) != event:
+                    raise RuntimeError("Command consent readback is uncertain.")
+                if replacement is None or approvals.get_by_id(approval_id) != replacement:
                     raise RuntimeError("operation approval decision readback is uncertain.")
                 self._require_history(storage)
             return _DurableDecision(
                 result_state=_decision_state(replacement, transitioned=transitioned),
-                approval=replacement,
+                approval=replacement, consent_event=event,
             )
 
     def _classify_replay(self, settled: _SettledApproval) -> _DurableDecision:
@@ -787,11 +833,12 @@ def _target_from_packet(
     session: WebShellPresenterSessionBinding,
     shell_origin: str,
     decision: SequentialRunApprovalDecisionValue,
+    target_kind: str = "computer_operation",
 ) -> WebShellPresenterProofTarget:
     plan = packet.plan.payload
     return WebShellPresenterProofTarget(
         presenter_session_id=session.presenter_session_id,
-        target_kind="computer_operation",
+        target_kind=target_kind,
         target_id=plan["approval_id"],
         decision=decision.value,
         target_commitment=packet.approval_plan_commitment,

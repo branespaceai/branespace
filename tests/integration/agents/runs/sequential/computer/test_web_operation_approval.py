@@ -654,41 +654,7 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
             predicate_ordinal=1,
         )
         self._join(first_thread)
-        reserved = reserve_sequential_run_delegation_operation(
-            self.delegation,
-            expected_revision=self.delegation.revision,
-            operation_id=first.operation_id,
-            transitioned_at="2026-07-26T12:02:00Z",
-        )
-        with self.run_storage.write("fixture.approval.consume") as phase:
-            scope = phase.scope
-            first.consume_in_current_transaction(
-                scope=scope, storage_phase=phase,
-                preparation=self._preparation(first.operation_id),
-                delegation=self.delegation,
-                request=_request(),
-                transitioned_at="2026-07-26T12:02:00Z",
-            )
-            phase.session.sequential_delegations.compare_and_set(
-                scope=scope,
-                expected_revision=self.delegation.revision,
-                expected_state=self.delegation.state,
-                replacement=reserved,
-            )
-        cleared = clear_sequential_run_delegation_active_operation(
-            reserved,
-            expected_revision=reserved.revision,
-            operation_id=first.operation_id,
-            transitioned_at="2026-07-26T12:02:01Z",
-        )
-        with self.transactions.transaction() as scope:
-            self.delegations.compare_and_set(
-                scope=scope,
-                expected_revision=reserved.revision,
-                expected_state=reserved.state,
-                replacement=cleared,
-            )
-        self.delegation = cleared
+        self._consume_and_release(first, _request())
         self.utc.set("2026-07-26T12:03:00Z")
 
         observed: list[SequentialHttpOperationApprovalQueryState] = []
@@ -831,6 +797,43 @@ class SequentialWebComputerOperationApprovalTests(unittest.TestCase):
         self.assertIsNone(result.approval_id)
         self.assertIsNone(result.packet)
         self._assert_no_t1_facts()
+
+    def _consume_and_release(self, first, request):
+        reserved = reserve_sequential_run_delegation_operation(
+            self.delegation,
+            expected_revision=self.delegation.revision,
+            operation_id=first.operation_id,
+            transitioned_at="2026-07-26T12:02:00Z",
+        )
+        with self.run_storage.write("fixture.approval.consume") as phase:
+            scope = phase.scope
+            first.consume_in_current_transaction(
+                scope=scope, storage_phase=phase,
+                preparation=self._preparation(first.operation_id),
+                delegation=self.delegation,
+                request=request,
+                transitioned_at="2026-07-26T12:02:00Z",
+            )
+            phase.session.sequential_delegations.compare_and_set(
+                scope=scope,
+                expected_revision=self.delegation.revision,
+                expected_state=self.delegation.state,
+                replacement=reserved,
+            )
+        cleared = clear_sequential_run_delegation_active_operation(
+            reserved,
+            expected_revision=reserved.revision,
+            operation_id=first.operation_id,
+            transitioned_at="2026-07-26T12:02:01Z",
+        )
+        with self.transactions.transaction() as scope:
+            self.delegations.compare_and_set(
+                scope=scope,
+                expected_revision=reserved.revision,
+                expected_state=reserved.state,
+                replacement=cleared,
+            )
+        self.delegation = cleared
 
     def _another_presenter_session(self) -> WebShellPresenterSession:
         return self.registry.redeem(

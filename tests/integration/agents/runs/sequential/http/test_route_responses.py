@@ -92,6 +92,7 @@ class SequentialHttpRouteResponseTests(unittest.TestCase):
 
     def test_second_live_tab_reads_absence_but_cannot_read_another_tabs_pending_packet(self):
         fixture = presenter_tests.SequentialWebComputerOperationApprovalTests()
+        self.addCleanup(fixture.doCleanups)
         fixture.setUp()
         self.addCleanup(fixture.tearDown)
         presenter = fixture._presenter()

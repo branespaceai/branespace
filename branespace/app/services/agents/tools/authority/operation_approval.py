@@ -190,6 +190,7 @@ class FunctionToolOperationApprovals:
             or (journal._require_settlement_current != admission.require_settlement_current)
         ):
             raise FunctionToolOperationApprovalUnavailable("tool_remote_run_binding_invalid")
+        self._request_consents: dict[str, str] = {}
         self._read_typed_review = read_typed_review
         self._remember_context = None if remember_context is None else dict(remember_context)
         if self._remember_context is not None:
@@ -938,6 +939,7 @@ class FunctionToolOperationApprovals:
         # A request thread may revoke authority immediately, but the Run thread
         # alone clears state that its in-flight admission still references.
         if current_thread() is self._thread:
+            self._request_consents.clear()
             self._pending = self._approved = None
         if self._presenters is not None and self._presenter_id is not None:
             self._presenters.retire_tool_operation_session(

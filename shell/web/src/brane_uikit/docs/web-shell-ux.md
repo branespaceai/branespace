@@ -86,11 +86,13 @@ should use the shared adapters and clean up their bindings on disposal.
 ## Dialogs and wizards
 
 Conversation approvals use the shared compact `UiApprovalPanel`: the current
-request and its one-time Allow/Deny actions lead, with complete arguments and
-destination available in a bounded scroll area. Computer commands and working
-directories stay visible. The Kobalte **Approval details** disclosure holds
-fingerprints, expiry, and optional remembered-consent choices with their scope
-explanation. Opening it grants nothing. Status-read failures identify the affected
+request, one-time approval, and Deny actions lead. **Allow for this request**
+appears beside them for eligible operations. It covers one reviewed tool and
+source with later arguments, or the exact computer command and working directory,
+until this prompt finishes. Computer commands and working directories stay
+visible. A bounded scroll area shows tool arguments and the destination.
+The Kobalte **Approval details** disclosure holds fingerprints, expiry, and
+longer-lived conversation and Profile choices with their scope explanation. Opening it grants nothing. Status-read failures identify the affected
 check and offer read-only recovery; they are not additional approval requests.
 Retire setup observation after verified handoff to operation observers, and keep
 independent pending reviews and uncertain decisions truthful.

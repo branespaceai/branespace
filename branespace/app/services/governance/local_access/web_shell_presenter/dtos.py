@@ -26,7 +26,7 @@ WEB_SHELL_PRESENTER_SESSION_KEY_CHARACTERS = 43
 WEB_SHELL_PRESENTER_BOOTSTRAP_MAX_BYTES = 16_384
 WEB_SHELL_PRESENTER_PROOF_MAX_BYTES = 16_384
 
-WEB_SHELL_PRESENTER_TARGET_KINDS = frozenset({"run_plan", "computer_operation"})
+WEB_SHELL_PRESENTER_TARGET_KINDS = frozenset({"run_plan", "computer_operation", "computer_operation_for_request"})
 WEB_SHELL_PRESENTER_DECISIONS = frozenset({"approve", "deny"})
 
 _BASE64URL_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$", re.ASCII)
@@ -192,6 +192,8 @@ class WebShellPresenterProof:
         _enum("target_kind", self.target_kind, WEB_SHELL_PRESENTER_TARGET_KINDS)
         _uuid("target_id", self.target_id)
         _enum("decision", self.decision, WEB_SHELL_PRESENTER_DECISIONS)
+        if self.target_kind == "computer_operation_for_request" and self.decision != "approve":
+            raise WebShellPresenterValidationError("Only approval can cover the current request.")
         _commitment_and_fingerprint(self.target_commitment, self.fingerprint)
         _text("actor_id", self.actor_id)
         _authority_scope(self.authority_scope)
@@ -280,6 +282,8 @@ class WebShellPresenterProofTarget:
         _enum("target_kind", self.target_kind, WEB_SHELL_PRESENTER_TARGET_KINDS)
         _uuid("target_id", self.target_id)
         _enum("decision", self.decision, WEB_SHELL_PRESENTER_DECISIONS)
+        if self.target_kind == "computer_operation_for_request" and self.decision != "approve":
+            raise WebShellPresenterValidationError("Only approval can cover the current request.")
         _commitment_and_fingerprint(self.target_commitment, self.fingerprint)
         _text("actor_id", self.actor_id)
         _authority_scope(self.authority_scope)
@@ -492,3 +496,46 @@ def _canonical_limit(value: object, *, maximum: int, label: str) -> None:
         raise WebShellPresenterValidationError(f"{label} must be canonical JSON.") from exc
     if len(encoded) > maximum:
         raise WebShellPresenterValidationError(f"{label} exceeds its byte limit.")
+
+
+def _proof_matches_target(
+    proof: WebShellPresenterProof,
+    target: WebShellPresenterProofTarget,
+    *,
+    binding: WebShellPresenterSessionBinding,
+) -> bool:
+    return (
+        proof.presenter_session_id == binding.presenter_session_id
+        and target.presenter_session_id == binding.presenter_session_id
+        and proof.target_kind == target.target_kind
+        and proof.target_id == target.target_id
+        and proof.decision == target.decision
+        and proof.target_commitment == target.target_commitment
+        and proof.fingerprint == target.fingerprint
+        and proof.actor_id == binding.actor_id == target.actor_id
+        and proof.authority_scope == binding.authority_scope == target.authority_scope
+        and proof.shell_origin == binding.shell_origin == target.shell_origin
+        and proof.presenter_nonce == target.presenter_nonce
+    )
+
+
+def _proof_time_is_valid(
+    *,
+    proof: WebShellPresenterProof,
+    target: WebShellPresenterProofTarget,
+    binding: WebShellPresenterSessionBinding,
+    now: datetime,
+) -> bool:
+    session_issued = _timestamp("issued_at", binding.issued_at)
+    session_expires = _timestamp("expires_at", binding.expires_at)
+    target_issued = _timestamp("issued_at", target.issued_at)
+    target_expires = _timestamp("expires_at", target.expires_at)
+    proof_issued = _timestamp("issued_at", proof.issued_at)
+    proof_expires = _timestamp("expires_at", proof.expires_at)
+    return (
+        max(session_issued, target_issued)
+        <= proof_issued
+        <= now
+        < proof_expires
+        <= min(session_expires, target_expires)
+    )

@@ -31,6 +31,8 @@ from .dtos import (
     _decode_canonical_base64url_32,
     _encode_base64url_32,
     _format_timestamp,
+    _proof_matches_target,
+    _proof_time_is_valid,
     _shell_origin,
     _text,
     _timestamp,
@@ -571,6 +573,14 @@ class InMemoryWebShellPresenterRegistry:
                 raise _proof_rejected()
             return approval_cas()
 
+    def apply_while_command_presenter_active(self, *, session, approval_cas):
+        """Keep a reviewed command's original presenter live through its next bounded CAS."""
+        with plugin_runtime_callback_gate(), self._lock:
+            record = self._live_record(session.presenter_session_id, now=self._utc_snapshot())
+            if record is None or record.binding != session or not self._presenter_authority_is_active(session):
+                return None
+            return approval_cas()
+
     def issue_tool_operation_session(
         self,
         *,
@@ -934,49 +944,6 @@ def _binding_matches(
         and binding.actor_id == actor_id
         and binding.authority_scope == authority_scope
         and binding.host_generation_id == host_generation_id
-    )
-
-
-def _proof_matches_target(
-    proof: WebShellPresenterProof,
-    target: WebShellPresenterProofTarget,
-    *,
-    binding: WebShellPresenterSessionBinding,
-) -> bool:
-    return (
-        proof.presenter_session_id == binding.presenter_session_id
-        and target.presenter_session_id == binding.presenter_session_id
-        and proof.target_kind == target.target_kind
-        and proof.target_id == target.target_id
-        and proof.decision == target.decision
-        and proof.target_commitment == target.target_commitment
-        and proof.fingerprint == target.fingerprint
-        and proof.actor_id == binding.actor_id == target.actor_id
-        and proof.authority_scope == binding.authority_scope == target.authority_scope
-        and proof.shell_origin == binding.shell_origin == target.shell_origin
-        and proof.presenter_nonce == target.presenter_nonce
-    )
-
-
-def _proof_time_is_valid(
-    *,
-    proof: WebShellPresenterProof,
-    target: WebShellPresenterProofTarget,
-    binding: WebShellPresenterSessionBinding,
-    now: datetime,
-) -> bool:
-    session_issued = _timestamp("issued_at", binding.issued_at)
-    session_expires = _timestamp("expires_at", binding.expires_at)
-    target_issued = _timestamp("issued_at", target.issued_at)
-    target_expires = _timestamp("expires_at", target.expires_at)
-    proof_issued = _timestamp("issued_at", proof.issued_at)
-    proof_expires = _timestamp("expires_at", proof.expires_at)
-    return (
-        max(session_issued, target_issued)
-        <= proof_issued
-        <= now
-        < proof_expires
-        <= min(session_expires, target_expires)
     )
 
 

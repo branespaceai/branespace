@@ -534,6 +534,11 @@ class AgenticWorkspaceController implements FrontendViewController {
       () => void this.#approval.decideComputerOperation("approve"),
       { signal: this.#lifecycle.signal },
     );
+    elements.allowOperationForRequest.addEventListener(
+      "click",
+      () => void this.#approval.decideComputerOperation("approve", true),
+      { signal: this.#lifecycle.signal },
+    );
     elements.denyOperation.addEventListener(
       "click",
       () => void this.#approval.decideComputerOperation("deny"),

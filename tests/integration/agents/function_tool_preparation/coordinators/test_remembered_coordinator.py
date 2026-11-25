@@ -3,6 +3,7 @@
 import unittest
 from copy import deepcopy
 from unittest.mock import patch
+from uuid import uuid4
 
 from branespace.app.services.agents.sequential_presets.function_tool_authority import (
     FunctionToolProfileAuthority,
@@ -172,6 +173,71 @@ class RememberedWebCoordinatorTests(unittest.TestCase):
         self.assertIsNone(consent[0]["conversation_id"])
         self.assertIsNotNone(consent[0]["source_approval"]["presenter_decision_proof_digest"])
         self._revoke_through_http(consent[0])
+
+    def test_request_choice_covers_later_arguments_only_in_the_reviewed_run(self):
+        two_requests(self.responses)
+        result, seen, receipt = self.execute(remember_scope="request")
+        self.assertEqual(result.state.value, "completed", result.reason_code)
+        self.assertEqual(receipt.state, "approved")
+        self.assertEqual(len(seen), 2)
+        consent, = [event.payload["record"] for event in self.h.events.list_events()
+                    if event.event_type == REMEMBERED_TOOL_APPROVAL_EVENT]
+        self.assertEqual(consent["scope"], "request")
+        self.assertEqual(consent["conversation_id"], self.turn.conversation_id)
+        self.assertEqual(consent["source_approval"]["run_id"], self.turn.run_id)
+        standing = list_remembered_tool_consents(
+            storage_provider=sqlite_storage_provider(self.f.prepared.profile.home),
+            profile_id=consent["source_profile_id"],
+        )
+        self.assertEqual(standing["approvals"], [])
+
+    def test_second_tool_on_same_mcp_connection_gets_its_own_review(self):
+        bindings = self.f.prepared.profile.record.document.function_tool_bindings.bindings
+        other = deepcopy(self.responses[0])
+        other["proposal"]["tool_alias"] = bindings[1].definition.payload["tool_alias"]
+        self.responses.insert(1, other)
+        result, seen, _ = self.execute(remember_scope="request", additional_decisions=(("approve", "request"),))
+        self.assertEqual(result.state.value, "completed", result.reason_code)
+        self.assertEqual(len(seen), 2)
+        consents = [event.payload["record"] for event in self.h.events.list_events()
+                    if event.event_type == REMEMBERED_TOOL_APPROVAL_EVENT]
+        self.assertEqual({c["tool_name"] for c in consents}, {b.payload["remote_tool_id"] for b in bindings})
+        self.assertEqual(len({c["source_id"] for c in consents}), 1)
+        self.assertEqual([c["scope"] for c in consents], ["request", "request"])
+
+    def test_followup_in_same_conversation_prompts_again_and_can_be_denied(self):
+        from branespace.app.services.agents.runs.function_tools.preparation.owner import (
+            prepare_function_tool_web_initial_run,
+        )
+        from branespace.app.services.agents.sessions.context.function_tool_context import (
+            prepare_function_tool_web_turn,
+        )
+        from tests.integration.agents.function_tool_preparation.initial_consent import (
+            test_owner as web,
+        )
+
+        responses = deepcopy(self.responses)
+        first, _, _ = self.execute(remember_scope="request")
+        self.assertEqual(first.state.value, "completed")
+        conversation = self.turn.conversation_id
+        roles, _ = self.f.f.web_roles()
+        self.f.session = self.f.f.web_session
+        _, turn = self.f.f.submit_web(roles, idempotency_key=str(uuid4()))
+        _, plan, _ = web.consent_fixture.payloads(turn.execution_profile)
+        self.f.prepared = prepare_function_tool_web_turn(
+            roles=roles, claimed=turn, computer_predicates=plan["computer_predicates"],
+        )
+        self.f.owner = prepare_function_tool_web_initial_run(self.f.prepared)
+        self.addCleanup(self.f.owner.close)
+        self.f.initial = self.f.read()
+        self.initialized = self.f.owner.decide_web_and_consume(**self.f.inputs())
+        self.addCleanup(self.initialized.custody.close)
+        self.turn = self.initialized.custody._turn
+        self.assertEqual(self.turn.conversation_id, conversation)
+        self.responses = responses
+        _, calls, receipt = self.execute(decision="deny")
+        self.assertEqual(receipt.state, "denied")
+        self.assertEqual(calls, [])
 
     def _revoke_through_http(self, record):
         from dataclasses import replace

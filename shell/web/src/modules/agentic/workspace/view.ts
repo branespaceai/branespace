@@ -93,6 +93,7 @@ export interface WorkspaceElements {
   readonly operationApprovalStatus: HTMLElement;
   readonly operationApprovalActions: HTMLElement;
   readonly approveOperation: HTMLButtonElement;
+  readonly allowOperationForRequest: HTMLButtonElement;
   readonly denyOperation: HTMLButtonElement;
   readonly history: HTMLElement;
   readonly historyStatus: HTMLElement;
@@ -212,6 +213,10 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     "Approve once",
     "ui-action ui-action--primary agentic-operation-approval__approve",
   );
+  const allowOperationForRequest = button("Allow for this request", "ui-action");
+  allowOperationForRequest.dataset.variant = "secondary";
+  allowOperationForRequest.hidden = true;
+  setUiTooltip(allowOperationForRequest, "Allow this exact command here until the prompt finishes");
   const denyOperation = button(
     "Deny",
     "ui-action agentic-operation-approval__deny",
@@ -220,7 +225,7 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   denyOperation.dataset.variant = "secondary";
   setUiTooltip(approveOperation, "Approve this exact computer operation once");
   setUiTooltip(denyOperation, "Deny this computer operation");
-  operationApprovalActions.append(approveOperation, denyOperation);
+  operationApprovalActions.append(approveOperation, allowOperationForRequest, denyOperation);
   const disposeOperationFacts = render(() => [primaryOperationFacts,
     createComponent(UiApprovalDetails, { children: additionalOperationFacts })], operationApprovalFacts);
   const disposeOperationPanel = render(() => createComponent(UiApprovalPanel, {
@@ -796,6 +801,7 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     operationApprovalStatus,
     operationApprovalActions,
     approveOperation,
+    allowOperationForRequest,
     denyOperation,
     history,
     historyStatus,

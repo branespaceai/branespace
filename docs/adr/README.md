@@ -1025,6 +1025,13 @@ disclosure from live-tool preparation. Existing local bindings require exact
 owner-proved equivalence; actual source, release, scope and live permission
 checks remain. External authority contracts and retained capture bytes are unchanged.
 
+The 2026-11-25 in-place amendments to ADR-123 and ADR-159 admit explicit
+Web Shell consent for repeated work in one request. The original live Run,
+worker, presenter and exact authority bound each reuse. Computer consent covers
+a reviewed command and working directory. Tool consent covers one reviewed
+tool and recipient with the effects disclosed for that tool.
+Every new prompt starts a separate Run.
+
 ADR-159's owner-approved 2026-09-28 amendment extends explicit remembered consent
 to SDK execution-context typed tools, scoped to the exact conversation, Profile
 and tool authority. Future validated arguments may include writes. Separate

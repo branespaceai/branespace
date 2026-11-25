@@ -53,6 +53,35 @@ describe("Agentic workspace interaction boundary", () => {
   });
 
 
+  test("remembers a reviewed command only after its visible request action is chosen", async () => {
+    const turn = { ...completedSessionTurn(["List a directory."], completedSubmission()),
+      state: "running" as const, outputMessageId: null, outputTextBlocks: [], terminalAt: null };
+    const pending = pendingComputerOperationApproval();
+    if (pending.state !== "pending") throw Error("Missing fixture command.");
+    const decide = vi.fn<NonNullable<AgenticViewOperations["decideAgentSessionComputerOperation"]>>(
+      async ({ approvalId }) => ({ approvalId, state: "approved" }),
+    );
+    const { host } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), turn),
+      getAgentSessionComputerOperationApproval: vi.fn(async () => ({
+        ...pending, operation: { ...pending.operation, canRememberForRequest: true as const },
+      })),
+      decideAgentSessionComputerOperation: decide,
+    });
+    const panel = await waitForElement<HTMLElement>(host, ".agentic-operation-approval:not([hidden])");
+    const button = queryButton(panel, "Allow for this request")!;
+    expect(button.hidden).toBe(false);
+    expect(queryButton(panel, "Approval details")?.getAttribute("aria-expanded")).toBe("false");
+    expect(panel.textContent).toContain("same arguments and working directory");
+    expect(decide).not.toHaveBeenCalled();
+    button.click();
+    button.click();
+    await waitFor(() => decide.mock.calls.length === 1);
+    expect(decide).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      approvalId: pending.operation.approvalId, turnId: turn.turnId, decision: "approve", rememberForRequest: true,
+    }));
+  });
+
   test("keeps the approval dock visible when another approval controller is hidden", async () => {
     const runningTurn: AgentSessionTurn = {
       ...completedSessionTurn(["Review one computer operation."], completedSubmission()),

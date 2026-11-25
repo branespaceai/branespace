@@ -22,6 +22,7 @@ from branespace.kernel.domain.tools.agent.authority.execution_authority import (
 )
 from branespace.kernel.domain.tools.agent.authority.remembered_approvals import (
     REMEMBERED_TOOL_APPROVAL_SCHEMA,
+    REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA,
     TYPED_REMEMBERED_TOOL_APPROVAL_SCHEMA,
     RememberedToolApproval,
     remembered_tool_identity,
@@ -122,6 +123,37 @@ class TypedRememberedApprovalTests(unittest.TestCase):
             derived_approval(record).digest,
             "sha256:eeb5e1fc8f5bb989766b6e5eb577108190fb71b86f24e9d6e1f2d94da70138b6",
         )
+
+    def test_request_receipt_requires_signed_source_and_exact_run_custody(self):
+        for typed in (False, True):
+            with self.subTest(typed=typed):
+                payload = consent_payload(typed=typed) | {
+                    "scope": "request", "schema_id": REQUEST_REMEMBERED_TOOL_APPROVAL_SCHEMA,
+                }
+                payload["source_profile_id"] = payload.pop("profile_id")
+                with self.assertRaises(AgentToolContractValidationError):
+                    RememberedToolApproval(payload)
+                signed = payload["source_approval"] | {
+                    "presenter_origin": "local.http", "presenter_decision_proof_digest": DIGEST,
+                }
+                record = RememberedToolApproval(payload | {"source_approval": signed})
+                with self.assertRaises(AgentToolContractValidationError):
+                    RememberedToolApproval(record.payload | {"profile_id": PROFILE})
+                derived = ToolOperationApproval(signed | {
+                    "schema_id": record.operation_schema_id, "presenter_decision_proof_digest": None,
+                    "approval_id": OTHER_IDENTITY, "issued_at": NOW, "call_ordinal": signed["call_ordinal"] + 1,
+                    "remembered_approval_id": record.payload["consent_id"],
+                    "remembered_approval_revision": 1, "remembered_approval_digest": record.digest,
+                })
+                record.require_operation(derived)
+                for field in ("job_id", "run_id", "worker_generation", "presenter_session_id",
+                              "saved_profile_tool_binding_digest", "saved_profile_tool_binding_set_digest"):
+                    candidates = (DIGEST, OTHER_DIGEST) if field.endswith("digest") else (IDENTITY, OTHER_IDENTITY)
+                    other = next(item for item in candidates if item != derived.payload[field])
+                    with self.subTest(field=field), self.assertRaises(AgentToolContractValidationError):
+                        record.require_operation(ToolOperationApproval(derived.payload | {field: other}))
+                with self.assertRaises(AgentToolContractValidationError):
+                    RememberedToolApproval(dict(record.payload) | {"scope": "conversation"})
 
     def test_typed_lifecycle_requires_matching_consent_variant(self):
         typed = RememberedToolApproval(consent_payload())
