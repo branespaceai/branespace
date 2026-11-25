@@ -154,9 +154,7 @@ def observe_runtime_publications(publications, *, storage_session=None, transact
         raise ValueError("runtime_observation_unavailable")
     publications = tuple(dict.fromkeys(publications))
     first = publications[0]
-    with ExitStack() as scope:
-        for state in sorted({value._state for value in publications}, key=id):
-            scope.enter_context(state.lock)
+    with _publication_locks(publications):
         for value in publications:
             if value._state.publication is not first._state.publication:
                 raise ValueError("runtime_observation_owner_changed")
@@ -164,39 +162,43 @@ def observe_runtime_publications(publications, *, storage_session=None, transact
                 runtime_snapshot=first._state.runtime,
                 home=first._home, plugin_source_roots=first._roots,
             )
-        cursors = tuple(value._state.cursor for value in publications)
-        cursor = min(cursors, key=lambda value: value.sequence)
-        if storage_session is not None:
-            storage_session.require_observed_history(first._state.publication.history)
-            changes = storage_session.preparation_changes.read(
-                cursor=cursor, runtime_only=True, scope=transaction_scope,
-            )
-        else:
-            if transaction_scope is not None:
-                raise ValueError("runtime_observation_owner_changed")
-            reader = first._state.reader
-            changes = (
-                read_profile_preparation_changes(
-                    first._state.publication.storage_provider, cursor=cursor, runtime_only=True
-                ) if reader is None else reader.read(cursor=cursor, runtime_only=True)
-            )
-        observation = RuntimePublicationObservation(
-            publications, cursors, (changes,) * len(publications)
+        cursors = tuple(
+            value._state.cursor if storage_session is None else value._state.publication.cursor
+            for value in publications
         )
-        try:
-            yield observation
-            observation.finish(publish=storage_session is None)
-        finally:
-            observation.close()
+    cursor = min(cursors, key=lambda value: value.sequence)
+    if storage_session is not None:
+        storage_session.require_observed_history(first._state.publication.history)
+        changes = storage_session.preparation_changes.read(
+            cursor=cursor, runtime_only=True, scope=transaction_scope,
+        )
+    else:
+        if transaction_scope is not None:
+            raise ValueError("runtime_observation_owner_changed")
+        reader = first._state.reader
+        changes = (
+            read_profile_preparation_changes(
+                first._state.publication.storage_provider, cursor=cursor, runtime_only=True
+            ) if reader is None else reader.read(cursor=cursor, runtime_only=True)
+        )
+    observation = RuntimePublicationObservation(publications, cursors, (changes,) * len(publications))
+    try:
+        yield observation
+        observation.finish(publish=storage_session is None)
+    finally:
+        observation.close()
+
+
+@contextmanager
+def _publication_locks(publications):
+    with ExitStack() as locks:
+        for state in sorted({value._state for value in publications}, key=id):
+            locks.enter_context(state.lock)
+        yield
 
 
 class RuntimePublicationObservation:
-    """Raw changes for one synchronous host validation, under its existing locks.
-
-    The boundary owner acquires facts first and keeps publication locks until
-    finish. This object provides no storage, grant, callback or later admission.
-    The host still checks every route and source identity on each use.
-    """
+    """Raw changes for one synchronous host validation, checked against live publication state."""
 
     def __init__(self, publications, cursors, changes, *, refresh_host_changes=None):
         from .mounted_currentness import _PublishedRuntimeParticipant
@@ -265,9 +267,13 @@ class RuntimePublicationObservation:
             raise ValueError("runtime_observation_unavailable")
         _, before, observed = selected[0]
         with publication._currentness_read_scope():
-            if publication._state.cursor != before:
-                raise ValueError("runtime_observation_frontier_changed")
             _require_publication_changes(before, observed)
+            shared = publication._state.cursor
+            if ((shared.store_id, shared.history_id) != (before.store_id, before.history_id)
+                    or shared.sequence < before.sequence
+                    or shared.sequence == before.sequence and shared != before
+                    or observed.cursor.sequence == shared.sequence and observed.cursor != shared):
+                raise ValueError("runtime_observation_frontier_changed")
             publication._require_local_identity(
                 runtime_snapshot=runtime_snapshot,
                 home=home,
@@ -292,16 +298,19 @@ class RuntimePublicationObservation:
             raise ValueError("runtime_observation_unavailable")
         if publish and self._refresh_host_changes is not None:
             raise ValueError("host_preparation_cannot_publish_runtime_frontier")
-        for publication, _, _ in self._entries:
-            self.require_current(
-                publication,
-                runtime_snapshot=publication._state.runtime,
-                home=publication._home,
-                plugin_source_roots=publication._roots,
-            )
-        if publish:
-            for publication, _, observed in self._entries:
-                publication._state._apply_changes(observed)
+        with ExitStack() as locks:
+            if publish:
+                locks.enter_context(_publication_locks(value for value, _, _ in self._entries))
+            for publication, _, _ in self._entries:
+                self.require_current(
+                    publication,
+                    runtime_snapshot=publication._state.runtime,
+                    home=publication._home,
+                    plugin_source_roots=publication._roots,
+                )
+            if publish:
+                for publication, _, observed in self._entries:
+                    publication._state._apply_changes(observed)
         self.close()
 
     def close(self):

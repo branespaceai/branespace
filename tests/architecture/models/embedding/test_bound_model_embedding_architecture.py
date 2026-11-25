@@ -179,6 +179,7 @@ class BoundModelEmbeddingArchitectureTests(unittest.TestCase):
                 ("invocation_state", "str"),
                 ("invocation_reason", "str"),
                 ("response", "ModelEmbeddingResponse | ModelMultimodalEmbeddingResponse | None"),
+                ("no_entry", "_EmbeddingNoEntryProof | None"),
             ),
         }
         for class_name, expected in expected_fields.items():
@@ -241,13 +242,13 @@ class BoundModelEmbeddingArchitectureTests(unittest.TestCase):
         self.assertEqual(
             tuple(argument.arg for argument in function.args.kwonlyargs),
             ("expected_command_origin", "operation_authority_guard", "before_provider_dispatch",
-             "claim_dispatch", "_after_dispatch_child_check"),
+             "claim_dispatch", "_after_dispatch_child_check", "_entry_observation"),
         )
         self.assertEqual(
             tuple(
                 None if value is None else ast.unparse(value) for value in function.args.kw_defaults
             ),
-            (None, "None", "None", "None", "None"),
+            (None, "None", "None", "None", "None", "None"),
         )
 
 

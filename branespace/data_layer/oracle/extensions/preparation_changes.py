@@ -33,6 +33,7 @@ from branespace.kernel.domain.substrate.json_values import (
     json_object_without_duplicate_keys,
     to_json_compatible,
 )
+from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 
 _HEAD_COLUMNS = "sequence, id, event_type, source"
 
@@ -347,6 +348,8 @@ class OracleProfilePreparationChangeReader:
                 return self._read_changes(
                     cursor=cursor, max_events=max_events, runtime_only=runtime_only
                 )
+            except TransactionAdmissionBusy:
+                raise
             except BaseException as error:
                 if not isinstance(error, Exception):
                     raise
@@ -361,6 +364,8 @@ class OracleProfilePreparationChangeReader:
                     return reader.read(
                         cursor=cursor, max_events=max_events, runtime_only=runtime_only
                     )
+            except TransactionAdmissionBusy:
+                raise
             except BaseException as error:
                 with suppress(BaseException):
                     self._discard()

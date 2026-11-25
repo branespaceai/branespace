@@ -9,6 +9,7 @@ from functools import partial
 from threading import Condition, get_ident
 from typing import Any, NoReturn
 
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.resource_profile import (
     SequentialRunComputerResourcePreparation,
     _SequentialRunWebPresenterContext,
@@ -649,7 +650,7 @@ class SequentialWebComputerOperationApprovalPresenter:
     ) -> _DurableDecision:
         approval_id = packet.plan.payload["approval_id"]
         event = None
-        with self._storage_provider.session() as storage:
+        with plugin_runtime_callback_gate(), self._storage_provider.session() as storage:
             approvals = storage.sequential_computer_approvals
             replacement: SequentialComputerOperationApproval | None = None
             transitioned = False

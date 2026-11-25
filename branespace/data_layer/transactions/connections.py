@@ -33,7 +33,7 @@ from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import wraps
-from threading import Condition, Lock, get_ident
+from threading import TIMEOUT_MAX, Condition, Lock, get_ident
 from time import monotonic
 from weakref import WeakValueDictionary
 
@@ -607,7 +607,8 @@ class ConnectionLease:
 class ConnectionOwner:
     """One lazy, bounded owner for all ordinary facets of selected storage."""
 
-    def __init__(self, *, binding, opener, wait_timeout=2.0, root_capacity=2, storage_identity=None):
+    def __init__(self, *, binding, opener, wait_timeout=2.0, root_capacity=2,
+                 root_service_timeout=None, storage_identity=None):
         if not callable(binding) or not callable(opener):
             raise TypeError("Physical resource binding and opener must be callable.")
         if type(root_capacity) is not int or not 1 <= root_capacity <= 4:
@@ -616,8 +617,14 @@ class ConnectionOwner:
             raise ValueError(
                 "Physical resource wait timeout must be positive and at most two seconds."
             )
+        if root_service_timeout is not None and (
+            type(root_service_timeout) not in (int, float)
+            or not 0 < root_service_timeout <= TIMEOUT_MAX / 18
+        ):
+            raise ValueError("A native root service timeout must be finite and positive.")
         self._binding, self._opener = binding, opener
         self._wait_timeout = float(wait_timeout)
+        self._root_service_timeout = root_service_timeout
         self._root_capacity = root_capacity
         self._physical_capacity = 2 * root_capacity + 1
         self._condition = Condition()
@@ -695,7 +702,13 @@ class ConnectionOwner:
             queue = self._confirmation_waiters if dependent_confirmation else self._root_waiters
             maximum_outstanding = 2 if dependent_confirmation else 18
             ticket = object()
-            deadline = monotonic() + self._wait_timeout
+            wait = self._wait_timeout
+            if self._root_service_timeout is not None and not dependent_confirmation:
+                # Give this ticket time for the roots already ahead of it. Its
+                # deadline never slides when later requests arrive.
+                batches = 1 + len(queue) // self._root_capacity
+                wait = self._root_service_timeout * batches
+            deadline = monotonic() + wait
             queued = False
             try:
                 while True:

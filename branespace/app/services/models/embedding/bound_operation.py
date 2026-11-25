@@ -189,10 +189,7 @@ class _BoundEmbeddingOperation:
         self.state = "claiming"
         try:
             preparation_required = False
-            with (
-                self.inputs.binding_seal._route._publication._currentness_read_scope(),
-                self._phase() as (session, scope, inputs),
-            ):
+            with self._phase() as (session, scope, inputs):
                 checkpoint = session.transactions.phase_checkpoint(scope)
                 if inputs.inspect_claim is not None:
                     try:
@@ -237,10 +234,7 @@ class _BoundEmbeddingOperation:
         if self.state != "claimed":
             return False
         try:
-            with (
-                self.inputs.binding_seal._route._publication._currentness_read_scope(),
-                self._phase(readonly=True) as (session, _, inputs),
-            ):
+            with self._phase(readonly=True) as (session, _, inputs):
                 state = inputs.inspect(session, None)
             _require_clean(session)
             self.source_refusal_clean = state is _CLEAN_PARENT_REFUSAL
@@ -254,10 +248,7 @@ class _BoundEmbeddingOperation:
         if self.state != "claimed":
             raise ValueError("Embedding claim is unavailable.")
         self.state = "settling"
-        with (
-            self.inputs.binding_seal._route._publication._currentness_read_scope(),
-            self._settlement_phase() as (session, scope, inputs),
-        ):
+        with self._settlement_phase() as (session, scope, inputs):
             # Revocation withholds vectors, but does not erase an already
             # dispatched effect's actual outcome or authorize another attempt.
             checkpoint = session.transactions.phase_checkpoint(scope)

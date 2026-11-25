@@ -626,6 +626,7 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                 self._poisoned = self._frozen = True
                 raise SequentialAgentWorkerHostSessionUnavailable(_UNAVAILABLE)
             current = not self._frozen and not self._cancellation_revoked
+            refusal = None
             if current:
                 try:
                     self._callbacks._model._clock()
@@ -634,21 +635,23 @@ class FunctionToolWorkerHostSession(_SequentialHostExecutionCoordination):
                     # It discloses no stored result and grants no later effect.
                     if operation not in {"seal_base", "seal_transient"}:
                         self._currentness.require_frame_delivery_currentness(pending[2])
-                except (TransactionOutcomeUnknownError, TransactionCommittedCleanupError):
-                    self._outcome_unknown = True
-                    current = False
-                except _FunctionToolCurrentnessReadUnavailable:
-                    current = False
-                except FunctionToolSessionUnavailable:
-                    self._delivery_failure_kind = "binding_or_authority_changed"
-                    current = False
-                except Exception:
+                except Exception as error:
+                    refusal = error
+                    if isinstance(error, (TransactionOutcomeUnknownError, TransactionCommittedCleanupError)):
+                        self._outcome_unknown = True
+                    elif (isinstance(error, FunctionToolSessionUnavailable)
+                          and not isinstance(error, _FunctionToolCurrentnessReadUnavailable)):
+                        self._delivery_failure_kind = "binding_or_authority_changed"
                     current = False
             sent = False
             self._delivery_active = (operation, operation_ordinal) if current else None
             try:
                 yield current
                 sent = current
+            except Exception as delivery_error:
+                if refusal is not None:
+                    raise delivery_error from refusal
+                raise
             finally:
                 self._delivery_active = None
                 self._pending_frame = None

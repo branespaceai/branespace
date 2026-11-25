@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Sequence
 
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.services.agents.conversations.messages.message_graph import (
     MessageGraphWriteError,
     prepare_text_blocks_content,
@@ -349,7 +350,8 @@ def _submit_turn(
         and _function_tool_profile is None
         and _function_tool_web_roles is None
         and _function_tool_generation_id is None
-        and (_routing_attempt_id is None or actor_id == AGENT_SESSION_ACTOR_ID or not service._execution._legacy_allowed)
+        and (_routing_attempt_id is None or actor_id == AGENT_SESSION_ACTOR_ID
+             or not service._execution._legacy_allowed)
     )
     if plain and (
         not linked_key
@@ -560,7 +562,7 @@ def _submit_turn(
     )
 
     try:
-        with service._execution.provider.session() as storage:
+        with plugin_runtime_callback_gate(), service._execution.provider.session() as storage:
             events = storage.events
             registry = storage.brane_commands
             idempotency = storage.idempotency
@@ -769,7 +771,8 @@ def _submit_turn(
                     record_queued_turn,
                 )
 
-                joined_claim = (queue_store, queue_record) if queue_store is not None and origin == "local.http" else None
+                joined_claim = ((queue_store, queue_record)
+                                if queue_store is not None and origin == "local.http" else None)
                 accepted = record_queued_turn(
                     content_store=storage.structured_content,
                     registry=registry,

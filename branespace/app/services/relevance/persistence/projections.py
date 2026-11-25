@@ -321,7 +321,10 @@ _FIXED_WRITER_METHODS = tuple((name, getattr(RelevanceProjectionStorage, name))
 
 def uses_original_projection_writer(storage):
     """Fixed factories cannot replace a supplied host writer or session binder."""
-    return type(storage) is RelevanceProjectionStorage and all(
+    if (type(storage) is not RelevanceProjectionStorage
+            or not callable(getattr(storage.provider, "execute_projection_command", None))):
+        return False
+    return all(
         getattr(getattr(storage, name), "__func__", None) is original
         for name, original in _FIXED_WRITER_METHODS
     )

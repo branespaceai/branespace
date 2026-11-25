@@ -22,6 +22,7 @@ from branespace.kernel.domain.extensions.preparation_changes import (
     ProfilePreparationChangesUnavailable,
 )
 from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
     TransactionRollbackOutcomeUnknownError,
     TransactionScopeError,
 )
@@ -280,6 +281,8 @@ def confirm_admission(owner, *, cursor=None, frontier_runtime_only=None):
                     inputs if frontier_runtime_only is None else dict(inputs, cursor=None)
                 ))
             return observation if frontier_runtime_only is None else changes
+        except TransactionAdmissionBusy:
+            raise
         except BaseException as error:
             with suppress(BaseException):
                 owner._discard()

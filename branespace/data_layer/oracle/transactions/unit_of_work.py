@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
-from contextlib import contextmanager, suppress
+from contextlib import ExitStack, contextmanager, suppress
 from functools import partial
 from threading import get_ident
 
@@ -303,12 +303,27 @@ class OracleUnitOfWork(AtomicCommands):
             self._retire_observation()
             raise
 
-    @publishes_storage_changes
     @contextmanager
     def transaction(self, *, defer_unstarted: bool = False) -> Iterator[TransactionScope]:
         if self._readonly:
             raise TransactionScopeError("This Oracle session is read-only.")
         self._require_idle()
+        owner = self._structural_profile_owner
+        with ExitStack() as admission:
+            if owner is not None:
+                try:
+                    admission.enter_context(owner.writer_admission.turn(
+                        wait=self._wait_for_locks and not defer_unstarted,
+                    ))
+                except TransactionAdmissionBusy as error:
+                    self._unstarted_refusal = error
+                    raise
+            with self._native_transaction(defer_unstarted=defer_unstarted) as scope:
+                yield scope
+
+    @publishes_storage_changes
+    @contextmanager
+    def _native_transaction(self, *, defer_unstarted: bool) -> Iterator[TransactionScope]:
         self._next_savepoint = 0
         scope = _OracleScope(self)
         self._scope = scope

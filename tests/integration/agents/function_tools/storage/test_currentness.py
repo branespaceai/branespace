@@ -245,15 +245,15 @@ class SelectedWorkerContract(SelectedWorkerFixture):
     def test_model_resource_resolution_runs_outside_storage(self):
         self.arrange()
         catalog = self.outer._computer._catalog
-        prepare = catalog.prepare_resource
+        inspect_resource = catalog.inspect_bound_resource
         phases = []
 
         def resolve(owner, **values):
             phases.append(self.storage._phase)
             self.assertIsNone(self.storage._phase)
-            return prepare(**values)
+            return inspect_resource(**values)
 
-        with patch.object(type(catalog), "prepare_resource", resolve):
+        with patch.object(type(catalog), "inspect_bound_resource", resolve):
             self.execute()
         self.assertEqual(phases, [None])
         self.assertEqual(len(self.requests()), 1)
@@ -263,18 +263,18 @@ class SelectedWorkerContract(SelectedWorkerFixture):
     def test_resource_resolver_revocation_still_prevents_model_dispatch(self):
         self.arrange()
         catalog = self.outer._computer._catalog
-        prepare = catalog.prepare_resource
+        inspect_resource = catalog.inspect_bound_resource
         resolved = []
 
         def revoke(owner, **values):
             self.assertIsNone(self.storage._phase)
-            prepared = prepare(**values)
+            prepared = inspect_resource(**values)
             self.revoke_model()
             resolved.append(True)
             return prepared
 
         with (
-            patch.object(type(catalog), "prepare_resource", revoke),
+            patch.object(type(catalog), "inspect_bound_resource", revoke),
             self.assertRaises(AgentRunSequentialWorkerUnavailableError),
         ):
             self.execute()

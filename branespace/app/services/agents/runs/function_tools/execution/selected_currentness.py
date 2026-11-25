@@ -57,7 +57,10 @@ from branespace.kernel.ports.governance.authority_storage import (
     RuntimeAuthorityFacts,
     RuntimeScopedGrantFacts,
 )
-from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
+    TransactionScopeError,
+)
 from branespace.kernel.ports.tools.currentness import (
     FunctionToolCurrentnessFacts,
     FunctionToolCurrentnessRequest,
@@ -569,6 +572,11 @@ class SelectedFunctionToolCurrentness:
     def _acquire_configuration_facts(self, profile, runtime, observation, request):
         try:
             facts = self.storage.currentness_facts(request)
+        except TransactionAdmissionBusy:
+            # This acquisition returned no facts. Other Runs must still prove
+            # the Profile in their own fresh read before releasing a result.
+            profile._configuration.lease.discard_unstarted_observation(observation)
+            raise
         except PublicCatalogCompositionUnsupported:
             if not getattr(request, "public_catalogs", ()):
                 profile._configuration.lease.fail_observation(observation)

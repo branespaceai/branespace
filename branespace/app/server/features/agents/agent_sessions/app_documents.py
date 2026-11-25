@@ -77,12 +77,17 @@ class WorkspaceDocuments:
         except FunctionToolRunRolesUnavailable:
             raise WorkspaceProfileUnavailable() from None
 
+    @contextmanager
+    def _history_snapshot(self):
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            yield session
+
     def require_history(self, session_id, surface, preset, revision, allowance, lifetime):
         from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
             AppHistoryReviewNeeded,
         )
 
-        with self.provider.session() as session:
+        with self._history_snapshot() as session:
             if not is_protected(session, session_id):
                 return
         selection = dict(
@@ -91,7 +96,7 @@ class WorkspaceDocuments:
             computer_allowance=allowance,
             delegation_lifetime_seconds=lifetime,
         )
-        with self._roles(surface, selection) as roles, self.provider.session() as session:
+        with self._roles(surface, selection) as roles, self._history_snapshot() as session:
             if missing_recipients(
                 session,
                 session_id,
@@ -109,9 +114,10 @@ class WorkspaceDocuments:
         )
         if action == "review":
             window = data.get("document")
-            with self.provider.session() as session:
-                if window is None and not is_protected(session, session_id):
-                    return {"review": None}
+            if window is None:
+                with self._history_snapshot() as session:
+                    if not is_protected(session, session_id):
+                        return {"review": None}
             tools = () if window is None else self._tools(window["coordinate"])
             selection = {
                 key: data[key]
@@ -122,7 +128,7 @@ class WorkspaceDocuments:
                     "delegation_lifetime_seconds",
                 )
             }
-            with self._roles(surface, selection) as roles, self.provider.session() as session:
+            with self._roles(surface, selection) as roles, self._history_snapshot() as session:
                 recipients = function_recipients(
                     session, roles.binding, roles.memory, roles.profile
                 )

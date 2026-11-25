@@ -50,6 +50,7 @@ from .contracts import (
     PreparedRelevanceHostProjection,
     PreparedRelevanceHostProjectionOperation,
     PreparedRelevanceHostProjectionRecovery,
+    ProjectionReadAdmissionBusy,
     RelevanceHostProjectionBatch,
     RelevanceHostProjectionEmbeddingPreplanResolver,
     RelevanceHostProjectionMaintenanceAttempt,
@@ -568,6 +569,10 @@ class RelevanceHostProjectionMaintenanceService:
                 record=record, prepared=self._planner.prepare_recovery_for_record(record),
                 _no_entry=error.proof,
             )
+        except ProjectionReadAdmissionBusy:
+            # Preserve the exact in-flight operation. Only its durable receipt
+            # can establish whether the worker had already performed an effect.
+            return database_admission_wait(record)
         except Exception as error:
             # The provider may have committed. The durable in-flight operation
             # is intentionally retained and the next attempt asks only for its
@@ -620,6 +625,8 @@ class RelevanceHostProjectionMaintenanceService:
                 reason_code="relevance.maintenance.provider_recovery_proof_invalid",
                 unresolved_reason="provider_recovery_proof_invalid",
             )
+        except ProjectionReadAdmissionBusy:
+            return database_admission_wait(record)
         except RelevanceHostProjectionRouteDrifted:
             return self._invalidate_record(
                 record=record,

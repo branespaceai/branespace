@@ -507,9 +507,11 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 expected_command_origin: str,
                 operation_authority_guard,
                 before_provider_dispatch,
+                _after_dispatch_child_check,
             ) -> object:
                 self.assertEqual(expected_command_origin, LOCAL_CLI_COMMAND_ORIGIN)
                 self.assertIsNone(before_provider_dispatch)
+                self.assertIsNone(_after_dispatch_child_check)
                 current[0] = False
                 guard_results.append(operation_authority_guard())
                 raise RuntimeError("stop before provider dispatch")
@@ -543,9 +545,11 @@ class BoundModelEmbeddingInvocationTests(unittest.TestCase):
                 expected_command_origin: str,
                 operation_authority_guard,
                 before_provider_dispatch,
+                _after_dispatch_child_check,
             ) -> object:
                 self.assertEqual(expected_command_origin, LOCAL_CLI_COMMAND_ORIGIN)
                 self.assertIsNone(before_provider_dispatch)
+                self.assertIsNone(_after_dispatch_child_check)
                 guard_results.append(operation_authority_guard())
                 revoke_embedding_authority(fixture)
                 guard_results.append(operation_authority_guard())

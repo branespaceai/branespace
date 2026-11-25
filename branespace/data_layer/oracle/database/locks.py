@@ -1,8 +1,9 @@
 """Oracle session locks that survive DDL commits and belong to one live caller."""
 
+from collections import deque
 from contextlib import contextmanager
 from hashlib import sha256
-from threading import get_ident
+from threading import Condition, get_ident
 
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import (
@@ -19,6 +20,39 @@ def _lock_id(namespace, purpose):
 
 class _MaintenanceAdmissionBusy(TransactionAdmissionBusy):
     """The native pre-body maintenance lock refused this writer."""
+
+
+class OracleWriterAdmission:
+    """Give local writers one turn each at the database's singleton writer row."""
+
+    def __init__(self, *, service_seconds):
+        self._service_seconds = service_seconds
+        self._condition = Condition()
+        self._tickets = deque()
+
+    @contextmanager
+    def turn(self, *, wait):
+        ticket = object()
+        with self._condition:
+            if self._tickets and not wait:
+                raise TransactionAdmissionBusy("Core write admission is busy.")
+            self._tickets.append(ticket)
+            try:
+                # The bounded physical pool limits the number of tickets. Let
+                # earlier writers clear without spending a native call on each waiter.
+                if not self._condition.wait_for(lambda: self._tickets[0] is ticket,
+                                                timeout=self._service_seconds * len(self._tickets)):
+                    raise TransactionAdmissionBusy("Core write admission wait expired.")
+            except BaseException:
+                self._tickets.remove(ticket)
+                self._condition.notify_all()
+                raise
+        try:
+            yield
+        finally:
+            with self._condition:
+                self._tickets.popleft()
+                self._condition.notify_all()
 
 
 def begin_selected_writer(connection, namespace, *, wait_for_locks):

@@ -25,6 +25,7 @@ from branespace.data_layer.transactions.leased_handles import (
 from branespace.data_layer.transport.security import certificate_bytes
 from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
 
+_NATIVE_CALL_TIMEOUT_MS = 5_000
 _NAME = re.compile(r"[A-Z][A-Z0-9_]{0,127}\Z")
 _DRIVER_CODE = re.compile(r"(?:ORA-[0-9]{5}|(?:DPY|DPI)-[0-9]{4})\Z")
 _RECORD_FIELD_TABLES = frozenset(
@@ -417,6 +418,7 @@ class OracleConnectionOwner:
     """One lazy selected-runtime owner; every borrower renews private binding and guards."""
 
     def __init__(self, destination, *, expected_revision=None, expected_history=None):
+        from branespace.data_layer.oracle.database.locks import OracleWriterAdmission
         from branespace.data_layer.transactions.connections import ConnectionOwner
 
         if type(destination) is not OracleDestination:
@@ -427,10 +429,12 @@ class OracleConnectionOwner:
             "oracle.operator" if destination.user == destination.namespace else "oracle.runtime"
         )
         self._closed_natives = set()
+        self.writer_admission = OracleWriterAdmission(service_seconds=_NATIVE_CALL_TIMEOUT_MS / 1000)
         self._owner = ConnectionOwner(
             binding=lambda: _resolve_binding(destination, (expected_revision, expected_history)),
             opener=self._open_transport,
             root_capacity=4,
+            root_service_timeout=_NATIVE_CALL_TIMEOUT_MS / 1000,
             storage_identity=(getattr(expected_revision, "identity", None)
                               or getattr(expected_history, "identity", None)),
         )
@@ -492,7 +496,7 @@ class OracleConnectionOwner:
         from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
 
         generation = self.changes.structure_generation
-        connection.call_timeout = 5000
+        connection.call_timeout = _NATIVE_CALL_TIMEOUT_MS
         connection.autocommit = False
         keys = tuple(_lock_id(self.destination.namespace, purpose) for purpose in ("initialization", "managed:barrier"))
         _acquire_preparation(connection, self.destination, keys)
@@ -639,7 +643,7 @@ class OracleConnectionOwner:
             raise ConversationStorageError("Oracle physical structure profile is unavailable.")
         if connection.transaction_in_progress:
             raise ConversationStorageError("Oracle preparation requires an idle native connection.")
-        connection.call_timeout = 5000
+        connection.call_timeout = _NATIVE_CALL_TIMEOUT_MS
         connection.autocommit = False
         keys = tuple(_lock_id(destination.namespace, purpose)
                      for purpose in ("initialization", "managed:barrier"))
@@ -668,7 +672,7 @@ def require_connection_owner(owner, destination, revision=None, history=None):
 
 
 def _prepare_connection(connection, destination, *, required_tables):
-    connection.call_timeout = 5000
+    connection.call_timeout = _NATIVE_CALL_TIMEOUT_MS
     connection.autocommit = False
     execute(
         connection,

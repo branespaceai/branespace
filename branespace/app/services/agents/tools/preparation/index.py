@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Callable
+from contextlib import contextmanager
 from functools import partial
 from inspect import getattr_static
 from pathlib import Path
@@ -11,6 +12,8 @@ from threading import Condition, RLock, get_ident
 from types import FunctionType
 from typing import Protocol
 from weakref import WeakSet
+
+from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 
 from .changes import (
     ProfilePreparationChangeCursor,
@@ -98,8 +101,13 @@ class ProfilePreparationLease:
             self._owner._require_lease_identity(self, configuration)
 
     def fail_observation(self, observation):
-        """A failed acquisition cannot leave the old configuration reusable."""
+        """Indeterminate evidence retires the old configuration."""
         self._owner._fail_observation(self, observation)
+
+    def discard_unstarted_observation(self, observation):
+        """Consume a refused acquisition without publishing any currentness evidence."""
+        with self._owner._condition:
+            self._owner._consume_observation(self, observation)
 
     def invalidate(self) -> None:
         with self._owner._condition:
@@ -169,8 +177,7 @@ class ProfilePreparationIndex:
             raise ValueError("profile_preparation_key_invalid")
         key = (preset_id, revision)
         while True:
-            with self._condition:
-                self._observe()
+            with self._observed():
                 entry = self._entries.get(key)
                 if entry is not None and entry[1]._invalid:
                     del self._entries[key]
@@ -206,23 +213,10 @@ class ProfilePreparationIndex:
             dependencies = configuration.dependency_keys
             if type(dependencies) is not frozenset or ("profile", preset_id) not in dependencies:
                 raise ValueError("profile_preparation_dependencies_invalid")
-            with self._condition:
-                self._require_observation_generation()
-                try:
-                    changes = self._tracker.changes_since(frontier)
-                except Exception:
-                    self._invalidate_all()
-                    raise ProfilePreparationStale(
-                        "profile_preparation_changes_unavailable"
-                    ) from None
-                if changes.affects(dependencies):
-                    raise ProfilePreparationStale("profile_preparation_changed_during_build")
-                # Incorporate the final read before publication. A later commit
-                # is seen by the next lease check, including the returning one.
-                self._apply(changes)
+            with self._observed(build_frontier=frontier, dependencies=dependencies):
                 lease._dependencies = dependencies
                 lease._configuration = configuration
-                lease._publication_cursor = changes.cursor
+                lease._publication_cursor = self._cursor
                 lease._published = True
                 self._leases.add(lease)
                 for dependency in dependencies:
@@ -243,8 +237,7 @@ class ProfilePreparationIndex:
     def _require_lease(
         self, lease: ProfilePreparationLease, *, configuration: object | None = None
     ) -> None:
-        with self._condition:
-            self._observe()
+        with self._observed():
             self._require_lease_identity(lease, configuration)
 
     def _require_lease_identity(self, lease, configuration):
@@ -329,28 +322,53 @@ class ProfilePreparationIndex:
             self._consume_observation(lease, observation)
             self._invalidate_all()
 
-    def _observe(self) -> None:
-        try:
-            if self._closed or self._is_current() is not True:
-                self.close()
-                raise ProfilePreparationStale("profile_preparation_owner_closed")
-            if self._cursor is None:
-                self._cursor = self._tracker.acquire_snapshot()
-            else:
-                self._apply(self._tracker.changes_since(self._cursor))
-        except Exception:
-            # A failed observation cannot later resurrect an earlier lease.
-            self._invalidate_all()
-            raise ProfilePreparationStale("profile_preparation_changes_unavailable") from None
+    @contextmanager
+    def _observed(self, *, build_frontier=None, dependencies=None):
+        """Read outside the index lock, then reconcile and publish under it."""
+        while True:
+            with self._condition:
+                self._require_observation_generation()
+                previous = self._cursor
+            try:
+                if previous is None:
+                    current, changes = self._tracker.acquire_snapshot(), None
+                else:
+                    changes = self._tracker.changes_since(previous)
+                    if type(changes) is not ProfilePreparationChanges or type(changes.changed_keys) is not frozenset:
+                        raise ValueError("profile_preparation_changes_invalid")
+                    changes.affects(changes.changed_keys)
+                    current = changes.cursor
+                if type(current) is not ProfilePreparationChangeCursor:
+                    raise ValueError("profile_preparation_changes_invalid")
+                # A build may predate a different caller's fresh observation.
+                # Validate the entire build without reapplying historical changes to newer leases.
+                build_changes = (self._tracker.changes_since(build_frontier)
+                                 if build_frontier is not None and build_frontier != previous
+                                 else changes)
+            except TransactionAdmissionBusy:
+                # Admission refused this reader before it acquired a snapshot.
+                # Its caller still owes a fresh check on every later use.
+                raise
+            except Exception:
+                with self._condition:
+                    self._invalidate_all()
+                raise ProfilePreparationStale("profile_preparation_changes_unavailable") from None
+            with self._condition:
+                self._require_observation_generation()
+                if self._cursor != previous:
+                    continue
+                if changes is not None:
+                    self._apply_invalidations(changes)
+                self._cursor = current
+                if build_frontier is not None and build_changes.affects(dependencies):
+                    raise ProfilePreparationStale("profile_preparation_changed_during_build")
+                yield
+                return
 
     def _invalidate_all(self) -> None:
         for lease in self._leases:
             lease._invalid = True
         self._entries.clear()
-
-    def _apply(self, changes) -> None:
-        self._apply_invalidations(changes)
-        self._cursor = changes.cursor
 
     def _apply_invalidations(self, changes) -> None:
         if changes.invalidate_all:

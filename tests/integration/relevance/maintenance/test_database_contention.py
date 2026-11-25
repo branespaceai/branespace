@@ -8,10 +8,11 @@ from unittest.mock import patch
 from branespace.app.services.operational_failures import commands
 from branespace.app.services.operational_failures.relevance import problem_key
 from branespace.app.services.relevance.maintenance.contracts import (
-    RelevanceHostProjectionMaintenanceState as State,
+    ProjectionReadAdmissionBusy,
+    RelevanceHostProjectionSourceAdvanced,
 )
 from branespace.app.services.relevance.maintenance.contracts import (
-    RelevanceHostProjectionSourceAdvanced,
+    RelevanceHostProjectionMaintenanceState as State,
 )
 from branespace.app.services.relevance.maintenance.service import (
     RelevanceHostProjectionMaintenanceService,
@@ -161,6 +162,27 @@ class MaintenanceDatabaseContentionTests(TestCase):
         self.assertEqual(attempt.state, State.RETRY)
         self.assertEqual(attempt.reason_code, "relevance.maintenance.database_busy")
         self.assertFalse(attempt.more_work)
+
+    def test_host_read_contention_after_reservation_waits_for_exact_receipt(self):
+        phases = []
+        def busy(**values):
+            phases.append(values["request"].payload["phase"])
+            raise ProjectionReadAdmissionBusy("no storage session")
+
+        with (self.assertNoLogs("branespace.app.services.relevance.maintenance", level="WARNING"),
+              patch.object(self.owner, "_invoke_worker", side_effect=busy)):
+            self._assert_waiting(self.owner.run_once())
+            opened = self._record(self.record.job_id).inflight_operation
+            self._assert_waiting(self.owner.run_once())
+            self.assertIsNone(commands.read_active_failure(
+                problem_key(self.record), storage_provider=sqlite_storage_provider(self.home),
+            ))
+        self.assertIsNotNone(opened)
+        self.assertEqual(self._record(self.record.job_id).inflight_operation, opened)
+        self.assertEqual(phases, ["execute", "recover_receipt"])
+        self.owner.unknown_on_recovery = True
+        self.assertEqual(self.owner.run_once().state, State.OUTCOME_UNKNOWN)
+        self.assertEqual([request["phase"] for request in self.owner.requests], ["recover_receipt"])
 
     def test_busy_acquisition_and_operation_admission_resume_to_promotion(self):
         for stage in ("acquire", "operation"):
@@ -548,18 +570,19 @@ class MaintenanceDatabaseContentionTests(TestCase):
             closing(connect_existing_database(database_path(self.home))) as reader,
         ):
             connection.execute("PRAGMA busy_timeout=0")
+            # jobs now has projection triggers. SQLite counts their attempted
+            # writes even when COMMIT fails, so use a genuinely untouched admission body.
+            connection.execute("CREATE TABLE admission_sample (id INTEGER PRIMARY KEY)")
+            connection.execute("INSERT INTO admission_sample VALUES (1)")
             reader.execute("BEGIN")
-            reader.execute("SELECT id FROM jobs").fetchall()
+            reader.execute("SELECT id FROM admission_sample").fetchall()
             before = connection.total_changes
             try:
                 with (
                     self.assertRaises(SQLiteWriteAdmissionBusy),
                     defer_unstarted_write(connection),
                 ):
-                    connection.execute(
-                        "UPDATE jobs SET updated_at = updated_at WHERE id = ? RETURNING id",
-                        (self.record.job_id,),
-                    ).fetchone()
+                    connection.execute("UPDATE admission_sample SET id = id RETURNING id").fetchone()
             finally:
                 reader.execute("ROLLBACK")
             self.assertEqual(connection.total_changes, before)
