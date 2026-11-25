@@ -545,23 +545,27 @@ class DeferredStorageSession:
 
     def select_tool_readback(self, *, grants, catalog, invocation_id=None, approval_id=None):
         """Select the receipt and its direct authorities for this writer's entry."""
-        from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
-        from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+        from branespace.data_layer.agent_custody.tool_invocations.readback import (
+            tool_readback_selectors,
+        )
 
         if (self._entered or self._closed or self._used or self._thread != get_ident()
                 or self._tool_readback_id is not None or self._resource_only
                 or self._source_only or self._refresh_only):
             raise TransactionScopeError("Tool receipt requires an unopened storage phase.")
-        if (approval_id is None) == (invocation_id is None):
-            raise ValueError("Select exactly one tool receipt.")
-        require_correlation_id(approval_id if invocation_id is None else invocation_id)
-        if (type(grants) is not tuple or len(grants) > 6
-                or any(type(g) is not ScopedPermissionGrant for g in grants) or len(set(grants)) != len(grants)):
-            raise ValueError("Invalid tool readback grant selectors.")
-        if catalog is not None and (type(catalog) is not tuple or len(catalog) != 2
-                or any(type(key) is not str or not 0 < len(key.encode()) <= 4096 for key in catalog)):
-            raise ValueError("Invalid tool catalog selectors.")
-        self._tool_readback_id = invocation_id, grants, catalog, approval_id
+        self._tool_readback_id = tool_readback_selectors(invocation_id, grants, catalog, approval_id)
+
+    def supports_stable_reads(self, session, scope):
+        """An admitted snapshot or excluded writer can reuse reads within its checked interval."""
+        from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+
+        if (self._closed or not self._entered or self._thread != get_ident()
+                or session is not self._session):
+            return False
+        phase = session.transactions._storage_phase
+        return (type(phase) is StorageObservationPhase and phase.session is session
+                and session.transactions._scope is scope and phase.scope is scope
+                and (scope is None or fixed_writer_reads_excluded(session)))
 
     @contextmanager
     def admitted_readback_transaction(self, *, invocation_id=None, grants=(), catalog=None,

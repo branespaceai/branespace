@@ -138,6 +138,45 @@ class RunStorageTests(unittest.TestCase):
                     self.assertIs(phase.session, phase.session)
                 self.assertEqual(check.call_count, 0)
 
+    def test_stable_reads_belong_to_the_live_selected_snapshot_or_excluded_writer(self):
+        with self.storage.read("snapshot") as snapshot:
+            self.assertTrue(snapshot.supports_stable_reads())
+        with self.assertRaises(TransactionScopeError):
+            snapshot.supports_stable_reads()
+
+        with (self.provider.phase_session(expected_history=self.history) as owner,
+              owner.admitted_transaction() as (session, scope, _)):
+            self.assertTrue(owner.supports_stable_reads(session, scope))
+            self.assertFalse(owner.supports_stable_reads(session, None))
+            self.assertFalse(owner.supports_stable_reads(object(), scope))
+            with patch("branespace.data_layer.transactions.observations.fixed_writer_reads_excluded",
+                       return_value=False):
+                self.assertFalse(owner.supports_stable_reads(session, scope))
+        self.assertFalse(owner.supports_stable_reads(session, scope))
+
+    def test_other_phase_owners_keep_plain_admission_and_independent_reads(self):
+        open_phase = self.provider.phase_session
+
+        @contextmanager
+        def supplied_phase(_provider, **options):
+            with open_phase(**options) as owner:
+                yield SimpleNamespace(
+                    admitted_read=owner.admitted_read,
+                    admitted_transaction=owner.admitted_transaction,
+                    admitted_readback_transaction=lambda: owner.admitted_readback_transaction(),
+                    select_tool_readback=lambda **_: self.fail("Supplied owner received receipt selectors"),
+                    supports_stable_reads=lambda *_: self.fail("Supplied owner claimed stable reads"),
+                )
+
+        selectors = dict(invocation_id=str(uuid4()), grants=(), catalog=None)
+        with patch.object(type(self.provider), "phase_session", supplied_phase):
+            with self.storage.read("snapshot") as snapshot:
+                self.assertFalse(snapshot.supports_stable_reads())
+            with self.storage.write("receipt", tool_inputs=selectors) as writer:
+                self.assertFalse(writer.supports_stable_reads())
+            with self.storage._tool_revalidation_readback(**selectors) as readback:
+                self.assertFalse(readback.supports_stable_reads())
+
     def test_one_read_observation_retires_phase_without_independent_confirmation(self):
         from branespace.data_layer.sqlite.substrate.events.profile_preparation_changes import (
             SQLiteProfilePreparationChangeReader,

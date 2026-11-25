@@ -144,6 +144,22 @@ class ReadbackEvidence:
     binding_rows: tuple
 
 
+def tool_readback_selectors(invocation_id, grants, catalog, approval_id):
+    from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
+    from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
+
+    if (approval_id is None) == (invocation_id is None):
+        raise ValueError("Select exactly one tool receipt.")
+    require_correlation_id(approval_id if invocation_id is None else invocation_id)
+    if (type(grants) is not tuple or len(grants) > 6
+            or any(type(g) is not ScopedPermissionGrant for g in grants) or len(set(grants)) != len(grants)):
+        raise ValueError("Invalid tool readback grant selectors.")
+    if catalog is not None and (type(catalog) is not tuple or len(catalog) != 2
+            or any(type(key) is not str or not 0 < len(key.encode()) <= 4096 for key in catalog)):
+        raise ValueError("Invalid tool catalog selectors.")
+    return invocation_id, grants, catalog, approval_id
+
+
 def selected_readback(session, invocation_id, grants, catalog, approval_id=None):
     """The readback writer can acquire this exact invocation as it opens."""
     from branespace.data_layer.transactions.fact_readers import (

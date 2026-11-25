@@ -11,7 +11,9 @@ from contextlib import AbstractContextManager
 from typing import Any, Protocol
 
 from branespace.kernel.domain.agents.scheduling.collections import ScheduleWorkAvailability
+from branespace.kernel.domain.extensions.preparation_changes import ProfilePreparationChangeCursor
 from branespace.kernel.domain.governance.http_command_authority import LocalShellBrowserBinding
+from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.domain.model_context.compaction import CompactionProgress
 from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
 from branespace.kernel.domain.relevance.host_projection_jobs import (
@@ -644,6 +646,25 @@ class ConversationStorageSession(
         ...
 
 
+class ToolReadbackPhase(Protocol):
+    """Optional tool operations of the selected storage phase owner."""
+
+    def select_tool_readback(
+        self, *, grants: tuple[ScopedPermissionGrant, ...], catalog: tuple[str, str] | None,
+        invocation_id: str | None = None, approval_id: str | None = None,
+    ) -> None: ...
+
+    def admitted_readback_transaction(
+        self, *, invocation_id: str | None = None, grants: tuple[ScopedPermissionGrant, ...] = (),
+        catalog: tuple[str, str] | None = None, runtime_hint: ProfilePreparationChangeCursor | None = None,
+        profile_hint: ProfilePreparationChangeCursor | None = None,
+    ) -> AbstractContextManager[tuple[ConversationStorageSession, TransactionScope, CoreHistoryAdmission]]: ...
+
+    def supports_stable_reads(self, session: ConversationStorageSession, scope: TransactionScope | None) -> bool:
+        """True only for this owner's live snapshot or writer with proven exclusion."""
+        ...
+
+
 class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
     def managed_conversation_entry(
         self, request: ManagedConversationInspectionRequest, *, namespace
@@ -935,6 +956,9 @@ class ConversationStorageProvider(MemoryCurrentnessStorageProvider, Protocol):
         independent currentness readers while comparing the original native
         admission witness across the whole body. It admits no mutations, even
         acknowledged repository writes or writes rolled back to a savepoint.
+        Optional tool receipt selectors only preload raw facts. The selected
+        owner may attest stable reads for its exact admitted session and scope.
+        Callers still check their mutation checkpoint around the read interval.
         An optional owner-captured history adds an expectation without replacing
         configured admission or allowing an unenrolled provider to adopt a restore.
         """

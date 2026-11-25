@@ -82,6 +82,7 @@ class HttpQueueTests(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         self.service, profile, revision = configured_service(Path(temporary.name))
+        self.addCleanup(self.service.close)
         self.session_id = self.service.create_session(
             command_origin="local.http",
             authority_scope=AUTHORITY_SCOPE,

@@ -2,7 +2,7 @@ import json
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -59,12 +59,16 @@ class PendingInputTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.sessions, self.profile, self.revision = configured_service(Path(self.tmp.name))
+        self.addCleanup(self.sessions.close)
         self.session_id = self.sessions.create_session(
             command_origin="local.http",
             authority_scope=AUTHORITY_SCOPE,
             idempotency_key="queue-session",
         ).session.session_id
         self.inputs = PendingInputs(self.sessions.app_home, execution=self.sessions._execution)
+
+    def reopen_inputs(self):
+        return self.enterContext(closing(PendingInputs(self.sessions.app_home)))
 
     def enqueue(self, text="Next prompt", input_id=None):
         return self.inputs.enqueue(
@@ -102,7 +106,7 @@ class PendingInputTests(unittest.TestCase):
             revision=second.revision,
             action="earlier",
         )
-        snapshot = PendingInputs(self.sessions.app_home).snapshot(self.session_id)
+        snapshot = self.reopen_inputs().snapshot(self.session_id)
         self.assertEqual(snapshot["items"][0]["input_id"], second.input_id)
         with self.assertRaises(PendingInputConflict):
             self.inputs.edit(
@@ -147,7 +151,7 @@ class PendingInputTests(unittest.TestCase):
     def test_held_input_needs_user_action_not_worker_polling(self):
         self.enqueue()
         self.inputs.claim(self.session_id)
-        PendingInputs(self.sessions.app_home).recover()
+        self.reopen_inputs().recover()
         self.assertEqual(self.inputs.snapshot(self.session_id)["items"][0]["state"], "held")
         self.assertFalse(self.sessions._execution.provider.pending_input_work_available())
 
@@ -155,7 +159,7 @@ class PendingInputTests(unittest.TestCase):
         self.enqueue()
         self.enqueue("Later")
         self.inputs.claim(self.session_id)
-        PendingInputs(self.sessions.app_home).recover()
+        self.reopen_inputs().recover()
         snapshot = self.inputs.snapshot(self.session_id)
         self.assertTrue(snapshot["control"]["paused"])
         self.assertEqual(snapshot["items"][0]["state"], "held")
@@ -186,7 +190,7 @@ class PendingInputTests(unittest.TestCase):
         item = self.inputs.enqueue(
             session_id=self.session_id, input_id=key, mode="queue", command=command
         )
-        restarted = PendingInputs(self.sessions.app_home)
+        restarted = self.reopen_inputs()
         restarted.recover()
         snapshot = restarted.snapshot(self.session_id)
         self.assertTrue(snapshot["control"]["paused"])
@@ -374,7 +378,7 @@ class PendingInputTests(unittest.TestCase):
                 action="edit",
                 text="Edited database command",
             )
-            reopened = PendingInputs(self.sessions.app_home)
+            reopened = self.reopen_inputs()
             self.assertEqual(
                 reopened.command(edited)["submission"]["goal"][0]["text"],
                 "Edited database command",

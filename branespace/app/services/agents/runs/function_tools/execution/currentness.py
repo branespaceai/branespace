@@ -497,14 +497,8 @@ class FunctionToolRunCurrentness:
             raise FunctionToolSessionUnavailable("function_tool_session_grant_changed")
 
     def _callback_parent(self, phase):
-        from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
-        from branespace.data_layer.transactions.phase import StorageObservationPhase
-
         transactions = phase.session.transactions
-        native = getattr(transactions, "_storage_phase", None)
-        if (type(native) is StorageObservationPhase and native.session is phase.session
-                and native.scope is phase.scope and uses_original_invocation_currentness(self)
-                and (phase.scope is None or fixed_writer_reads_excluded(phase.session))):
+        if uses_original_invocation_currentness(self) and phase.supports_stable_reads():
             checkpoint = transactions.phase_checkpoint(phase.scope)
             _, parent = self.read_current_boundary(phase.scope, (), phase=phase, _return_delegation=True)
             transactions.require_phase_unchanged(phase.scope, checkpoint)

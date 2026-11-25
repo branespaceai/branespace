@@ -28,7 +28,10 @@ from branespace.bootstrap.storage.runtime import (
 )
 from branespace.data_layer.native_files import resources
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
+from branespace.kernel.ports.agents.conversation_storage import (
+    ConversationStorageProvider,
+    ToolReadbackPhase,
+)
 from branespace.kernel.ports.extensions.configuration import PluginConfigurationProvider
 from branespace.kernel.ports.extensions.record_fields import RecordSchemaMaintenance
 from branespace.kernel.ports.governance.browser_bindings import LocalShellBrowserBindingStore
@@ -639,13 +642,22 @@ def initial_preparation_provider_original(provider):
     return False
 
 
-def admitted_publication_read(provider, owner, publication):
-    """Check the caller's runtime cursor in the native snapshot's admission query."""
+def _native_phase_owner(owner):
     from branespace.data_layer.transactions.phase import DeferredStorageSession
 
+    return owner if type(owner) is DeferredStorageSession else None
+
+
+def selected_tool_phase(owner: object) -> ToolReadbackPhase | None:
+    """Only the selected implementation receives receipt selectors and attests stable reads."""
+    return _native_phase_owner(owner)
+
+
+def admitted_publication_read(provider, owner, publication):
+    """Check the caller's runtime cursor in the native snapshot's admission query."""
     from .managed_history import has_native_phase_reader
 
-    if (publication is not None and type(owner) is DeferredStorageSession
+    if (publication is not None and _native_phase_owner(owner) is not None
             and has_native_phase_reader(provider)):
         return owner.admitted_read_for_runtime_cursor(publication.cursor)
     return owner.admitted_read()
@@ -653,11 +665,9 @@ def admitted_publication_read(provider, owner, publication):
 
 def preparation_admission(provider, owner, *, writer, runtime_hint, profile_hint=None, reservation_time=None):
     """Supply an optional cursor only to the exact selected phase implementation."""
-    from branespace.data_layer.transactions.phase import DeferredStorageSession
-
     method = owner.admitted_transaction if writer else owner.admitted_read
     has_selectors = runtime_hint is not None or profile_hint is not None or reservation_time is not None
-    if has_selectors and type(owner) is DeferredStorageSession:
+    if has_selectors and _native_phase_owner(owner) is not None:
         from .managed_history import has_native_phase_reader
 
         if has_native_phase_reader(provider):

@@ -6,9 +6,11 @@ from threading import get_ident
 from types import FunctionType
 
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
+from branespace.app.runtime.storage.selection import selected_tool_phase
 from branespace.kernel.domain.substrate.storage import CoreHistoryAdmission
 from branespace.kernel.ports.agents.conversation_storage import (
     ConversationStorageProvider,
+    ToolReadbackPhase,
 )
 from branespace.kernel.ports.models.currentness import ContextCurrentnessFacts
 from branespace.kernel.ports.substrate.transactions import (
@@ -39,10 +41,11 @@ _UNSET_SCOPE = object()
 class RunStoragePhase:
     """One explicit coherent callback, never an authority transferable by a seal."""
 
-    __slots__ = ("_owner", "_session", "_scope", "_active", "_rollback_proven", "operation")
+    __slots__ = ("_owner", "_session", "_scope", "_adapter", "_active", "_rollback_proven", "operation")
 
-    def __init__(self, owner, session, scope, operation):
+    def __init__(self, owner, session, scope, operation, *, adapter: ToolReadbackPhase | None):
         self._owner, self._session, self._scope = owner, session, scope
+        self._adapter = adapter
         self._active, self.operation = True, operation
         self._rollback_proven = False
 
@@ -71,6 +74,10 @@ class RunStoragePhase:
     def scope(self):
         self._require_active()
         return self._scope
+
+    def supports_stable_reads(self):
+        self._require_active()
+        return self._adapter is not None and self._adapter.supports_stable_reads(self._session, self._scope)
 
     def require(self, *, scope=_UNSET_SCOPE):
         """Check local custody; operation boundaries own storage admission."""
@@ -302,15 +309,13 @@ class RunStorage:
                 self._provider.phase_session(expected_history=self._history) as owner,
             ):
                 try:
-                    if tool_inputs is not None:
-                        from branespace.data_layer.transactions.phase import DeferredStorageSession
-
-                        if type(owner) is DeferredStorageSession:
-                            owner.select_tool_readback(**tool_inputs)
+                    adapter = selected_tool_phase(owner)
+                    if tool_inputs is not None and adapter is not None:
+                        adapter.select_tool_readback(**tool_inputs)
                     with self._admission(owner, writer=True) as (session, scope, history):
                         if history != self._history:
                             raise TransactionScopeError("Run writer changed its history.")
-                        phase = self._phase = RunStoragePhase(self, session, scope, operation)
+                        phase = self._phase = RunStoragePhase(self, session, scope, operation, adapter=adapter)
                         try:
                             phase._validate()
                             with self._observed_session(session):
@@ -356,7 +361,9 @@ class RunStorage:
                 ) as owner,
                 self._admission(owner) as (session, _),
             ):
-                phase = self._phase = RunStoragePhase(self, session, None, operation)
+                phase = self._phase = RunStoragePhase(
+                    self, session, None, operation, adapter=selected_tool_phase(owner),
+                )
                 try:
                     phase._validate()
                     with self._observed_session(session):
@@ -398,18 +405,21 @@ class RunStorage:
                 self._provider.phase_session(expected_history=self._history) as owner,
             ):
                 try:
-                    from branespace.data_layer.transactions.phase import DeferredStorageSession
-
-                    selectors = {}
-                    if invocation_id is not None and type(owner) is DeferredStorageSession:
-                        selectors = dict(invocation_id=invocation_id, grants=grants, catalog=catalog)
+                    adapter = selected_tool_phase(owner)
+                    if invocation_id is None or adapter is None:
+                        admission = owner.admitted_readback_transaction()
+                    else:
+                        hints = {}
                         if self._prompt_observations is not None:
                             runtime, profile = self._prompt_observations.preparation_cursors
-                            selectors.update(runtime_hint=runtime, profile_hint=profile)
-                    with owner.admitted_readback_transaction(**selectors) as (session, scope, history):
+                            hints = dict(runtime_hint=runtime, profile_hint=profile)
+                        admission = adapter.admitted_readback_transaction(
+                            invocation_id=invocation_id, grants=grants, catalog=catalog, **hints,
+                        )
+                    with admission as (session, scope, history):
                         if history != self._history:
                             raise TransactionScopeError("Tool readback changed its history.")
-                        phase = self._phase = RunStoragePhase(self, session, scope, operation)
+                        phase = self._phase = RunStoragePhase(self, session, scope, operation, adapter=adapter)
                         try:
                             phase._validate()
                             with self._observed_session(session):

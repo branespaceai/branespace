@@ -146,9 +146,7 @@ def _read_bearer_inputs(context, phase):
     from branespace.app.services.governance.connections.catalog.saved_observations import (
         _READ_OAUTH,
     )
-    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
-
-    carry = (oauth and (phase.scope is None or fixed_writer_reads_excluded(phase.session))
+    carry = (oauth and phase.supports_stable_reads()
              and getattr(prepared._catalog._authority._oauth, "__func__", None) is _READ_OAUTH)
     checked = prepared._binding_observation(admitted_run=True,
         _storage_session=phase.session, _transaction_scope=phase.scope,
