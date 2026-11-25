@@ -7,6 +7,7 @@ import hmac
 import shutil
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, closing, contextmanager
 from dataclasses import replace
 from unittest.mock import patch
@@ -411,6 +412,14 @@ class FunctionToolHostedWebEndpointTests(unittest.TestCase):
 
     def test_hosted_endpoint_completes_the_real_model_tool_model_worker_flow(self):
         self.exercise_hosted_tool_worker(retire=False)
+
+    def test_presenter_read_can_finish_while_another_submission_owns_the_endpoint_lock(self):
+        with ThreadPoolExecutor(max_workers=1) as pool, self.endpoint._lock:
+            checked = pool.submit(self.endpoint.require_surface, **self.surface)
+            self.assertEqual(checked.result(timeout=3), self.surface)
+        self.endpoint.close()
+        with self.assertRaises(FunctionToolWebEndpointUnavailable):
+            self.endpoint.require_surface(**self.surface)
 
     def exercise_hosted_tool_worker(
         self,

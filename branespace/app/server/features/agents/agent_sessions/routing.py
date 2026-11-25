@@ -12,6 +12,7 @@ from branespace.app.runtime.agent_worker.diagnostics import (
     capture_host_exception_families,
     capture_host_failure,
 )
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.services.agents.routing.catalog_readiness import (
     RoutingCatalogPreflightFailed,
     refresh_routed_catalogs,
@@ -182,7 +183,7 @@ class AppRoutingSessionEndpoint:
                     response_construction=response_construction,
                 )
                 fingerprint = _digest(command)
-                with self._lock:
+                with plugin_runtime_callback_gate(), self._lock:
                     if self._closed.is_set():
                         raise RoutingSubmissionUnavailable()
                     record = RoutingAttempt(
@@ -363,7 +364,7 @@ class AppRoutingSessionEndpoint:
             return self._advance_in_session(store, attempt_id, **changes)
         if _surface is not None:
             # Serialize the presented transition with reservation and shutdown.
-            with self._lock:
+            with plugin_runtime_callback_gate(), self._lock:
                 return self._transaction(advance)
         return self._transaction(advance)
 
@@ -447,7 +448,7 @@ class AppRoutingSessionEndpoint:
 
             # These are host-owned facts only. Provider invocation starts after
             # this writer acknowledges classification custody and closes.
-            with self._lock:
+            with plugin_runtime_callback_gate(), self._lock:
                 record, binding, context, previous_alias = self._transaction(prepare_classification)
             if record.state != "classifying":
                 return
@@ -679,18 +680,20 @@ class AppRoutingSessionEndpoint:
             if time.monotonic_ns() >= deadline:
                 raise RoutingCatalogPreflightFailed("preparation_expired")
 
-        def require_current(storage_context=None):
+        @contextmanager
+        def current_snapshot(*, after_wait=False):
             require_local()
-            if storage_context is None and observations is not None:
+            if after_wait and observations is not None:
                 # Waiting for a different refresh owner starts a new observation.
                 observations.discard_prompt_facts()
-            try:
-                # Cancellation is read on every pass. All other local facts
-                # join this pass's coherent snapshot, including router custody.
-                with (routing_session(self._execution, readonly=True)
-                      if storage_context is None else nullcontext(storage_context)) as (attempts, context):
-                    session = context.session
-                    self.require_surface(**surface, _storage_session=session)
+            with ExitStack() as transaction:
+                try:
+                    with plugin_runtime_callback_gate():
+                        attempts, context = transaction.enter_context(routing_session(self._execution, readonly=True))
+                        require_local()
+                        session = context.session
+                        self.require_surface(**surface, _storage_session=session)
+                    # Cancellation and target authority belong to this same fresh snapshot.
                     current = attempts.get(record.attempt_id)
                     if current is not None and current.cancellation_requested:
                         raise RoutingCatalogPreflightFailed("cancelled")
@@ -712,15 +715,18 @@ class AppRoutingSessionEndpoint:
                     require_routing_profile_authority(
                         session.scoped_permissions, record=profile, binding=binding,
                     )
-            except RoutingSubmissionRejected, RoutingProfileConflict:
-                raise RoutingCatalogPreflightFailed("tools_changed") from None
+                except RoutingSubmissionRejected, RoutingProfileConflict:
+                    raise RoutingCatalogPreflightFailed("tools_changed") from None
+                yield session
+
+        def require_current():
+            with current_snapshot(after_wait=True):
+                pass
 
         @contextmanager
         def read_stage():
             nonlocal observations
-            with routing_session(self._execution, readonly=True) as storage_context:
-                require_current(storage_context)
-                session = storage_context[1].session
+            with current_snapshot() as session:
                 # A provider supplied without a pinned history owns an ordinary
                 # snapshot. Only an admitted phase can witness reusable reads.
                 if observations is None and self._execution.expected_history is not None:

@@ -2,10 +2,11 @@
 
 import hashlib
 import json
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from uuid import UUID
 
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.services.agents.sessions.personal.storage import (
     personal_turn_session,
     select_personal_execution_storage,
@@ -120,16 +121,22 @@ class PendingInputs:
 
     def snapshot(self, session_id, *, require_surface=None):
         private = PersonalConversationRead(session_id, queue="inventory")
-        with self.content_transaction(readonly=True, private_read=private) as (context, store):
-            if require_surface is not None:
-                require_surface(context.session)
+        gate = plugin_runtime_callback_gate if require_surface is not None else nullcontext
+        # A tool approval holds presenter custody while acquiring storage. Take
+        # its gate before checking out a connection for the live presenter check.
+        with ExitStack() as read:
+            with gate():
+                context, store = read.enter_context(self.content_transaction(readonly=True, private_read=private))
+                if require_surface is not None:
+                    require_surface(context.session)
+            # Ordinary queue polls can read their own snapshots concurrently.
             facts = store.snapshot_facts(session_id)
             _, changes, pause = self._reconciliation(facts)
             if not changes and pause is None:
                 return self._snapshot(context, store, facts)
         # The observed need to reconcile is not permission to apply stale facts.
         # Reopen the writer and derive every transition from its current snapshot.
-        with self.content_transaction(private_read=private) as (context, store):
+        with gate(), self.content_transaction(private_read=private) as (context, store):
             if require_surface is not None:
                 require_surface(context.session)
             facts = self._reconcile_facts(store, store.snapshot_facts(session_id))

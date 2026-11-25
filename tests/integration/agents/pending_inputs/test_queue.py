@@ -34,6 +34,9 @@ from branespace.kernel.domain.substrate.objects import ObjectId, ObjectNotFoundE
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
 from tests.integration.substrate.persistence import test_personal_turn_storage as turn_fixture
 from tests.integration.substrate.restore.native import fixture as restore_fixture
+from tests.support.agents.inputs.presenter import (
+    assert_presented_queue_reconciliation_allows_tool_readback,
+)
 from tests.support.agents.inputs.reads import (
     assert_direct_intake_acquires_routing_queue_and_schedule_in_a_single_call,
     assert_input_graph_event_and_projection_are_atomic,
@@ -498,6 +501,27 @@ class PendingInputTests(unittest.TestCase):
 
 
 class PersonalPendingContract:
+    test_presented_queue_reconciliation_allows_tool_readback = (
+        assert_presented_queue_reconciliation_allows_tool_readback
+    )
+
+    def test_presenter_revoked_after_queue_read_blocks_reconciliation(self):
+        turn = self._cancel_for_history(self.create())
+        inputs = PendingInputs(self.home, execution=PersonalExecutionStorage(self.storage))
+        checks = []
+
+        def require_surface(session):
+            session.require_coherent_read()
+            checks.append(session)
+            if len(checks) == 2:
+                raise PermissionError("Presenter retired")
+
+        with self.assertRaisesRegex(PermissionError, "Presenter retired"):
+            inputs.snapshot(turn.conversation_id, require_surface=require_surface)
+        self.assertEqual(len(checks), 2)
+        with self.transaction() as (_, store, __):
+            self.assertFalse(store.control(turn.conversation_id)["paused"])
+
     def test_direct_intake_acquires_routing_queue_and_schedule_in_a_single_call(self):
         assert_direct_intake_acquires_routing_queue_and_schedule_in_a_single_call(
             self, root=Path(__file__).resolve().parents[4]
@@ -959,7 +983,10 @@ class PersonalPendingContract:
 
 class SQLitePersonalPendingTests(PersonalPendingContract, unittest.TestCase):
     placeholder = "?"
-    setUp = turn_fixture.SQLitePersonalTurnTests.setUp
+
+    def setUp(self):
+        turn_fixture.SQLitePersonalTurnTests.setUp(self)
+        self.addCleanup(self.storage.connection_owner.close)
 
 
 class PostgreSQLPersonalPendingTests(

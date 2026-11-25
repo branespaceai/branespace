@@ -7,7 +7,7 @@ import time
 from collections import OrderedDict
 from contextlib import contextmanager
 from dataclasses import asdict
-from threading import RLock
+from threading import Event, RLock
 
 from branespace.app.services.agents.runs.sequential.preparation.initial.presenter import (
     render_sequential_run_initial_challenge,
@@ -107,7 +107,7 @@ class AppFunctionToolWebEndpoint:
             activity_hub=activity_hub,
             model_input_capture=model_input_capture,
         )
-        self._lock, self._closed = RLock(), False
+        self._lock, self._closed = RLock(), Event()
         self._owners = OrderedDict()
         self.scheduled_owners = lambda: ()
         from .app_documents import WorkspaceDocuments
@@ -119,9 +119,10 @@ class AppFunctionToolWebEndpoint:
             # Same-Origin GET requests may omit Origin. Mutations require it
             # at the inbound surface before this configured-origin resolution.
             origin = self._origin if shell_origin is None else shell_origin
-            with self._lock:
-                if self._closed:
-                    raise FunctionToolWebEndpointUnavailable()
+            # A presented queue or router can already own a storage session.
+            # Owner creation needs storage too; liveness only needs this flag.
+            if self._closed.is_set():
+                raise FunctionToolWebEndpointUnavailable()
             if (
                 origin is None
                 or origin != self._origin
@@ -197,7 +198,7 @@ class AppFunctionToolWebEndpoint:
                 command["app_document_grant"] = require_correlation_id(app_document_grant)
             digest = hashlib.sha256(canonical_json_bytes(command)).digest()
             with self._lock:
-                if self._closed:
+                if self._closed.is_set():
                     raise FunctionToolWebEndpointUnavailable()
                 previous = self._owners.get(key)
                 if previous is not None:
@@ -251,7 +252,7 @@ class AppFunctionToolWebEndpoint:
             key = validate_idempotency_key(idempotency_key)
             require_correlation_id(session_id)
             with self._lock:
-                if self._closed or (entry := self._owners.get(key)) is None:
+                if self._closed.is_set() or (entry := self._owners.get(key)) is None:
                     raise FunctionToolWebEndpointUnavailable()
                 owner = entry[1]
             submitted = owner.read_submission(session_id=session_id, **surface)
@@ -566,7 +567,7 @@ class AppFunctionToolWebEndpoint:
     def computer_presenter_for_challenge(self, challenge_id):
         require_correlation_id(challenge_id)
         with self._lock:
-            if self._closed:
+            if self._closed.is_set():
                 return None
             for owner in self._control_owners():
                 presenter = owner.computer_presentation()
@@ -577,7 +578,7 @@ class AppFunctionToolWebEndpoint:
     def challenge_id_for_turn(self, *, turn_id):
         require_correlation_id(turn_id)
         with self._lock:
-            if self._closed:
+            if self._closed.is_set():
                 return None
             for owner in self._control_owners():
                 if owner.control_identity()[1] == turn_id:
@@ -590,7 +591,7 @@ class AppFunctionToolWebEndpoint:
             if identity is not None:
                 require_correlation_id(identity)
         with self._lock:
-            if self._closed:
+            if self._closed.is_set():
                 raise FunctionToolWebEndpointUnavailable()
             for owner in self._control_owners():
                 session, turn, job, _ = owner.control_identity()
@@ -607,7 +608,7 @@ class AppFunctionToolWebEndpoint:
     def close(self):
         self._documents.close()
         with self._lock:
-            self._closed = True
+            self._closed.set()
             owners = tuple(owner for _, owner in self._owners.values())
         for owner in owners:
             owner.begin_shutdown()

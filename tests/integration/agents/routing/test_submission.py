@@ -3,6 +3,7 @@
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -755,6 +756,38 @@ class RoutingSubmissionTests(unittest.TestCase):
             self.assertTrue(started.wait(2))
             read.result(timeout=2)
             presenter.assert_called_once()
+
+    def test_cancel_while_catalog_snapshot_waits_prevents_review(self):
+        from time import monotonic_ns
+
+        from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
+        from branespace.app.services.agents.routing.catalog_readiness import (
+            RoutingCatalogPreflightFailed,
+        )
+
+        cancelled = Event()
+
+        @contextmanager
+        def cancel_on_entry():
+            with plugin_runtime_callback_gate():
+                cancelled.set()
+                yield
+
+        def refresh(_catalog, *, read_stage, **_):
+            with read_stage():
+                self.fail("Cancelled catalog read reached review.")
+
+        record = SimpleNamespace(attempt_id="18b72b81-2df2-4ae2-b3a3-98c9ae7ddc25")
+        with (patch(_OWNER + ".refresh_routed_catalogs", side_effect=refresh),
+              patch(_OWNER + ".plugin_runtime_callback_gate", cancel_on_entry),
+              patch.object(self.owner, "require_surface", side_effect=AssertionError("Late check")) as presenter,
+              self.assertRaises(RoutingCatalogPreflightFailed) as caught):
+            self.owner._prepare_catalogs(
+                record, self.profile, self.candidate, SimpleNamespace(record=None),
+                self.surface, cancelled, monotonic_ns() + 10_000_000_000,
+            )
+        self.assertEqual(caught.exception.reason_code, "routing_catalog_cancelled")
+        presenter.assert_not_called()
 
     def test_target_preflight_rechecks_cancel_deadline_presenter_and_exact_profile(self):
         from branespace.app.services.agents.routing.catalog_readiness import (

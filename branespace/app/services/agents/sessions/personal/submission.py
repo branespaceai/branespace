@@ -1,5 +1,8 @@
 """Selected direct personal admission with the existing canonical turn contract."""
 
+from contextlib import nullcontext
+
+from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
 from branespace.app.services.agents.conversations.messages.content import PreparedMessageContent
 from branespace.app.services.agents.routing.storage import (
     require_routing_admission,
@@ -19,9 +22,9 @@ from branespace.app.services.agents.sessions.contracts.errors import (
     AgentSessionUnavailable,
 )
 from branespace.app.services.agents.sessions.inputs.admission import (
+    PersonalPendingInputAdmission,
     accepted_submission,
 )
-from branespace.app.services.agents.sessions.inputs.admission import PersonalPendingInputAdmission
 from branespace.app.services.agents.sessions.lifecycle.command_support import (
     AGENT_SESSION_ACTOR_ID,
     AGENT_SESSION_TURN_PROFILE_NAMESPACE,
@@ -121,11 +124,13 @@ def submit_turn(
     now = service._clock()
     timestamp = _timestamp_milliseconds(now)
     receipt_now, expires = _idempotency_timestamps(now)
-    with personal_turn_session(
+    presenter_gate = plugin_runtime_callback_gate() if pending_input_admission is not None else nullcontext()
+    with presenter_gate, personal_turn_session(
         service._execution, profiles=SELECTED_SINGLE_MOVE_PROFILES, atomic=True, reservation_time=receipt_now,
         private_read=PersonalConversationRead(
             session_id, queue="submission" if pending_input_admission else None, model_preset_id=preset_id,
-            input_id=(pending_input_admission.record.input_id if type(pending_input_admission) is PersonalPendingInputAdmission
+            input_id=(pending_input_admission.record.input_id
+                      if type(pending_input_admission) is PersonalPendingInputAdmission
                       and pending_input_admission.record.session_id == session_id else None),
         ),
     ) as context:
@@ -250,7 +255,9 @@ def submit_turn(
             )
 
             if explicit_skill_references("\n".join(text_blocks)):
-                raise AgentSessionConflict("Skills require an Agent Profile; the legacy single-move Profile cannot load them.")
+                raise AgentSessionConflict(
+                    "Skills require an Agent Profile; the legacy single-move Profile cannot load them."
+                )
         if scheduled is not None:
             session.intake.require_scheduled_submission_available(
                 scheduled, route=route, scope=transaction_scope
