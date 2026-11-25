@@ -4,7 +4,7 @@ export interface FunctionToolProfileDetailsRequest {
   readonly expectedRevision: string;
   readonly computerAllowance: number;
   readonly delegationLifetimeSeconds: number;
-  readonly mode?: "tools";
+  readonly mode?: "tools" | "file-input";
   readonly catalogTarget?: { readonly sourceId: string; readonly connectionId: string };
 }
 

@@ -221,19 +221,40 @@ class PostgreSQLIndexOutcomeTests(
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleIndexOutcomeTests(
-    NativeIndexOutcomeContract,
     NativeOracleVectorFixture,
     IsolatedOracleVectorFixture,
     unittest.TestCase,
 ):
+    arrange = SelectedRetrievalContract.arrange
+    message = SelectedRetrievalContract.message
+    route = SelectedRetrievalContract.route
+    authorize = SelectedRetrievalContract.authorize
+    finish = SelectedRetrievalContract.finish
+    conversation = SelectedRetrievalContract.conversation
+    require_maintenance = planner.SelectedPlannerContract.require_maintenance
+
     def setUp(self):
         super().setUp()
-        from branespace.data_layer.oracle.models import native_vector_provisioning
-
-        self.native = native_vector_provisioning
         self.provider = select_initialized_native_provider(
             self,
             replace(self.provider, expected_revision=self.revision),
             engine="oracle",
             identity=self.initialization_identity,
         )
+
+    def test_explicit_authorization_sets_up_space_before_first_worker_dispatch(self):
+        from branespace.data_layer.oracle.models import embedding_space_setup
+
+        self.storage = self.provider
+        planner.SelectedPlannerContract.prepare(
+            self, text_only_source=True, native_vector_layouts=self.provisioner
+        )
+        authorization = self.authorize()
+        service = self.composition.maintenance_runtime.service
+        with patch.object(
+            embedding_space_setup,
+            "configure_space",
+            side_effect=AssertionError("chat initiated Oracle DDL"),
+        ):
+            self.assertEqual(service.reconcile().created, 1)
+            self.finish(service, authorization)

@@ -18,7 +18,7 @@ export interface ProfileWizardStep {
   readonly description: string;
   readonly issue?: string;
   readonly issueAction?: { readonly label: string; readonly onClick: () => void };
-  readonly nextAction?: { readonly label: string; readonly onClick: () => void };
+  readonly nextAction?: { readonly label: string; readonly onClick?: () => void };
 }
 
 /** Presentation only: editors retain their drafts and own their save operations. */
@@ -84,7 +84,7 @@ export function ProfileWizard(props: {
         setAttemptedAdvance(true);
         return;
       }
-      current().nextAction?.onClick();
+      current().nextAction?.onClick?.();
       move(index() + 1);
       return;
     }

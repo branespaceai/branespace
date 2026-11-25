@@ -137,11 +137,17 @@ def read_bound_function_tool_turn_in_session(*, consent, challenge, storage):
         raise FunctionToolTurnBindingUnavailable() from None
 
 
-def claimed_consent_facts(storage, turn_id, claimed, profile, binding, memory):
+def claimed_consent_facts(
+    storage, turn_id, claimed, profile, binding, memory, *, execution_facts=None,
+):
     """Acquire the current private turn, its input graph and the selected grant rows together."""
     from branespace.app.services.agents.sessions.context.function_tool_context import (
         context_grant_selectors,
     )
+    from branespace.app.services.agents.tools.authority.execution_facts import (
+        FunctionToolExecutionFacts,
+    )
+    from branespace.app.services.agents.tools.authority.grants import model_grant_selectors
 
     store = storage.function_tool_turns
     if type(store).__getattribute__ is not object.__getattribute__:
@@ -151,7 +157,14 @@ def claimed_consent_facts(storage, turn_id, claimed, profile, binding, memory):
         return NotImplemented
     hinted = vars(type(store)).get("consent_facts_for_claim")
     if claimed is not None and type(hinted) is FunctionType and "consent_facts_for_claim" not in vars(store):
-        _, selectors = context_grant_selectors(profile, binding, memory)
+        # These keys only prefetch rows. The disclosure boundary independently
+        # derives both scopes and checks the current records and their payloads.
+        if type(execution_facts) is FunctionToolExecutionFacts:
+            selectors = model_grant_selectors(
+                execution_facts, risk_class=profile.agent.model.provider.risk_class,
+            )
+        else:
+            _, selectors = context_grant_selectors(profile, binding, memory)
         facts = hinted(store, turn_id, caller_session=storage, claimed=claimed, grants=selectors)
         if facts is not NotImplemented:
             return facts
@@ -170,6 +183,7 @@ def _turn_for_consent(connection, consent, *, storage):
     claimed = getattr(owner, "claimed", None)
     facts = claimed_consent_facts(
         storage, metadata["turn_id"], claimed, consent.profile, consent.binding, consent.memory,
+        execution_facts=getattr(consent, "execution_facts", None),
     )
     if facts is NotImplemented:
         rows = store.by_id(metadata["turn_id"])
@@ -245,7 +259,10 @@ def require_function_tool_initial_input(*, consent, turn, storage):
         storage.require_coherent_read()
         plan = consent.prepare_result.plan.payload
         request = AgentRunRequest.from_sequential_payload(plan["request"])
-        facts = claimed_consent_facts(storage, turn.turn_id, turn, consent.profile, consent.binding, consent.memory)
+        facts = claimed_consent_facts(
+            storage, turn.turn_id, turn, consent.profile, consent.binding, consent.memory,
+            execution_facts=getattr(consent, "execution_facts", None),
+        )
         if facts is not NotImplemented and (
             type(facts) is not FunctionToolTurnConsentFacts or facts.private_turns != (turn,)
         ):

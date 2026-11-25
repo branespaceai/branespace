@@ -72,7 +72,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(history.firstElementChild).toBe(message);
     expect(host.querySelector(".agentic-result-card .agentic-notice--warning")).toBe(warning);
     expect(goal.value).toBe("Try again");
-    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    expect(queryButton(host, "Checking delivery")?.disabled).toBe(true);
     expect(tools.submit).toHaveBeenCalledOnce();
     const receipts = tools.recoverSubmission.mock.calls.length;
     await vi.advanceTimersByTimeAsync(4_999);
@@ -85,7 +85,7 @@ describe("Agentic workspace interaction boundary", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(goal.value).toBe("Try again");
     expect(goal.disabled).toBe(false);
-    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    expect(queryButton(host, "Checking delivery")).toBeUndefined();
     expect(host.textContent).toContain("Tools or their model provider changed. Review and save this profile’s tools before continuing.");
     const stoppedReads = getAgentSession.mock.calls.length;
     const stoppedReceipts = tools.recoverSubmission.mock.calls.length;
@@ -121,12 +121,12 @@ describe("Agentic workspace interaction boundary", () => {
     await vi.advanceTimersByTimeAsync(1_500);
     expect(host.textContent).toContain("Another browser's message.");
     expect(goal.value).toBe("My original message.");
-    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    expect(queryButton(host, "Checking delivery")?.disabled).toBe(true);
     receiptAvailable = true;
     visible = sessionWithTurn(visible, original);
     await vi.advanceTimersByTimeAsync(1_500);
     expect(goal.value).toBe("");
-    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    expect(queryButton(host, "Checking delivery")).toBeUndefined();
     expect(submitAgentSessionTurn).toHaveBeenCalledOnce();
     const recoveryCount = recoverAgentSessionTurnSubmission.mock.calls.length;
     await vi.advanceTimersByTimeAsync(3_000);
@@ -159,7 +159,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.textContent).toContain("Message from another tab.");
     expect(goal.value).toBe("My original message.");
     expect(goal.disabled).toBe(true);
-    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    expect(queryButton(host, "Checking delivery")?.disabled).toBe(true);
     expect(tools.recoverSubmission.mock.calls.length).toBeGreaterThan(1);
     expect(tools.observeInitial).not.toHaveBeenCalled();
     expect(tools.decideInitial).not.toHaveBeenCalled();
@@ -197,7 +197,7 @@ describe("Agentic workspace interaction boundary", () => {
     goal.dispatchEvent(new Event("input", { bubbles: true }));
     queryButton(host, "Send")!.click();
     await vi.advanceTimersByTimeAsync(0);
-    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    expect(queryButton(host, "Checking delivery")?.disabled).toBe(true);
     expect(goal.value).toBe("hi");
     expect(tools.observeInitial).not.toHaveBeenCalled();
     receiptAvailable = true;
@@ -209,7 +209,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(panel.hidden).toBe(false);
     expect(panel.querySelector("pre")?.textContent).toBe(review.rendering);
     expect(goal.value).toBe("");
-    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    expect(queryButton(host, "Checking delivery")).toBeUndefined();
     expect(tools.decideInitial).not.toHaveBeenCalled();
     expect(tools.submit).toHaveBeenCalledOnce();
     expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
@@ -260,12 +260,12 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.textContent).toContain("1 exchange");
     expect(host.querySelectorAll(`[data-turn-id="${turn.turnId}"]`).length).toBeGreaterThan(0);
     expect(goal.value).toBe("hi");
-    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    expect(queryButton(host, "Checking delivery")?.disabled).toBe(true);
     expect(tools.observeInitial).not.toHaveBeenCalled();
     receipt.resolve({ turn, duplicate: true });
     await vi.advanceTimersByTimeAsync(750);
     expect(goal.value).toBe("");
-    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    expect(queryButton(host, "Checking delivery")).toBeUndefined();
     if (state === "queued") {
       const panel = host.querySelector<HTMLElement>(".agentic-tool-consent")!;
       expect(panel.hidden).toBe(false);
@@ -328,7 +328,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(tools.observeInitial.mock.calls.map(([request]) => request.afterRevision)).toEqual([0, 1]);
     expect(tools.observeInitial).toHaveBeenCalledWith(expect.objectContaining({ sessionId: SESSION_ID, turnId: turn.turnId }));
     expect(goal.value).toBe("");
-    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    expect(queryButton(host, "Checking delivery")).toBeUndefined();
     await vi.advanceTimersByTimeAsync(3_000);
     expect(tools.recoverSubmission).toHaveBeenCalledTimes(2);
     expect(tools.observeInitial.mock.calls.map(([request]) => request.afterRevision)).toEqual([0, 1]);
@@ -375,7 +375,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(tools.submit).toHaveBeenCalledOnce();
     expect(streamAgentSession).toHaveBeenCalled();
     expect(getAgentSession).toHaveBeenCalledTimes(2);
-    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    expect(queryButton(host, "Checking delivery")?.disabled).toBe(true);
     await vi.advanceTimersByTimeAsync(4_500);
     expect(host.textContent).toContain("Core couldn’t start the Agent, and the cause has not been established.");
     expect(queryButton(host, "Review profile")).toBeDefined();
@@ -383,7 +383,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.querySelectorAll(`[data-turn-id="${failedTurn.turnId}"]`).length).toBeGreaterThan(0);
     expect(goal.disabled).toBe(false);
     expect(goal.value).toBe("");
-    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    expect(queryButton(host, "Checking delivery")).toBeUndefined();
     expect(queryButton(host, "Send")).toBeDefined();
     expect(host.textContent).not.toContain("no new turn is yet visible");
     expect(tools.submit).toHaveBeenCalledOnce();
@@ -418,7 +418,7 @@ describe("Agentic workspace interaction boundary", () => {
     queryButton(host, "Send")!.click();
     await vi.advanceTimersByTimeAsync(1_500);
     expect(getAgentSession.mock.calls.length).toBeGreaterThan(2);
-    expect(queryButton(host, "Locked pending reconciliation")?.disabled).toBe(true);
+    expect(queryButton(host, "Checking delivery")?.disabled).toBe(true);
     expect(tools.recoverSubmission).toHaveBeenCalled();
     await disposeRenderedAgenticViews();
     const stoppedReadCount = getAgentSession.mock.calls.length;

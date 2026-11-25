@@ -80,6 +80,10 @@ class RelevanceHostProjectionMaintenanceUnavailable(RuntimeError):
     """Raised when an exact maintenance fact or durable operation is unavailable."""
 
 
+class ProjectionReadAdmissionBusy(RelevanceHostProjectionMaintenanceUnavailable):
+    """Selected storage could not admit the host's projection read."""
+
+
 class RelevanceMaterialIneligible(RelevanceHostProjectionMaintenanceUnavailable):
     """A positively observed source is ineligible; not a storage/read failure."""
 

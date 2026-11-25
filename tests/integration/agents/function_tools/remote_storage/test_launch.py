@@ -70,8 +70,11 @@ class SelectedRemoteLaunchContract(fixture.RemoteExecutionFixture):
         self.addCleanup(result.custody.close)
         return result.custody
 
-    def launch_remote(self, *, static=False, approve=True, response=None, on_review=None):
-        self.arrange_profile(static=static)
+    def launch_remote(
+        self, *, static=False, approve=True, response=None, on_review=None,
+        catalog_tools=None, expected_reviews=1,
+    ):
+        self.arrange_profile(static=static, catalog_tools=catalog_tools)
         binding = self.profile.record.document.function_tool_bindings.bindings[0]
         self.source.set_response(
             {
@@ -108,7 +111,7 @@ class SelectedRemoteLaunchContract(fixture.RemoteExecutionFixture):
         with patch(_CONFIRM, confirm), fault_server(self.http, behavior) as seen:
             result = execute_function_tool_cli_launch(custody)
         self.assertTrue(custody._closed)
-        self.assertEqual(len(reviews), 1)
+        self.assertEqual(len(reviews), expected_reviews)
         return result, seen
 
     def run_remote(self, *, static=False):

@@ -30,6 +30,16 @@ function button(label: string) {
 }
 
 describe("finish update setup", () => {
+  test("all-setup offers combined review when the only pending item is a stale router", async () => {
+    const router = item("my router", "profile_review", "routing_profile");
+    const operations = { inspectUpdateSetup: vi.fn(async () => snapshot(router)),
+      permissions: { review: vi.fn(async () => ({ reviewId: "router-review", expiresInSeconds: 300, entries: [] })), authorize: vi.fn() } };
+    const { controller, onOpen } = mount(() => operations);
+    controller.openAll(); await tick();
+    button("Review changes together").click();
+    await vi.waitFor(() => expect(controller.permissions.review()?.reviewId).toBe("router-review"));
+    expect(onOpen).not.toHaveBeenCalled();
+  });
   test("unrelated workspace updates neither cancel an inspection nor repeat a completed check", async () => {
     let finish!: (value: UpdateSetupSnapshot) => void;
     let signal: AbortSignal | undefined;

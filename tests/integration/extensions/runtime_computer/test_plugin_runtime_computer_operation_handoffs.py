@@ -65,6 +65,14 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                     handoff=ComputerResourceOperationHandoff(),
                 )
             self.assertEqual(manager.proxies[-1].state, "ready")
+            observation = catalog.inspect_bound_resource(
+                resource_reference=record.descriptor.resource_reference,
+                identity=_identity(catalog, record.descriptor.resource_reference),
+                durable_quarantined_physical_resource_lock_ids=(),
+            )
+            with self.assertRaises(MountedComputerResourcesUnavailable):
+                _freeze_resource(catalog, preparation=observation, operation_id=operation_id)
+            catalog.revoke_prepared_resource(observation)
             handoff = _freeze_resource(
                 catalog,
                 preparation=second,

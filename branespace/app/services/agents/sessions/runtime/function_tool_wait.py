@@ -1,6 +1,7 @@
-"""Initial consent parks on lifecycle hints; decisions retain their fresh writers."""
+"""Wait for hosted submission receipts and initial consent on their owning lifetimes."""
 
 import time
+from concurrent.futures import FIRST_COMPLETED, wait
 from datetime import UTC, datetime
 
 from branespace.app.services.agents.runs.function_tools.preparation.owner import (
@@ -9,6 +10,21 @@ from branespace.app.services.agents.runs.function_tools.preparation.owner import
 from branespace.app.services.governance.local_access.web_shell_presenter.waiting import ReviewWake
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
 from branespace.kernel.ports.substrate.transactions import TransactionScopeError
+
+
+def submission_receipt(turn, caller_shutdown, response_timeout, surface):
+    if caller_shutdown is None:
+        return turn._submitted.result(timeout=response_timeout)
+    # A durable queue or schedule already owns this dispatch. The browser's
+    # response window does not limit how long its preparation may run.
+    wait((turn._submitted, caller_shutdown, turn._submission_shutdown), return_when=FIRST_COMPLETED)
+    if not turn._submitted.done():
+        from .function_tool_web import FunctionToolWebTurnOutcomeUnknown
+
+        raise FunctionToolWebTurnOutcomeUnknown()
+    receipt = turn._submitted.result()
+    turn._require_surface(preliminary=True, **surface)
+    return receipt
 
 
 def await_initial(self, owner, service, claimed):

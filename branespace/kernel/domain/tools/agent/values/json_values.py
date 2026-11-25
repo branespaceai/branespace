@@ -3,10 +3,11 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Mapping
+from types import MappingProxyType
 from typing import Any
 
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
-from branespace.kernel.domain.substrate.json_values import FrozenJsonArray, freeze_json_like
+from branespace.kernel.domain.substrate.json_values import MAX_JSON_NESTING_DEPTH, FrozenJsonArray
 from branespace.kernel.domain.tools.agent.values.primitives import (
     MAX_ARGUMENT_BYTES,
     MAX_ARRAY_ITEMS,
@@ -18,15 +19,25 @@ from branespace.kernel.domain.tools.agent.values.primitives import (
 )
 
 
-def bounded_text(value: object, maximum: int, *, minimum: int = 0) -> str:
-    if not isinstance(value, str) or not minimum <= len(value) <= maximum:
+def _bounded_text_size(value: str, maximum: int, minimum: int) -> int:
+    length = len(value)
+    if not minimum <= length <= maximum:
         raise AgentToolContractValidationError("text_limit_exceeded")
+    if type(value) is str and value.isascii():
+        return length
     try:
         size = len(value.encode("utf-8", errors="strict"))
     except UnicodeError:
         raise AgentToolContractValidationError("invalid_unicode") from None
     if size > maximum:
         raise AgentToolContractValidationError("text_limit_exceeded")
+    return size
+
+
+def bounded_text(value: object, maximum: int, *, minimum: int = 0) -> str:
+    if not isinstance(value, str):
+        raise AgentToolContractValidationError("text_limit_exceeded")
+    _bounded_text_size(value, maximum, minimum)
     return value
 
 
@@ -42,11 +53,14 @@ def bounded_json_value(
 
     def text(item: object) -> str:
         nonlocal string_bytes
-        result = bounded_text(item, maximum_bytes)
-        string_bytes += len(result.encode("utf-8"))
+        if type(item) is not str:
+            if not isinstance(item, str):
+                raise AgentToolContractValidationError("text_limit_exceeded")
+            item = str.__str__(item)
+        string_bytes += _bounded_text_size(item, maximum_bytes, 0)
         if string_bytes > maximum_bytes:
             raise AgentToolContractValidationError("json_limit_exceeded")
-        return result
+        return item
 
     def visit(item: Any, depth: int) -> Any:
         nonlocal nodes
@@ -61,24 +75,30 @@ def bounded_json_value(
             return item
         if isinstance(item, str):
             return text(item)
-        if isinstance(item, Mapping):
+        if type(item) is dict or type(item) is MappingProxyType or isinstance(item, Mapping):
             result = {}
             for key, child in item.items():
                 key = text(key)
                 if key in result:
                     raise AgentToolContractValidationError("duplicate_json_key")
                 result[key] = visit(child, depth + 1)
-            return result
+            return MappingProxyType(result)
         if isinstance(item, list | FrozenJsonArray):
             if len(item) > MAX_ARRAY_ITEMS:
                 raise AgentToolContractValidationError("json_limit_exceeded")
-            return [visit(child, depth + 1) for child in item]
+            return FrozenJsonArray(visit(child, depth + 1) for child in item)
         raise AgentToolContractValidationError("invalid_json_value")
 
     snapshot = visit(value, 1)
+    # Each UTF-8 content byte takes at most six canonical bytes (a control escape).
+    # Each value needs at most 20 scalar bytes plus a comma and a quoted key's
+    # punctuation. Near the limit the canonical encoder decides the exact size.
+    upper_bound = 6 * string_bytes + 24 * nodes
+    if upper_bound <= maximum_bytes and maximum_depth <= MAX_JSON_NESTING_DEPTH:
+        return snapshot
     if len(canonical_json_bytes(snapshot)) > maximum_bytes:
         raise AgentToolContractValidationError("json_limit_exceeded")
-    return freeze_json_like(snapshot)
+    return snapshot
 
 
 def parse_bounded_json(

@@ -171,6 +171,7 @@ class CurrentSourceInputTests(unittest.TestCase):
             self.current()  # An independent SQL acquisition is still required.
             before = decode.call_count
             second = self.decoded(decoder)
+            self.assertEqual(self.decoded(decoder, tuple(reversed(self.records))), expected)
             self.assertEqual(decode.call_count, before)
             self.assertEqual(len(self.statements), 2)
             self.assertEqual(first, expected)

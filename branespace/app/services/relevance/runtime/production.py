@@ -940,8 +940,15 @@ def create_production_relevance_composition(
         vault=vault,
     )
     ceremony = create_query_authorization_ceremony(query_service)
+    from ..maintenance.operator import configure_message_space
+
     maintenance_authorization_ceremony = RelevanceMaintenanceAuthorizationCeremony(
         app_home=home,
+        configure_embedding_space=(
+            lambda authorization: configure_message_space(maintenance.service, authorization)
+        )
+        if native_vector_layouts is not None
+        else None,
         planner=RelevanceHostProjectionPlanner(
             app_home=home,
             plugin_source_roots=roots,

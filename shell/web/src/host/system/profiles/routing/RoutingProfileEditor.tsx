@@ -59,6 +59,11 @@ export function RoutingProfileEditor(props: {
     return routers.map(item => ({ value: item.providerId, label: providerOptionLabel(item, routers) }));
   };
   const currentDestination = (candidate: RoutingCandidate) => choices()?.destinations.find(item => sameDestination(item, candidate));
+  const destinationName = (candidate: RoutingCandidate) => currentDestination(candidate)?.displayName ?? `Destination ${candidates().indexOf(candidate) + 1}`;
+  const fallbackName = () => {
+    const candidate = candidates().find(item => item.alias === fallback());
+    return candidate ? destinationName(candidate) : "Ask me to choose";
+  };
   const selectedCandidate = (item: Destination) => candidates().find(candidate => sameDestination(candidate, item));
   const versionUpdates = createMemo(() => {
     const updates = new Map<string, Destination>();
@@ -162,20 +167,20 @@ export function RoutingProfileEditor(props: {
       {/* Key rows by stable alias: editing a description replaces its candidate value. */}
       <For each={candidates().map(candidate => candidate.alias)}>{alias =>
         <Show when={candidates().find(candidate => candidate.alias === alias)}>{candidate => <div class="profile-editor-fields">
-          <strong>{currentDestination(candidate())?.displayName ?? alias}</strong>
-          <ProfileTextField label={`When to use ${currentDestination(candidate())?.displayName ?? alias}`} maxLength={4096} value={candidate().description} disabled={busy()} onChange={description => setCandidates(items => items.map(item => item.alias === alias ? { ...item, description } : item))} />
+          <strong>{destinationName(candidate())}</strong>
+          <ProfileTextField label={`When to use ${destinationName(candidate())}`} maxLength={4096} value={candidate().description} disabled={busy()} onChange={description => setCandidates(items => items.map(item => item.alias === alias ? { ...item, description } : item))} />
           <Show when={choices() && !currentDestination(candidate())}>
-            <Button type="button" variant="quiet" disabled={busy()} aria-label={`Remove unavailable destination ${alias}`} onClick={() => removeDestination(alias)}>Remove unavailable destination</Button>
+            <Button type="button" variant="quiet" disabled={busy()} aria-label={`Remove ${destinationName(candidate())}`} onClick={() => removeDestination(alias)}>Remove unavailable destination</Button>
           </Show>
         </div>}</Show>
       }</For>
-      <ProfileSelect label="If the router is unsure" value={fallback()} disabled={busy()} options={[{ value: "", label: "Leave unresolved for me to choose" }, ...candidates().map(item => ({ value: item.alias, label: currentDestination(item)?.displayName ?? item.alias }))]} onChange={setFallback} />
+      <ProfileSelect label="If the router is unsure" value={fallback()} disabled={busy()} options={[{ value: "", label: "Leave unresolved for me to choose" }, ...candidates().map(item => ({ value: item.alias, label: destinationName(item) }))]} onChange={setFallback} />
       <p class="profile-wizard__hint">The fallback applies only to a valid uncertain decision. Failures and denied access do not select another destination.</p>
     </Show>
     <Show when={step() === "review"}><ProfileReview items={[{ label: "Name", value: name() }, { label: "Type", value: "Router" }, { label: "Context strategy", value: strategy() === "compact" ? "Compact when needed" : `Recent ${recentTokens()} tokens` }, { label: "Preparation budget", value: `${timeout()} seconds` }, { label: "Router", value: router()?.displayName ?? "" }, ...candidates().map(item => {
       const current = currentDestination(item);
-      return { label: current ? `${current.displayName} · ${current.modelId}` : item.alias, value: item.description || "No purpose description" };
-    }), { label: "Uncertain decision", value: fallback() ? currentDestination(candidates().find(item => item.alias === fallback())!)?.displayName ?? fallback() : "Ask me to choose" }]} /></Show>
+      return { label: current ? `${current.displayName} · ${current.modelId}` : destinationName(item), value: item.description || "No purpose description" };
+    }), { label: "Uncertain decision", value: fallbackName() }]} /></Show>
   </ProfileWizard>;
 }
 

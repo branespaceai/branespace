@@ -5,12 +5,14 @@ import re
 import unittest
 from unittest.mock import patch
 
+from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.tools.agent.declarations.arguments import AgentToolArgumentsSchema
 from branespace.kernel.domain.tools.agent.declarations.definitions import (
     AgentToolDefinition,
     tool_definition_set_digest,
     validate_tool_definitions,
 )
+from branespace.kernel.domain.tools.agent.values import json_values
 from branespace.kernel.domain.tools.agent.values.json_values import (
     bounded_json_value,
     parse_bounded_json,
@@ -209,6 +211,39 @@ class AgentToolArgumentsTests(unittest.TestCase):
             bounded_json_value(value)
         with self.assertRaises(AgentToolContractValidationError):
             bounded_json_value({"v": "\ud800"})
+
+    def test_frozen_size_boundary_matches_canonical_encoding_for_keys_and_values(self):
+        values = (
+            {}, [], None, False, -(1 << 63), (1 << 63) - 1,
+            {"\0\n\t\\": ["\b\f\r", "\\n", '"', "🙂", "\x1f"]},
+            {str(i): [i, True, None] for i in range(190)},
+        )
+        for value in values:
+            encoded = canonical_json_bytes(value)
+            with self.subTest(bytes=len(encoded)):
+                for limit in (len(encoded), len(encoded) + 1):
+                    frozen = bounded_json_value(value, maximum_bytes=limit)
+                    self.assertEqual(canonical_json_bytes(frozen), encoded)
+                with self.assertRaises(AgentToolContractValidationError):
+                    bounded_json_value(value, maximum_bytes=len(encoded) - 1)
+
+    def test_small_snapshot_detaches_once_and_uses_builtin_text_contents(self):
+        class CustomText(str):
+            def encode(self, *args, **kwargs):
+                raise AssertionError("The underlying string determines its size.")
+
+        original = {CustomText("key"): [CustomText("🙂")]}
+        with patch.object(json_values, "canonical_json_bytes", wraps=canonical_json_bytes) as encode:
+            snapshot = bounded_json_value(original)
+            encode.assert_not_called()
+        original["key"].clear()
+        self.assertEqual(snapshot, {"key": ["🙂"]})
+        self.assertIs(type(next(iter(snapshot))), str)
+        self.assertIs(type(snapshot["key"][0]), str)
+        with self.assertRaises(TypeError):
+            snapshot["key"][0] = "changed"
+        with self.assertRaises(AgentToolContractValidationError):
+            bounded_json_value(CustomText("\ud800"))
 
     def test_canonical_fields_do_not_accept_normalizable_but_noncanonical_json(self):
         for text in (' {"a":1}', '{"b":2,"a":1}', '{"s":"\\n"}'):

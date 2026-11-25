@@ -64,12 +64,17 @@ class SequentialAgentRunExecutionResult:
         compare=False,
     )
     _response_construction_destination: InitVar[object | None] = None
+    reported_tool_error_invocation_id: str | None = None
 
     def __post_init__(self, _response_construction_destination: object | None) -> None:
         if self.state not in _EXECUTION_STATES:
             raise ValueError("sequential agent execution state is invalid.")
         if type(self.reason_code) is not str or not self.reason_code:
             raise ValueError("sequential agent execution reason is invalid.")
+        if self.reported_tool_error_invocation_id is not None and (
+            self.state != "outcome_unknown" or type(self.reported_tool_error_invocation_id) is not str
+        ):
+            raise ValueError("A remote tool error diagnostic requires an uncertain invocation.")
         for field_name in ("job_id", "run_id"):
             value = getattr(self, field_name)
             if type(value) is not str or not value:

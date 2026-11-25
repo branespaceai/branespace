@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import replace
 from threading import Event
 from unittest.mock import patch
@@ -12,6 +13,7 @@ from fastapi.testclient import TestClient
 
 from branespace.app.server.features.agents.agent_sessions.function_tools import (
     AppFunctionToolWebEndpoint,
+    submit_claimed_tool_turn,
 )
 from branespace.app.services.agents.runs.sequential.preparation.initial.persistence import (
     read_durable_sequential_run_challenge,
@@ -91,6 +93,65 @@ class FunctionToolSubmissionReceiptTests(unittest.TestCase):
         return self.client.get(
             path or f"{self.path}/submission", headers=self.headers if headers is None else headers
         )
+
+    def test_only_the_host_submission_receives_the_background_shutdown_signal(self):
+        class Replacement:
+            def submit(self, *, session_id):
+                return session_id
+
+        replacement = Replacement()
+        self.assertEqual(submit_claimed_tool_turn(replacement, Future(), session_id=self.session_id), self.session_id)
+        with patch.object(self.endpoint, "submit", replacement.submit):
+            self.assertEqual(submit_claimed_tool_turn(self.endpoint, Future(), session_id=self.session_id),
+                             self.session_id)
+
+    def test_background_receipt_wait_ends_on_either_shutdown_without_accepting_a_turn(self):
+        from branespace.surfaces.http.features.agents.agent_sessions.function_tool_contracts import (
+            FunctionToolWebEndpointOutcomeUnknown,
+        )
+
+        for stop_owner in (False, True):
+            key = str(uuid4())
+            entered, release = Event(), Event()
+            shutdown = Future()
+
+            def paused(*, entered=entered, release=release, **_):
+                entered.set()
+                self.assertTrue(release.wait(10))
+                raise FunctionToolWebTurnUnavailable()
+
+            with (self.subTest(stop_owner=stop_owner),
+                  patch.object(function_tool_web, "prepare_function_tool_web_roles", paused),
+                  ThreadPoolExecutor(max_workers=1) as pool):
+                dispatch = pool.submit(self.f.submit, idempotency_key=key, _caller_shutdown=shutdown)
+                try:
+                    self.assertTrue(entered.wait(10))
+                    owner = self.endpoint._owners[key][1]
+                    if stop_owner:
+                        owner.begin_shutdown()
+                    else:
+                        shutdown.set_result(None)
+                    with self.assertRaises(FunctionToolWebEndpointOutcomeUnknown):
+                        dispatch.result(timeout=5)
+                    self.assertFalse(owner._submitted.done())
+                finally:
+                    release.set()
+                    if not shutdown.done():
+                        shutdown.set_result(None)
+        self.assertEqual(self.f.f.f.sessions.get_session(session_id=self.session_id).turns, ())
+
+    def test_startup_failure_resolves_the_background_receipt(self):
+        owner, shutdown = self.f.f.hosted, Future()
+        with (patch.object(function_tool_web, "runtime_storage_provider", side_effect=OSError("fixture")),
+              ThreadPoolExecutor(max_workers=1) as pool):
+            dispatch = pool.submit(owner.submit, _caller_shutdown=shutdown, **self.f.surface)
+            try:
+                with self.assertRaises(FunctionToolWebTurnUnavailable):
+                    dispatch.result(timeout=5)
+                self.assertTrue(owner._finished.wait(5))
+            finally:
+                shutdown.set_result(None)
+        self.assertEqual(self.f.f.f.sessions.get_session(session_id=self.session_id).turns, ())
 
     def wait_initial(self, turn_id):
         value = {"revision": 0, "state": "preparing"}

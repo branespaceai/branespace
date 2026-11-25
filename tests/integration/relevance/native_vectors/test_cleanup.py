@@ -1,6 +1,7 @@
 """Atomic binding retirement preserves shared native objects and original uncertainty."""
 
 import importlib
+import os
 import unittest
 from contextlib import contextmanager
 from dataclasses import replace
@@ -303,12 +304,19 @@ class NativeCleanupContract:
         self.assertEqual(self.binding_inventory(request), inventory)
 
     def test_dependent_view_survives_binding_retirement(self):
-        request, retirement, *_ = self.retired_native()
+        request, retirement, _, _, vectors = self.retired_native()
         previous = self.steps(request)
         self.create_dependent_view(request)
+        self.assertCountEqual(
+            (row["message_id"] for row in self.read_dependent_view()),
+            (vector.message_id for vector in vectors),
+        )
         self.assertIsNotNone(self.provisioner.retire_message_binding(retirement))
         self.assertEqual(self.steps(request), previous)
-        self.assertEqual(self.read_dependent_view(), ())
+        self.assertCountEqual(
+            (row["message_id"] for row in self.read_dependent_view()),
+            (vector.message_id for vector in vectors[1:]),
+        )
 
     def test_unconfirmed_preparation_remains_unknown_after_binding_retirement(self):
         request, retirement, frozen, *_ = self.retired_native(unresolved_index=True)
@@ -366,6 +374,9 @@ class NativeCleanupContract:
             self.assertEqual(session.relevance_projections.get(abandoned.job_id), frozen)
 
 
+@unittest.skipUnless(
+    os.environ.get("BRANESPACE_TEST_POSTGRES_ENV"), "Disposable PostgreSQL required."
+)
 class PostgreSQLNativeCleanupTests(
     NativeCleanupContract, NativePostgreSQLVectorFixture, unittest.TestCase
 ):
@@ -400,31 +411,15 @@ class PostgreSQLNativeCleanupTests(
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleNativeCleanupTests(
-    NativeCleanupContract, NativeOracleVectorFixture, IsolatedOracleVectorFixture, unittest.TestCase
+    IsolatedOracleVectorFixture, NativeOracleVectorFixture, unittest.TestCase
 ):
     engine_module = "branespace.data_layer.oracle"
 
-    def create_dependent_view(self, request):
-        from branespace.data_layer.oracle.database.connection import open_connection
-        from branespace.data_layer.oracle.database.statements import execute
-        from branespace.data_layer.oracle.models.native_vector_layout import layout_name
-
-        with open_connection(self.owner) as connection:
-            execute(
-                connection,
-                f'CREATE VIEW cleanup_external_view AS SELECT message_id FROM "{layout_name(request.job_id)}"',
-            )
-
-    def read_dependent_view(self):
-        from branespace.data_layer.oracle.database.connection import open_connection
-        from branespace.data_layer.oracle.database.statements import rows
-
-        with open_connection(self.owner) as connection:
-            return rows(connection, "SELECT * FROM cleanup_external_view")
-
-    def native_manifest(self):
-        from branespace.data_layer.oracle.database.catalog import read_native_objects
-        from branespace.data_layer.oracle.database.connection import open_connection
-
-        with open_connection(self.owner) as connection:
-            return read_native_objects(connection)[0]
+    def test_abandoned_job_has_no_native_binding_to_retire(self):
+        request, retirement, frozen, _, _ = NativeCleanupContract.retired_native(self)
+        self.assertIsNone(self.provisioner.inspect_message_retirement(retirement))
+        self.assertIsNone(self.provisioner.retire_message_binding(retirement, reconcile_only=True))
+        self.assertEqual(self.provisioner.list_pending_message_retirements(), ())
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.relevance_projections.get(request.job_id), frozen)
+            self.assertTrue(session.message_vectors.read_page(job_id=frozen.base_generation.job_id))

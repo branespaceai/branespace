@@ -28,12 +28,18 @@ together; a separately installed release needs its own update.
    A rejected discovery shows the reason and any diagnostic code Core recorded.
    Reopen this flow with the row's **Setup**
    action. **Details**, **Edit**, and confirmed **Delete** manage that same row.
-3. Create or edit an **Agent** in **Profiles**. Choose the input support and
-   compatible model, then select typed tools and MCP tools in **Tools &
-   connections** and save the Profile. Review changed tool definitions before
-   saving a new selection.
+3. Create or edit an **Agent** in **Profiles**. Choose the engine and model.
+   When both support file input with tools, the default is **Text and files**.
+   You can change **Input support** before saving. Select typed tools and MCP
+   tools in **Tools & connections**, review any changed definitions, and save
+   the Profile.
 4. Review the Profile's required permissions. Select that Profile in a
    conversation, set its Run limits, and submit your request.
+
+If a saved text-only Profile lists a file but cannot inspect it, expand
+**Worked for…** on the reply and choose **Set up file inspection**.
+The editor selects **Text and files**. Choose **Review changes**, then
+**Save and review permissions**. After reviewing access, retry your request.
 
 Installation, sign-in, and catalog discovery do not automatically select tools
 or authorize a Run. A running Run keeps its original finite tool selection.
@@ -78,10 +84,11 @@ execution/discovery runtime and therefore supply no executable native choices.
 
 For a new MCP URL, choose **OAuth**, then **Save and set up sign-in**. Choose
 **Read sign-in settings** to prepare Branespace’s public client when the issuer
-supports it. Account permissions are chosen at the provider. **Read settings
-and customize** lets you choose another client method or set a fixed permission limit.
-Review the client identity and choose **Save client and continue**, or **Register
-OAuth client** when creating a client at the service. A compatible
+supports it. To choose another client method or set a fixed permission limit,
+select **Customize the client or limit account permissions** before reading
+the settings. Otherwise, choose account permissions at the provider.
+Review the client identity and choose **Save and use this client**, or
+**Register and use this client** when creating a client at the service. A compatible
 saved client skips client creation. Confirm the client and metadata adapter,
 review the public metadata lookup, then choose **Open sign-in page**. Finish
 consent at the provider. Exact signed reviews are available under **Technical
@@ -113,12 +120,14 @@ and verification notes under the accepted ADR-160 amendment.
 
 ### Sign-in recovery and development updates
 
-**Sign-in needs attention** means provider consent did not result in a confirmed
-local credential. Choose **Check sign-in result** to reconcile the saved attempt.
+**Sign-in result unconfirmed** means Core could not confirm the outcome of the
+sign-in or credential refresh. Choose **Check sign-in result** to reconcile the saved attempt.
 This never resends an authorization code or token request. If no usable result
 can be recovered, the wizard offers **Sign in again** for a new reviewed attempt.
-**Sign-in options** holds manual status refresh, client configuration, and
-disconnect; these maintenance actions are not all shown during normal setup.
+Use the refresh button beside the sign-in status to check it again. Open
+**Manage sign-in** to sign in again, edit client settings, or disconnect this
+device. **Continue to tools** opens tool setup. When the current catalog
+includes a count, it appears beside that action.
 
 OAuth credentials are opaque: Core and MCP Gateway accept bounded, visible ASCII
 tokens, including colon-separated tokens, without decoding or changing them.

@@ -146,7 +146,7 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
                 ) as list_options,
                 patch(
                     "branespace.app.services.agents.runs.sequential.inspection.options.resolve_model_provider_option",
-                    return_value=replace(listed, model_id=exact_model_id),
+                    return_value=replace(listed, model_id=exact_model_id, supports_image_input=True),
                 ) as resolve,
             ):
                 result = _query(
@@ -172,6 +172,8 @@ class SequentialAgentCompositionOptionsTests(unittest.TestCase):
         )
         list_options.assert_not_called()
         resolve.assert_called_once()
+        self.assertIs(result.options.model_options[0].supports_image_input, True)
+        self.assertNotIn("supports_image_input", result.options.model_options[0].payload)
 
     def test_projection_is_exact_safe_non_authorizing_and_candidate_scoped(self) -> None:
         with (

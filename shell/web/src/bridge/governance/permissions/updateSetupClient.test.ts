@@ -87,7 +87,7 @@ describe("combined permission review transport", () => {
     await operations.review({ updatedPluginIds: ["updated"], computerAllowance: 16, delegationLifetimeSeconds: 1800, focus: { sessionId: "session" } });
     expect(post).toHaveBeenNthCalledWith(1, "/api/v1/update-setup/permissions/review", expect.objectContaining({
       body: { updated_plugin_ids: ["updated"], computer_allowance: 16, delegation_lifetime_seconds: 1800, focus_session_id: "session", focus_turn_id: null },
-      headers: { "Branespace-Presenter-Session-Id": "presenter" },
+      headers: { "Branespace-Presenter-Session-Id": "presenter", Accept: "application/json; profile=routing-updates" },
     }));
     expect(post).toHaveBeenCalledTimes(1);
     await expect(operations.authorize({ reviewId: "review", ownerKey: "basic_profile:basic", idempotencyKey: "request" })).resolves.toEqual({ ownerKey: "basic_profile:basic", state: "authorized" });
@@ -105,6 +105,23 @@ describe("combined permission review transport", () => {
       { ...row, requirements: [...row.requirements, ...row.requirements] },
     ]) expect(() => parseUpdatePermissionReview({ ...value, entries: [changed] })).toThrow();
     expect(() => parseUpdatePermissionReview({ ...value, expires_in_seconds: 0 })).toThrow();
+  });
+  test("router continuation carries only the exact saved destination versions", async () => {
+    const row = permissionReview().entries[0]!;
+    const renewed = { profileId: "leaf", previousRevision: "old", revision: "saved" };
+    const destination = { family: "tools", profile_id: renewed.profileId, profile_revision: renewed.previousRevision };
+    const router = { ...row, owner_key: "routing_profile:router", owner_kind: "routing_profile",
+      target: { ...row.target, kind: "routing_profile", profile_id: "router" }, routing_destinations: [destination] };
+    const reviewed = parseUpdatePermissionReview({ ...permissionReview(), entries: [router] });
+    expect(reviewed.entries[0]?.routingDestinations).toEqual([{ family: "tools", profileId: "leaf", profileRevision: "old" }]);
+    expect(() => parseUpdatePermissionReview({ ...permissionReview(), entries: [{ ...row, routing_destinations: [destination] }] })).toThrow();
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue({ owner_key: router.owner_key, state: "authorized" });
+    const operations = createUpdateSetupOperations({ post } as unknown as TrustedRouteClient, () => authority).permissions!;
+    await operations.authorize({ reviewId: "review", ownerKey: router.owner_key, idempotencyKey: "once", renewedDestinations: [renewed] });
+    expect(post).toHaveBeenCalledExactlyOnceWith("/api/v1/update-setup/permissions/authorize", expect.objectContaining({
+      body: { review_id: "review", owner_key: router.owner_key, idempotency_key: "once",
+        renewed_destinations: [{ profile_id: "leaf", previous_revision: "old", revision: "saved" }] },
+    }));
   });
   test("discards stale review; uncertain command replies are never converted into success or replayed", async () => {
     let parent = authority;

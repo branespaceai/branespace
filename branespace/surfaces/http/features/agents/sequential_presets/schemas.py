@@ -148,6 +148,8 @@ class SequentialAgentRunCompositionPresetResponse(BaseModel):
     def from_projection(
         cls,
         projection: SequentialAgentRunCompositionPresetProjection,
+        *,
+        include_input_support: bool = False,
     ) -> (
         SequentialAgentRunCompositionPresetResponse
         | SequentialAgentRunCompositionPresetResponseV2
@@ -162,7 +164,10 @@ class SequentialAgentRunCompositionPresetResponse(BaseModel):
         if projection.family == "agent.run.composition_preset.sequential_trusted_host.v4":
             return SequentialAgentRunCompositionPresetResponseV4(**asdict(projection))
         if projection.family == "agent.run.composition_preset.sequential_trusted_host.v5":
-            return SequentialAgentRunCompositionPresetResponseV5(**asdict(projection))
+            values = asdict(projection)
+            if not include_input_support:
+                values.pop("supports_image_input")
+            return SequentialAgentRunCompositionPresetResponseV5(**values)
         return cls(**asdict(projection))
 
 
@@ -267,6 +272,7 @@ class SequentialAgentRunCompositionPresetResponseV5(BaseModel):
     deleted_at: str | None
     availability: Literal["available", "unavailable", "indeterminate"]
     availability_reason: str | None
+    supports_image_input: bool | None = Field(default=None, strict=True, exclude_if=lambda v: v is None)
 
 
 class SequentialAgentRunCompositionPresetDefaultResponse(BaseModel):
@@ -347,6 +353,8 @@ class SequentialAgentRunCompositionPresetListResponse(BaseModel):
     def from_projection(
         cls,
         projection: SequentialAgentRunCompositionPresetListProjection,
+        *,
+        include_input_support: bool = False,
     ) -> SequentialAgentRunCompositionPresetListResponse:
         return cls(
             family=projection.family,
@@ -362,7 +370,9 @@ class SequentialAgentRunCompositionPresetListResponse(BaseModel):
                 )
             ),
             presets=[
-                SequentialAgentRunCompositionPresetResponse.from_projection(preset)
+                SequentialAgentRunCompositionPresetResponse.from_projection(
+                    preset, include_input_support=include_input_support
+                )
                 for preset in projection.presets
             ],
         )

@@ -221,6 +221,7 @@ export function ProductSurfaceHost(props: SurfaceHostProps) {
     enabled: () => props.workspaceAuthorityState !== "locked" && props.workspaceAuthorityState !== "suspended" && !workspaceState().safeMode,
     focus: () => relevanceAuthorizationFocus(),
     onOpen: openUpdateSetupStep,
+    onProfilesChanged: () => publishCoreConfigurationChange(),
   });
   createEffect(() => {
     props.updateSetup; props.workspaceAuthorityState;

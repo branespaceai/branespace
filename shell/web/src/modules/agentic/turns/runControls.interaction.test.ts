@@ -118,7 +118,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(tools.refreshFunctionToolCatalogs).not.toHaveBeenCalled();
     expect(tools.submit).not.toHaveBeenCalled();
     expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
-    expect(host.textContent).not.toContain("Locked pending reconciliation");
+    expect(host.textContent).not.toContain("Checking delivery");
   });
 
   test("ordinary Profile settings read failure offers direct settings recovery without submitting", async () => {
@@ -140,7 +140,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.textContent).toContain("Run controls could not be checked");
     expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
     expect(operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
-    expect(host.textContent).not.toContain("Locked pending reconciliation");
+    expect(host.textContent).not.toContain("Checking delivery");
   });
 
 

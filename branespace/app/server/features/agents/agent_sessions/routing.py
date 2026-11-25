@@ -107,15 +107,16 @@ class AppRoutingSessionEndpoint:
                 self._home, storage_provider=self._storage
             ),
         )
-        self._lock, self._owners, self._closed = RLock(), {}, False
+        self._lock, self._owners, self._closed = RLock(), {}, Event()
         if _recover_on_start:
             self._recover()
 
     def require_surface(self, **surface):
         try:
-            with self._lock:
-                if self._closed:
-                    raise RoutingSubmissionUnavailable()
+            # A caller can already own a database snapshot. A routing writer
+            # can hold the owner lock until that snapshot releases its read.
+            if self._closed.is_set():
+                raise RoutingSubmissionUnavailable()
             return self._tools.require_surface(**surface)
         except Exception as error:
             raise RoutingSubmissionUnavailable() from error
@@ -182,7 +183,7 @@ class AppRoutingSessionEndpoint:
                 )
                 fingerprint = _digest(command)
                 with self._lock:
-                    if self._closed:
+                    if self._closed.is_set():
                         raise RoutingSubmissionUnavailable()
                     record = RoutingAttempt(
                         attempt_id=str(uuid4()),
@@ -361,8 +362,7 @@ class AppRoutingSessionEndpoint:
                 self.require_surface(**_surface, _storage_session=context.session)
             return self._advance_in_session(store, attempt_id, **changes)
         if _surface is not None:
-            # Reservation already takes this lock before its writer. Keep that
-            # order when the joined presenter check re-enters require_surface.
+            # Serialize the presented transition with reservation and shutdown.
             with self._lock:
                 return self._transaction(advance)
         return self._transaction(advance)
@@ -426,9 +426,9 @@ class AppRoutingSessionEndpoint:
                         raise RoutingSubmissionUnavailable()
 
                 observed = None
-                if binding.classifier is not None and storage.session.admitted_history is not None:
+                if binding.classifier is not None and self._execution.expected_history is not None:
                     observed = lifetime.enter_context(PreparationObservations(
-                        provider=self._execution.provider, history=storage.session.admitted_history,
+                        provider=self._execution.provider, history=self._execution.expected_history,
                         require_local=require_local,
                     ))
                 context, previous_alias = routing_context(
@@ -674,9 +674,7 @@ class AppRoutingSessionEndpoint:
         observations = None
 
         def require_local():
-            with self._lock:
-                closed = self._closed
-            if closed or cancellation.is_set():
+            if self._closed.is_set() or cancellation.is_set():
                 raise RoutingCatalogPreflightFailed("cancelled")
             if time.monotonic_ns() >= deadline:
                 raise RoutingCatalogPreflightFailed("preparation_expired")
@@ -723,9 +721,11 @@ class AppRoutingSessionEndpoint:
             with routing_session(self._execution, readonly=True) as storage_context:
                 require_current(storage_context)
                 session = storage_context[1].session
-                if observations is None and session.admitted_history is not None:
+                # A provider supplied without a pinned history owns an ordinary
+                # snapshot. Only an admitted phase can witness reusable reads.
+                if observations is None and self._execution.expected_history is not None:
                     observations = lifetime.enter_context(PreparationObservations(
-                        provider=self._execution.provider, history=session.admitted_history,
+                        provider=self._execution.provider, history=self._execution.expected_history,
                         require_local=require_local,
                     ))
                 with nullcontext() if observations is None else observations.bind_session(session):
@@ -734,8 +734,10 @@ class AppRoutingSessionEndpoint:
         with ExitStack() as lifetime:
             refresh_routed_catalogs(
                 self._catalog, profile=selected.record, attempt_id=record.attempt_id,
-                require_current=require_current, read_stage=read_stage, _review_provider=self._execution.provider,
+                deadline_ns=deadline, require_current=require_current, read_stage=read_stage,
+                _review_provider=self._execution.provider,
             )
+        require_local()
 
     def _dispatch(self, record, selected, command, surface, *, parent_key=None):
         target = record.selected_target
@@ -873,7 +875,7 @@ class AppRoutingSessionEndpoint:
 
     def close(self):
         with self._lock:
-            self._closed = True
+            self._closed.set()
             for cancellation, _thread, _deadline in self._owners.values():
                 cancellation.set()
 

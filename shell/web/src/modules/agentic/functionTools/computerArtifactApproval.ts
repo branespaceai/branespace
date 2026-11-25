@@ -1,4 +1,4 @@
-import { ApprovalObservation } from "./approvalObservation";
+import { ApprovalObservation, approvalDecisionSignal } from "./approvalObservation";
 import { createComponent } from "solid-js";
 import { render } from "solid-js/web";
 import type { ComputerArtifactConsentReview, FunctionToolConversationOperations } from "../../../contracts/functionTools/functionToolRuns";
@@ -128,10 +128,15 @@ export class ComputerArtifactApprovalControls {
           this.#observationStopped = true;
           if (!this.#decidingId) this.issue("The decision could not be confirmed. It will not be sent again. Refresh status to inspect this request.");
           return;
-        } else if (observed.state !== "pending" && !this.#decidingId) {
+        } else if (["closed", "unavailable", "invalidated", "expired"].includes(observed.state)) {
+          this.#observationStopped = true;
+          if (!this.#decidingId) { this.clearReview(); this.hide(); }
+          return;
+        } else if (observed.state === "approved" || observed.state === "denied" ||
+            (observed.state === "idle" && !this.#decidingId)) {
+          this.#decidingId = undefined;
           this.clearReview();
           this.hide();
-          if (["closed", "unavailable", "invalidated", "expired"].includes(observed.state)) return;
         }
         // A Run with no acquisition owner proves absence immediately. Pace
         // those content-free reads while allowing a later owner to appear.
@@ -189,15 +194,23 @@ export class ComputerArtifactApprovalControls {
     let outcome;
     try {
       outcome = await this.operations.decideComputerArtifact!({ sessionId: this.sessionId, turnId,
-        reviewId: review.reviewId, decision, signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]) });
+        reviewId: review.reviewId, decision, signal: approvalDecisionSignal(signal) });
     } catch { outcome = "outcome_unknown"; }
     if (signal.aborted || this.#disposed || this.#turnId !== turnId || this.#decidingId !== review.reviewId) return;
     this.#decidingId = undefined;
     this.clearReview();
+    if (outcome === "pending" && !this.#observationStopped) {
+      this.#title.textContent = "Applying decision";
+      this.#copy.textContent = "Your decision was received. Waiting for confirmation…";
+      this.#status.textContent = "";
+      this.#details.hidden = this.#request.hidden = this.#approve.hidden = this.#deny.hidden = true;
+      return;
+    }
     if ((outcome === "approved" || outcome === "denied") && this.#observationStopped) {
       this.issue("Your decision was received, but the next approval status could not be checked. Refresh status to continue reviewing this request.");
     } else if (outcome === "approved" || outcome === "denied") this.hide();
-    else this.issue(outcome === "outcome_unknown" || outcome === "pending"
+    else if (outcome === "pending") this.issue("Your decision was received. Refresh status to check its outcome.");
+    else this.issue(outcome === "outcome_unknown"
       ? "The decision could not be confirmed. It will not be sent again. Refresh status to inspect this request."
       : "This approval is no longer available. Refresh status to inspect this request.");
   }

@@ -6,7 +6,8 @@ import { Tabs } from "@brane-uikit";
 import type { AgentDebuggerOperations } from "../../../../contracts/agents/agentDebugger";
 import type { MemoryRebuildOperations } from "../../../../contracts/memory/memoryRebuild";
 import type { PluginSettingsOperations } from "../../../../contracts/plugins/pluginSettings";
-import type { ActivatedSettingsCatalog } from "../../../../contracts/plugins/pluginSystem";
+import type { ActivatedSettingsCatalog, PluginInventory } from "../../../../contracts/plugins/pluginSystem";
+import { localPluginUpdates } from "../../composition/pluginUpdateBatch";
 import type { FunctionToolCatalogReadinessError } from "../../../../contracts/functionTools/functionToolGrants";
 import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/functionTools/profileNavigation";
 import type { RunControlsOperations, RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
@@ -34,6 +35,8 @@ export type { SetupProfileRequest } from "../runs/SystemRunProfilesPanel";
 
 export function SystemProfilesPanel(
   props: SystemProfilesControllerProps & {
+    readonly pluginInventory?: PluginInventory;
+    readonly onOpenPlugin?: (pluginId: string) => void;
     readonly functionTools?: FunctionToolProfileServices;
     readonly routingProfiles?: RoutingProfileOperations;
     readonly routingDetailsRequest?: RoutingProfileNavigationRequest;
@@ -55,6 +58,18 @@ export function SystemProfilesPanel(
   },
 ) {
   const controller = createSystemProfilesController(props);
+  const providerUpdates = createMemo(() => localPluginUpdates(props.pluginInventory).filter(
+    plugin => plugin.enabled && plugin.installedReleaseActivated && !plugin.activated && !plugin.runtimeLoaded,
+  ));
+  function providerUpdateFor(preset: RunProfile["preset"]) {
+    if (preset.availability === "available" || ("status" in preset && preset.status === "deleted")) return;
+    const selected = [preset.modelProviderPluginId, preset.agentProviderPluginId, preset.compactionProviderPluginId];
+    if ("memoryMode" in preset) {
+      if (preset.memoryMode === "bound") selected.push(preset.memoryPluginId);
+      selected.push(preset.imageGenerationProviderPluginId, preset.webSearchProviderPluginId);
+    }
+    return providerUpdates().find(plugin => selected.includes(plugin.pluginId));
+  }
   const [query, setQuery] = createSignal("");
   const [inspectingSavedRequest, setInspectingSavedRequest] = createSignal<number>();
   createEffect(() => {
@@ -215,6 +230,7 @@ export function SystemProfilesPanel(
   return (
     <Tabs class="br-tabs profiles-agenda" value={agenda()} onChange={selectAgenda} aria-busy={loadingLabel() !== undefined}>
       <FunctionToolProfileDetailsNavigation
+        providerUpdateFor={providerUpdateFor}
         request={props.profileDetailsRequest?.id === inspectingSavedRequest() ? undefined : props.profileDetailsRequest}
         operations={props.functionTools?.profiles}
         services={props.functionTools}
@@ -275,6 +291,7 @@ export function SystemProfilesPanel(
       <Tabs.Content class="profile-category" value="run">
         <SystemRunProfilesPanel
           {...props}
+          providerUpdateFor={providerUpdateFor}
           controller={controller}
           additionalRows={routing.rows} additionalCount={routing.count()} additionalTotal={routing.total()}
           onCreateRouter={name => routing.create(name)} createRequest={routingCreateRequest()} detailsRequest={destinationRequest()}

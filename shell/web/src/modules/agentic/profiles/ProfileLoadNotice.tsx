@@ -3,12 +3,18 @@ import { Show, createEffect, createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { UiAlert, UiAsyncButton } from "../../../host/ui/UiPrimitives";
 
+interface ToolRecoveryNotice {
+  readonly message: string;
+  readonly switchProfile?: { readonly label: string; readonly choose: () => void };
+}
+
 export interface ProfileLoadNoticeControl {
   readonly element: HTMLDivElement;
   show(title: string, message: string): void;
   clear(): void;
   showProfileIssue(title: string, detail?: string | null): void;
   clearProfileIssue(): void;
+  setToolRecovery(notice?: ToolRecoveryNotice): void;
   setLoading(loading: boolean): void;
   dispose(): void;
 }
@@ -23,10 +29,25 @@ export function createProfileLoadNotice(
   element.hidden = true;
   const [notice, setNotice] = createSignal<{ title: string; message: string }>();
   const [profileIssue, setProfileIssue] = createSignal<{ title: string; detail?: string | null }>();
+  const [toolRecovery, setToolRecovery] = createSignal<ToolRecoveryNotice>();
   const [loading, setLoading] = createSignal(false);
+  const profilesLink = (label: string) => <a href="?settings=profiles" aria-haspopup="dialog" onClick={event => {
+    if (!onOpenProfiles || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    onOpenProfiles(event.currentTarget);
+  }}>{label}</a>;
+  const issueDetails = () => <Show when={profileIssue()?.detail}>{detail => (
+    <Collapsible class="br-collapsible">
+      <Collapsible.Trigger as={Button} variant="quiet" size="small" class="br-collapsible__trigger">
+        <Icon name="chevron" />Details
+      </Collapsible.Trigger>
+      <Collapsible.Content class="br-collapsible__content">{detail()}</Collapsible.Content>
+    </Collapsible>
+  )}</Show>;
   const dispose = render(() => {
-    const visibleIssue = () => !loading() && profileIssue();
-    createEffect(() => { element.hidden = !notice() && !visibleIssue(); });
+    const visibleRecovery = () => !loading() && toolRecovery();
+    const visibleIssue = () => !loading() && !toolRecovery() && profileIssue();
+    createEffect(() => { element.hidden = !notice() && !visibleIssue() && !visibleRecovery(); });
     return <>
       <Show when={notice()}>{current => (
         <UiAlert severity="warning" role="status" title={current().title}
@@ -37,25 +58,23 @@ export function createProfileLoadNotice(
       <Show when={visibleIssue()} keyed>{issue => (
         <UiAlert severity="warning" role="status" title={issue.title} class="agentic-profile-issue">
           Review this profile in{" "}
-          <a href="?settings=profiles" aria-haspopup="dialog" onClick={event => {
-            if (!onOpenProfiles || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-            event.preventDefault();
-            onOpenProfiles(event.currentTarget);
-          }}>Settings → Profiles</a> or choose another.
-          <Show when={issue.detail}>{detail => (
-            <Collapsible class="br-collapsible">
-              <Collapsible.Trigger as={Button} variant="quiet" size="small" class="br-collapsible__trigger">
-                <Icon name="chevron" />Details
-              </Collapsible.Trigger>
-              <Collapsible.Content class="br-collapsible__content">{detail()}</Collapsible.Content>
-            </Collapsible>
-          )}</Show>
+          {profilesLink("Settings → Profiles")} or choose another.
+          {issueDetails()}
+        </UiAlert>
+      )}</Show>
+      <Show when={visibleRecovery()} keyed>{recovery => (
+        <UiAlert severity="warning" role="status" class="agentic-profile-issue agentic-native-tool-notice"
+          actions={<Show when={recovery.switchProfile} keyed fallback={profilesLink("Review tool settings in Profiles")}>
+            {action => <Button type="button" variant="primary" size="small" onClick={action.choose}>{action.label}</Button>}
+          </Show>}>
+          {recovery.message}
+          {issueDetails()}
         </UiAlert>
       )}</Show>
     </>;
   }, element);
   return {
-    element, dispose, setLoading,
+    element, dispose, setLoading, setToolRecovery,
     show(title, message) { setNotice({ title, message }); },
     clear() { setNotice(undefined); },
     showProfileIssue(title, detail) { setProfileIssue({ title, detail }); },

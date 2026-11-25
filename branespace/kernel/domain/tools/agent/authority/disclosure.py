@@ -8,7 +8,7 @@ from typing import Any
 
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
-    sequential_function_tool_context_egress_scope_v4,
+    sequential_function_tool_disclosure_inputs,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.extensions.plugin_settings import validate_plugin_settings_revision
@@ -181,25 +181,18 @@ def sequential_function_tool_context_egress_scope_v5(
     """Derive semantic consent without changing exact v2 Run or v3/v4 grant bytes."""
     if type(binding) is not SequentialAgentRunBinding:
         _invalid()
-    binding = SequentialAgentRunBinding(binding.payload)
-    # Validate exact Run facts; never reinterpret a supplied v4 scope as v5.
-    scope = to_json_compatible(sequential_function_tool_context_egress_scope_v4(binding).payload)
+    scope, disclosure = sequential_function_tool_disclosure_inputs(binding)
     intent = None
-    if binding.payload["memory_mode"] == "bound":
+    if disclosure["memory_mode"] == "bound":
         if type(memory_evidence) is not FunctionToolMemoryDisclosureEvidence:
             _invalid()
         evidence = FunctionToolMemoryDisclosureEvidence.from_payload(memory_evidence.payload)
-        intent = _memory_intent(binding, evidence)
+        intent = _memory_intent(disclosure, evidence)
     elif memory_evidence is not None:
         _invalid()
-    disclosure = to_json_compatible(binding.payload)
-    del disclosure["host_generation_id"]
-    del disclosure["computer_binding"]["host_generation_id"]
-    del disclosure["computer_binding"]["resource_reference"]
     for key in _MEMORY_OPERATION_DIGESTS:
         del disclosure[key]
     disclosure["memory_disclosure_intent"] = intent
-    del scope["agent_run_disclosure_binding_v1_digest"]
     scope["schema_version"] = 5
     scope["agent_run_disclosure_binding_v2_digest"] = _disclosure_digest(disclosure)
     return FunctionToolContextEgressAuthorityScope(scope)
@@ -286,8 +279,7 @@ def _reference(payload):
     return {"schema_id": payload["schema_id"], "digest": scoped_authority_scope_digest(payload)}
 
 
-def _memory_intent(binding, evidence):
-    outer = binding.payload
+def _memory_intent(outer, evidence):
     lanes = {}
     prospective = evidence.document_embedding_dependency is not None
     for role, memory_binding, dependency, authority_type in (

@@ -212,6 +212,7 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
                     state=state,
                     actor_id="local.node.operator",
                 )
+            phase.session.transactions.accept_phase_owned_writes(phase.scope)
         self.prepared = ToolOperationApproval(
             approval_payload()
             | {
@@ -254,6 +255,7 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
                     authority_scope_digest=authority.digest,
                     actor_id="fixture.operator",
                 )
+            phase.session.transactions.accept_phase_owned_writes(phase.scope)
 
     def derive(self):
         with self.run_storage.write("fixture_derive") as phase:
@@ -369,6 +371,7 @@ class FunctionToolExecutionFactsAdmissionTests(unittest.TestCase):
                 authority_scope_digest=authority.digest,
                 actor_id="fixture.operator",
             )
+            phase.session.transactions.accept_phase_owned_writes(phase.scope)
         with self.assertRaisesRegex(FunctionToolAdmissionError, "tool_scoped_grant_required"):
             self.release()
 

@@ -1,3 +1,4 @@
+import { TEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
 import { createBraneMarkElement } from "@brane-uikit";
 import type { AgentSessionLiveActivity, AgentSessionLiveActivityItem, AgentSessionOutputArtifact, AgentSessionTurn, ProviderFailureCode, ImportedLocalArtifact } from "../../../contracts/agents/agentic";
 import { setUiTooltip } from "../../../host/ui/tooltipOverlay";
@@ -7,6 +8,7 @@ import { renderRichMarkdown } from "../workspace/markdown";
 import { artifactPreviewKind, attachmentTypeLabel, humanFileSize } from "../artifacts/composition/attachments";
 import type { AgentSessionActivityDisclosureState } from "./presentation";
 import type { FunctionToolActivityElements } from "../functionTools/functionToolReceipts";
+import { failedNativeTools, toolNames } from "../profiles/nativeToolRecovery";
 import { outcomeClass } from "../workspace/feedback";
 import { spatialMessageSummary } from "../semantic/projection/items";
 
@@ -56,6 +58,7 @@ export function renderSessionMessage(
   activityDisclosure?: AgentSessionActivityDisclosureState,
   onActivityDisclosureToggle?: (turnId: string, open: boolean) => void,
   toolActivity?: FunctionToolActivityElements,
+  canEditFileInput = false,
 ): HTMLElement {
   const isUser = role === "user";
   const card = element(
@@ -72,7 +75,7 @@ export function renderSessionMessage(
       ? liveActivity?.outputText ?? "" : "";
   const fallback = isUser
     ? turn.submittedContentError ?? "Submitted content is unavailable."
-    : assistantFallback(turn);
+    : assistantFallback(turn, toolActivity);
   const hasDurableAssistantContent = blocks.some(
     (block) => block.trim().length > 0,
   );
@@ -104,14 +107,29 @@ export function renderSessionMessage(
   card.setAttribute("aria-label", isUser ? "You" : "Assistant");
   const content = element("div", "br-chat-message__bubble agentic-session-message__content");
   if (!isUser) {
-    content.append(renderLiveActivity(
+    const activity = renderLiveActivity(
       turn,
       liveActivity?.items ?? [],
       turnActive,
       activityDisclosure?.open ?? turnActive,
       onActivityDisclosureToggle,
       toolActivity,
-    ));
+    );
+    if (canEditFileInput && turn.state === "completed" && turn.executionProfile === TEXT_FUNCTION_TOOLS) {
+      const setup = document.createElement("button");
+      setup.type = "button";
+      setup.className = "br-button agentic-secondary-action";
+      setup.textContent = "Set up file inspection";
+      setup.dataset.messageAction = "setup-file-input";
+      setup.dataset.messageRole = "assistant";
+      setup.dataset.turnId = turn.turnId;
+      const hint = "Save this profile with Text and files to let the agent inspect a file you choose.";
+      setup.setAttribute("aria-description", hint);
+      const group = element("div", "agentic-session-activity__file-setup");
+      group.append(element("p", "", hint), setup);
+      activity.append(group);
+    }
+    content.append(activity);
   }
   if (blocks.length > 0) {
     if (isUser) {
@@ -136,6 +154,9 @@ export function renderSessionMessage(
     (turn.state === "failed" || turn.state === "outcome_unknown")
   ) {
     const notice = feedbackNotice(fallback, "error", "historical");
+    if (turn.reasonCode === "function_tool_run_failed") {
+      notice.querySelector(".agentic-notice__message")?.setAttribute("data-tool-failure-message", "");
+    }
     if (turn.state === "failed" && (turn.reasonCode === "function_tool_initial_unavailable" ||
         turn.reasonCode === "function_tool_context_permission_required")) {
       const review = document.createElement("button");
@@ -274,16 +295,17 @@ function renderLiveActivity(
     const number = (value: number) => value.toLocaleString();
     const count = (value: number | null) => value === null ? "unreported" : number(value);
     const partial = usage !== null && usage.unreportedCalls > 0;
-    const label = usage?.totalTokens == null ? "Tokens unavailable"
-      : `${number(usage.totalTokens)}${partial ? "+" : ""} tokens${active ? " so far" : ""}`;
     usageDetail = usage === null ? "Token usage could not be read."
       : `Input: ${count(usage.inputTokens)}. Output: ${count(usage.outputTokens)}. ` +
         `${number(usage.modelCalls)} model ${usage.modelCalls === 1 ? "call" : "calls"} in this job. ` +
         (partial ? `${number(usage.unreportedCalls)} ${usage.unreportedCalls === 1 ? "call has" : "calls have"} missing counts; the total includes only reported tokens.`
           : usage.modelCalls === 0 ? "No model usage was reported." : "All model calls reported input and output tokens.");
-    const tokens = element("span", "agentic-live-activity__tokens", label);
-    setUiTooltip(tokens, usageDetail);
-    heading.append(tokens);
+    if (usage?.totalTokens != null) {
+      const label = `${number(usage.totalTokens)}${partial ? "+" : ""} tokens${active ? " so far" : ""}`;
+      const tokens = element("span", "agentic-live-activity__tokens", label);
+      setUiTooltip(tokens, usageDetail);
+      heading.append(tokens);
+    }
   }
   if (active && items.length > 0) heading.append(itemCount);
   if (toolActivity !== undefined) heading.append(toolActivity.summary);
@@ -652,7 +674,27 @@ function formatMessageTime(timestamp: string): string {
   }).format(value);
 }
 
-function assistantFallback(turn: AgentSessionTurn): string {
+export function updateToolFailureMessage(turn: AgentSessionTurn, activity: FunctionToolActivityElements): void {
+  const card = activity.root.closest<HTMLElement>(".agentic-session-message--assistant");
+  if (card?.dataset.turnId !== turn.turnId) return;
+  const message = card.querySelector("[data-tool-failure-message]");
+  if (message) message.textContent = assistantFallback(turn, activity);
+}
+
+function assistantFallback(turn: AgentSessionTurn, activity?: FunctionToolActivityElements): string {
+  if (turn.state === "outcome_unknown") {
+    if (turn.reasonCode === "function_tool_turn_publication_unknown") {
+      return "Branespace couldn’t confirm that the final answer was saved. Check the conversation before sending the request again.";
+    }
+    if (turn.reasonCode === "function_tool_run_outcome_unknown" &&
+        turn.reason === "The function-tool turn outcome could not be proven.") {
+      return "Branespace couldn’t confirm how this request ended. Review tool activity before sending it again.";
+    }
+  }
+  const failedTools = failedNativeTools(turn, activity?.failedNativeTools);
+  if (failedTools.length) {
+    return `“${turn.selection.presetDisplayName}” couldn’t complete ${toolNames(failedTools)} on this attempt.`;
+  }
   if (turn.state === "failed" && turn.reasonCode === "conversation_context_unavailable") {
     return "This attempt stopped before the agent ran because its conversation context could not be prepared. " +
       "Check the profile’s permissions and local context availability before submitting again. " +

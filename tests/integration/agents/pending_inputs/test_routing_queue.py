@@ -894,35 +894,43 @@ class RoutingQueueTests(unittest.TestCase):
         self.assertEqual(f.service.get_session(session_id=f.session).turns, ())
 
     def test_old_generic_hold_projects_exact_canonical_reason_without_rewriting_it(self):
+        self.check_generic_hold("failed", "routing_catalog_unavailable")
+
+    def test_old_unknown_hold_projects_the_exact_catalog_outcome_without_rewriting_it(self):
+        self.check_generic_hold("outcome_unknown", "routing_catalog_outcome_unknown")
+
+    def check_generic_hold(self, state, reason):
         f, endpoint, _ = self.fixture()
-        f.result = RoutingInvocationResult("failed", reason_code="routing_catalog_unavailable")
+        f.result = RoutingInvocationResult(state, reason_code=reason)
         claimed = endpoint.service.claim(f.session)
         endpoint._dispatch(claimed)
         self.assertTrue(f.started.wait(5))
         self.settle(f)
-        endpoint.service.hold(claimed, "routing_failed")
+        generic = "routing_" + state
+        endpoint.service.hold(claimed, generic)
         with endpoint.service.transaction(readonly=True) as store:
             held = store.get(claimed.input_id)
         snapshot = endpoint.snapshot(session_id=f.session)
-        self.assertEqual(snapshot["items"][0]["reason"], "routing_catalog_unavailable")
+        self.assertEqual(snapshot["items"][0]["reason"], reason)
         with endpoint.service.transaction(readonly=True) as store:
             self.assertEqual(store.get(claimed.input_id), held)
-        self.assertEqual(held.reason, "routing_failed")
+        self.assertEqual(held.reason, generic)
         self.assertEqual(len(f.calls), 1)
         with endpoint.service.content_transaction(readonly=True) as (context, store):
             route = store.snapshot_facts(f.session).latest_route
             self.assertIsNotNone(route)
             for changes in (dict(session_id=str(uuid4())),
                             dict(request_key_digest="sha256:" + "1" * 64),
+                            dict(state="cancelled"),
                             dict(router_profile_revision="rev_" + "1" * 32)):
                 with self.subTest(changes=changes):
                     self.assertEqual(endpoint.service._project_input(
                         context, store, held, replace(route, **changes)
-                    )["reason"], "routing_failed")
+                    )["reason"], generic)
             with patch.object(type(store), "route_by_request", side_effect=AssertionError("Per-item read")):
                 self.assertEqual(endpoint.service._project_input(
                     context, store, held, route
-                )["reason"], "routing_catalog_unavailable")
+                )["reason"], reason)
 
     def test_immediate_failure_and_unknown_receipts_keep_distinct_hold_reasons(self):
         for state, reason, expected in (
@@ -931,6 +939,8 @@ class RoutingQueueTests(unittest.TestCase):
             ("failed", "routing_target_file_required", "routing_target_file_required"),
             ("outcome_unknown", "routing_target_files_unsupported", "routing_outcome_unknown"),
             ("outcome_unknown", "routing_catalog_tools_changed", "routing_outcome_unknown"),
+            ("outcome_unknown", "routing_catalog_outcome_unknown", "routing_catalog_outcome_unknown"),
+            ("failed", "routing_catalog_outcome_unknown", "routing_failed"),
             ("cancelled", "routing_catalog_tools_changed", "routing_cancelled"),
             ("failed", "private/internal/detail", "routing_failed"),
         ):

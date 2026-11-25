@@ -59,7 +59,7 @@ import {
   submitAgentSessionTurn,
   waitForAgentSessionCorpusRevision,
 } from "./agentSessionClient";
-import { getSequentialCompositionPresets } from "../onboarding/onboardingClient";
+import { createOnboardingOperations, getSequentialCompositionPresets } from "../onboarding/onboardingClient";
 import type {
   FunctionToolConversationHost,
 } from "../functionTools/execution/functionToolRunClient";
@@ -197,6 +197,7 @@ export function createAgenticHostOperations(
   let active = true;
   const modelCatalog = sharedCatalogRead(signal => listModelOnlyCompositionPresets(client, signal));
   const sequentialCatalog = sharedCatalogRead(signal => getSequentialCompositionPresets(client, { signal }));
+  const nativeOptions = createOnboardingOperations(client).listNativeToolOptions!;
   const listSequentialCompositionPresets: RevocableAgenticHostOperations["listSequentialCompositionPresets"] =
     (options = {}) => sequentialCatalog.read(options.signal);
   const retainedComputerApprovals = new Map<
@@ -237,6 +238,13 @@ export function createAgenticHostOperations(
       const exactAttribution = validateAttribution(attribution);
       const routed = functionTools?.bindRoutingView?.(exactAttribution);
       const viewOperations: AgenticViewOperations = {
+        async readSavedNativeTools(selections, signal) {
+          if (!active || signal.aborted) throw new Error("Saved tool support could not be read.");
+          if (!Array.isArray(selections) || selections.length < 1 || selections.length > 2) throw new TypeError("Select exact saved tools.");
+          const page = await nativeOptions({ selections, signal });
+          if (!active || signal.aborted || page.nextCursor !== null) throw new Error("Saved tool support could not be confirmed.");
+          return page.options;
+        },
         pendingInputs: presenterAuthority ? createPendingInputOperations(client, () => {
           if (!active) throw new Error("Conversation authority is unavailable.");
           return presenterAuthority.currentMetadata();
@@ -634,6 +642,7 @@ async function listModelOnlyCompositionPresets(
 ): Promise<ModelOnlyCompositionPresetCatalog> {
   return parseCompositionPresetCatalog(
     await client.get("/api/v1/agent-run-composition-presets?limit=100", {
+      headers: { Accept: "application/json; profile=model-input-support" },
       signal,
       maxResponseBytes: 1_048_576,
     }),

@@ -10,6 +10,7 @@ import {
   untilAborted,
 } from "../../../../test-support/functionToolConversation";
 import { FunctionToolReceiptControls } from "./functionToolReceipts";
+import { renderSessionMessage } from "../sessions/messages";
 import { renderAgentSession } from "../sessions/presentation";
 import { buildWorkspace } from "../workspace/view";
 import { INSTRUCTION_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, UNIFIED_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
@@ -31,6 +32,21 @@ function fixture() {
 const settle = async () => {
   for (let i = 0; i < 8; i++) await Promise.resolve();
 };
+
+test.each(["outcome_unknown", "unresolved", "different_revision", "mixed_result"] as const)(
+  "%s native activity cannot establish a failed capability for a profile switch", async scenario => {
+    const { controls, operations } = fixture();
+    const turn = { ...receiptTurn, state: "failed" as const, reasonCode: "function_tool_run_failed" };
+    operations.getTurnReceipts.mockResolvedValue({
+      ...receiptPage, state: "failed", revision: scenario === "different_revision" ? turn.revision + 1 : turn.revision,
+      runClassification: scenario === "outcome_unknown" ? "outcome_unknown" : "failed",
+      nativeToolActivity: [{ kind: "image_generation", unsuccessful: 1,
+        succeeded: scenario === "mixed_result" ? 1 : 0, unresolved: scenario === "unresolved" ? 1 : 0 }],
+    });
+    controls.reconcile(receiptSession([turn]));
+    await settle();
+    expect(controls.activityFor(turn)?.failedNativeTools).toEqual([]);
+  });
 
 test.each(["queued", "running"] as const)("defers receipts for a %s turn until Run binding", async state => {
   vi.useFakeTimers();
@@ -185,10 +201,10 @@ test.each(["running", "outcome_unknown"] as const)("native %s work is never coun
   await settle();
   const { root, summary } = controls.activityFor(turn)!;
   expect(root.hidden).toBe(false);
-  expect(root.textContent).toContain("Web search · 1 awaiting confirmation");
+  const label = state === "running" ? "Web search · 1 awaiting confirmation" : "Web search · 1 unconfirmed";
   expect(summary.textContent).not.toContain("succeeded");
-  expect(root.querySelector("li")?.textContent).toBe("Web search · 1 awaiting confirmation");
-  if (state === "outcome_unknown") expect(summary.textContent).toContain("outcome uncertain");
+  expect(root.querySelector("li")?.textContent).toBe(label);
+  expect(summary.textContent).toBe(label);
 });
 
 test("empty completed activity stays quiet, but a failed refresh stays visible", async () => {
@@ -308,6 +324,48 @@ test.each([TEXT_FUNCTION_TOOLS, INSTRUCTION_CONTEXT_FUNCTION_TOOLS])("reload of 
   ]);
 });
 
+test("a past uncertain turn shows the tool that succeeded before the answer stopped", async () => {
+  const { controls, operations } = fixture();
+  const turn = { ...receiptTurn, state: "outcome_unknown" as const, outputTextBlocks: [], outputMessageId: null,
+    reasonCode: "function_tool_run_outcome_unknown", reason: "The function-tool turn outcome could not be proven." };
+  const docs = { ...receiptPage.items[0]!, displayName: "Docs Search", settlement: "succeeded" as const,
+    effectCertainty: "confirmed" as const, stage: "response" as const, reasonCode: null,
+    nextAction: "none" as const };
+  operations.getTurnReceipts.mockResolvedValue({ ...receiptPage, state: turn.state, runClassification: turn.state,
+    items: [docs], knownUnsuccessfulCount: 0, completedWithToolLimitations: false });
+  const elements = buildWorkspace("uncertain-tool-turn");
+  document.body.append(elements.root);
+  const view = receiptSession([turn]);
+  controls.reconcile(view);
+  renderAgentSession(elements, view, undefined, undefined, undefined, undefined,
+    undefined, undefined, item => controls.activityFor(item));
+  await settle();
+  const { root, summary } = controls.activityFor(turn)!;
+  expect(summary.textContent).toBe("Docs Search · succeeded");
+  expect(summary.dataset.attention).toBe("false");
+  expect(root.closest("details")?.open).toBe(false);
+  expect(root.closest("details")?.querySelector("summary")?.textContent).toContain("Outcome unknown");
+  expect(elements.history.textContent).toContain("Review tool activity");
+  expect(elements.history.textContent).not.toContain("could not be proven");
+  expect(root.querySelectorAll("li")).toHaveLength(1);
+  expect(operations.submit).not.toHaveBeenCalled();
+});
+
+test("an uncertain turn distinguishes a named dispatch from saving the final answer", () => {
+  const turn = {
+    ...receiptTurn, state: "outcome_unknown" as const, outputTextBlocks: [], outputMessageId: null,
+    reasonCode: "function_tool_run_outcome_unknown",
+    reason: "Branespace tried to call “Spec Lookup” but couldn’t confirm the result. Review tool activity before trying again.",
+  };
+  expect(renderSessionMessage(turn, "assistant").textContent).toContain(turn.reason);
+  const publication = renderSessionMessage({
+    ...turn, reasonCode: "function_tool_turn_publication_unknown",
+    reason: "The function-tool turn outcome could not be proven.",
+  }, "assistant");
+  expect(publication.textContent).toContain("couldn’t confirm that the final answer was saved");
+  expect(publication.textContent).not.toContain("Spec Lookup");
+});
+
 test("unknown effects have no invented failed receipt and stale reads do not replace verified activity", async () => {
   const { controls, operations } = fixture();
   const turn = { ...receiptTurn, state: "outcome_unknown" as const };
@@ -327,7 +385,7 @@ test("unknown effects have no invented failed receipt and stale reads do not rep
     "outcome uncertain",
   );
   expect(root.querySelectorAll("li")).toHaveLength(0);
-  expect(root.textContent).toContain("no settled receipt");
+  expect(root.textContent).toContain("No tool result has been confirmed");
   operations.getTurnReceipts.mockResolvedValueOnce({
     ...receiptPage,
     revision: 1,

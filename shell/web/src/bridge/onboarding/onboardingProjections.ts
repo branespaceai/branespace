@@ -277,6 +277,7 @@ export function parsePreset(value: unknown): CompositionPreset {
     modelProviderPluginId: string(source.model_provider_plugin_id),
     modelId: string(source.model_id),
     compactionProviderId: nullableString(source.compaction_provider_id),
+    supportsImageInput: source.supports_image_input === undefined ? undefined : boolean(source.supports_image_input),
     compactionProviderPluginId: nullableString(source.compaction_provider_plugin_id),
     revision: string(source.revision),
     availability,
@@ -386,6 +387,7 @@ export function parseSequentialPreset(value: unknown): SequentialCompositionPres
       "deleted_at",
       "availability",
       "availability_reason",
+      ...(v5 && "supports_image_input" in candidate ? ["supports_image_input"] : []),
     ],
     "Sequential composition preset is invalid.",
   );
@@ -437,6 +439,7 @@ export function parseSequentialPreset(value: unknown): SequentialCompositionPres
     modelProviderId: string(source.model_provider_id),
     modelProviderPluginId: string(source.model_provider_plugin_id),
     modelId: string(source.model_id),
+    supportsImageInput: source.supports_image_input === undefined ? undefined : boolean(source.supports_image_input),
     compactionProviderId: nullableString(source.compaction_provider_id),
     compactionProviderPluginId: nullableString(source.compaction_provider_plugin_id),
     memoryMode,

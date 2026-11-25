@@ -135,9 +135,16 @@ async def _permission_request(request, services, schema, response_schema, method
         )
     except ValueError:
         raise_http_error(422, "Permission review request is invalid.")
+    routing_updates = (
+        response_schema is PermissionReview
+        and request.headers.get("accept") == "application/json; profile=routing-updates"
+    )
     try:
         result = await run_in_threadpool(
-            getattr(endpoint, method), **surface, **payload.model_dump()
+            getattr(endpoint, method),
+            **surface,
+            **payload.model_dump(),
+            **({"include_routing_updates": True} if routing_updates else {}),
         )
     except UpdateSetupPermissionConflict:
         raise_http_error(
@@ -151,7 +158,12 @@ async def _permission_request(request, services, schema, response_schema, method
             "no command was retried.",
         )
     try:
-        result = response_schema.model_validate(result).model_dump(mode="json")
+        result = response_schema.model_validate(result).model_dump(
+            mode="json",
+            exclude={"entries": {"__all__": {"routing_destinations"}}}
+            if response_schema is PermissionReview and not routing_updates
+            else None,
+        )
     except ValueError:
         raise_http_error(
             503,

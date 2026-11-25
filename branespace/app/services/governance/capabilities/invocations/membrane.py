@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from contextlib import suppress
+from contextlib import AbstractContextManager, nullcontext, suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -78,6 +78,7 @@ def _invoke_provider_handler_membrane(
     model_reasoning_effort=None,
     native_stats_repository=None,
     _entry_observation=None,
+    _provider_context_scope: Callable[[ProviderInvocationContext], AbstractContextManager] | None = None,
 ) -> CapabilityProviderInvocationResult:
     if any(
         isinstance(candidate, str)
@@ -104,6 +105,8 @@ def _invoke_provider_handler_membrane(
         raise ValueError("native model request requires its exact capability")
     if native_model_request is not None and not handler_ref.accepts_context:
         raise ValueError("prepared native request requires a context-aware provider")
+    if _provider_context_scope is not None and not handler_ref.accepts_context:
+        raise ValueError("A scoped context requires a context-aware provider.")
     if native_model_request is not None:
         from branespace.app.services.governance.connection_context.native_model import (
             NativeModelRequestCustody,
@@ -158,21 +161,27 @@ def _invoke_provider_handler_membrane(
                     model_reasoning_effort=model_reasoning_effort,
                 )
                 try:
-                    pre_handler_result = _pre_handler_revalidation_result(
-                        preparation=preparation,
-                        request_envelope=request_envelope,
-                        pre_handler_check=pre_handler_check,
+                    # Finish host context setup before the last check can record dispatch.
+                    context_scope = (
+                        nullcontext(context)
+                        if _provider_context_scope is None else _provider_context_scope(context)
                     )
-                    if pre_handler_result is not None:
+                    with context_scope as provider_context:
+                        pre_handler_result = _pre_handler_revalidation_result(
+                            preparation=preparation,
+                            request_envelope=request_envelope,
+                            pre_handler_check=pre_handler_check,
+                        )
+                        if pre_handler_result is not None:
+                            if _entry_observation is not None:
+                                _entry_observation.refused = True
+                            return pre_handler_result
+                        phase, handler_entered = "provider_handler", True
                         if _entry_observation is not None:
-                            _entry_observation.refused = True
-                        return pre_handler_result
-                    phase, handler_entered = "provider_handler", True
-                    if _entry_observation is not None:
-                        _entry_observation.entered = True
-                    provider_return = handler_ref.handler(request_envelope, context)
-                    if native_model_request is not None:
-                        native_model_request.require_consumed()
+                            _entry_observation.entered = True
+                        provider_return = handler_ref.handler(request_envelope, provider_context)
+                        if native_model_request is not None:
+                            native_model_request.require_consumed()
                 finally:
                     try:
                         context._invalidate_operation_scope()

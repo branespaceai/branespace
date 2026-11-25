@@ -6,7 +6,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { GRANT_PROFILE, GRANT_REVIEW } from "../../../../../test-support/functionToolGrants";
 import { CHOICES, OPTIONS, PRESET_ID, REVISION, TOOL_OPTIONS, UUID, fixtureProfile } from "../../../../../test-support/functionTools";
 import { FunctionToolCatalogReadinessError, FunctionToolProfileToolsChangedError, type FunctionToolGrantOperations, type FunctionToolGrantRequirement } from "../../../../contracts/functionTools/functionToolGrants";
-import type { FunctionToolProfile, FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
+import { OPTIONAL_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, type FunctionToolProfile, type FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/functionTools/profileNavigation";
 import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
 import type { NativeToolOption, OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
@@ -46,7 +46,8 @@ function fixture(options: {
     createFunctionToolProfile: vi.fn(),
     replaceFunctionToolProfile: vi.fn(),
     deleteFunctionToolProfile: vi.fn(),
-    listFunctionToolCompositionOptions: vi.fn().mockResolvedValue(CHOICES),
+    listFunctionToolCompositionOptions: vi.fn<FunctionToolProfileOperations["listFunctionToolCompositionOptions"]>()
+      .mockImplementation(async ({ executionProfile }) => ({ ...CHOICES, executionProfile })),
     listFunctionToolOptions: vi.fn().mockImplementation(async (query) => ({
       ...OPTIONS, presetId: query.presetId, presetRevision: query.presetRevision,
       options: [TOOL_OPTIONS[0]],
@@ -127,7 +128,83 @@ const flush = async () => {
   for (let index = 0; index < 6; index += 1) await Promise.resolve();
 };
 
+function reviewedSelection(saved: FunctionToolProfile, modelScope: string) {
+  const model = GRANT_REVIEW.requirements[0]!;
+  const requirements: FunctionToolGrantRequirement[] = [
+    { ...model, grant: { ...model.grant, authorityScopeSchemaId: modelScope } },
+    GRANT_REVIEW.requirements[1]!,
+    { ...model, requirementId: UUID("c"), role: "context_compaction", destination: COMPACTION_SELECTION.compactionProviderId,
+      grant: { ...model.grant, riskClass: "high", capabilityName: "context.compact",
+        authorityScopeSchemaId: "context.compact.authority_scope.v1", authorityScopeDigest: `sha256:${"c".repeat(64)}` },
+      effectClass: "private_context_retention", dataEgressClass: "none" },
+    { ...model, requirementId: UUID("d"), role: "compaction_summary",
+      grant: { ...model.grant, callerPluginId: COMPACTION_SELECTION.compactionProviderPluginId, riskClass: "high",
+        authorityScopeSchemaId: "model.infer.authority_scope.v1", authorityScopeDigest: `sha256:${"d".repeat(64)}` } },
+    ...GRANT_REVIEW.requirements.slice(2).map(item => ({ ...item, toolBindingId: saved.functionToolBindings[0]!.bindingId })),
+  ];
+  return { ...GRANT_REVIEW, presetRevision: saved.revision, computerAllowance: 3, delegationLifetimeSeconds: 420, requirements };
+}
+
 describe("conversation navigation to exact tool profile details", () => {
+  test("file setup drafts Text and files for the selected profile and waits for Save", async () => {
+    const tool = { ...TOOL_OPTIONS[0]!, ordinal: 1 };
+    const profile = fixtureProfile({ executionProfile: TEXT_FUNCTION_TOOLS, ...COMPACTION_SELECTION, functionToolBindings: [tool] });
+    const saved: FunctionToolProfile = { ...profile, executionProfile: OPTIONAL_CONTEXT_FUNCTION_TOOLS, revision: `rev_${"f".repeat(32)}`,
+      functionToolBindings: [{ ...tool, bindingId: UUID("c") }] };
+    const current = fixture({ request: { ...REQUEST, target: { ...REQUEST.target, mode: "file-input" } },
+      inspection: Promise.resolve(profile) });
+    current.operations.listFunctionToolOptions.mockResolvedValue({
+      ...OPTIONS, modelContractId: "model.infer.contextual_tools.v2", presetId: profile.presetId,
+      presetRevision: profile.revision, options: [{ ...tool, bindingId: UUID("c") }],
+    });
+    current.operations.replaceFunctionToolProfile.mockResolvedValue({ preset: saved, changed: true });
+    current.grants.inspectFunctionToolGrants.mockResolvedValue(reviewedSelection(saved, "model.infer.contextual_tools.authority_scope.v2"));
+    await vi.waitFor(() => expect(current.operations.listFunctionToolCompositionOptions).toHaveBeenCalledWith(
+      expect.objectContaining({ executionProfile: OPTIONAL_CONTEXT_FUNCTION_TOOLS })));
+    const support = button(current.host, "Function-tool input support");
+    expect(support.closest('[role="dialog"]')?.getAttribute("data-size")).toBe("medium");
+    expect(support.closest<HTMLElement>("section")?.hidden).toBe(false);
+    expect(support.textContent).toContain("Text and files");
+    expect(current.host.querySelector(".profile-wizard__intro")?.textContent)
+      .toContain(`Save “${profile.displayName}” with Text and files, review its permissions, then retry your request.`);
+    const help = document.getElementById(support.getAttribute("aria-describedby")!);
+    expect(help?.textContent).toContain("the selected file and the model");
+    expect(help?.parentElement).toBe(support.parentElement);
+    expect(current.operations.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+    await vi.waitFor(() => expect(current.operations.listFunctionToolOptions).toHaveBeenCalled());
+    await vi.waitFor(() => expect(button(current.host, "Review changes").disabled).toBe(false));
+    button(current.host, "Review changes").click();
+    expect(current.host.querySelector(".profile-wizard__intro h3")?.textContent).toBe("Review");
+    const save = button(current.host, "Save and review permissions");
+    await vi.waitFor(() => expect(save.disabled).toBe(false));
+    save.click();
+    await vi.waitFor(() => expect(current.onSaved).toHaveBeenCalledExactlyOnceWith(saved));
+    expect(current.operations.replaceFunctionToolProfile).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      presetId: profile.presetId, expectedRevision: profile.revision, executionProfile: OPTIONAL_CONTEXT_FUNCTION_TOOLS,
+      modelId: profile.modelId, agentProviderId: profile.agentProviderId, modelProviderId: profile.modelProviderId,
+      snapshotId: OPTIONS.snapshotId, bindingIds: [UUID("c")],
+    }));
+    await vi.waitFor(() => expect(current.grants.inspectFunctionToolGrants).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ presetId: saved.presetId, expectedRevision: saved.revision })));
+    await vi.waitFor(() => expect(button(current.host, "Allow 6 permissions").disabled).toBe(false));
+    expect(current.grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+  });
+
+  test("file setup needs a compatible model before it can advance", async () => {
+    const profile = fixtureProfile({ ...COMPACTION_SELECTION, functionToolBindings: [] });
+    const current = fixture({ inspection: Promise.resolve(profile),
+      request: { ...REQUEST, target: { ...REQUEST.target, mode: "file-input" } } });
+    current.operations.listFunctionToolCompositionOptions.mockImplementation(async ({ executionProfile }) => ({
+      ...CHOICES, executionProfile, modelOptions: [],
+    }));
+    await vi.waitFor(() => expect(current.host.textContent).toContain("Choose a compatible engine and model to enable file inspection."));
+    button(current.host, "Review changes").click();
+    expect(current.host.querySelector(".profile-wizard__intro h3")?.textContent).toBe("Enable file inspection");
+    expect(current.operations.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    expect(current.grants.inspectFunctionToolGrants).not.toHaveBeenCalled();
+  });
+
   test("keeps review and allow in the fixed dialog footer, then emphasizes return after confirmation", async () => {
     const current = fixture();
     await vi.waitFor(() => expect(current.host.querySelector(".profile-details")).not.toBeNull());
@@ -237,22 +314,7 @@ describe("conversation navigation to exact tool profile details", () => {
     current.operations.listFunctionToolOptions.mockResolvedValue({ ...OPTIONS, snapshotId,
       presetId: profile.presetId, presetRevision: profile.revision, options: [{ ...TOOL_OPTIONS[0]!, bindingId }] });
     current.operations.replaceFunctionToolProfile.mockResolvedValue({ preset: saved, changed: true });
-    const model = GRANT_REVIEW.requirements[0]!;
-    const requirements: FunctionToolGrantRequirement[] = [
-      ...GRANT_REVIEW.requirements.slice(0, 2),
-      { ...model, requirementId: UUID("c"), role: "context_compaction", destination: COMPACTION_SELECTION.compactionProviderId,
-        grant: { ...model.grant, riskClass: "high", capabilityName: "context.compact",
-          authorityScopeSchemaId: "context.compact.authority_scope.v1", authorityScopeDigest: `sha256:${"c".repeat(64)}` },
-        effectClass: "private_context_retention", dataEgressClass: "none" },
-      { ...model, requirementId: UUID("d"), role: "compaction_summary",
-        grant: { ...model.grant, callerPluginId: COMPACTION_SELECTION.compactionProviderPluginId, riskClass: "high",
-          authorityScopeSchemaId: "model.infer.authority_scope.v1", authorityScopeDigest: `sha256:${"d".repeat(64)}` } },
-      ...GRANT_REVIEW.requirements.slice(2),
-    ];
-    current.grants.inspectFunctionToolGrants.mockResolvedValue({ ...GRANT_REVIEW, presetRevision: saved.revision,
-      computerAllowance: 3, delegationLifetimeSeconds: 420, requirements: requirements.map(item => ({
-        ...item, toolBindingId: item.toolBindingId === null ? null : saved.functionToolBindings[0]!.bindingId,
-      })) });
+    current.grants.inspectFunctionToolGrants.mockResolvedValue(reviewedSelection(saved, "model.infer.tools.authority_scope.v1"));
     await vi.waitFor(() => expect(current.operations.listFunctionToolOptions).toHaveBeenCalledOnce());
     await vi.waitFor(() => expect(button(current.host, "Next").disabled).toBe(false));
     button(current.host, "Next").click();

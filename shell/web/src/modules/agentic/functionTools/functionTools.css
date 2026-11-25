@@ -101,6 +101,8 @@
 }
 .agentic-tool-receipts__summary {
   min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   font-size: 0.7rem;
   font-weight: 520;
   font-variant-numeric: tabular-nums;

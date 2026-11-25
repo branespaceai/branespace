@@ -69,6 +69,7 @@ export interface CompositionPreset {
   readonly modelProviderId: string;
   readonly modelProviderPluginId: string;
   readonly modelId: string;
+  readonly supportsImageInput?: boolean;
   readonly compactionProviderId?: string | null;
   readonly compactionProviderPluginId?: string | null;
   readonly revision: string;
@@ -91,6 +92,7 @@ interface SequentialCompositionPresetBase {
   readonly modelProviderId: string;
   readonly modelProviderPluginId: string;
   readonly modelId: string;
+  readonly supportsImageInput?: boolean;
   readonly compactionProviderId?: string | null;
   readonly compactionProviderPluginId?: string | null;
   readonly memoryMode: SequentialCompositionMemoryMode;

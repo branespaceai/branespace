@@ -21,6 +21,7 @@ class PermissionObservation:
     requirements: tuple
     states: dict
     action: object
+    renewal_revision: str | None = None
 
 
 def grant_key(grant):

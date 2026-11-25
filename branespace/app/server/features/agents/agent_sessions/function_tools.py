@@ -166,6 +166,7 @@ class AppFunctionToolWebEndpoint:
         response_construction=None,
         _routing_attempt_id=None,
         _routing_parent_key=None,
+        _caller_shutdown=None,
         app_document_grant=None,
         **surface,
     ):
@@ -239,6 +240,8 @@ class AppFunctionToolWebEndpoint:
                         command["app_document"] = grant
                     owner = FunctionToolWebTurn(**self._configuration, **command)
                     self._owners[key] = (digest, owner)
+            if _caller_shutdown is not None and type(owner) is _LIVE_TURN:
+                return _submission_projection(owner.submit(_caller_shutdown=_caller_shutdown, **surface))
             return _submission_projection(owner.submit(**surface))
 
     def read_submission(self, *, session_id, idempotency_key, **surface):
@@ -634,6 +637,18 @@ class AppFunctionToolWebEndpoint:
                 expected_revision=expected_revision,
                 command_origin="local.http",
             )
+
+
+_HOST_SUBMIT = AppFunctionToolWebEndpoint.submit
+
+
+def submit_claimed_tool_turn(endpoint, caller_shutdown, **command):
+    """Only the local hosted endpoint receives the dispatcher's shutdown signal."""
+    submit = endpoint.submit
+    if (type(endpoint) is AppFunctionToolWebEndpoint and getattr(submit, "__func__", None) is _HOST_SUBMIT
+            and submit.__self__ is endpoint):
+        return submit(_caller_shutdown=caller_shutdown, **command)
+    return submit(**command)
 
 
 @contextmanager

@@ -215,6 +215,9 @@ class NativeMessageVectorFixture:
 
     def populated(self, *, count=16, dimensions=768):
         request, original, _ = self.prepared_request(count=count, dimensions=dimensions)
+        configure = getattr(self.provisioner, "configure_message_space", None)
+        if configure is not None:
+            configure(request.vector_space)
         self.provisioner.prepare_message_layout(request)
         rng = random.Random(417)
         vectors = []

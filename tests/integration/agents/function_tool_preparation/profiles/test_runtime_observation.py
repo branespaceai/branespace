@@ -241,6 +241,30 @@ class FunctionToolRuntimeObservationTests(unittest.TestCase):
         with self.assertRaises(ValueError), owner.host_runtime((first,)):
             pass
 
+    def test_explicit_prompt_discard_retires_metadata_in_an_open_host_scope(self):
+        from branespace.app.services.agents.tools.preparation.observations import (
+            PreparationObservations,
+        )
+        from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
+            _retain_published_runtime_participant,
+        )
+
+        harness = self.harness()
+        profile = prepare_function_tool_profile(**self.arguments(harness))
+        participant = _retain_published_runtime_participant(
+            home=profile.home, plugin_source_roots=profile.source_roots, runtime_snapshot=profile.agent.generation,
+            mounted_runtime=harness.mounted, selected_plugin_ids=(profile.record.document.agent_provider_plugin_id,),
+        )
+        with (
+            PreparationObservations.for_profile(profile) as owner,
+            self.assertRaisesRegex(ValueError, "observation_discarded"),
+            owner.host_runtime((participant,)) as observed,
+        ):
+            self.assertEqual(observed.checked_metadata(self, (), lambda: "before wait"), "before wait")
+            owner.discard_prompt_facts()
+            observed.checked_metadata(self, (), self.fail)
+            self.fail("Runtime metadata survived the prompt discard")
+
     def test_invalidation_during_host_scope_refreshes_without_restarting_preparation(self):
         from branespace.app.services.agents.tools.preparation.observations import (
             PreparationObservations,

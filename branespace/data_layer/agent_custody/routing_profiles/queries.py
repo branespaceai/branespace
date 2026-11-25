@@ -137,26 +137,30 @@ def query(*, dialect, profile_id=None, limit=1, after_profile_id=None, include_d
         f"global_previous AS (SELECT MAX(sequence) previous_sequence FROM events WHERE source={b('source')} "
         "AND sequence<(SELECT last_sequence FROM global_tail))",
     ]
+    # Set each role's namespace before the union. A joined Context read can
+    # then compose these keys directly alongside its other evidence.
+    prefix = "rp_" if joined else ""
     keys = [
-        "SELECT 'root' record_role,profile_id record_key,0 record_position FROM selected",
-        "SELECT 'candidate',profile_id,position FROM candidates",
-        "SELECT 'model',revision,0 FROM models",
-        "SELECT 'agent',revision,0 FROM agents",
-        "SELECT 'event',e.id,0 FROM events e JOIN previous p "
+        f"SELECT '{prefix}root' record_role,profile_id record_key,0 record_position FROM selected",
+        f"SELECT '{prefix}candidate',profile_id,position FROM candidates",
+        f"SELECT '{prefix}model',revision,0 FROM models",
+        f"SELECT '{prefix}agent',revision,0 FROM agents",
+        f"SELECT '{prefix}event',e.id,0 FROM events e JOIN previous p "
         "ON e.sequence=p.last_sequence OR e.sequence=p.previous_sequence",
-        "SELECT 'event',h.creation_event_id,0 FROM routing_profile_heads h "
+        f"SELECT '{prefix}event',h.creation_event_id,0 FROM routing_profile_heads h "
         "JOIN selected s ON s.profile_id=h.profile_id",
-        "SELECT 'event',h.current_event_id,0 FROM routing_profile_heads h JOIN selected s ON s.profile_id=h.profile_id",
-        "SELECT 'event',r.source_event_id,0 FROM routing_profiles r JOIN selected s ON s.profile_id=r.profile_id",
-        "SELECT 'event',m.source_event_id,0 FROM captured_model_profile_revisions m "
+        f"SELECT '{prefix}event',h.current_event_id,0 FROM routing_profile_heads h "
+        "JOIN selected s ON s.profile_id=h.profile_id",
+        f"SELECT '{prefix}event',r.source_event_id,0 FROM routing_profiles r "
+        "JOIN selected s ON s.profile_id=r.profile_id",
+        f"SELECT '{prefix}event',m.source_event_id,0 FROM captured_model_profile_revisions m "
         "JOIN models p ON p.revision=m.revision",
-        "SELECT 'event',a.source_event_id,0 FROM captured_sequential_profile_revisions a "
+        f"SELECT '{prefix}event',a.source_event_id,0 FROM captured_sequential_profile_revisions a "
         "JOIN agents p ON p.revision=a.revision",
-        "SELECT 'event',e.id,0 FROM events e JOIN global_tail g ON e.sequence=g.last_sequence",
-        "SELECT 'event',e.id,0 FROM events e JOIN global_previous g ON e.sequence=g.previous_sequence",
-        "SELECT 'control','1',0" + (" FROM dual" if dialect == "oracle" else ""),
+        f"SELECT '{prefix}event',e.id,0 FROM events e JOIN global_tail g ON e.sequence=g.last_sequence",
+        f"SELECT '{prefix}event',e.id,0 FROM events e JOIN global_previous g ON e.sequence=g.previous_sequence",
+        f"SELECT '{prefix}control','1',0" + (" FROM dual" if dialect == "oracle" else ""),
     ]
-    ctes.append("routing_keys AS (" + " UNION ".join(keys) + ")")
     fields = ["k.record_role", "k.record_key", "k.record_position"]
     for alias, names in (
         ("r", ROOT),
@@ -179,37 +183,29 @@ def query(*, dialect, profile_id=None, limit=1, after_profile_id=None, include_d
         "gp.previous_sequence AS canonical_global_previous_sequence",
     ]
     joins = [
-        "LEFT JOIN routing_profiles r ON k.record_role='root' AND r.profile_id=k.record_key",
-        "LEFT JOIN routing_profile_heads h ON k.record_role='root' AND h.profile_id=k.record_key",
-        "LEFT JOIN routing_profile_fallbacks f ON k.record_role='root' AND f.profile_id=k.record_key",
-        "LEFT JOIN previous p ON k.record_role='root' AND p.profile_id=k.record_key",
-        "LEFT JOIN routing_profile_candidates c ON k.record_role='candidate' "
+        f"LEFT JOIN routing_profiles r ON k.record_role='{prefix}root' AND r.profile_id=k.record_key",
+        f"LEFT JOIN routing_profile_heads h ON k.record_role='{prefix}root' AND h.profile_id=k.record_key",
+        f"LEFT JOIN routing_profile_fallbacks f ON k.record_role='{prefix}root' AND f.profile_id=k.record_key",
+        f"LEFT JOIN previous p ON k.record_role='{prefix}root' AND p.profile_id=k.record_key",
+        f"LEFT JOIN routing_profile_candidates c ON k.record_role='{prefix}candidate' "
         "AND c.profile_id=k.record_key AND c.position=k.record_position",
-        "LEFT JOIN captured_model_profile_revisions m ON k.record_role='model' AND m.revision=k.record_key",
-        "LEFT JOIN captured_sequential_profile_revisions a ON k.record_role='agent' AND a.revision=k.record_key",
-        "LEFT JOIN events e ON k.record_role='event' AND e.id=k.record_key",
-        "LEFT JOIN routing_profile_projection_state st ON k.record_role='control' AND st.singleton=1",
-        "LEFT JOIN routing_profile_global g ON k.record_role='control' AND g.singleton=1",
-        "LEFT JOIN global_tail gt ON k.record_role='control'",
-        "LEFT JOIN global_previous gp ON k.record_role='control'",
+        f"LEFT JOIN captured_model_profile_revisions m ON k.record_role='{prefix}model' AND m.revision=k.record_key",
+        f"LEFT JOIN captured_sequential_profile_revisions a ON k.record_role='{prefix}agent' "
+        "AND a.revision=k.record_key",
+        f"LEFT JOIN events e ON k.record_role='{prefix}event' AND e.id=k.record_key",
+        f"LEFT JOIN routing_profile_projection_state st ON k.record_role='{prefix}control' AND st.singleton=1",
+        f"LEFT JOIN routing_profile_global g ON k.record_role='{prefix}control' AND g.singleton=1",
+        f"LEFT JOIN global_tail gt ON k.record_role='{prefix}control'",
+        f"LEFT JOIN global_previous gp ON k.record_role='{prefix}control'",
     ]
     if joined:
         if profile_id is None or limit != 1:
             raise ValueError("A joined routing read requires one profile.")
-        roles = ("root", "candidate", "model", "agent", "event", "control")
-        qualified_keys = [
-            f"SELECT 'rp_{role}' AS record_role,record_key,record_position FROM routing_keys "
-            f"WHERE record_role='{role}'" for role in roles
-        ]
-        def qualified_join(clause):
-            for role in roles:
-                clause = clause.replace(f"k.record_role='{role}'", f"k.record_role='rp_{role}'")
-            return clause
         columns = tuple(field.rsplit(" AS ", 1) for field in fields[3:])
-        part = (ctes, qualified_keys, [f"{expr} AS rp_{name}" for expr, name in columns],
-                [qualified_join(clause) for clause in joins], params)
+        part = (ctes, keys, [f"{expr} AS rp_{name}" for expr, name in columns], joins, params)
         return part, tuple(name for _, name in columns), 10 + 4 + 32 * 3
     # Payloads are joined only after the scalar-key UNION: no native CLOB set operation.
+    ctes.append("routing_keys AS (" + " UNION ".join(keys) + ")")
     statement = (
         "WITH " + ",".join(ctes) + " SELECT " + ",".join(fields) + " FROM routing_keys k " + " ".join(joins)
     )

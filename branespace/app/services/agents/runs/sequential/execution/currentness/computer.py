@@ -492,8 +492,10 @@ class SequentialFixtureComputerCurrentnessProof:
                                 policy=self._run_policy, limits=self._run_limits)):
                         return SEQUENTIAL_EXECUTION_CURRENTNESS_DENIED
                     return SEQUENTIAL_EXECUTION_CURRENT
-                prepared = self._prepare_mounted_resource(
-                    durable_quarantine_ids=durable_quarantine_ids,
+                prepared = self._catalog.inspect_bound_resource(
+                    resource_reference=self._identity.resource_reference,
+                    identity=self._identity,
+                    durable_quarantined_physical_resource_lock_ids=durable_quarantine_ids,
                 )
                 if (
                     type(prepared) is not PreparedComputerResource

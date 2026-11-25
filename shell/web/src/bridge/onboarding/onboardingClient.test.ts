@@ -13,6 +13,25 @@ import type {
 } from "../transport/trustedRouteClient";
 
 describe("onboarding trusted route client", () => {
+  test("requests and reads model-specific image support on Basic and Agent profiles", async () => {
+    const client = sharedDefaultClient(fixtureProfile());
+    const operations = createOnboardingOperations(client);
+    const basic = { ...preset(), compaction_provider_id: null, compaction_provider_plugin_id: null };
+    client.get.mockResolvedValueOnce({ default: null, presets: [{ ...basic, supports_image_input: true }, basic] });
+    const listing = await operations.listCompositionPresets();
+    expect(listing.presets.map(item => item.supportsImageInput)).toEqual([true, undefined]);
+    const native = { ...sequentialPresetV6(), supports_image_input: false };
+    client.get.mockResolvedValueOnce({
+      family: "agent.run.composition_preset.sequential_trusted_host.v1", execution_profile: "agent.run.sequential.trusted_host.v1",
+      limit: 100, returned_count: 1, next_after_preset_id: null, default: null, presets: [native],
+    });
+    expect((await operations.listSequentialCompositionPresets()).presets[0]?.supportsImageInput).toBe(false);
+    for (const [, options] of client.get.mock.calls) {
+      expect(options?.headers?.Accept).toBe("application/json; profile=model-input-support");
+    }
+    client.get.mockResolvedValueOnce({ default: null, presets: [{ ...basic, supports_image_input: "true" }] });
+    await expect(operations.listCompositionPresets()).rejects.toThrow();
+  });
   test("preserves the exact compactor when creating an additional inference profile", async () => {
     const saved = {
       ...preset(), model_provider_id: "ai.branespace.provider.ollama.local",

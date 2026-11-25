@@ -208,10 +208,10 @@ def _revalidate_stored_caller_evidence(evidence: _ProfileScopedCallerEvidence, *
         # hand nothing and acquire a new observation here.
         with (observe_runtime_publications(publications) if runtime_observation is None
               else nullcontext(runtime_observation)) as observed:
-            if observed is None:
+            if evidence.profile == "memory_aware":
                 _revalidate_evidence_outer(evidence)
-            else:
-                outer._revalidate_currentness(runtime_observation=observed)
+            # The sequential pair checks its exact outer and generation fence
+            # as part of proving this lane still belongs to it.
             _revalidate_construction_pair_for_evidence(evidence, runtime_observation=observed)
             current_snapshots = _selection_snapshots(
                 selections=evidence.selections,

@@ -535,6 +535,7 @@ class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
             self.assertEqual(adr_status(self.records[number]), "Accepted")
             status = " ".join(markdown_section(self.records[number], "Status").split())
             self.assertIn("Owner-approved 2026-10-31", status)
+            self.assertIn("Owner-approved 2026-11-25 with ADR-" + reciprocal, status)
             self.assertIn(
                 "coordinated with ADR-" + reciprocal if number == "161"
                 else "Owner-approved 2026-10-31 with ADR-161",
@@ -546,7 +547,8 @@ class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
             "does not require reading or copying the base payload corpus",
             "unreleased v1 `inherit_base` operation replaces the physical-copy seed contract directly",
             "no v2 protocol negotiation or legacy compatibility layer",
-            "at most two serving slots",
+            "Adapters using physical serving slots may retain at most two",
+            "Oracle conversation search shares one native table and index per configured semantic space",
             "custody before its coherent snapshot",
             "retains custody through native cleanup",
             "A timeout is not proof that native work stopped",
@@ -557,6 +559,8 @@ class AcceptedStorageOwnershipAdrTests(unittest.TestCase):
                 self.assertIn(clause, relevance)
         for clause in (
             "all adapters implement the same logical contract",
+            "Chat, projection catch-up, publication and search use DML and reads",
+            "An upgrade verifies retained vectors before retiring the old physical layouts",
             "Publication uses bounded DML on private successors",
             "DDL, initial construction, reorganization and retirement retain operator authority",
             "Native VECTOR/ANN engines own internal algorithms",

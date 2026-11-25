@@ -90,6 +90,12 @@ class PermissionRequirement(Closed):
     disclosures: list[str]
 
 
+class RoutingDestination(Closed):
+    family: str
+    profile_id: str
+    profile_revision: str
+
+
 class PermissionEntry(Closed):
     owner_key: str
     owner_kind: OwnerKind
@@ -98,6 +104,7 @@ class PermissionEntry(Closed):
     reason_code: str | None
     target: Target
     requirements: list[PermissionRequirement]
+    routing_destinations: list[RoutingDestination] = Field(default_factory=list)
 
 
 class PermissionReview(Closed):
@@ -106,10 +113,17 @@ class PermissionReview(Closed):
     entries: list[PermissionEntry]
 
 
+class RenewedDestination(Closed):
+    profile_id: str = Field(min_length=1, max_length=255)
+    previous_revision: str = Field(min_length=1, max_length=255)
+    revision: str = Field(min_length=1, max_length=255)
+
+
 class PermissionAuthorizeRequest(Closed):
     review_id: str = Field(min_length=1, max_length=255)
     owner_key: str = Field(min_length=1, max_length=1024)
     idempotency_key: str = Field(min_length=1, max_length=255)
+    renewed_destinations: list[RenewedDestination] = Field(default_factory=list, max_length=32)
 
 
 class PermissionAuthorization(Closed):

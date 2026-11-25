@@ -239,6 +239,7 @@ def separate_invocation_resource(phase, prepared, rows, cut):
 
 def _guard_with_resource_source(projection, session, closure):
     """Read the direct guard and its approved registration in the same native snapshot."""
+    from branespace.data_layer.authorization_journal.source.input_query import catalog_source_rows
     from branespace.data_layer.authorization_journal.source.inputs import (
         InputRoots,
         catalog_rows_key,
@@ -300,7 +301,6 @@ def _guard_with_resource_source(projection, session, closure):
         # A changed guard must be evaluated by its ordinary owner. An
         # overfull source cannot obscure missing or ambiguous authority rows.
         return NotImplemented
-    names = ("record_role", "record_key", "record_position", *(column.rsplit(" AS ", 1)[-1] for column in source[2]))
     if plugin_ids is not None:
         activation_names = ("record_role", "record_key", "record_position",
                             *(column.rsplit(" AS ", 1)[-1] for column in parts[-1][2]))
@@ -308,8 +308,9 @@ def _guard_with_resource_source(projection, session, closure):
                                 if row["record_role"] == "activation_current")
         # Only the selected lifecycle reader may consume these raw rows at this exact cut.
         phase._catalog_activation_rows = session.lifecycle, plugin_ids, cut, activation_rows
-    source_rows = tuple({name: row[name] for name in names} for row in rows
-                        if not row["record_role"].startswith(("guard_", "activation_")))
+    source_rows = catalog_source_rows(
+        row for row in rows if not row["record_role"].startswith(("guard_", "activation_"))
+    )
     key = catalog_rows_key(dialect, standalone, source[4], maximum)
     read_phase_authority(session.transactions, session._connection, key, lambda: source_rows)
     guard_fields = dict(guard.fields)

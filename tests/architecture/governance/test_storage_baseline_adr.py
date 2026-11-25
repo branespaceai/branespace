@@ -10,6 +10,8 @@ class StorageBaselineDecisionTests(unittest.TestCase):
         records = {number: " ".join(text.split()) for number, _, text in adr_records()}
         for number in ("071", "159", "160", "161", "162", "175"):
             self.assertIn("2026-11-12", records[number])
+        self.assertIn("fixed constraints and accounting method during registration", records["071"])
+        self.assertIn("guarded native measurement which must confirm the declaration", records["071"])
         for clause in (
             "no local commit touched their complete dependencies",
             "protected database change counter excludes an intervening other-process write",

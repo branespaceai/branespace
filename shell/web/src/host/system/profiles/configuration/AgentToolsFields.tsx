@@ -1,8 +1,8 @@
 import { Button } from "@brane-uikit";
-import { Show, createEffect, createSignal, onCleanup, onMount } from "solid-js";
+import { Show, createEffect, createSignal, on, onCleanup } from "solid-js";
 import { startRequestDeadline } from "../../../../bridge/transport/apiClient";
 import {
-  OPTIONAL_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS, FunctionToolOptionsReadError,
+  TEXT_FUNCTION_TOOLS, FunctionToolOptionsReadError,
   type AgentToolSelection, type FunctionToolExecutionProfile, type FunctionToolOptions,
 } from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolProfileServices } from "../functionTools/functionToolProfilesController";
@@ -10,7 +10,7 @@ import { FunctionToolCatalogPicker, type SelectedFunctionCatalog } from "../func
 import { FunctionToolSelectionFields, reconcileFunctionToolSelection, type SelectedFunctionTool } from "../functionTools/FunctionToolSelectionFields";
 import { ProfileDisclosure, ProfileSelect } from "./ProfileControls";
 import { UiAlert } from "../../../ui/UiPrimitives";
-import { functionToolInputOptions } from "./functionToolInputSupport";
+import { defaultToolInputModes, functionToolInputOptions, toolModelsForAgent } from "./functionToolInputSupport";
 
 export interface AgentToolsDraft {
   readonly selection?: AgentToolSelection;
@@ -33,7 +33,7 @@ export function AgentToolsFields(props: {
   readonly onBusyChange: (busy: boolean) => void;
 }) {
   const [selectedInputMode, setSelectedInputMode] = createSignal<FunctionToolExecutionProfile>();
-  const [compatibleMode, setCompatibleMode] = createSignal<FunctionToolExecutionProfile>(OPTIONAL_CONTEXT_FUNCTION_TOOLS);
+  const [compatibleMode, setCompatibleMode] = createSignal<FunctionToolExecutionProfile>();
   const profile = () => selectedInputMode() ?? compatibleMode();
   const [catalogs, setCatalogs] = createSignal<readonly SelectedFunctionCatalog[]>([]);
   const [selected, setSelected] = createSignal<readonly SelectedFunctionTool[]>([]);
@@ -58,6 +58,7 @@ export function AgentToolsFields(props: {
   createEffect(() => props.onBusyChange(loading() || catalogBusy()));
   createEffect(() => {
     const valid = selected().every((item) => item.current);
+    const executionProfile = profile();
     props.onChange({
       names: selected().map((item) => item.option.publicName),
       prepare: async () => {
@@ -68,13 +69,18 @@ export function AgentToolsFields(props: {
       issue: selected().length && !valid
         ? "Load and review your selected tools, or remove tools you no longer need."
         : undefined,
-      selection: selected().length && valid && fresh() ? {
-        executionProfile: profile(), snapshotId: options()!.snapshotId,
+      selection: executionProfile && selected().length && valid && fresh() ? {
+        executionProfile, snapshotId: options()!.snapshotId,
         bindingIds: selected().map((item) => item.option.bindingId),
       } : undefined,
     });
   });
-  onMount(() => queueMicrotask(() => { if (!disposed && !catalogBusy()) void loadTools(); }));
+  createEffect(on(() => [props.services?.profiles, props.agentProviderId, props.modelProviderId, props.modelId], () => {
+    setCompatibleMode(undefined);
+    queueMicrotask(() => {
+      if (!disposed && !catalogBusy() && props.agentProviderId && props.modelProviderId && props.modelId) void loadTools();
+    });
+  }));
   onCleanup(() => { disposed = true; read?.abort(); window.clearInterval(clock); props.onBusyChange(false); });
 
   function connectionReady() {
@@ -93,14 +99,14 @@ export function AgentToolsFields(props: {
     setLoading(true); setExpires(0); setError(undefined); setIncompatible(undefined);
     try {
       const explicitMode = selectedInputMode();
-      const modes: FunctionToolExecutionProfile[] = explicitMode ? [explicitMode] : [OPTIONAL_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS];
+      const modes = explicitMode ? [explicitMode] : defaultToolInputModes;
       for (const mode of modes) {
         clearDeadline();
         clearDeadline = startRequestDeadline(active, 8_000);
         const choices = await operations.listFunctionToolCompositionOptions({ executionProfile: mode, signal: active.signal });
         if (read !== active || active.signal.aborted) return;
         const engineSupported = choices.agentOptions.some(item => item.providerId === props.agentProviderId);
-        const providerModels = choices.modelOptions.filter(item => item.providerId === props.modelProviderId);
+        const providerModels = toolModelsForAgent(choices, props.agentProviderId).filter(item => item.providerId === props.modelProviderId);
         if (engineSupported && providerModels.some(item => item.modelId === props.modelId)) {
           setCompatibleMode(mode);
           break;
@@ -111,10 +117,12 @@ export function AgentToolsFields(props: {
         }
       }
       // Each read gets its own deadline; model discovery must not consume the tool list's time.
+      const executionProfile = profile();
+      if (!executionProfile) return;
       clearDeadline();
       clearDeadline = startRequestDeadline(active, 8_000);
       const result = await operations.listFunctionToolOptions({
-        executionProfile: profile(), modelProviderId: props.modelProviderId, modelId: props.modelId,
+        executionProfile, modelProviderId: props.modelProviderId, modelId: props.modelId,
         presetId: props.presetId, presetRevision: props.presetRevision,
         remoteCatalogOperationIds: included.map((item) => item.operationId), signal: active.signal,
       });
@@ -161,10 +169,11 @@ export function AgentToolsFields(props: {
         canLoad={!!props.agentProviderId && !!props.modelProviderId && !!props.modelId}
         onLoad={() => void loadTools()} onChange={setSelected} />
     </div>
-    <ProfileDisclosure title="Conversation inputs" class="function-tool-input-options">
+    <ProfileDisclosure title="Conversation inputs" class="function-tool-input-options" open={profile() === TEXT_FUNCTION_TOOLS}>
     <div class="profile-editor-fields">
-      <ProfileSelect label="Conversation inputs for tools" value={profile()} disabled={props.disabled || loading() || catalogBusy()}
+      <ProfileSelect label="Conversation inputs for tools" value={profile() ?? ""} disabled={props.disabled || loading() || catalogBusy()}
         options={functionToolInputOptions()}
+        description={profile() === TEXT_FUNCTION_TOOLS ? "With text only, the agent can list filenames but can’t inspect images. Choose a file-capable input mode for visual inspection." : undefined}
         onChange={value => setSelectedInputMode(value as FunctionToolExecutionProfile)} />
     </div>
     </ProfileDisclosure>

@@ -158,20 +158,22 @@ class PendingInputs:
 
     @staticmethod
     def routing_hold_reason(state, reason):
-        # A detailed failure must never turn an uncertain handoff into a known
-        # refusal. Closed Shell messages, not provider text, explain these codes.
+        # Catalog uncertainty precedes target submission. Other unknowns may include a turn.
+        if state == "outcome_unknown" and reason == "routing_catalog_outcome_unknown":
+            return reason
         return reason if state == "failed" and reason in ROUTING_HOLD_DETAILS else "routing_" + state
 
     def _project_input(self, context, store, record, route=None, *, command=None):
         if command is None:
             command = self.command(record, store=store, content=context.session.structured_content)
         payload = record.payload()
-        if record.state == "held" and record.reason == "routing_failed" and command["family"] == "routing":
+        if (record.state == "held" and record.reason in {"routing_failed", "routing_outcome_unknown"}
+                and command["family"] == "routing"):
             digest = "sha256:" + hashlib.sha256(
                 canonical_json_bytes("pending-input-" + record.input_id)
             ).hexdigest()
             if (route is not None and route.session_id == record.session_id
-                    and route.request_key_digest == digest and route.state == "failed"
+                    and route.request_key_digest == digest and record.reason == "routing_" + route.state
                     and route.turn_id is None
                     and route.router_profile_id == command["submission"]["router_profile_id"]
                     and route.router_profile_revision == command["submission"]["expected_revision"]):

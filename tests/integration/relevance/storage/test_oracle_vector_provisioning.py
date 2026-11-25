@@ -1,366 +1,269 @@
-"""Online preparation through the trusted adapter against disposable Oracle."""
+"""Explicit configuration, immutable vector custody and restricted runtime access."""
 
 import unittest
-from concurrent.futures import ThreadPoolExecutor
-from dataclasses import replace
 from unittest.mock import patch
-from uuid import uuid4
 
-from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
-from branespace.kernel.ports.agents.conversation_storage import ConversationStorageError
-from branespace.kernel.ports.relevance.message_vectors import MessageVectorStorageError
-from branespace.kernel.ports.relevance.native_vector_layouts import (
-    NativeVectorLayoutOutcomeUnknown,
-    NativeVectorLayoutPreconditionUnavailable,
-    NativeVectorLayoutUnavailable,
-)
-from tests.integration.relevance.maintenance._fixtures import NOW
+from branespace.kernel.domain.models.model_embedding import ModelEmbeddingVectorSpace
+from branespace.kernel.ports.relevance.native_vector_layouts import NativeVectorLayoutUnavailable
+from tests.integration.relevance.storage.fixture import IsolatedOracleVectorFixture
 from tests.integration.relevance.storage.native_oracle_fixture import NativeOracleVectorFixture
-from tests.integration.relevance.storage.test_message_vectors import (
-    vector_space,
-)
+from tests.integration.relevance.storage.test_message_vectors import vector_space
 from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 
 if ORACLE_AVAILABLE:
     from branespace.data_layer.oracle.database.connection import open_connection
-    from branespace.data_layer.oracle.database.locks import session_lock
     from branespace.data_layer.oracle.database.statements import execute, row, rows
-    from branespace.data_layer.oracle.models import native_vector_provisioning as provisioning
-    from branespace.data_layer.oracle.models.native_vector_catalog import inspect_layout
-    from branespace.data_layer.oracle.models.native_vector_layout import (
-        create_layout_sql,
-        layout_name,
-    )
-    from branespace.data_layer.oracle.models.native_vector_publication import binding
-    from branespace.data_layer.oracle.models.native_vector_values import from_native, to_native
-    from branespace.data_layer.oracle.runtime.privileges import require_runtime_privileges
+    from branespace.data_layer.oracle.models import embedding_space_setup
+    from branespace.data_layer.oracle.models.embedding_spaces import table_name
+    from branespace.data_layer.oracle.models.native_vector_values import from_native
 
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
-class OracleVectorProvisioningTests(NativeOracleVectorFixture, unittest.TestCase):
-    def lose_ack(self, request, prefix):
-        def execute_then_lose(connection, statement):
-            result = execute(connection, statement)
-            if statement.startswith(prefix):
-                raise TimeoutError("synthetic lost acknowledgement")
-            return result
+class OracleVectorProvisioningTests(
+    IsolatedOracleVectorFixture, NativeOracleVectorFixture, unittest.TestCase
+):
+    def space(self, suffix=""):
+        return ModelEmbeddingVectorSpace.from_payload(
+            {**vector_space(16).payload, "model_id": self._testMethodName + suffix}
+        )
 
-        with (
-            patch.object(provisioning, "execute_ddl", side_effect=execute_then_lose),
-            self.assertRaises(NativeVectorLayoutOutcomeUnknown) as raised,
+    def test_worker_cannot_create_missing_space_or_call_operator(self):
+        space = self.space()
+        request, _, _ = self.prepared_request(space=space)
+        with patch.object(
+            embedding_space_setup, "configure_space", side_effect=AssertionError("worker DDL")
         ):
-            self.provisioner.prepare_message_layout(request)
-        self.assertIsInstance(raised.exception.__cause__, TimeoutError)
-
-    def test_unadmitted_version_refuses_before_layout_or_intent(self):
-        request, _, _ = self.prepared_request()
-        with (
-            patch.object(provisioning, "admitted_index_version", return_value=False),
-            patch.object(provisioning, "execute", side_effect=AssertionError("DDL forbidden")),
-            self.assertRaises(NativeVectorLayoutUnavailable),
-        ):
-            self.provisioner.prepare_message_layout(request)
-        self.assertFalse(self.steps(request))
-        with open_connection(self.owner) as connection:
-            self.assertFalse(inspect_layout(connection, request))
-
-    def test_exact_layout_is_reinspectable_and_runtime_has_no_ddl_or_journal_authority(self):
-        request, _, _ = self.prepared_request()
-        receipt = self.provisioner.prepare_message_layout(request)
-        with patch.object(provisioning, "execute", side_effect=AssertionError("DDL repeated")):
-            self.assertEqual(receipt, self.provisioner.prepare_message_layout(request))
-        self.assertEqual(2, len(self.steps(request)))
-        self.assertTrue(all(item["completion_event_id"] for item in self.steps(request)))
-        with open_connection(self.owner) as connection:
-            self.assertTrue(inspect_layout(connection, request))
-        with open_connection(self.runtime) as connection:
-            require_runtime_privileges(connection, self.runtime)
-            for statement, code in (
-                ('CREATE TABLE "BRANE_UNAUTHORIZED_TEST"(id NUMBER)', 1031),
-                (
-                    "DELETE FROM relevance_native_vector_steps WHERE job_id='"
-                    + request.job_id
-                    + "'",
-                    41900,
-                ),
-                (
-                    "DELETE FROM relevance_native_vector_layouts WHERE job_id='"
-                    + request.job_id
-                    + "'",
-                    41900,
-                ),
+            for check in (
+                self.provisioner.prepare_message_layout,
+                self.provisioner.build_message_index,
             ):
-                with self.assertRaises(self.native_error) as error:
-                    execute(connection, statement)
-                self.assertEqual(code, error.exception.args[0].code)
-            connection.rollback()
-
-    def test_distinct_dimensions_and_equal_width_models_get_separate_native_tables(self):
-        spaces = (
-            vector_space(768),
-            vector_space(1536),
-            replace(
-                vector_space(1536),
-                payload={**vector_space(1536).payload, "model_id": "synthetic-other-model"},
-            ),
-        )
-        requests = []
-        for space in spaces:
-            request, _, _ = self.prepared_request(space=space)
-            requests.append(request)
-            self.provisioner.prepare_message_layout(request)
-            self.retire_fixture_job(request.job_id)
-        self.assertEqual(3, len({layout_name(item.job_id) for item in requests}))
-        with open_connection(self.owner) as connection:
-            for request in requests:
-                self.assertTrue(inspect_layout(connection, request))
-
-    def test_lost_table_acknowledgement_reconciles_catalog_without_repeating_create(self):
-        request, _, _ = self.prepared_request()
-        self.lose_ack(request, "CREATE TABLE")
-        self.assertIsNone(self.steps(request)[0]["completion_event_id"])
-        statements = []
-
-        def capture(connection, statement):
-            statements.append(statement)
-            return execute(connection, statement)
-
-        with patch.object(provisioning, "execute_ddl", side_effect=capture):
-            self.provisioner.prepare_message_layout(request)
-        self.assertEqual(1, len(statements))
-        self.assertTrue(statements[0].startswith("GRANT SELECT, INSERT, DELETE"))
-
-    def test_lost_grant_acknowledgement_reconciles_without_repeating_any_ddl(self):
-        request, _, _ = self.prepared_request()
-        self.lose_ack(request, "GRANT ")
-        with patch.object(provisioning, "execute_ddl", side_effect=AssertionError("DDL repeated")):
-            self.provisioner.prepare_message_layout(request)
-
-    def test_partial_grants_without_an_entered_grant_step_are_not_adopted(self):
-        request, _, _ = self.prepared_request()
-        self.lose_ack(request, "CREATE TABLE")
-        with open_connection(self.owner) as connection:
-            execute(
-                connection,
-                f'GRANT SELECT ON "{layout_name(request.job_id)}" TO "{self.runtime.user}"',
-            )
-        with self.assertRaisesRegex(NativeVectorLayoutUnavailable, "catalog differs"):
-            self.provisioner.prepare_message_layout(request)
-        self.assertEqual(["table"], [step["step"] for step in self.steps(request)])
-
-    def test_absent_object_after_entered_step_is_unresolved_and_never_replayed(self):
-        request, _, _ = self.prepared_request()
-        with (
-            patch.object(provisioning, "execute", side_effect=TimeoutError("synthetic timeout")),
-            self.assertRaises((TimeoutError, ConversationStorageError)),
-        ):
-            self.provisioner.prepare_message_layout(request)
-        with (
-            patch.object(provisioning, "execute", side_effect=AssertionError("DDL repeated")),
-            self.assertRaisesRegex(NativeVectorLayoutUnavailable, "outcome is unresolved"),
-        ):
-            self.provisioner.prepare_message_layout(request)
-        self.assertEqual(1, len(self.steps(request)))
-        self.assertIsNone(self.steps(request)[0]["completion_event_id"])
-
-    def test_existing_name_without_intent_cannot_be_adopted(self):
-        request, _, _ = self.prepared_request()
-        with open_connection(self.owner) as connection:
-            execute(connection, create_layout_sql(request))
-        with self.assertRaisesRegex(NativeVectorLayoutUnavailable, "no retained intent"):
-            self.provisioner.prepare_message_layout(request)
-        self.assertFalse(self.steps(request))
-
-    def test_catalog_dimension_or_foreign_key_change_is_not_recovered_as_success(self):
-        for corrupt in ("dimensions", "foreign_key"):
-            with self.subTest(corrupt=corrupt):
-                request, _, _ = self.prepared_request()
-                self.lose_ack(request, "CREATE TABLE")
-                table = layout_name(request.job_id)
-                with open_connection(self.owner) as connection:
-                    if corrupt == "dimensions":
-                        execute(connection, f'DROP TABLE "{table}" PURGE')
-                        execute(
-                            connection,
-                            create_layout_sql(request).replace("VECTOR(768,", "VECTOR(769,"),
-                        )
-                    else:
-                        execute(connection, f'ALTER TABLE "{table}" DISABLE CONSTRAINT "{table}_F"')
-                with self.assertRaisesRegex(NativeVectorLayoutUnavailable, "catalog differs"):
-                    self.provisioner.prepare_message_layout(request)
-                self.assertIsNone(self.steps(request)[0]["completion_event_id"])
-                self.retire_fixture_job(request.job_id)
-
-    def test_hnsw_or_different_space_or_history_does_not_enter_ddl(self):
-        request, _, _ = self.prepared_request(native=False)
-        with self.assertRaisesRegex(NativeVectorLayoutUnavailable, "differs from its Job"):
-            self.provisioner.prepare_message_layout(request)
-        self.assertFalse(self.steps(request))
-        self.retire_fixture_job(request.job_id)
-        request, _, _ = self.prepared_request()
-        with self.assertRaisesRegex(NativeVectorLayoutUnavailable, "differs from its Job"):
-            self.provisioner.prepare_message_layout(
-                replace(request, vector_space=vector_space(1536))
-            )
-        other = replace(
-            self.revision, identity=replace(self.initialization_identity, history_id=str(uuid4()))
-        )
-        wrong_history = provisioning.OracleNativeVectorLayoutProvisioner(
-            self.owner, self.runtime, other
-        )
-        with self.assertRaises(CoreStorageUnavailable):
-            wrong_history.prepare_message_layout(request)
-        self.assertFalse(self.steps(request))
-
-    def test_global_maintenance_and_another_provisioner_are_excluded_but_writes_continue(self):
-        request, _, _ = self.prepared_request()
-        concurrent = []
-
-        def during_ddl(connection, statement):
-            with open_connection(self.owner) as other:
-                with (
-                    self.assertRaises(CoreStorageUnavailable),
-                    session_lock(other, self.owner.namespace, "initialization"),
+                with self.assertRaisesRegex(
+                    NativeVectorLayoutUnavailable, "Set up this conversation"
                 ):
-                    self.fail("general maintenance overlapped online DDL")
-                slot = binding(other, request.job_id)
-                with (
-                    self.assertRaises(CoreStorageUnavailable),
-                    session_lock(other, self.owner.namespace, f"vector-slot:{slot['scope_digest']}:{slot['slot']}"),
-                ):
-                    self.fail("another owner overlapped the exact object")
-            with self.provider.session() as session, session.transaction():
-                concurrent.append(
-                    session.events.append(
-                        event_type="test.vector.concurrent_writer",
-                        source="test.vector",
-                        actor_id=None,
-                        payload={"layout_job_id": request.job_id},
-                    ).id
-                )
-            return execute(connection, statement)
-
-        with patch.object(provisioning, "execute_ddl", side_effect=during_ddl):
-            self.provisioner.prepare_message_layout(request)
-        self.assertEqual(2, len(concurrent))
-        with (
-            open_connection(self.owner) as other,
-            session_lock(other, self.owner.namespace, "initialization"),
-            self.assertRaises(CoreStorageUnavailable),
-        ):
-            self.provisioner.prepare_message_layout(request)
-
-    def test_online_index_preparation_during_run_receipt_checkout_keeps_the_request(self):
-        from branespace.app.services.governance.local_access.command_idempotency import (
-            read_command_idempotency,
-            reserve_command_idempotency,
-        )
-        from branespace.data_layer.oracle.database.connection import OracleConnectionOwner
-        from branespace.kernel.domain.governance.command_idempotency import (
-            CommandIdempotencyReservationState,
-            CommandIdempotencyScope,
-            command_idempotency_request_digest,
-        )
-
-        request, _, _ = self.prepared_request()
-        with self.provider.session(readonly=True) as session, session.read_snapshot():
-            history = session.history.current()
-        owner = OracleConnectionOwner(
-            self.runtime, expected_revision=self.revision, expected_history=history
-        )
-        self.addCleanup(owner.close)
-        selected = replace(
-            self.provider, connection_owner=owner, expected_revision=self.revision, expected_history=history
-        )
-        scope = CommandIdempotencyScope(
-            command_name="agent.run.invoke", command_origin="http.local",
-            authority_scope="test.principal", capability_name="agent.run",
-        )
-        key = str(uuid4())
-        audit = owner._audit_transport
-
-        def overlap(connection):
-            audit(connection)
-            # A background Job finishes its own layout after the receipt connection
-            # has been audited, before the pool hands it to the foreground writer.
-            try:
-                worker.submit(self.provisioner.prepare_message_layout, request).result(timeout=20)
-            except NativeVectorLayoutPreconditionUnavailable:
-                # Even an unavailable vector pool must leave foreground writes usable.
-                self.assertFalse(self.steps(request))
-
-        with (
-            ThreadPoolExecutor(max_workers=1) as worker,
-            patch.object(owner, "_audit_transport", side_effect=overlap) as opened,
-        ):
-            reserved = reserve_command_idempotency(
-                scope=scope, idempotency_key=key,
-                request_digest=command_idempotency_request_digest(scope=scope, payload={}),
-                now="2026-09-04T12:00:00Z", expires_at="2026-09-05T12:00:00Z",
-                selected_provider_id=None, invocation_id=None,
-                storage_provider=selected, expected_history=history,
-            )
-        opened.assert_called_once()
-        self.assertEqual(reserved.state, CommandIdempotencyReservationState.RESERVED)
-        self.assertEqual(
-            read_command_idempotency(scope=scope, idempotency_key=key, storage_provider=selected),
-            reserved.record,
-        )
-
-    def test_acquisition_changed_during_ddl_leaves_intent_for_current_owner(self):
-        request, _, _ = self.prepared_request()
-        updated = []
-
-        def change_owner(connection, statement):
-            result = execute(connection, statement)
-            with self.provider.session() as session, session.transaction():
-                record = session.relevance_projections.get(request.job_id)
-                updated.append(
-                    session.relevance_projections.acquire(
-                        job_id=record.job_id,
-                        authorization_digest=record.authorization_digest,
-                        expected_lifecycle_state=record.lifecycle_state,
-                        expected_acquisition_generation=record.acquisition_generation,
-                        now=NOW,
-                    )
-                )
-            return result
-
-        with (
-            patch.object(provisioning, "execute", side_effect=change_owner),
-            self.assertRaisesRegex(NativeVectorLayoutUnavailable, "differs from its Job"),
-        ):
-            self.provisioner.prepare_message_layout(request)
-        self.assertIsNone(self.steps(request)[0]["completion_event_id"])
-        self.provisioner.prepare_message_layout(
-            replace(request, acquisition_generation=updated[0].acquisition_generation)
-        )
-
-    def test_unprepared_native_publication_rolls_back_without_ddl(self):
-        request, vectors, _ = self.prepared_request()
-        with self.provider.session() as session, session.transaction() as scope:
-            with self.assertRaisesRegex(MessageVectorStorageError, "not prepared"):
-                session.message_vectors.publish(
-                    job_id=request.job_id,
-                    vector_space=request.vector_space,
-                    vectors=vectors,
-                    scope=scope,
-                )
+                    check(request)
+        with open_connection(self.owner) as connection:
             self.assertIsNone(
                 row(
-                    session._connection,
-                    "SELECT 1 FROM relevance_vector_generations WHERE job_id=:id",
-                    {"id": request.job_id},
+                    connection,
+                    "SELECT 1 FROM user_tables WHERE table_name=:1",
+                    (table_name(space),),
                 )
             )
-        self.assertFalse(self.steps(request))
-        with open_connection(self.owner) as connection:
-            self.assertFalse(inspect_layout(connection, request))
+            self.assertIsNone(
+                row(
+                    connection,
+                    "SELECT 1 FROM message_embedding_spaces WHERE space_digest=:1",
+                    (space.digest,),
+                )
+            )
 
-    def test_publication_rollback_native_keys_and_source_deletion_remain_one_transaction(self):
-        request, vectors, _ = self.prepared_request()
-        self.provisioner.prepare_message_layout(request)
-        table = layout_name(request.job_id)
+    def test_same_space_is_idempotent_and_equal_width_models_and_revisions_are_distinct(self):
+        a = self.space(" A")
+        # Two readable slugs deliberately collide.
+        b = ModelEmbeddingVectorSpace.from_payload(
+            {**a.payload, "model_id": a.model_id.replace(" ", "-")}
+        )
+        c = ModelEmbeddingVectorSpace.from_payload(
+            {**a.payload, "document_preprocessing_id": "different"}
+        )
+        names = set()
+        for space in (a, b, c):
+            self.provisioner.configure_message_space(space)
+            name = table_name(space)
+            names.add(name)
+            with patch.object(
+                embedding_space_setup,
+                "execute",
+                side_effect=AssertionError("configuration wrote again"),
+            ):
+                self.provisioner.configure_message_space(space)
+            with open_connection(self.owner) as connection:
+                saved = row(
+                    connection,
+                    "SELECT table_name,setup_phase FROM message_embedding_spaces WHERE space_digest=:1",
+                    (space.digest,),
+                )
+                self.assertEqual(saved, {"table_name": name, "setup_phase": "ready"})
+        self.assertEqual(len(names), 3)
+
+    def test_configure_existing_vectors_preserves_float32_values_and_exact_readback(self):
+        space = vector_space(8192)
+        request, vectors, _ = self.prepared_request(space=space, native=False)
+        self.publish(request, vectors)
+        with open_connection(self.owner) as connection:
+
+            def payloads():
+                return rows(
+                    connection,
+                    "SELECT p.version_id,p.vector_data FROM relevance_vector_payloads p "
+                    "JOIN relevance_vector_artifacts a ON a.artifact_digest=p.artifact_digest WHERE a.space_digest=:1",
+                    (space.digest,),
+                )
+
+            self.assertEqual(
+                {v["version_id"]: v["vector_data"] for v in payloads()},
+                {v.message_id: v.vector_f32le for v in vectors},
+            )
+            for _ in range(2):
+                self.provisioner.configure_message_space(space)
+            self.assertTrue(all(v["vector_data"] is None for v in payloads()))
+        with self.provider.session() as session, session.read_snapshot():
+            self.assertEqual(session.message_vectors.read_page(job_id=request.job_id), vectors)
+
+    def test_legacy_table_survives_mismatch_and_interrupted_retirement(self):
+        from branespace.data_layer.oracle.models import embedding_space_upgrade as upgrade
+        from branespace.data_layer.oracle.models.native_vector_journal import LayoutJournal
+        from branespace.data_layer.oracle.models.native_vector_layout import (
+            create_layout_sql,
+            layout_name,
+            request_facts,
+        )
+        from branespace.data_layer.oracle.models.native_vector_values import to_native
+        from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
+        from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+
+        space = self.space()
+        request, vectors, _ = self.prepared_request(space=space, native=False)
+        self.publish(request, vectors)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            history = session.history.require_current(None)
+        job, legacy = request.job_id, layout_name(request.job_id)
+        with open_connection(self.owner) as connection:
+            tx = OracleUnitOfWork(connection)
+            # Reproduce the old, journaled table and grant over original BLOBs.
+            with tx.transaction():
+                scope = row(
+                    connection,
+                    "SELECT scope_digest FROM relevance_artifact_generations WHERE job_id=:1",
+                    (job,),
+                )["scope_digest"]
+                facts = request_facts(
+                    request, self.revision, history, self.runtime.user, scope_digest=scope, slot=0
+                )
+                journal = LayoutJournal(connection, tx, request, facts)
+                journal.enter("table")
+                execute(
+                    connection,
+                    "INSERT INTO relevance_native_vector_slots VALUES (:1,0,:2)",
+                    (scope, job),
+                )
+                execute(
+                    connection,
+                    "INSERT INTO relevance_native_vector_slot_state "
+                    "(scope_digest,slot,current_job_id,serving_revision,lineage_id,applied_epoch) "
+                    "VALUES (:1,0,:2,1,:3,0)",
+                    (scope, job, job),
+                )
+                execute(
+                    connection,
+                    "INSERT INTO relevance_native_vector_bindings VALUES (:1,:2,0,1)",
+                    (job, scope),
+                )
+            execute(connection, create_layout_sql(request, scope_digest=scope))
+            with tx.transaction():
+                journal.settle("table")
+                journal.enter("grant")
+            execute(
+                connection, f'GRANT SELECT,INSERT,DELETE ON "{legacy}" TO "{self.runtime.user}"'
+            )
+            with tx.transaction():
+                journal.settle("grant")
+                for member in rows(
+                    connection,
+                    "SELECT a.artifact_digest,p.version_id,p.vector_data FROM relevance_vector_artifacts a "
+                    "JOIN relevance_vector_payloads p ON p.artifact_digest=a.artifact_digest WHERE a.scope_digest=:1",
+                    (scope,),
+                ):
+                    execute(
+                        connection,
+                        f'INSERT INTO "{legacy}" VALUES (:1,:2,:3,:4)',
+                        (
+                            scope,
+                            member["version_id"],
+                            member["artifact_digest"],
+                            to_native(member["vector_data"]),
+                        ),
+                    )
+                edit = f'UPDATE "{legacy}" SET vector_data=:1 WHERE message_id=:2'
+                execute(
+                    connection, edit, (to_native(vectors[1].vector_f32le), vectors[0].message_id)
+                )
+
+            def run_upgrade():
+                upgrade.upgrade_message_spaces(connection, self.runtime.user, lambda: None)
+
+            with self.assertRaisesRegex(
+                CoreStorageUnavailable, "original conversation vectors differ"
+            ):
+                run_upgrade()
+            self.assertIsNone(
+                row(
+                    connection,
+                    "SELECT 1 FROM message_embedding_slot_upgrades WHERE origin_job_id=:1",
+                    (job,),
+                )
+            )
+            with tx.transaction():
+                self.assertEqual(
+                    execute(
+                        connection,
+                        edit,
+                        (to_native(vectors[0].vector_f32le), vectors[0].message_id),
+                    ),
+                    1,
+                )
+
+            def interrupt_drop(conn, statement, *args):
+                if statement.startswith("DROP TABLE"):
+                    raise TimeoutError("interrupted legacy retirement")
+                return execute(conn, statement, *args)
+
+            with (
+                patch.object(upgrade, "execute", side_effect=interrupt_drop),
+                self.assertRaises(TimeoutError),
+            ):
+                run_upgrade()
+            run_upgrade()
+            run_upgrade()
+            self.assertIsNone(
+                row(connection, "SELECT 1 FROM user_tables WHERE table_name=:1", (legacy,))
+            )
+            self.assertEqual(
+                row(
+                    connection,
+                    "SELECT space_digest FROM message_embedding_slot_upgrades WHERE origin_job_id=:1",
+                    (job,),
+                )["space_digest"],
+                space.digest,
+            )
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            self.assertEqual(session.message_vectors.read_page(job_id=job), vectors)
+
+    def test_runtime_has_only_select_and_insert_and_cannot_create_tables(self):
+        space = self.space()
+        self.provisioner.configure_message_space(space)
+        with open_connection(self.owner) as connection:
+            grants = rows(
+                connection,
+                "SELECT privilege FROM user_tab_privs_made WHERE table_name=:1 AND grantee=:2",
+                (table_name(space), self.runtime.user),
+            )
+            self.assertEqual({g["privilege"] for g in grants}, {"SELECT", "INSERT"})
+        with open_connection(self.runtime) as connection:
+            for statement in (
+                "CREATE TABLE unauthorized_native_table (id NUMBER)",
+                "DELETE FROM message_embedding_spaces",
+                f'DELETE FROM "{table_name(space)}"',
+            ):
+                with self.assertRaises(self.native_error):
+                    execute(connection, statement)
+            connection.rollback()
+
+    def test_rollback_replay_and_source_erasure_keep_one_exact_copy(self):
+        request, vectors, _ = self.prepared_request(space=self.space())
+        self.provisioner.configure_message_space(request.vector_space)
+        table = table_name(request.vector_space)
+        self.reserve_apply(request, vectors)
         with (
             self.assertRaisesRegex(RuntimeError, "rollback"),
             self.provider.session() as session,
@@ -373,80 +276,35 @@ class OracleVectorProvisioningTests(NativeOracleVectorFixture, unittest.TestCase
                 scope=scope,
             )
             self.assertEqual(
-                2, row(session._connection, f'SELECT COUNT(*) AS n FROM "{table}"')["n"]
+                row(session._connection, f'SELECT COUNT(*) AS n FROM "{table}"')["n"], len(vectors)
             )
             raise RuntimeError("rollback")
         with open_connection(self.owner) as connection:
-            self.assertEqual(0, row(connection, f'SELECT COUNT(*) AS n FROM "{table}"')["n"])
-            self.assertEqual(
-                0,
-                row(
-                    connection,
-                    "SELECT COUNT(*) AS n FROM relevance_message_vectors WHERE job_id=:id",
-                    {"id": request.job_id},
-                )["n"],
-            )
-        self.publish(request, vectors)
-        self.publish(request, vectors)
-        with open_connection(self.owner) as connection:
-            retained = rows(
-                connection, f'SELECT message_id,vector_data FROM "{table}" ORDER BY message_id'
-            )
-            self.assertEqual(
-                {item.message_id: item.vector_f32le for item in vectors},
-                {item["message_id"]: from_native(item["vector_data"]) for item in retained},
-            )
-            for job_id, message_id, code in (
-                (str(uuid4()), str(uuid4()), 2290),
-                (request.job_id, str(uuid4()), 2291),
-            ):
-                with self.assertRaises(self.native_error) as error:
-                    execute(
-                        connection,
-                        f'INSERT INTO "{table}" VALUES (:j,:m,:v)',
-                        {
-                            "j": job_id,
-                            "m": message_id,
-                            "v": to_native(vectors[0].vector_f32le),
-                        },
-                    )
-                self.assertEqual(code, error.exception.args[0].code)
-            connection.rollback()
-        with self.provider.session() as session, session.transaction() as scope:
-            session.structured_content.remove_references(
-                brane_id=vectors[0].message_id, scope=scope
-            )
-            self.assertEqual(
-                1, row(session._connection, f'SELECT COUNT(*) AS n FROM "{table}"')["n"]
-            )
-        with open_connection(self.owner) as connection:
-            self.assertEqual(1, row(connection, f'SELECT COUNT(*) AS n FROM "{table}"')["n"])
-
-    def test_late_native_publication_failure_rolls_back_base_rows_even_when_caught(self):
-        request, vectors, _ = self.prepared_request()
-        self.provisioner.prepare_message_layout(request)
-        from branespace.data_layer.oracle.models import native_vector_publication
-
-        with self.provider.session() as session, session.transaction() as scope:
-            with (
-                patch.object(
-                    native_vector_publication,
-                    "execute",
-                    side_effect=RuntimeError("late publication"),
-                ),
-                self.assertRaisesRegex(RuntimeError, "late publication"),
-            ):
+            self.assertEqual(row(connection, f'SELECT COUNT(*) AS n FROM "{table}"')["n"], 0)
+        for _ in range(2):
+            with self.provider.session() as session, session.transaction() as scope:
                 session.message_vectors.publish(
                     job_id=request.job_id,
                     vector_space=request.vector_space,
                     vectors=vectors,
                     scope=scope,
                 )
-            self.assertIsNone(
-                row(
-                    session._connection,
-                    "SELECT 1 FROM relevance_vector_generations WHERE job_id=:id",
-                    {"id": request.job_id},
-                )
+        with open_connection(self.owner) as connection:
+            retained = rows(
+                connection,
+                f'SELECT n.message_id,n.vector_data,p.vector_data AS old_data FROM "{table}" n '
+                "JOIN relevance_vector_payloads p ON p.artifact_digest=n.artifact_digest",
             )
-        self.publish(request, vectors)
+            self.assertEqual(
+                {v["message_id"]: from_native(v["vector_data"]) for v in retained},
+                {v.message_id: v.vector_f32le for v in vectors},
+            )
+            self.assertTrue(all(v["old_data"] is None for v in retained))
+        with self.provider.session() as session, session.transaction() as scope:
+            session.structured_content.remove_references(
+                brane_id=vectors[0].message_id, scope=scope
+            )
+            self.assertEqual(
+                row(session._connection, f'SELECT COUNT(*) AS n FROM "{table}"')["n"],
+                len(vectors) - 1,
+            )

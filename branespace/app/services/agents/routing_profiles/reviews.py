@@ -1,15 +1,18 @@
 """Short detached consent reviews; no provider calls, idle custody or target grants."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from threading import RLock
 from time import monotonic
 from typing import NamedTuple
 from uuid import uuid4
 
 from branespace.app.services.agents.routing.inspection import RouterBindingUnavailable
+from branespace.kernel.domain.agents.presets.routing_presets import RoutingProfileRecord
 from branespace.kernel.domain.governance.command_idempotency import (
     CommandIdempotencyReservationState,
 )
+from branespace.kernel.services.composition_presets.routing import RoutingProfileCommands
 from branespace.kernel.services.permissions.scoped_grants import ScopedPermissionGrantService
 
 from .authority import (
@@ -19,7 +22,12 @@ from .authority import (
     routing_grant_states,
     routing_profile_grant_requests,
 )
-from .candidates import resolve_routing_candidates
+from .candidates import (
+    RoutingDestinationReview,
+    current_candidate_versions,
+    resolve_routing_candidates,
+    review_routing_candidate,
+)
 from .commands import RoutingCommand
 from .errors import RoutingProfileConflict, RoutingProfileOutcomeUnknown, RoutingProfileUnavailable
 
@@ -27,36 +35,56 @@ from .errors import RoutingProfileConflict, RoutingProfileOutcomeUnknown, Routin
 @dataclass(frozen=True, slots=True)
 class RoutingReview:
     review_id: str
-    record: object
+    record: RoutingProfileRecord
     requests: tuple
     states: tuple
-    destinations: tuple
+    destinations: tuple[RoutingDestinationReview, ...]
     configurations: tuple
     request_profiles: tuple
     presenter: str
     deadline: float
+    previous: RoutingProfileRecord | None = None
 
 
 class _RoutingAccess(NamedTuple):
     requests: tuple
     states: tuple
-    destinations: tuple
+    destinations: tuple[RoutingDestinationReview, ...]
     configurations: tuple
     request_profiles: tuple
 
 
-def _read_current_access(profiles, record):
+def _read_current_access(profiles, record, renewal_revision=None):
     binding = profiles.binding(record.document.router_provider_id)
     with profiles.read() as session:
         binding.require_runtime_current(profiles.home, profiles.roots, storage_session=session)
         if profiles.get(record.profile_id, session=session) != record:
             raise RoutingProfileConflict("routing_profile_revision_changed")
         binding.require_session_current(session)
+        if renewal_revision is not None:
+            doc = record.document
+            if (
+                binding.plugin_id != doc.router_plugin_id
+                or binding.provider_id != doc.router_provider_id
+            ):
+                raise RoutingProfileConflict("routing_profile_router_changed")
+            updated = replace(
+                doc,
+                candidates=current_candidate_versions(doc.candidates, session=session),
+                router_manifest_digest=binding.manifest_digest,
+                router_runtime_artifact_revision=binding.runtime_artifact_revision,
+                router_settings_revision=binding.settings_revision,
+            )
+            if updated == doc:
+                raise RoutingProfileConflict("routing_profile_renewal_unavailable")
+            record = replace(record, revision=renewal_revision, document=updated)
         requests, configurations, destinations, request_profiles = routing_review_requirements(
             record, binding, session
         )
+        if renewal_revision is not None and any(item.resolved is None for item in destinations):
+            raise RoutingProfileConflict("routing_destination_unavailable")
         states = routing_grant_states(session.scoped_permissions, requests)
-    return _RoutingAccess(requests, states, destinations, configurations, request_profiles)
+    return record, _RoutingAccess(requests, states, destinations, configurations, request_profiles)
 
 
 class RoutingProfileReviews:
@@ -64,12 +92,12 @@ class RoutingProfileReviews:
         self._profiles, self._presenter, self._clock = profiles, require_presenter, clock
         self._lock, self._reviews, self._closed = RLock(), {}, False
 
-    def inspect(self, *, profile_id, expected_revision, **surface):
+    def inspect(self, *, profile_id, expected_revision, renewal_revision=None, **surface):
         self._presenter(mutation=False, **surface)
         record = self._profiles.get(profile_id)
         if record.revision != expected_revision:
             raise RoutingProfileConflict("routing_profile_revision_changed")
-        access = _read_current_access(self._profiles, record)
+        proposed, access = _read_current_access(self._profiles, record, renewal_revision)
         self._presenter(mutation=False, **surface)
         with self._lock:
             self._expire()
@@ -77,7 +105,7 @@ class RoutingProfileReviews:
                 raise RoutingProfileUnavailable("routing_review_unavailable")
             review = RoutingReview(
                 str(uuid4()),
-                record,
+                proposed,
                 access.requests,
                 access.states,
                 access.destinations,
@@ -85,6 +113,7 @@ class RoutingProfileReviews:
                 access.request_profiles,
                 surface["presenter_session_id"],
                 self._clock() + 60,
+                record if renewal_revision is not None else None,
             )
             self._reviews = {
                 key: value
@@ -128,6 +157,7 @@ class RoutingProfileReviews:
             self._require_review(review, profile_id, expected_revision, surface)
         binding = self._profiles.binding(review.record.document.router_provider_id)
         duplicate = False
+        mutation = None
         with self._profiles.transaction() as (session, scope):
             reservation = command.reserve(session.idempotency)
             if reservation.state is CommandIdempotencyReservationState.DUPLICATE_COMPLETED:
@@ -140,7 +170,9 @@ class RoutingProfileReviews:
                     require_review_current(storage_session=session)
                 with self._lock:
                     self._require_review(review, profile_id, expected_revision, surface)
-                if self._profiles.get(profile_id, session=session) != review.record:
+                if self._profiles.get(profile_id, session=session) != (
+                    review.previous or review.record
+                ):
                     raise RoutingProfileConflict("routing_profile_revision_changed")
                 binding.require_current(session, scope=scope)
                 requests, configurations, destinations, request_profiles = (
@@ -156,6 +188,28 @@ class RoutingProfileReviews:
                 resolve_routing_candidates(review.record.document.candidates, session=session)
                 if routing_grant_states(session.scoped_permissions, requests) != review.states:
                     raise RoutingProfileConflict("routing_review_grants_changed")
+                if review.previous is not None:
+                    # The disclosure and compaction grants name the revision shown in this
+                    # review. Save that exact configuration and its grants in one transaction.
+                    mutation = RoutingProfileCommands(
+                        profiles=session.routing_profiles,
+                        events=session.events,
+                        transactions=session.transactions,
+                        revision_factory=lambda: review.record.revision,
+                    ).mutate_in_current_transaction(
+                        scope=scope,
+                        operation="replace",
+                        profile_id=profile_id,
+                        document=review.record.document,
+                        expected_revision=expected_revision,
+                        timestamp=datetime.now(UTC)
+                        .isoformat(timespec="milliseconds")
+                        .replace("+00:00", "Z"),
+                        command_origin="local.http",
+                        actor_id="local.node.operator",
+                    )
+                    if not mutation.changed or mutation.record.revision != review.record.revision:
+                        raise RoutingProfileConflict("routing_profile_revision_changed")
                 ScopedPermissionGrantService(
                     grants=session.scoped_permissions,
                     events=session.events,
@@ -179,12 +233,22 @@ class RoutingProfileReviews:
                 self._presenter(mutation=True, _storage_session=session, **surface)
                 with self._lock:
                     self._require_review(review, profile_id, expected_revision, surface)
-                command.complete(session.idempotency, reservation)
+                command.complete(
+                    session.idempotency,
+                    reservation,
+                    mutation.event_id if mutation else None,
+                    mutation.event_sequence if mutation else None,
+                )
                 if require_review_current is not None:
                     require_review_current(storage_session=session)
         try:
             with self._profiles.read() as session:
-                if command.completed(session.idempotency) is None:
+                receipt = command.completed(session.idempotency)
+                if receipt is None or (
+                    mutation is not None
+                    and session.routing_profiles.record_at_event(receipt.trace_event_id)
+                    != mutation.record
+                ):
                     raise ValueError
         except Exception:
             raise RoutingProfileOutcomeUnknown("routing_permission_command_unconfirmed") from None
@@ -203,7 +267,7 @@ class RoutingProfileReviews:
             or review is None
             or self._clock() >= review.deadline
             or review.record.profile_id != profile_id
-            or review.record.revision != revision
+            or (review.previous or review.record).revision != revision
             or review.presenter != surface["presenter_session_id"]
             or self._reviews.get(review.review_id) is not review
         ):
@@ -232,14 +296,14 @@ def routing_profile_availability(profiles, record):
         except RoutingProfileConflict:
             return "configuration_changed"
     try:
-        access = _read_current_access(profiles, record)
+        _, access = _read_current_access(profiles, record)
     except RouterBindingUnavailable:
         return "unavailable"
     except RoutingProfileConflict as exc:
         if exc.args == ("routing_profile_router_changed",):
             return "configuration_changed"
         raise
-    if any(target is None for _, target in access.destinations):
+    if any(target.resolved is None for target in access.destinations):
         return "configuration_changed"
     if any(grant is None or grant.status.value != "active" for grant, _ in access.states):
         return "needs_permission"
@@ -259,11 +323,9 @@ def routing_review_requirements(record, binding, session):
         request_profiles.extend([profile] * len(grants))
         configurations.append((record.profile_id, configuration))
     for candidate in record.document.candidates:
-        try:
-            (resolved,) = resolve_routing_candidates((candidate,), session=session)
-        except RoutingProfileConflict:
-            resolved = None
-        destinations.append((candidate, resolved))
+        destination = review_routing_candidate(candidate, session=session)
+        destinations.append(destination)
+        resolved = destination.resolved
         if resolved is not None and resolved.record.document.compaction_provider_id is not None:
             grants, configuration = compaction_grants(resolved.record, binding.runtime, session)
             requests.extend(grants)

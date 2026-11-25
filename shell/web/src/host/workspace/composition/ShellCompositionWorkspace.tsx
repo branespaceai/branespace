@@ -12,6 +12,7 @@ import {
   onCleanup,
   onMount,
 } from "solid-js";
+import { createStore } from "solid-js/store";
 import { Portal } from "solid-js/web";
 
 import { agenticRuntimeOperations } from "../../../bridge/agents/agenticClient";
@@ -81,6 +82,7 @@ export function ShellCompositionWorkspace(
     (preferredPresetId?: string) => void
   >();
   const relevanceAuthorizationListeners = new Set<() => void>();
+  const [promptActivity, setPromptActivity] = createStore<Record<string, string | undefined>>({});
   const agentSessionSummaries = new AgentSessionSummaryBroker();
   const semanticNavigationTargets = new SemanticNavigationTargetBroker();
   const spatialCandidateCorpus = new SpatialCandidateCorpusMonitor();
@@ -126,6 +128,7 @@ export function ShellCompositionWorkspace(
             reconcileSessionSnapshot(id, summary);
             alerts.summary(id, summary);
           },
+          onPromptActivityChange: (id, label) => setPromptActivity(id, label),
           onComputerOperationApprovalAttentionChange: (id, pending) => {
             observeComputerOperationApprovalAttention(id, pending);
             alerts.approval(id, pending);
@@ -334,6 +337,7 @@ export function ShellCompositionWorkspace(
     activePluginViewId,
     computerOperationApprovalAttention:
       navigation.computerOperationApprovalAttention,
+    promptActivityLabel: id => promptActivity[id],
     sessionSummaries,
     sessionChanging,
     closeSessionView: sessions.closeSessionView,

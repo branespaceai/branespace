@@ -184,7 +184,6 @@ class InvalidatedSlotContract:
 
 @unittest.skipUnless(ORACLE_AVAILABLE, ORACLE_REQUIRED)
 class OracleInvalidatedSlotTests(
-    InvalidatedSlotContract,
     IsolatedOracleVectorFixture,
     NativeOracleVectorFixture,
     unittest.TestCase,
@@ -194,6 +193,17 @@ class OracleInvalidatedSlotTests(
     inventory = oracle_slots.OracleNativeSlotTests.inventory
     search = oracle_slots.OracleNativeSlotTests.search
     query_session = oracle_slots.OracleNativeSlotTests.query_session
+
+    def test_unpublished_successor_never_supplies_candidates(self):
+        first, query, vectors, base = self.ready(count=2)
+        successor = self.successor(base, first.vector_space)
+        self.provisioner.prepare_message_layout(successor)
+        self.seed(successor, base)
+        self.publish(successor, vectors[:1])
+        self.assertEqual(
+            {c.message_id for c in self.search(query)}, {v.message_id for v in vectors}
+        )
+        self.assertEqual(self.inventory(first), self.inventory(successor))
 
 
 @unittest.skipUnless(

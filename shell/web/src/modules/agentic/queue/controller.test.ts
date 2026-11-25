@@ -117,6 +117,17 @@ describe("Core-owned prompt queue", () => {
     expect(dialog.textContent).toContain("Check the conversation before submitting again");
     expect(ops.enqueue).not.toHaveBeenCalled();
   });
+  it("explains a tool refresh that stopped a prompt before the profile received it", async () => {
+    const { ops } = setup({ revision: 3, paused: true, steeringTurnId: null,
+      items: [{ ...item, state: "held", reason: "routing_catalog_outcome_unknown" }] });
+    await tick();
+    expect(queue!.panel.textContent).toContain("Tool refresh unconfirmed");
+    const dialog = await details();
+    expect(dialog.textContent).toContain("Your message stopped before reaching the selected profile");
+    expect(dialog.textContent).toContain("Sign-in and tools");
+    expect(ops.enqueue).not.toHaveBeenCalled();
+    expect(ops.control).not.toHaveBeenCalled();
+  });
   it.each([
     ["routing_catalog_tools_changed", "Tool review needed", "could not be verified against the current tool list"],
     ["routing_catalog_unavailable", "Tool list unavailable", "could not be prepared or verified"],
@@ -161,7 +172,9 @@ describe("Core-owned prompt queue", () => {
   it("removes completed cards when Core's projection no longer includes them", async () => {
     const { set } = setup({ revision: 0, paused: false, steeringTurnId: null, items: [{ ...item, state: "running" }] });
     await tick(); expect(queue!.panel.textContent).toContain("In progress");
+    expect(queue!.activityLabel).toBe("Prompt in progress");
     set({ revision: 0, paused: false, steeringTurnId: null, items: [] }); await queue!.refresh();
+    expect(queue!.activityLabel).toBeUndefined();
     expect(queue!.panel.hidden).toBe(true); expect(queue!.list.children.length).toBe(0);
   });
   it("does not let a read started before Pause undo its confirmed result", async () => {
@@ -374,7 +387,9 @@ describe("Core-owned prompt queue", () => {
     const { ops } = setup({ revision: 4, paused: true, steeringTurnId: null, items: [] }); await tick();
     expect(queue!.panel.hidden).toBe(false); expect(queue!.pause.hidden).toBe(false);
     expect(queue!.status.textContent).toContain("Queue paused");
-    queue!.pause.click(); await tick();
+    queue!.pause.click();
+    expect(queue!.activityLabel).toBeUndefined();
+    await tick();
     expect(ops.control).toHaveBeenCalledWith(expect.objectContaining({ revision: 4, paused: false }));
     expect(queue!.panel.hidden).toBe(true);
   });

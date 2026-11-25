@@ -75,6 +75,7 @@ from .storage import (
 )
 
 _MODEL_PROVIDER_OPTION_FIELDS = frozenset(("model_id", "availability", "resolved_target"))
+_INFERENCE_OPTION_INPUT_FIELDS = _MODEL_PROVIDER_OPTION_FIELDS | {"supports_image_input"}
 _MODEL_PROVIDER_OPTIONS_ENVELOPE_FIELDS = frozenset(
     ("schema_id", "provider_id", "capability_name", "options")
 )
@@ -625,6 +626,7 @@ def _query_selected_model_provider_options(
     query = ModelProviderOptionsQuery(
         requested_model_id=requested_model_id,
         max_options=max_options,
+        include_input_support=provider.capability_name == MODEL_INFER_CAPABILITY_NAME,
     )
     connection_review = None
 
@@ -737,7 +739,7 @@ def _validated_options(
         if (
             type(raw_option) is not dict
             or any(type(key) is not str for key in raw_option)
-            or set(raw_option) != _MODEL_PROVIDER_OPTION_FIELDS
+            or raw_option.keys() not in (_MODEL_PROVIDER_OPTION_FIELDS, _INFERENCE_OPTION_INPUT_FIELDS)
         ):
             raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
         model_id = _require_identifier("model_id", raw_option["model_id"])
@@ -752,6 +754,12 @@ def _validated_options(
             MODEL_PROVIDER_OPTION_AVAILABLE,
             MODEL_PROVIDER_OPTION_UNAVAILABLE,
         }:
+            raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
+        if "supports_image_input" in raw_option and (
+            provider.capability_name != MODEL_INFER_CAPABILITY_NAME
+            or availability != MODEL_PROVIDER_OPTION_AVAILABLE
+            or type(raw_option["supports_image_input"]) is not bool
+        ):
             raise ModelProviderOptionsError(MODEL_PROVIDER_OPTIONS_UNAVAILABLE_REASON)
         resolved_target = raw_option["resolved_target"]
         vector_space = None
@@ -791,6 +799,7 @@ def _validated_options(
                 availability=availability,
                 vector_space=vector_space,
                 context_facts=context_facts,
+                supports_image_input=raw_option.get("supports_image_input"),
             )
         )
     return tuple(sorted(options, key=lambda option: option.model_id))

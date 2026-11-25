@@ -137,23 +137,29 @@ describe("Agentic workspace interaction boundary", () => {
     [{ inputTokens: 1000, outputTokens: 250, totalTokens: 1250, modelCalls: 3, reportedCalls: 3, unreportedCalls: 0 }, "1,250 tokens", "All model calls reported"],
     [{ inputTokens: 1000, outputTokens: null, totalTokens: 1000, modelCalls: 3, reportedCalls: 2, unreportedCalls: 2 }, "1,000+ tokens", "2 calls have missing counts"],
     [{ inputTokens: 0, outputTokens: 0, totalTokens: 0, modelCalls: 1, reportedCalls: 1, unreportedCalls: 0 }, "0 tokens", "Input: 0. Output: 0."],
-    [{ inputTokens: null, outputTokens: null, totalTokens: null, modelCalls: 1, reportedCalls: 0, unreportedCalls: 1 }, "Tokens unavailable", "1 call has missing counts"],
-    [null, "Tokens unavailable", "Token usage could not be read"],
-  ] as const)("shows durable token totals beside elapsed time with honest coverage (%#)", async (tokenUsage, label, detail) => {
-    const completed = { ...completedSessionTurn(["Count this job."], completedSubmission()), tokenUsage };
+    [{ inputTokens: null, outputTokens: null, totalTokens: null, modelCalls: 1, reportedCalls: 0, unreportedCalls: 1 }, undefined, "1 call has missing counts"],
+    [null, undefined, "Token usage could not be read"],
+    [undefined, undefined, undefined],
+  ] as const)("shows a token badge only for a reported total (%#)", async (tokenUsage, label, detail) => {
+    const completed = {
+      ...completedSessionTurn(["Count this job."], completedSubmission()),
+      ...(tokenUsage === undefined ? {} : { tokenUsage }),
+    };
     const { host, operations } = await renderAgentic({ durableSession: sessionWithTurn(emptySession(), completed) });
     const disclosure = host.querySelector<HTMLDetailsElement>(".agentic-live-activity")!;
     expect(disclosure.open).toBe(false);
     expect(disclosure.querySelector("summary")?.textContent).toContain("Worked for");
     expect(disclosure.querySelector("summary .agentic-live-activity__tokens")?.textContent).toBe(label);
-    expect(disclosure.querySelector(".agentic-session-activity__usage")?.textContent).toContain(detail);
+    const usageDetail = disclosure.querySelector(".agentic-session-activity__usage");
+    if (detail === undefined) expect(usageDetail).toBeNull();
+    else expect(usageDetail?.textContent).toContain(detail);
     expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
     disclosure.open = true;
     disclosure.dispatchEvent(new Event("toggle"));
     expect(disclosure.open).toBe(true);
   });
 
-  test("replaces a running token lower bound with the completed job total and restores it on reopen", async () => {
+  test("shows running token totals as they arrive and restores the completed total on reopen", async () => {
     const completed: AgentSessionTurn = {
       ...completedSessionTurn(["Several model rounds."], completedSubmission()), revision: 3,
       tokenUsage: { inputTokens: 1000, outputTokens: 250, totalTokens: 1250, modelCalls: 3, reportedCalls: 3, unreportedCalls: 0 },
@@ -164,11 +170,13 @@ describe("Agentic workspace interaction boundary", () => {
     };
     let snapshot!: (view: AgentSessionView) => void;
     const { host, controller } = await renderAgentic({
-      durableSession: sessionWithTurn(emptySession(), running),
+      durableSession: sessionWithTurn(emptySession(), { ...running, tokenUsage: null }),
       streamAgentSession: async ({ onSnapshot, signal }) => { snapshot = onSnapshot; await waitForAbort(signal); },
     });
     await waitFor(() => snapshot !== undefined);
-    expect(host.querySelector(".agentic-live-activity__tokens")?.textContent).toBe("125+ tokens so far");
+    expect(host.querySelector(".agentic-live-activity__tokens")).toBeNull();
+    snapshot(sessionWithTurn(emptySession(), running));
+    await waitFor(() => host.querySelector(".agentic-live-activity__tokens")?.textContent === "125+ tokens so far");
     snapshot(sessionWithTurn(emptySession(), {
       ...running,
       tokenUsage: { inputTokens: 200, outputTokens: 50, totalTokens: 250, modelCalls: 2, reportedCalls: 2, unreportedCalls: 0 },

@@ -9,10 +9,12 @@ import {
   type FunctionToolReceiptPage,
   type NativeToolActivity,
 } from "../../../contracts/functionTools/functionToolReceipts";
+import type { NativeToolSelection } from "../../../contracts/onboarding/onboarding";
 
 export interface FunctionToolActivityElements {
   readonly root: HTMLElement;
   readonly summary: HTMLElement;
+  readonly failedNativeTools?: readonly NativeToolSelection["capabilityName"][];
 }
 
 interface Entry extends FunctionToolActivityElements {
@@ -35,7 +37,8 @@ export class FunctionToolReceiptControls {
   #disposed = false;
   #inFlight = 0;
 
-  constructor(readonly operations: FunctionToolReceiptOperations) {}
+  constructor(readonly operations: FunctionToolReceiptOperations,
+    private readonly onNativeFailureChange?: (turn: AgentSessionTurn, activity: FunctionToolActivityElements) => void) {}
 
   reconcile(view: AgentSessionView): void {
     const turns = view.turns.filter(isFunctionToolSessionTurn).slice(-100);
@@ -67,7 +70,20 @@ export class FunctionToolReceiptControls {
 
   activityFor(turn: AgentSessionTurn): FunctionToolActivityElements | undefined {
     const entry = this.#entries.get(turn.turnId);
-    return entry && { root: entry.root, summary: entry.summary };
+    return entry && { root: entry.root, summary: entry.summary, failedNativeTools: this.failedNativeTools(turn, entry.page) };
+  }
+
+  private failedNativeTools(turn: AgentSessionTurn, page?: FunctionToolReceiptPage): NativeToolSelection["capabilityName"][] {
+    if (turn.state !== "failed" || turn.reasonCode !== "function_tool_run_failed" ||
+      page?.state !== "failed" || page.runClassification !== "failed" || page.revision !== turn.revision ||
+      page.nativeToolActivity.some(activity => activity.unresolved > 0)) return [];
+    const tools: NativeToolSelection["capabilityName"][] = [];
+    for (const activity of page.nativeToolActivity) {
+      if (!activity.unsuccessful || activity.succeeded > 0) continue;
+      if (activity.kind === "image_generation") tools.push("image.generate");
+      if (activity.kind === "web_search") tools.push("web.search");
+    }
+    return tools;
   }
 
   setActive(active: boolean): void {
@@ -192,8 +208,13 @@ export class FunctionToolReceiptControls {
             })))
       )
         throw new Error("Stale tool receipts");
+      const oldFailures = this.failedNativeTools(turn, entry.page);
       entry.page = page;
       this.render(entry);
+      const failedNativeTools = this.failedNativeTools(turn, page);
+      if (oldFailures.join() !== failedNativeTools.join()) {
+        this.onNativeFailureChange?.(turn, { root: entry.root, summary: entry.summary, failedNativeTools });
+      }
     } catch {
       if (this.current(entry, request)) {
         entry.root.hidden = false;
@@ -247,31 +268,33 @@ export class FunctionToolReceiptControls {
     const unresolved = native.reduce((sum, item) => sum + item.unresolved, 0);
     const soleNativeKind = page.knownAttemptCount === 0 && native.length === 1 ? native[0]?.kind : undefined;
     const label = soleNativeKind ? NATIVE_LABELS[soleNativeKind] : "Tools";
-    const counts = activityCounts({ succeeded, unsuccessful, unresolved }, soleNativeKind);
+    const counts = activityCounts({ succeeded, unsuccessful, unresolved }, soleNativeKind, uncertain);
+    const onlyReceipt = uncertain && page.knownAttemptCount === 1 && native.length === 0
+      ? page.items[0] : undefined;
     entry.root.hidden =
       !uncertain && !unavailable && page.state === "completed" &&
       succeeded + unsuccessful + unresolved === 0 &&
       !entry.root.contains(document.activeElement);
     entry.summary.hidden = entry.root.hidden;
-    entry.summary.dataset.attention = String(uncertain || unavailable || unsuccessful > 0 || unresolved > 0);
-    entry.summary.textContent = uncertain
-      ? "Tools · outcome uncertain"
-      : unavailable
-        ? "Tools · inspection unavailable"
-        : counts
-          ? `${label} · ${counts}`
-          : "Tools";
-    entry.status.textContent = uncertain
-      ? "The Run outcome is uncertain. An unresolved attempt has no settled receipt and is not counted as succeeded or unsuccessful. Inspect the Run before taking further action."
-      : unavailable
-        ? "Core could not verify this Run’s current state. Its last verified tool activity is shown below."
-        : page.completedWithToolLimitations
+    entry.summary.dataset.attention = String(unavailable || unsuccessful > 0 || unresolved > 0 || (uncertain && !counts));
+    if (unavailable) {
+      entry.summary.textContent = "Tools · inspection unavailable";
+      entry.status.textContent = "Core could not verify this Run’s current state. Its last verified tool activity is shown below.";
+    } else {
+      entry.summary.textContent = onlyReceipt ? receiptLabel(onlyReceipt)
+        : counts ? `${label} · ${counts}` : uncertain ? "Tools · outcome uncertain" : "Tools";
+      if (uncertain) {
+        entry.status.textContent = succeeded + unsuccessful > 0
+          ? "These are the tool results Branespace could confirm."
+          : "No tool result has been confirmed for this turn.";
+      } else {
+        entry.status.textContent = page.completedWithToolLimitations
           ? "The response completed with tool limitations. Review the unsuccessful attempts below."
-          : counts
-            ? `${counts}.`
-            : "No tool activity has been recorded yet.";
+          : counts ? `${counts}.` : "No tool activity has been recorded yet.";
+      }
+    }
     entry.list.replaceChildren(
-      ...native.map(nativeActivityRow), ...page.items.map(receiptRow),
+      ...native.map(item => nativeActivityRow(item, uncertain)), ...page.items.map(receiptRow),
     );
     entry.first.hidden = entry.after === 0;
     entry.more.hidden = page.nextAfterSequence === null;
@@ -295,27 +318,32 @@ const NATIVE_LABELS = {
   computer_artifact_acquisition: "File access",
 } as const;
 
-function activityCounts(counts: Omit<NativeToolActivity, "kind">, kind?: NativeToolActivity["kind"]): string {
+function activityCounts(counts: Omit<NativeToolActivity, "kind">, kind: NativeToolActivity["kind"] | undefined,
+  uncertain: boolean): string {
   return [
     counts.succeeded ? `${counts.succeeded} ${kind === "computer_execution" ? "completed" : "succeeded"}` : "",
     counts.unsuccessful ? `${counts.unsuccessful} unsuccessful` : "",
-    counts.unresolved ? `${counts.unresolved} awaiting confirmation` : "",
+    counts.unresolved ? `${counts.unresolved} ${uncertain ? "unconfirmed" : "awaiting confirmation"}` : "",
   ].filter(Boolean).join(" · ");
 }
 
-function nativeActivityRow(activity: NativeToolActivity): HTMLLIElement {
+function nativeActivityRow(activity: NativeToolActivity, uncertain: boolean): HTMLLIElement {
   const row = document.createElement("li");
   const heading = document.createElement("strong");
-  heading.textContent = `${NATIVE_LABELS[activity.kind]} · ${activityCounts(activity, activity.kind)}`;
+  heading.textContent = `${NATIVE_LABELS[activity.kind]} · ${activityCounts(activity, activity.kind, uncertain)}`;
   row.append(heading);
   return row;
+}
+
+function receiptLabel(receipt: FunctionToolReceipt): string {
+  return `${receipt.displayName} · ${receipt.settlement === "succeeded" ? "succeeded" : "unsuccessful"}`;
 }
 
 function receiptRow(receipt: FunctionToolReceipt): HTMLLIElement {
   const row = document.createElement("li");
   row.dataset.settlement = receipt.settlement;
   const heading = document.createElement("strong");
-  heading.textContent = `${receipt.displayName} · ${receipt.settlement === "succeeded" ? "succeeded" : "unsuccessful"}`;
+  heading.textContent = receiptLabel(receipt);
   const details = document.createElement("p");
   details.textContent = `${receipt.effectCertainty === "no_effect" ? "No effect" : "Effect confirmed"} · ${receipt.stage}${receipt.reasonCode ? ` · ${receipt.reasonCode}` : ""}`;
   const next = document.createElement("p");

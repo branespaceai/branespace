@@ -414,6 +414,61 @@ describe("Shell application surface composition", () => {
     expect(operations.requestOperationalRecovery).not.toHaveBeenCalled();
   });
 
+  test("clears the System menu warning when the last issue is dismissed and shows it on a new revision", async () => {
+    const observedAt = "2026-11-24T12:00:00Z";
+    const issue = {
+      id: "issue-one", revision: 1, status: "unresolved" as const, pluginId: "example.relevance",
+      operation: "lookup", scopeLabel: "Related items", title: "Lookup unavailable", detail: "The lookup failed.",
+      firstObservedAt: observedAt, lastObservedAt: observedAt, actions: [], pendingRecovery: null,
+    };
+    const secondIssue = { ...issue, id: "issue-two", title: "Index unavailable" };
+    const page = {
+      mode: "alternate", unresolvedCount: 2, observedAt, nextCursor: null,
+      projection: { historyId: "a".repeat(64), revision: 2 },
+      failures: [issue, secondIssue],
+    } satisfies OperationalStatusSnapshot;
+    const read = vi.fn<OperationalFailureOperations["readOperationalStatus"]>().mockResolvedValue(page);
+    const host = document.createElement("div");
+    document.body.append(host);
+    activeDisposers.push(render(() => ProductSurfaceHost({ ...emptyOperations, operationalFailures: {
+      readOperationalStatus: read, acknowledgeReportingGap: vi.fn(),
+      readOperationalFailureHistory: vi.fn(), requestOperationalRecovery: vi.fn(),
+    } }), host));
+
+    const trigger = button(host, "Open System menu");
+    const badge = () => trigger.querySelector(".system-menu__issue-count");
+    const icon = () => menuItem("Operational status").querySelector(".system-menu__status-icon");
+    await waitFor(() => badge()?.textContent === "2");
+    openSystemMenu(host);
+    selectMenuItem("Operational status");
+    await waitFor(() => document.querySelector("[data-operational-failure]") !== null);
+    button(document.body, "Dismiss warning: Lookup unavailable").click();
+    expect(badge()?.textContent).toBe("1");
+    button(document.body, "Dismiss warning: Index unavailable").click();
+    expect(badge()).toBeNull();
+    button(document.body, "Continue").click();
+    await waitFor(() => document.querySelector(".system-agenda-dialog-layer") === null);
+    openSystemMenu(host);
+    expect(icon()).toBeNull();
+    expect(menuItem("Operational status").getAttribute("aria-label")).toBe("Operational status: All warnings dismissed");
+    expect(captured.systemProps?.operationalIssueCount).toBe(2);
+
+    read.mockResolvedValue({ ...page, mode: "incomplete", reportingCoverage: {
+      gapId: "b".repeat(64), historyDigest: "c".repeat(64), acknowledged: false, acknowledgedAt: null,
+      acknowledgementEventId: null, stage: "unknown", reportDigest: null,
+      diagnostics: ["unavailable", "unavailable", "unavailable"],
+    } });
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => icon()?.getAttribute("data-tone") === "warning");
+    expect(badge()).toBeNull();
+
+    read.mockResolvedValue({ ...page, projection: { ...page.projection, revision: 3 },
+      failures: [{ ...issue, revision: 2 }, secondIssue] });
+    window.dispatchEvent(new Event("focus"));
+    await waitFor(() => badge()?.textContent === "1");
+    expect(icon()?.getAttribute("data-tone")).toBe("danger");
+  });
+
   test("opens operational status from Health and restores focus after closing it", async () => {
     const operations: OperationalFailureOperations = {
       acknowledgeReportingGap: vi.fn(), readOperationalStatus: vi.fn().mockResolvedValue({ mode: "normal", unresolvedCount: 0,

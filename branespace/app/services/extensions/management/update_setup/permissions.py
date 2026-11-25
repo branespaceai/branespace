@@ -9,13 +9,17 @@ from threading import Lock
 from time import monotonic
 from uuid import uuid4
 
+from branespace.app.services.agents.routing_profiles.renewal import require_reviewed_router
+from branespace.app.services.agents.tools.authority.grants import read_current_grant_set
+from branespace.kernel.domain.agents.presets.composition_presets import new_preset_revision
+
 from .permission_contracts import (
     UpdatePermissionConflict,
     UpdatePermissionUnavailable,
     public_requirements,
     read_states,
 )
-from .permission_profiles import ProfilePermissions
+from .permission_profiles import ProfilePermissions, reviewed_destination_replacements
 from .permission_relevance import RelevancePermissions
 
 _PROFILE_KINDS = frozenset({"basic_profile", "agent_profile", "routing_profile"})
@@ -31,6 +35,7 @@ class _Review:
     deadline: float
     entries: dict
     initial_states: dict
+    include_routing_updates: bool
     produced_states: dict = field(default_factory=dict)
     completed: set = field(default_factory=set)
     used_keys: set = field(default_factory=set)
@@ -56,7 +61,7 @@ class UpdateSetupPermissions:
             return self.relevance
         return None
 
-    def review(self, *, surface, context):
+    def review(self, *, surface, context, include_routing_updates=False):
         self.require_surface(**surface, mutation=False)
         snapshot = self.inspection.inspect(**surface, **context)
         entries, rows, states = {}, [], {}
@@ -65,7 +70,11 @@ class UpdateSetupPermissions:
             owner, observation = self._owner(item), None
             state = "ready" if item.state == "ready" else "needs_attention"
             reason = next(iter(item.reason_codes), None)
-            if owner is not None and item.state in {"ready", "permissions"}:
+            if owner is not None and (
+                item.state in {"ready", "permissions"}
+                or include_routing_updates
+                and self.profiles.can_renew_router(item)
+            ):
                 try:
                     observation = owner.observe(item, context, surface)
                     if not observation.states:
@@ -82,12 +91,12 @@ class UpdateSetupPermissions:
                         )
                         else "eligible"
                     )
-                    reason = None
+                    reason = "routing_profile_renewal" if observation.renewal_revision else None
                 except UpdatePermissionConflict:
                     raise
                 except Exception:
                     observation, state, reason = None, "needs_attention", "review_required"
-            entries[key] = (item, observation)
+            entries[key] = (item, observation, reason)
             rows.append(
                 dict(
                     owner_key=key,
@@ -97,6 +106,17 @@ class UpdateSetupPermissions:
                     reason_code=reason,
                     target=asdict(item.target),
                     requirements=[] if observation is None else public_requirements(observation),
+                    routing_destinations=[
+                        dict(
+                            family=row.candidate.family,
+                            profile_id=row.candidate.preset_id,
+                            profile_revision=row.candidate.preset_revision,
+                        )
+                        for row in observation.action[1].destinations
+                        if row.resolved is not None
+                    ]
+                    if observation is not None and item.owner_kind == "routing_profile"
+                    else [],
                 )
             )
         self.require_surface(**surface, mutation=False)
@@ -107,6 +127,7 @@ class UpdateSetupPermissions:
             self.clock() + _REVIEW_LIFETIME_SECONDS,
             entries,
             states,
+            include_routing_updates,
         )
         with self.lock:
             self.reviews = {
@@ -119,7 +140,7 @@ class UpdateSetupPermissions:
             review_id=review.identity, expires_in_seconds=_REVIEW_LIFETIME_SECONDS, entries=rows
         )
 
-    def authorize(self, *, surface, review_id, owner_key, idempotency_key):
+    def authorize(self, *, surface, review_id, owner_key, idempotency_key, renewed_destinations=()):
         # The entire local command is serialized; no concurrent consent continuation.
         if not self.lock.acquire(blocking=False):
             raise UpdatePermissionConflict("permission_review_busy")
@@ -140,16 +161,36 @@ class UpdateSetupPermissions:
                 or idempotency_key in review.used_keys
             ):
                 raise UpdatePermissionConflict("permission_review_expired_or_changed")
-            item, before = review.entries[owner_key]
+            item, before, _ = review.entries[owner_key]
             owner = self._owner(item)
             if owner is None or before is None:
                 raise UpdatePermissionConflict("permission_owner_needs_attention")
             review.used_keys.add(idempotency_key)
-            current = owner.observe(item, review.context, surface, actionable=True)
-            if current.commitment != before.commitment:
-                raise UpdatePermissionConflict("permission_owner_changed")
+            revision = before.renewal_revision
+            replacements = {}
+            if renewed_destinations:
+                if item.owner_kind != "routing_profile" or not review.include_routing_updates:
+                    raise UpdatePermissionConflict("permission_owner_changed")
+                replacements = reviewed_destination_replacements(
+                    review.entries, renewed_destinations, review.context
+                )
+                revision = revision or new_preset_revision()
+            renewal = {"renewal_revision": revision} if revision else {}
+            current = owner.observe(item, review.context, surface, actionable=True, **renewal)
             expected = dict(review.initial_states)
             expected.update(review.produced_states)
+            superseded = {}
+            if replacements:
+                require_reviewed_router(before.action[1], current.action[1], replacements)
+                superseded = {
+                    grant: expected[grant] for grant in before.states if grant not in current.states
+                }
+                # Only new revision-bound scopes can differ. A pre-existing grant or
+                # revocation for one of those scopes requires a fresh review.
+                for grant in current.states:
+                    expected.setdefault(grant, (None, None))
+            elif current.commitment != before.commitment:
+                raise UpdatePermissionConflict("permission_owner_changed")
             actual = read_states(self.inspection.storage_provider, expected)
             if actual != expected or any(
                 actual.get(grant) != value for grant, value in current.states.items()
@@ -169,6 +210,10 @@ class UpdateSetupPermissions:
                 self.require_surface(**surface, mutation=True, _storage_session=storage_session)
                 if review.stopped or self.clock() >= review.deadline:
                     raise UpdatePermissionConflict("permission_review_expired_or_changed")
+                if superseded and read_current_grant_set(
+                    storage_session.scoped_permissions, superseded
+                ) != tuple(superseded.values()):
+                    raise UpdatePermissionConflict("permission_grants_changed")
 
             committed = owner.authorize(
                 current, idempotency_key, surface, require_review_current=require_review_current

@@ -73,6 +73,7 @@ _SOURCES = (
     "agents/0051_recovery_owner_lookup",
     "context/0052_generation_evidence_lookup",
     "agents/0053_routing_request_lookup",
+    "relevance/0054_message_embedding_spaces",
 )
 
 

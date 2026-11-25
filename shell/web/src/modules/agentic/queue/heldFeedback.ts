@@ -15,6 +15,8 @@ export function heldFeedback(item: PendingInput): { label: string; explanation: 
       explanation: "The selected destination profile’s tool list could not be prepared or verified. No chat request was sent to that profile. Check the connection’s status and Tools setup in Settings → Profiles." };
     case "routing_catalog_preparation_expired": return { label: "Tool check timed out",
       explanation: "The selected destination profile’s tool check exceeded its time limit. No chat request was sent to that profile. Check the connection’s status and Tools setup in Settings → Profiles." };
+    case "routing_catalog_outcome_unknown": return { label: "Tool refresh unconfirmed",
+      explanation: "Your message stopped before reaching the selected profile. To check whether the tool list refreshed, open the connection’s Sign-in and tools tab." };
     case "routing_target_authorization_required": return { label: "Profile permission needed",
       explanation: "The selected destination profile needs permission for this message’s model, conversation context or tools. No chat request was sent to that profile. Review that destination’s permissions in Settings → Profiles." };
     case "routing_target_authorization_unavailable": return { label: "Permission check unavailable",

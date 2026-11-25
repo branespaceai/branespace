@@ -72,7 +72,7 @@ class SequentialComputerRuntimeObservationTests(unittest.TestCase):
             provider = harness.resource._storage_provider
             acquire = provider.phase_session
             catalog = harness.mounted.computer_resources
-            prepare = type(catalog).prepare_resource
+            prepare = type(catalog).inspect_bound_resource
             phases, active, callbacks = [], [], []
 
             @contextmanager
@@ -91,7 +91,7 @@ class SequentialComputerRuntimeObservationTests(unittest.TestCase):
 
             with (
                 patch.object(type(provider), "phase_session", phase_session),
-                patch.object(type(catalog), "prepare_resource", prepare_resource),
+                patch.object(type(catalog), "inspect_bound_resource", prepare_resource),
                 patch.object(type(provider), "session",
                              side_effect=AssertionError("Preparation opened a raw session")),
             ):
@@ -116,7 +116,7 @@ class SequentialComputerRuntimeObservationTests(unittest.TestCase):
 
             with (
                 patch.object(type(provider), "phase_session", failed_cleanup),
-                patch.object(type(harness.mounted.computer_resources), "prepare_resource") as resolve,
+                patch.object(type(harness.mounted.computer_resources), "inspect_bound_resource") as resolve,
             ):
                 self.assertIs(
                     harness.proof._inspect_mounted_resource(enforce_shared_quarantine=True),

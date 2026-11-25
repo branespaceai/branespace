@@ -195,7 +195,8 @@ def _prepare_function_tool_turn(
                     rows = session.function_tool_turns.by_id(claimed.turn_id)
                     if rows is None or require_function_tool_turn(rows) != claimed:
                         raise ValueError("function_tool_turn_changed")
-                with observations.stage(read_cancellation=require_cancellation) as stage:
+                with observations.stage(read_cancellation=require_cancellation,
+                                        host_only=web_roles._surface.remote is None) as stage:
                     stage.roles(web_roles)
         with profile.mounted_runtime.open_operation_scope() as operation:
             return operation._run_while_active(

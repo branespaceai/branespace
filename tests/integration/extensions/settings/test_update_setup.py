@@ -827,12 +827,14 @@ class UpdateSetupInspectionTests(unittest.TestCase):
                 actor_id="fixture",
             )
         with patch.object(
-            UpdateSetupInspection, "_basic", side_effect=AssertionError("unrelated current profile")
+            UpdateSetupInspection, "_basic", return_value=("permissions", "permissions_required")
         ) as basic:
             snapshot = self.inspect(updated_plugin_ids=(MODEL,))
-        basic.assert_not_called()
-        self.assertEqual({row.owner_id for row in snapshot.items}, {router.profile_id})
-        self.assertEqual(snapshot.items[0].state, "profile_review")
+        basic.assert_called_once()
+        rows = {row.owner_id: row for row in snapshot.items}
+        self.assertEqual(set(rows), {target.preset_id, router.profile_id})
+        self.assertEqual(rows[router.profile_id].state, "profile_review")
+        self.assertEqual(rows[target.preset_id].state, "permissions")
         self.assertFalse(snapshot.complete)
 
     def test_basic_permission_result_includes_history_and_cannot_claim_readiness_on_failure(self):

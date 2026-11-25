@@ -116,8 +116,14 @@ review/allow/completion step and one primary next action. Keep exact destination
 risks, Run limits and consent disclosures visible; use standard disclosures for
 existing grants, remembered approvals and profile metadata. An uncertain change
 keeps its warning and explicit review action visible and never shows completion.
+When a profile’s enabled provider has a newer local release and its runtime
+is unavailable, show the installed and available versions and open that plugin’s
+update from the profile. Resume access checks when the provider becomes available.
 In Basic Inference and native Agent profile details, **Text and selected files**
-reviews both ordinary text messages and messages with selected files. Show each
+reviews both ordinary text messages and messages with selected files. Preselect
+it when the destination model reports image input support. Use **Text** when
+support is absent or unknown. Keep the operator's choice while they review
+that profile revision, and honor any scope required by the calling review. Show each
 conversation permission separately; one explicit Allow action checks and grants
 the missing scopes, confirming each outcome before continuing. An existing
 file-message permission alone never appears to cover ordinary text. Review and
@@ -240,10 +246,12 @@ and visible; retain rows during refresh, reject stale responses, and distinguish
 unavailable or stale information from an empty result. Notification counts do
 not contribute to the operational-failure badge or change Normal/Alternate law.
 
-Operational status belongs in System. Show a green check for a complete healthy
-status and a red error indication for reported issues. The count badge inside
-the System button counts undismissed issues needing attention. Dismissal removes
-that issue from the badge and default list; dismissing all removes the badge.
+Operational status belongs in System. The System button counts undismissed
+issues. Its Operational status item shows a red icon while any need attention.
+Dismissal hides the issue from the default list. Dismissing the last warning
+clears the count and the red icon. A confirmed healthy status shows a green
+check. An unavailable status, or an incomplete report with no issues needing
+attention, shows an amber warning.
 Remember exact dismissed revisions in this browser for the connected Core
 history, including after reload. Show dismissed keeps them inspectable and
 restorable. New or updated issues need attention again. The dialog distinguishes
@@ -388,6 +396,13 @@ open the connection editor.
 For a tool profile, show the saved tool and model selections, any catalog read
 through existing connection access, and the fixed request and cost of any
 compatibility check. Opening or refreshing the dialog only reads local state.
+Give each affected routing profile its own checkbox. Show its saved destinations
+by name and model, including the fallback. The same approval can save a router
+with the versions selected in this review and allow its listed routing and
+context permissions. Apply selected destination updates first. Preserve the
+router's destination order, descriptions and fallback. A missing destination
+needs a choice in the routing editor. Destination permissions have their own
+review items.
 Keep actual configuration choices and provider sign-in actionable from their rows.
 A repair that reveals new access opens a fresh review in the same dialog.
 Show its exact scope for approval and preserve the user’s deselections.

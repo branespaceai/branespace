@@ -9,7 +9,7 @@ from branespace.app.services.governance.local_access.web_shell_presenter import 
 )
 from branespace.kernel.domain.agents.scheduling.records import ScheduleConflict
 
-from ..agent_sessions.function_tools import AppFunctionToolWebEndpoint
+from ..agent_sessions.function_tools import AppFunctionToolWebEndpoint, submit_claimed_tool_turn
 from ..agent_sessions.routing import AppRoutingSessionEndpoint
 
 
@@ -94,7 +94,8 @@ class ScheduledExecution:
         if self.routing is not None:
             self.routing.submit(**common, **body, **self._surface)
         elif self.definition["family"] == "function_tools":
-            self._accept(self.tools.submit(**common, **body, **self._surface))
+            self._accept(submit_claimed_tool_turn(
+                self.tools, self.scheduler._submission_shutdown, **common, **body, **self._surface))
         else:
             body.setdefault("model_id", None)
             self._accept(

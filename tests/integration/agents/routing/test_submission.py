@@ -722,6 +722,40 @@ class RoutingSubmissionTests(unittest.TestCase):
         dispatch.assert_not_called()
         self.assertEqual(self.service.get_session(session_id=self.session).turns, ())
 
+    def test_catalog_snapshot_can_finish_while_another_route_holds_the_owner_lock(self):
+        from time import monotonic_ns
+
+        from branespace.app.services.agents.routing.storage import PrivateRoutingAttempts
+        from branespace.app.services.agents.routing_profiles.candidates import (
+            resolve_routing_candidates,
+        )
+
+        with self.service._execution.provider.session(readonly=True) as session, session.read_snapshot():
+            selected, = resolve_routing_candidates((self.candidate,), session=session)
+        record = SimpleNamespace(
+            attempt_id="guarded-attempt", state="dispatching", cancellation_requested=False,
+            selected_target=self.candidate, router_profile_id=self.profile.profile_id,
+            router_profile_revision=self.profile.revision,
+        )
+        started = Event()
+
+        def refresh(_catalog, *, read_stage, **_):
+            started.set()
+            with read_stage() as session:
+                session.require_coherent_read()
+                self.assertIs(presenter.call_args.kwargs["_storage_session"], session)
+
+        with (ThreadPoolExecutor(1) as pool, patch.object(PrivateRoutingAttempts, "get", return_value=record),
+              patch.object(self.tools, "require_surface", wraps=self.tools.require_surface) as presenter,
+              patch(_OWNER + ".refresh_routed_catalogs", side_effect=refresh), self.owner._lock):
+            # A committing writer can hold the owner lock while it waits for
+            # another conversation's read snapshot to close.
+            read = pool.submit(self.owner._prepare_catalogs, record, self.profile, self.candidate,
+                               selected, self.surface, Event(), monotonic_ns() + 10_000_000_000)
+            self.assertTrue(started.wait(2))
+            read.result(timeout=2)
+            presenter.assert_called_once()
+
     def test_target_preflight_rechecks_cancel_deadline_presenter_and_exact_profile(self):
         from branespace.app.services.agents.routing.catalog_readiness import (
             RoutingCatalogPreflightFailed,
@@ -743,7 +777,7 @@ class RoutingSubmissionTests(unittest.TestCase):
             router_profile_id=self.profile.profile_id,
             router_profile_revision=self.profile.revision,
         )
-        for mutation in ("cancel", "deadline", "presenter", "profile"):
+        for mutation in ("cancel", "deadline", "deadline_at_exit", "presenter", "profile"):
             with self.subTest(mutation=mutation):
                 cancellation = Event()
                 clock = [1]
@@ -752,16 +786,20 @@ class RoutingSubmissionTests(unittest.TestCase):
                     _catalog,
                     *,
                     require_current,
+                    deadline_ns,
                     mutation=mutation,
                     cancellation=cancellation,
                     clock=clock,
                     **_,
                 ):
+                    self.assertEqual(deadline_ns, 10)
                     require_current()
                     if mutation == "cancel":
                         cancellation.set()
-                    elif mutation == "deadline":
-                        clock[0] = 10
+                    elif mutation in {"deadline", "deadline_at_exit"}:
+                        clock[0] = deadline_ns
+                        if mutation == "deadline_at_exit":
+                            return
                     elif mutation == "presenter":
                         surface_check.side_effect = RuntimeError("revoked presenter")
                     else:
@@ -798,6 +836,7 @@ class RoutingSubmissionTests(unittest.TestCase):
                         {
                             "cancel": "routing_catalog_cancelled",
                             "deadline": "routing_catalog_preparation_expired",
+                            "deadline_at_exit": "routing_catalog_preparation_expired",
                             "profile": "routing_catalog_tools_changed",
                         }[mutation],
                     )

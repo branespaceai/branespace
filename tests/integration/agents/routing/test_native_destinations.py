@@ -9,7 +9,10 @@ from fastapi.testclient import TestClient
 
 from branespace.app.services.agents.composition_presets import create_agent_run_composition_preset
 from branespace.app.services.agents.routing.invocation import RoutingInvocationResult
-from branespace.app.services.agents.routing_profiles.candidates import resolve_routing_candidates
+from branespace.app.services.agents.routing_profiles.candidates import (
+    resolve_routing_candidates,
+    review_routing_candidate,
+)
 from branespace.app.services.agents.routing_profiles.errors import RoutingProfileConflict
 from branespace.app.services.agents.routing_profiles.service import RoutingProfiles
 from branespace.app.services.agents.runs.core.model_authority import (
@@ -288,9 +291,13 @@ class NativeRoutingDestinationTests(unittest.TestCase):
         with (
             self.f.service._execution.provider.session(readonly=True) as session,
             session.read_snapshot(),
-            self.assertRaisesRegex(RoutingProfileConflict, "companion_unavailable"),
         ):
-            resolve_routing_candidates((self.candidate,), session=session)
+            review = review_routing_candidate(self.candidate, session=session)
+            self.assertEqual(review.display_name, self.target.display_name)
+            self.assertEqual(review.reason, "routing_destination_companion_unavailable")
+            self.assertIsNone(review.resolved)
+            with self.assertRaisesRegex(RoutingProfileConflict, "companion_unavailable"):
+                resolve_routing_candidates((self.candidate,), session=session)
 
     def test_native_family_choices_and_canonical_resolution_do_not_confuse_function_tools(self):
         profiles = RoutingProfiles(
@@ -310,13 +317,24 @@ class NativeRoutingDestinationTests(unittest.TestCase):
                 "ai.example.agent.default",
                 resolved.conversation_companion.document.agent_provider_id,
             )
-            for invalid in (
-                replace(self.candidate, preset_revision="rev_" + "f" * 32),
-                replace(
-                    self.candidate,
-                    family="agent.run.composition_preset.sequential_function_tools_trusted_host.v1",
+            wrong_revision = replace(self.candidate, preset_revision="rev_" + "f" * 32)
+            wrong_family = replace(
+                self.candidate,
+                family="agent.run.composition_preset.sequential_function_tools_trusted_host.v1",
+            )
+            for invalid, name, reason in (
+                (wrong_revision, self.target.display_name, "routing_destination_revision_changed"),
+                (wrong_family, None, "routing_destination_unavailable"),
+                (
+                    replace(self.candidate, preset_id="preset_" + "f" * 32),
+                    None,
+                    "routing_destination_unavailable",
                 ),
             ):
+                review = review_routing_candidate(invalid, session=session)
+                self.assertEqual(
+                    (review.display_name, review.reason, review.resolved), (name, reason, None)
+                )
                 with self.assertRaises(RoutingProfileConflict):
                     resolve_routing_candidates((invalid,), session=session)
         with self.assertRaises(ValueError):

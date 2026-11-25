@@ -7,7 +7,7 @@ import type {
   FunctionToolDecisionState,
   FunctionToolRetirementState,
 } from "../../../contracts/functionTools/functionToolRuns";
-import { ApprovalObservation } from "./approvalObservation";
+import { ApprovalObservation, approvalDecisionSignal } from "./approvalObservation";
 import { ComputerArtifactApprovalControls } from "./computerArtifactApproval";
 import { createComponent } from "solid-js";
 import { render } from "solid-js/web";
@@ -442,7 +442,7 @@ export class FunctionToolRunControls {
         reviewId: review.value.reviewId,
         decision,
         ...(rememberScope === undefined ? {} : { rememberScope }),
-        signal: boundedSignal(signal, 40_000),
+        signal: approvalDecisionSignal(signal),
       });
     } catch {
       outcome = "outcome_unknown";

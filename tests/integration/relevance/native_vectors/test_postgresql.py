@@ -3,6 +3,7 @@
 import os
 import unittest
 from dataclasses import replace
+from types import SimpleNamespace
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -10,6 +11,9 @@ from psycopg import sql
 
 from branespace.data_layer.postgresql.database.connection import open_connection
 from branespace.data_layer.postgresql.database.schema import _custody_lock, _initialization_lock
+from branespace.data_layer.postgresql.governance.identity.current import (
+    current_identity_query_parts,
+)
 from branespace.data_layer.postgresql.models import native_vector_provisioning as provisioning
 from branespace.data_layer.postgresql.models.native_vector_catalog import inspect_layout
 from branespace.data_layer.postgresql.models.native_vector_layout import (
@@ -19,7 +23,11 @@ from branespace.data_layer.postgresql.models.native_vector_layout import (
     object_lock_key,
 )
 from branespace.data_layer.postgresql.models.native_vector_publication import binding
+from branespace.data_layer.postgresql.relevance.projection_records import (
+    current_operation_query_parts,
+)
 from branespace.data_layer.postgresql.runtime.privileges import require_runtime_privileges
+from branespace.data_layer.transactions.query_parts import statement
 from branespace.kernel.domain.relevance.host_projection_jobs import (
     RelevanceHostProjectionBaseGeneration,
 )
@@ -97,6 +105,23 @@ class PostgreSQLNativeVectorTests(NativePostgreSQLVectorFixture, unittest.TestCa
                 with self.assertRaises(self.native_error) as error:
                     connection.execute(statement)
                 self.assertEqual("42501", error.exception.sqlstate)
+
+    def test_planning_keys_can_lead_identity_rows_after_snapshot_admission(self):
+        request, _, _ = self.prepared_request()
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            record = session.relevance_projections.get(request.job_id)
+            selector = SimpleNamespace(record=record, grant=None, mode="planning")
+            query, params = statement(
+                (current_operation_query_parts(selector), current_identity_query_parts()),
+                dialect="postgresql",
+                maximum_rows=64,
+            )
+            rows = session._connection.execute(query, params).fetchall()
+        self.assertEqual(
+            [(row["record_key"], row["record_position"]) for row in rows
+             if row["record_role"] == "operation_durable"],
+            [(request.job_id, None)],
+        )
 
     def test_offline_grant_refresh_preserves_native_custody_and_unfinished_layout(self):
         from branespace.data_layer.postgresql.runtime.personal import (

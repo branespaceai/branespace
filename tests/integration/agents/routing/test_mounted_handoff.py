@@ -274,6 +274,8 @@ class MountedRoutingHandoffTests(MountedRoutingHandoffContract, unittest.TestCas
 
         with (
             patch.object(route_storage, "personal_turn_session", held_snapshot),
+            patch.object(type(binding), "require_session_current", autospec=True,
+                         side_effect=type(binding).require_session_current) as check_binding,
             patch.object(
                 binding.publication._state.reader,
                 "read",
@@ -291,6 +293,7 @@ class MountedRoutingHandoffTests(MountedRoutingHandoffContract, unittest.TestCas
             self.assertEqual(source.messages, ())
             self.assertIsNotNone(source.context_owner)
             self.assertIsNone(alias)
+            check_binding.assert_called_once()
 
 
 @unittest.skipUnless(

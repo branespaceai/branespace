@@ -427,16 +427,41 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
         identity: ComputerResourcePreparationIdentity,
         durable_quarantined_physical_resource_lock_ids: Iterable[str],
     ) -> PreparedComputerResource:
+        return self._prepare_exact_resource(
+            resource_reference, identity, durable_quarantined_physical_resource_lock_ids,
+            inspection_only=False,
+        )
+
+    def inspect_bound_resource(
+        self,
+        *,
+        resource_reference: str,
+        identity: ComputerResourcePreparationIdentity,
+        durable_quarantined_physical_resource_lock_ids: Iterable[str],
+    ) -> PreparedComputerResource:
+        """Check the bound resource without acquiring or superseding an operation."""
+        return self._prepare_exact_resource(
+            resource_reference, identity, durable_quarantined_physical_resource_lock_ids,
+            inspection_only=True,
+        )
+
+    def _prepare_exact_resource(
+        self,
+        resource_reference: str,
+        identity: ComputerResourcePreparationIdentity,
+        quarantine: Iterable[str],
+        *,
+        inspection_only: bool,
+    ) -> PreparedComputerResource:
         exact_resource_reference = _resource_reference(resource_reference)
         exact_identity = _preparation_identity(identity)
-        durable_quarantine_ids = _quarantine_snapshot(
-            durable_quarantined_physical_resource_lock_ids
-        )
+        durable_quarantine_ids = _quarantine_snapshot(quarantine)
         return self._run_in_operation_scope(
             lambda: self._prepare_resource(
                 resource_reference=exact_resource_reference,
                 identity=exact_identity,
                 durable_quarantine_ids=durable_quarantine_ids,
+                inspection_only=inspection_only,
             )
         )
 
@@ -663,6 +688,7 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
         resource_reference: str,
         identity: ComputerResourcePreparationIdentity,
         durable_quarantine_ids: frozenset[str],
+        inspection_only: bool,
     ) -> PreparedComputerResource:
         with self._lock:
             self._ensure_running_locked()
@@ -710,9 +736,10 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
                 declaration=declaration,
                 identity=identity,
                 proxy=proxy,
-                purpose="operation",
+                purpose="inspection" if inspection_only else "operation",
             )
-            self._replace_preparation_locked(preparation)
+            if not inspection_only:
+                self._replace_preparation_locked(preparation)
             return preparation
 
     def _prepare_resource_for_challenge(
@@ -803,7 +830,7 @@ class MountedComputerResourceCatalog(_ComputerMountCatalogState):
                     object.__setattr__(preparation, "_state", "invalidated")
                     self._preparations.pop(id(preparation), None)
                     return
-                if state in {"consumed", "invalidated"} and current is None:
+                if state in {"consumed", "invalidated", "observed"} and current is None:
                     return
                 raise ValueError
         except Exception:

@@ -35,6 +35,7 @@
 }
 
 .agentic-visually-hidden,
+.agentic-attachment-status[data-visible="false"],
 .agentic-attachment-input {
   position: absolute;
   width: 1px;

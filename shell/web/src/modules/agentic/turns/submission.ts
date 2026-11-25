@@ -147,12 +147,12 @@ export class TurnSubmissionController {
     const pending = this.#pendingSubmission;
     renderNotice(elements.result,
       this.#submissionAcceptanceConfirmed
-        ? "Core accepted the message. Reconnecting to its durable conversation…"
+        ? "Your message was received. Loading it in this chat…"
         : pending?.knownPending
-          ? "Waiting for confirmation…"
-          : pending === undefined
-            ? "The acceptance response was uncertain and no new turn is yet visible. Branespace will not resubmit automatically."
-            : "The acceptance response was uncertain. Checking the original request; it will not be sent again automatically.",
+          ? "Waiting for Branespace to confirm it received your message."
+          : pending?.recoveryUnavailable
+            ? "Branespace can’t confirm delivery yet. Your request may already be running. This chat will check again."
+            : "Checking whether your message was received. Your request may already be running. You don’t need to send it again.",
       this.#submissionAcceptanceConfirmed || pending?.knownPending ? "working" : "warning",
     );
   }
@@ -248,7 +248,7 @@ export class TurnSubmissionController {
       checking.finish();
       if (this.#controlsCheck === checking) this.#controlsCheck = undefined;
       if (this.options.getElements()) {
-        setRunActionLabel(this.options.getElements()!.run, this.#uncertainLock ? "Locked pending reconciliation" : "Send");
+        setRunActionLabel(this.options.getElements()!.run, this.#uncertainLock ? "Checking delivery" : "Send");
         this.options.onChange();
       }
     }
@@ -448,7 +448,7 @@ export class TurnSubmissionController {
       if (this.options.getElements() !== undefined) {
         setRunActionLabel(
           this.options.getElements()!.run,
-          this.#uncertainLock ? "Locked pending reconciliation" : "Send",
+          this.#uncertainLock ? "Checking delivery" : "Send",
         );
         this.options.onChange();
       }

@@ -18,10 +18,7 @@ from branespace.app.services.governance.connections.catalog.saved_observations i
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.ports.tools.catalog_operations import CatalogObservationChanged
 
-# A submitting owner waits briefly for existing custody, then reports it as
-# unsettled. The admitted operation retains its independent network deadline.
 _SELECTED_OBSERVATIONS = selected_binding_observations
-_CATALOG_SETTLEMENT_WAIT_NS = 10_000_000_000
 
 
 class RoutingCatalogPreflightFailed(RuntimeError):
@@ -56,10 +53,27 @@ def _fresh(observations):
     )
 
 
-def _latest(catalog, source, connection, require_current):
+def _poll_interval(deadline_ns, operation_deadline_epoch_ms=None):
+    remaining = deadline_ns - time.monotonic_ns()
+    if operation_deadline_epoch_ms is not None:
+        remaining = min(remaining, operation_deadline_epoch_ms * 1_000_000 - time.time_ns())
+    if remaining <= 0:
+        raise RoutingCatalogPreflightFailed("outcome_unknown")
+    return min(0.25, remaining / 1_000_000_000)
+
+
+def _wait_for_owner(busy, deadline_ns, require_current):
+    # A peer can already be renewing credentials before it reserves the catalog.
+    # Observe its exit within this route's original budget, then re-read the journal.
+    while True:
+        require_current()
+        if busy.wait_for_owner(_poll_interval(deadline_ns)):
+            return
+
+
+def _latest(catalog, source, connection, require_current, deadline_ns):
     # Another submission can already own this refresh. Observe its settlement;
     # never turn pending custody into permission for a second discovery.
-    cutoff = time.monotonic_ns() + _CATALOG_SETTLEMENT_WAIT_NS
     latest = catalog.inspect_latest(source_id=source, connection_id=connection)
     while (
         latest is not None
@@ -67,10 +81,7 @@ def _latest(catalog, source, connection, require_current):
         and latest.dispatch_status in ("not_started", "started")
     ):
         require_current()
-        remaining = cutoff - time.monotonic_ns()
-        if remaining <= 0:
-            break
-        time.sleep(min(0.25, remaining / 1_000_000_000))
+        time.sleep(_poll_interval(deadline_ns, latest.operation_deadline_epoch_ms))
         require_current()
         latest = catalog.inspect_latest(source_id=source, connection_id=connection)
     if (
@@ -114,7 +125,7 @@ def _ready_in_stage(catalog, bindings, read_stage):
     return _fresh(observations)
 
 
-def refresh_routed_catalogs(catalog, *, profile, attempt_id, require_current, read_stage=None,
+def refresh_routed_catalogs(catalog, *, profile, attempt_id, deadline_ns, require_current, read_stage=None,
                             _review_provider=None):
     """Use existing local commands once per exact target, without renewing a Run.
 
@@ -135,7 +146,8 @@ def refresh_routed_catalogs(catalog, *, profile, attempt_id, require_current, re
             raise RoutingCatalogPreflightFailed("unavailable")
         if (read_stage is not None and _original_source_pipeline(catalog)
                 and preparation_materializers_original()):
-            return _refresh_in_stages(catalog, bindings, attempt_id, require_current, read_stage, _review_provider)
+            return _refresh_in_stages(catalog, bindings, attempt_id, deadline_ns, require_current,
+                                      read_stage, _review_provider)
         if _ready_in_stage(catalog, bindings, read_stage):
             return
         require_current()
@@ -154,12 +166,11 @@ def refresh_routed_catalogs(catalog, *, profile, attempt_id, require_current, re
             key = (value["authority_scope"]["remote_source_id"], value["connection_id"])
             groups.setdefault(key, []).extend(selected)
         for source, connection in groups:
-            _latest(catalog, source, connection, require_current)
+            _latest(catalog, source, connection, require_current, deadline_ns)
         for (source, connection), selected in groups.items():
-            cutoff = time.monotonic_ns() + _CATALOG_SETTLEMENT_WAIT_NS
             while True:
                 require_current()
-                _latest(catalog, source, connection, require_current)
+                _latest(catalog, source, connection, require_current, deadline_ns)
                 # A completed overlapping refresh may have renewed or changed the
                 # evidence. Re-read exact saved lineage after waiting, not before it.
                 observed = selected_binding_observations(catalog, tuple(selected))
@@ -172,7 +183,7 @@ def refresh_routed_catalogs(catalog, *, profile, attempt_id, require_current, re
                 # before the existing command owns any OAuth/catalog effects.
                 selected_binding_observations(catalog, bindings)
                 for current_source, current_connection in groups:
-                    _latest(catalog, current_source, current_connection, require_current)
+                    _latest(catalog, current_source, current_connection, require_current, deadline_ns)
                 require_current()
                 if _fresh(selected_binding_observations(catalog, tuple(selected))):
                     break
@@ -191,17 +202,7 @@ def refresh_routed_catalogs(catalog, *, profile, attempt_id, require_current, re
                         command_origin="local.http",
                     )
                 except RemoteCatalogDiscoveryBusy as busy:
-                    # This caller was refused before any effect. Wait for the exact
-                    # owner's exit, then re-read canonical outcome and saved lineage.
-                    # Exit alone proves neither success nor permission to repeat work.
-                    while True:
-                        require_current()
-                        remaining = cutoff - time.monotonic_ns()
-                        if remaining <= 0:
-                            raise RoutingCatalogPreflightFailed("outcome_unknown") from None
-                        if busy.wait_for_owner(min(0.25, remaining / 1_000_000_000)):
-                            break
-                    require_current()
+                    _wait_for_owner(busy, deadline_ns, require_current)
                     continue
                 except RemoteCatalogDiscoveryConflict:
                     # The command owner proves these exact conflicts precede catalog
@@ -228,7 +229,7 @@ def refresh_routed_catalogs(catalog, *, profile, attempt_id, require_current, re
                     raise RoutingCatalogPreflightFailed("unavailable")
                 break
         for source, connection in groups:
-            _latest(catalog, source, connection, require_current)
+            _latest(catalog, source, connection, require_current, deadline_ns)
         if not _fresh(selected_binding_observations(catalog, bindings)):
             raise RoutingCatalogPreflightFailed("unavailable")
         require_current()
@@ -285,22 +286,19 @@ def _catalog_stage(catalog, bindings, read_stage, *, review_provider=None, refre
         return grouped, pending, (selected, publish()) if publish is not None else None
 
 
-def _refresh_in_stages(catalog, bindings, attempt_id, require_current, read_stage, review_provider):
+def _refresh_in_stages(catalog, bindings, attempt_id, deadline_ns, require_current, read_stage, review_provider):
     """One read per preparation boundary; the existing command owns every effect.
 
     A wait or a command retires all observations. Neither its success nor an
     earlier grant read can authorize the next command or target submission.
     """
-    cutoff = time.monotonic_ns() + _CATALOG_SETTLEMENT_WAIT_NS
     refreshed = set()
     while True:
         grouped, pending, reviewed = _catalog_stage(
             catalog, bindings, read_stage, review_provider=review_provider, refreshed=refreshed)
         if pending:
             for source, connection in pending:
-                _latest(catalog, source, connection, require_current)
-            if time.monotonic_ns() >= cutoff:
-                raise RoutingCatalogPreflightFailed("outcome_unknown")
+                _latest(catalog, source, connection, require_current, deadline_ns)
             continue
         expired = [key for key, observations in grouped.items() if not _fresh(observations)]
         if not expired:
@@ -330,14 +328,7 @@ def _refresh_in_stages(catalog, bindings, attempt_id, require_current, read_stag
                 command_origin="local.http",
             )
         except RemoteCatalogDiscoveryBusy as busy:
-            # Refused before effects: wait for that owner, then acquire anew.
-            while True:
-                require_current()
-                remaining = cutoff - time.monotonic_ns()
-                if remaining <= 0:
-                    raise RoutingCatalogPreflightFailed("outcome_unknown") from None
-                if busy.wait_for_owner(min(0.25, remaining / 1_000_000_000)):
-                    break
+            _wait_for_owner(busy, deadline_ns, require_current)
             continue
         except RemoteCatalogDiscoveryConflict:
             raise RoutingCatalogPreflightFailed("unavailable") from None

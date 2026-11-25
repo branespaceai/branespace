@@ -96,7 +96,9 @@ export class RoutingProfileSelection {
     elements.profileMessage.hidden = this.canSubmit;
     if (!this.canSubmit) {
       const status = document.createElement("span");
-      status.textContent = "Review routing access and destination Profiles before sending. ";
+      status.textContent = this.#review?.destinations.some(item => item.state !== "current")
+        ? "Update this router’s destination selection before sending. "
+        : "Review routing access and destination Profiles before sending. ";
       elements.profileMessage.append(status);
       if (this.options.openDetails) {
         const button = document.createElement("button");

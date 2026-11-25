@@ -325,6 +325,33 @@ describe("MCP Settings interactions", () => {
     expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
   });
 
+  test.each<[Partial<RemoteCatalogOperation>, string | null]>([
+    [{ acceptedCount: 3 }, "3 tools in the current catalog"],
+    [{ acceptedCount: 1 }, "1 tool in the current catalog"],
+    [{ acceptedCount: 0 }, "0 tools in the current catalog"],
+    [{}, null],
+    [{ acceptedCount: 3, expiresAtEpochMs: 1 }, null],
+    [{ acceptedCount: 3, dispatchStatus: "unknown" }, null],
+    [{ acceptedCount: 3, status: "rejected" }, null],
+  ])("the sign-in summary uses the inspected catalog count for %j", async (recorded, expected) => {
+    const operations = remoteOperations(true);
+    operations.inspectLatestRemoteCatalog.mockImplementation(async scope => ({ ...scope, operation: catalog(scope, recorded) }));
+    const host = mount(() => <RemoteToolSetup source={customSource({ authenticationClass: "oauth_bearer" })}
+      connections={[connection()]} operations={operations} refreshRevision={0}
+      oauthOperations={{ inspectOAuthAuthorization: async () => oauthStatus("ready") }} />);
+    await vi.waitFor(() => expect(isStepVisible(host, "Tools")).toBe(true));
+    host.querySelector<HTMLButtonElement>(".remote-tools__steps button")!.click();
+    const summary = host.querySelector<HTMLElement>('[aria-label="Sign-in step"] header')!;
+    expect(summary.querySelector('[role="status"]')?.textContent).toBe("Signed in");
+    expect(button(summary, "Continue to tools").dataset.variant).toBe("primary");
+    expect(summary.querySelector("small")?.textContent ?? null).toBe(expected);
+    button(summary, "Continue to tools").click();
+    expect(isStepVisible(host, "Tools")).toBe(true);
+    expect(document.activeElement).toBe(host.querySelector('[aria-label="Tools step"] h3'));
+    expect(operations.authorizeRemoteCatalog).not.toHaveBeenCalled();
+    expect(operations.discoverRemoteCatalog).not.toHaveBeenCalled();
+  });
+
   test("displays the credential-recipient disclosure and passes only the displayed review on explicit acceptance", async () => {
     const operations = remoteOperations(true);
     const recipient = {

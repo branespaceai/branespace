@@ -433,6 +433,7 @@ def _model_witnesses(
                         model_id=raw_option.model_id,
                         model_provider_class=raw_option.provider_class,
                         model_data_egress_class=raw_option.data_egress_class,
+                        supports_image_input=raw_option.supports_image_input,
                     ),
                     provider_plugin_id=provider_plugin_id,
                 )

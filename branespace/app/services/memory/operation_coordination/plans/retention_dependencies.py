@@ -231,7 +231,7 @@ def _memory_model_selector(
     if published is None:
         raise _unavailable()
     if host_observations is not None:
-        with host_observations.stage() as stage:
+        with host_observations.stage(host_only=True) as stage:
             stage.runtime_namespace(published)
             return _memory_model_selector_in_storage(
                 home=home, source_roots=source_roots, memory_activation=memory_activation,

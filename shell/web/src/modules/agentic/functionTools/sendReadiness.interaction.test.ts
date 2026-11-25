@@ -62,7 +62,7 @@ describe("Agentic workspace interaction boundary", () => {
     if (phase === "submit") expect(host.textContent).toContain("Your message has not been sent.");
     expect(goal.value).toBe("Preserve this unsent draft.");
     expect(goal.disabled).toBe(false);
-    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    expect(queryButton(host, "Checking delivery")).toBeUndefined();
     expect(queryButton(host, "Send")?.disabled).toBe(true);
     const reads = getAgentSession.mock.calls.length;
     const receipts = tools.recoverSubmission.mock.calls.length;
@@ -253,6 +253,7 @@ describe("Agentic workspace interaction boundary", () => {
     const goal = host.querySelector<HTMLTextAreaElement>(".agentic-field--goal textarea")!;
     goal.value = "Put the data points in a table.";
     goal.dispatchEvent(new Event("input", { bubbles: true }));
+    expect(goal.form!.textContent).not.toContain("Images stay in this conversation.");
     const send = host.querySelector<HTMLButtonElement>(".agentic-run-action")!;
     expect(send.disabled).toBe(false);
     send.click();
@@ -567,8 +568,8 @@ describe("Agentic workspace interaction boundary", () => {
       .not.toBe("Your message has not been sent.");
     expect(goal.value).toBe("Preserve this goal.");
     expect(goal.disabled).toBe(false);
-    expect(host.textContent).not.toContain("Locked pending reconciliation");
-    expect(host.textContent).not.toContain("acceptance response was uncertain");
+    expect(host.textContent).not.toContain("Checking delivery");
+    expect(host.textContent).not.toContain("Checking whether your message was received");
     expect(tools.submit).not.toHaveBeenCalled();
     expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
     expect(tools.refreshFunctionToolCatalogs).toHaveBeenCalledOnce();

@@ -964,6 +964,7 @@ class RemoteCatalogDiscovery:
             current.state,
             "started" if current.dispatched else "not_started",
             current.terminal_fact.get("diagnostic_code") if current.terminal_fact else None,
+            operation_deadline_epoch_ms=current.record.payload["deadline_epoch_ms"],
             expires_at_epoch_ms=(
                 current.terminal_fact.get("expires_at_epoch_ms") if current.terminal_fact else None
             ),

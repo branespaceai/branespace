@@ -12,6 +12,7 @@ import type {
 } from "../../../contracts/agents/agentic";
 
 import type { DomainRecordOperations } from "../../../contracts/records/domainRecords";
+import type { RunRequestControlsSource } from "../../../contracts/agents/runRequestControls";
 
 import type { PluginViewOperations, PluginViewTypeDescriptor } from "../../../contracts/plugins/pluginViews";
 
@@ -84,6 +85,7 @@ function renderWorkspace(
   options: {
     onArchiveDialogClose?: () => void;
     spatialEnabledByDefault?: boolean;
+    runControls?: RunRequestControlsSource;
     pluginViews?: PluginViewOperations;
     domainRecords?: DomainRecordOperations;
   } = {},
@@ -102,6 +104,7 @@ function renderWorkspace(
     () => (
       <ShellCompositionWorkspace
         agenticHost={agenticHost}
+        runControls={options.runControls}
         domainRecords={options.domainRecords}
         onArchiveDialogClose={options.onArchiveDialogClose}
         pluginViews={options.pluginViews}

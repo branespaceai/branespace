@@ -81,11 +81,24 @@ def _capture(prepared):
                     or not original_initial_authority_dispatch(authority)
                     or authority._binding != prepared.binding):
                 raise ValueError
+            # Select the activation rows by the prepared tool coordinates.
+            # The closing consent check below resolves each source live in
+            # this same read before any of these facts can leave the owner.
+            source_owners = {tool._operation_id: tool._source_owner_plugin_id for tool in profile.remote_tools}
             captured = _capture_facts(
-                prepared, authority, provider, phase, storage_session=phase.session, readiness=readiness,
+                prepared, authority, provider, phase,
+                participant_activations=_participants(prepared, source_owners=source_owners),
                 **_memory_expectations(prepared),
             )
-            prepared.require_current(_storage_session=phase.session, _readiness=readiness)
+            current = []
+            prepared.require_current(_storage_session=phase.session, _readiness=current,
+                                     _require_remote_credentials=True)
+            if source_owners != {
+                item.journal.record.payload["operation_id"]: item.selection.source_binding.payload["owner_plugin_id"]
+                for item in current
+            }:
+                raise ValueError("remote_tool_source_owner_changed")
+            readiness.extend(current)
             if (_consumption_provider(prepared) is not provider
                     or not original_initial_authority_dispatch(authority)):
                 raise ValueError
@@ -154,14 +167,10 @@ def _memory_expectations(prepared):
 
 
 def _capture_facts(
-    prepared, authority, provider, phase, *, storage_session=None, readiness=None,
-    memory_activations=(), memory_grants=(), participant_activations=None,
+    prepared, authority, provider, phase, *, participant_activations,
+    memory_activations=(), memory_grants=(),
 ):
     code = SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
-    if participant_activations is None:
-        participant_activations = _participants(prepared, **({} if storage_session is None else {
-            "storage_session": storage_session, "readiness": readiness,
-        }))
     return _capture_sequential_run_consumption_authority_snapshot(
         app_home=prepared.profile.home,
         storage_provider=provider, storage_phase=phase,
@@ -180,7 +189,7 @@ def _capture_facts(
     )
 
 
-def _participants(prepared, *, storage_session=None, readiness=None):
+def _participants(prepared, *, source_owners=None):
     profile, bound = prepared.profile, prepared.binding.payload
     computer = bound["computer_binding"]
     codes = {
@@ -200,26 +209,20 @@ def _participants(prepared, *, storage_session=None, readiness=None):
     observations = {}
     for remote in profile.remote_tools:
         tool = remote.binding.payload
-        key = (
-            remote._catalog,
-            tool["observed_catalog_revision"],
-            tool["remote_client_options_snapshot_id"],
-            remote._readiness_revision,
-        )
-        if key not in observations:
-            observations[key] = remote._binding_observation(
-                **({} if storage_session is None else {"_storage_session": storage_session})
+        if source_owners is None:
+            key = (
+                remote._catalog,
+                tool["observed_catalog_revision"],
+                tool["remote_client_options_snapshot_id"],
+                remote._readiness_revision,
             )
-            if readiness is not None:
-                readiness.append(observations[key])
-        # The witness is shared only in this capture; each tool still proves
-        # its own operation, retained generation and readiness deadlines.
-        remote._require_binding_observation_current(observations[key])
-        source = observations[key].selection.source_binding.payload
-        for name in (
-            tool["provider_plugin_id"],
-            source["owner_plugin_id"],
-        ):
+            if key not in observations:
+                observations[key] = remote._binding_observation()
+            remote._require_binding_observation_current(observations[key])
+            source_owner = observations[key].selection.source_binding.payload["owner_plugin_id"]
+        else:
+            source_owner = source_owners[remote._operation_id]
+        for name in (tool["provider_plugin_id"], source_owner):
             if name is not None:
                 codes[name] = SequentialRunSupervisedChallengeInvalidationCode.AGENT_BINDING_CHANGED
     activations = {

@@ -159,6 +159,7 @@ def _schema():
     from branespace.kernel.domain.governance.permissions import (
         RiskClass,
     )
+    from branespace.kernel.domain.model_context.budgets import ModelContextFacts
     from branespace.kernel.domain.tools.agent.authority.scopes import (
         ModelToolsAuthorityScope,
     )
@@ -204,6 +205,7 @@ def _schema():
         _SequentialAgentRoleEvidence,
         ModelInferenceProviderBindingContext,
         ModelInferenceProviderBindingContextBinding,
+        ModelContextFacts,
         AgentToolProviderAuthorityDescriptor,
         AgentToolProviderOption,
         AgentToolProviderOptionsResolverReference,

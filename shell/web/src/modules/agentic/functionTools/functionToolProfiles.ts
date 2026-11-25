@@ -86,6 +86,8 @@ export class FunctionToolProfileControls {
   /** The saved profile the composer binds, for read-only presentation. */
   get profile(): FunctionToolProfile | undefined { return this.#profile; }
 
+  get toolsChanged(): boolean { return this.#failure?.toolsChanged === true && !this.#failure.unknown; }
+
   /** Core's latest grant review of exactly that profile revision; forgotten once the profile or its tools change. */
   get grantReview(): FunctionToolGrantReview | undefined { return this.#grantReview; }
 

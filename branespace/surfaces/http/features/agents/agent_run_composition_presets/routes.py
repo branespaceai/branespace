@@ -115,7 +115,9 @@ async def get_agent_run_composition_presets(
         )
     except AgentRunCompositionPresetEndpointUnavailable:
         raise_http_error(503, "Composition preset registry is temporarily unavailable.")
-    return no_store_model(AgentRunCompositionPresetListResponse.from_projection(projection))
+    return no_store_model(AgentRunCompositionPresetListResponse.from_projection(
+        projection, include_input_support=wants_input_support(request),
+    ))
 
 
 @router.put(
@@ -387,6 +389,10 @@ def require_endpoint(services: HttpServices) -> AgentRunCompositionPresetEndpoin
     if endpoint is None:
         raise_http_error(503, "Composition preset service was not configured.")
     return endpoint
+
+
+def wants_input_support(request: Request) -> bool:
+    return request.headers.get("accept") == "application/json; profile=model-input-support"
 
 
 def no_store_model(response: BaseModel) -> JSONResponse:

@@ -382,6 +382,12 @@ class SequentialAgentCurrentnessTests(unittest.TestCase):
                 request=request,
             )
             self.assertRegex(commitment, r"^hmac-sha256:[0-9a-f]{64}$")
+            # Other conversations can check this Mac while the operation awaits approval.
+            self.assertIs(harness.computer_proof.inspect_initial_computer_currentness(
+                binding=harness.claim.binding, authority_scope=harness.claim.authority_scope,
+                run_policy=harness.computer_resource.policy, run_limits=harness.computer_resource.limits,
+                host_generation_id=harness.claim.binding.payload["host_generation_id"],
+            ), SEQUENTIAL_EXECUTION_CURRENT)
             handoff = ComputerResourceOperationHandoff()
             with harness.storage.read("computer_resource.freeze") as phase:
                 quarantine = phase.session.computer_quarantine.list_quarantining_physical_resource_lock_ids()

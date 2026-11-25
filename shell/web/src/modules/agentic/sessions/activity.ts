@@ -27,6 +27,7 @@ interface ActivityProjectionOptions {
   readonly getElements: () => WorkspaceElements | undefined;
   readonly getSession: () => AgentSessionView | undefined;
   readonly isDisposed: () => boolean;
+  readonly canEditFileInput: () => boolean;
   readonly hasPendingApproval: () => boolean;
   readonly artifacts: ArtifactCompositionController;
   readonly functionToolRun: FunctionToolRunControls | undefined;
@@ -211,6 +212,7 @@ export class SessionActivityProjection {
       this.#activityDisclosureByTurn,
       (turnId, open) => this.rememberActivityDisclosure(turnId, open),
       (turn) => this.options.functionToolReceipts?.activityFor(turn),
+      this.options.canEditFileInput(),
     );
     this.options.onThumbnailsChanged();
     this.scheduleConversationFollow(elements);

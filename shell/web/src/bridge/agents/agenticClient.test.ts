@@ -46,6 +46,26 @@ import { parseModelOnlyRunAuthority } from "./agenticProfileProjections";
 import { parseTurn } from "./agentSessionProjections";
 
 describe("Agentic Core HTTP adapter", () => {
+  test("looks up only saved tool bindings for a profile suggestion and stops after revocation", async () => {
+    const selection = { capabilityName: "image.generate" as const, providerId: "fixture.image",
+      providerPluginId: "fixture.plugin", modelId: "saved-image-model" };
+    const coordinate = { capability_name: selection.capabilityName, provider_id: selection.providerId,
+      provider_plugin_id: selection.providerPluginId, model_id: selection.modelId };
+    const post = vi.fn<TrustedRouteClient["post"]>().mockResolvedValue({
+      schema_version: 1, catalog_digest: `sha256:${"b".repeat(64)}`, next_cursor: null,
+      options: [{ ...coordinate, compatibility: "supported", evidence: "checked" }],
+    });
+    const host = createAgenticHostOperations(routeClient(vi.fn(), post));
+    const read = host.operations.bindAgenticView({ moduleId: "agentic", viewId: "recovery" }).readSavedNativeTools!;
+    const signal = new AbortController().signal;
+    await expect(read([], signal)).rejects.toThrow();
+    await expect(read([selection], signal)).resolves.toMatchObject([{ ...selection, compatibility: "supported", evidence: "checked" }]);
+    host.clear();
+    await expect(read([selection], signal)).rejects.toThrow();
+    expect(post).toHaveBeenCalledExactlyOnceWith("/api/v1/onboarding/native-tool-options/query",
+      expect.objectContaining({ body: { selections: [coordinate] }, signal }));
+  });
+
   test.each([true, false, null])("preserves Core input origin evidence (%s) without changing output artifacts", proof => {
     const raw = sessionTurnResponse();
     const attachments = raw.attachments.map(item => ({ ...item, is_first_appearance: proof }));

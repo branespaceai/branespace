@@ -48,6 +48,7 @@ class AgentRunCompositionPresetProjection:
     deleted_at: str | None
     availability: str
     availability_reason: str | None
+    supports_image_input: bool | None = field(default=None, kw_only=True)
 
 
 @dataclass(frozen=True, slots=True)

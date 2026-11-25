@@ -564,6 +564,7 @@ export function SystemConnectionsPanel(props: SystemConnectionsPanelProps) {
         {(record) => (
           <SystemAgendaDialog
             title={record.displayName}
+            size={selectedSource()?.authenticationClass === "oauth_bearer" ? "medium" : undefined}
             description=""
             titleInfo="Review saved connection settings, choose a default, or configure sign-in and tool access for an MCP server."
             closeLabel="Close connection details"

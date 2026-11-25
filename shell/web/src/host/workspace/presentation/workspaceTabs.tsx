@@ -24,6 +24,7 @@ interface WorkspaceTabsOptions {
   readonly pluginViewInstances: Accessor<ReadonlyMap<string, PluginWorkspaceViewInstance>>;
   readonly activePluginViewId: Accessor<string | undefined>;
   readonly computerOperationApprovalAttention: Accessor<ReadonlySet<string>>;
+  readonly promptActivityLabel: (viewId: string) => string | undefined;
   readonly sessionSummaries: Accessor<ReadonlyMap<string, AgentSessionSummary>>;
   readonly sessionChanging: Accessor<boolean>;
   readonly closeSessionView: (id: string) => Promise<void>;
@@ -114,7 +115,7 @@ export function createWorkspaceTabs(options: WorkspaceTabsOptions) {
                 pluginInstance() === undefined
                   ? activeSessionStateLabel(
                     sessionSummaryForView(snapshot(), options.sessionSummaries()),
-                  )
+                  ) ?? options.promptActivityLabel(viewId)
                   : undefined;
               const pluginStateLabel = () => {
                 const state = pluginInstance()?.state;

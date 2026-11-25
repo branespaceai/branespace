@@ -50,6 +50,18 @@ class ScheduledApprovalTests(unittest.TestCase):
     def test_unattended_run_requires_signed_consent_and_has_one_durable_turn(self):
         self.exercise(routed=False)
 
+    def test_scheduled_tool_preparation_can_outlive_the_http_receipt_window(self):
+        from branespace.app.services.agents.sessions.runtime import function_tool_web as web
+
+        submit = web.FunctionToolWebTurn.submit
+
+        def no_http_wait(owner, **options):
+            with patch.object(web, "_MAX_WAIT_MS", 0):
+                return submit(owner, **options)
+
+        with patch.object(web.FunctionToolWebTurn, "submit", no_http_wait):
+            self.exercise(routed=False)
+
     def test_routed_occurrence_links_acceptance_atomically_and_preserves_mcp_consent(self):
         self.exercise(routed=True)
 

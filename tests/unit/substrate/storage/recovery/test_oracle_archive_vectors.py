@@ -253,11 +253,12 @@ class OracleHnswAuxiliaryCatalogTests(unittest.TestCase):
             return dict(definition=self.native["get_xml"])
         if "SELECT USER " in sql:
             return dict(name=self.native["owner"])
-        if "SUBSTR(table_name,1,:length)=:prefix" in sql:
+        if "INSTR(table_name,:object_ids)>0" in sql:
             return tuple(
                 dict(table_name=v["table_name"])
                 for v in self.native["tables"]
-                if v["table_name"].startswith(parameters["prefix"])
+                if v["table_name"].startswith("VECTOR$")
+                and parameters["object_ids"] in v["table_name"]
             )[:4]
         if "FROM user_objects" in sql:
             values = [

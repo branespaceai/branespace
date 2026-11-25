@@ -26,12 +26,11 @@ from tests.support.substrate.oracle import ORACLE_AVAILABLE, ORACLE_REQUIRED
 if ORACLE_AVAILABLE:
     from branespace.data_layer.oracle.database.catalog import catalog_profile, read_catalog
     from branespace.data_layer.oracle.database.connection import open_connection
-    from branespace.data_layer.oracle.database.locks import session_lock
     from branespace.data_layer.oracle.database.statements import execute, row, rows
     from branespace.data_layer.oracle.models import native_vector_query as native_query
+    from branespace.data_layer.oracle.models.embedding_spaces import table_name
     from branespace.data_layer.oracle.models.native_vector_indexes import (
-        create_index_sql,
-        index_name,
+        create_hnsw_index_sql,
     )
     from branespace.data_layer.oracle.runtime.privileges import require_runtime_privileges
 
@@ -113,11 +112,12 @@ class OracleNativeVectorQueryTests(NativeOracleVectorFixture, unittest.TestCase)
                 connection,
                 "SELECT sql_id,child_number FROM v$sql WHERE parsing_schema_name=:owner "
                 "AND parsing_user_id=(SELECT user_id FROM all_users WHERE username=:principal) "
-                "AND sql_text=:statement ORDER BY last_active_time DESC FETCH FIRST 1 ROW ONLY",
+                "AND DBMS_LOB.COMPARE(sql_fulltext,TO_CLOB(:statement))=0 "
+                "ORDER BY last_active_time DESC FETCH FIRST 1 ROW ONLY",
                 {
                     "owner": self.owner.user,
                     "principal": self.runtime.user,
-                    "statement": native_query.candidate_sql(request.job_id),
+                    "statement": native_query.candidate_sql(request.vector_space),
                 },
             )
             self.assertIsNotNone(executed)
@@ -127,11 +127,11 @@ class OracleNativeVectorQueryTests(NativeOracleVectorFixture, unittest.TestCase)
                 "AND child_number=:child ORDER BY id",
                 {"id": executed["sql_id"], "child": executed["child_number"]},
             )
-        prefix = "VECTOR$" + index_name(request.job_id) + "$"
+        prefix = "VECTOR$" + (table_name(request.vector_space) + "_A") + "$"
         self.assertTrue(
             any(
                 (
-                    item["object_name"] == index_name(request.job_id)
+                    item["object_name"] == (table_name(request.vector_space) + "_A")
                     or (item["object_name"] or "").startswith(prefix)
                 )
                 and "HNSW" in (item["operation"] or "") + " " + (item["options"] or "")
@@ -174,29 +174,31 @@ class OracleNativeVectorQueryTests(NativeOracleVectorFixture, unittest.TestCase)
         with self.provider.session() as session, session.read_snapshot():
             self.assertEqual(parent, session.relevance_projections.get(request.job_id))
 
-    def test_unpromoted_or_unbuilt_generation_cannot_run_ann(self):
-        for promote in (False, True):
-            with self.subTest(promote=promote):
-                request, query, _, _ = self.ready(build_index=False, promote=promote)
-                with (
-                    patch.object(native_query, "rows", side_effect=AssertionError("ANN entered")),
-                    self.assertRaises(MessageVectorStorageError),
-                ):
-                    self.search(query)
-                self.retire_fixture_job(request.job_id)
+    def test_unpromoted_generation_cannot_run_ann(self):
+        request, query, _, _ = self.ready(promote=False)
+        with (
+            patch.object(native_query, "rows", side_effect=AssertionError("ANN entered")),
+            self.assertRaises(MessageVectorStorageError),
+        ):
+            self.search(query)
+        self.retire_fixture_job(request.job_id)
 
     def test_changed_native_recipe_or_missing_index_cannot_fall_back(self):
         request, query, _, _ = self.ready()
         with open_connection(self.owner) as connection:
-            execute(connection, f'DROP INDEX "{index_name(request.job_id)}"')
+            execute(connection, f'DROP INDEX "{(table_name(request.vector_space) + "_A")}"')
         with (
             patch.object(native_query, "rows", side_effect=AssertionError("ANN entered")),
             self.assertRaisesRegex(MessageVectorStorageError, "index is unavailable"),
         ):
             self.search(query)
         for changed in (
-            create_index_sql(request).replace("DISTANCE COSINE", "DISTANCE DOT"),
-            create_index_sql(request).replace("NEIGHBORS 16", "NEIGHBORS 8"),
+            create_hnsw_index_sql(table_name(request.vector_space)).replace(
+                "DISTANCE COSINE", "DISTANCE DOT"
+            ),
+            create_hnsw_index_sql(table_name(request.vector_space)).replace(
+                "NEIGHBORS 16", "NEIGHBORS 8"
+            ),
         ):
             with open_connection(self.owner) as connection:
                 execute(connection, changed)
@@ -206,7 +208,10 @@ class OracleNativeVectorQueryTests(NativeOracleVectorFixture, unittest.TestCase)
             ):
                 self.search(query)
             with open_connection(self.owner) as connection:
-                execute(connection, f'DROP INDEX "{index_name(request.job_id)}"')
+                execute(connection, f'DROP INDEX "{(table_name(request.vector_space) + "_A")}"')
+
+        with open_connection(self.owner) as connection:
+            execute(connection, create_hnsw_index_sql(table_name(request.vector_space)))
 
     def test_exact_generation_space_and_finite_query_are_required(self):
         _, query, _, _ = self.ready()
@@ -242,21 +247,16 @@ class OracleNativeVectorQueryTests(NativeOracleVectorFixture, unittest.TestCase)
 
     def test_snapshot_and_exact_object_custody_are_required(self):
         request, query, _, _ = self.ready()
-        with self.provider.session() as session, self.assertRaises(TransactionScopeError):
+        with self.query_session(query) as session:
+            store = session.message_vectors
+        with self.assertRaises(TransactionScopeError):
+            store.search_native(query)
+        with (
+            self.provider.session() as session,
+            session.read_snapshot(),
+            self.assertRaises(MessageVectorStorageError),
+        ):
             session.message_vectors.search_native(query)
-        from branespace.data_layer.oracle.models.native_vector_publication import binding
-
-        with open_connection(self.owner) as connection:
-            selected = binding(connection, request.job_id)
-            with (
-                session_lock(
-                    connection,
-                    self.owner.namespace,
-                    "vector-slot:" + selected["scope_digest"] + ":" + str(selected["slot"]),
-                ),
-                self.assertRaises(MessageVectorStorageError),
-            ):
-                self.search(query)
         self.assertTrue(self.search(query))
 
     def test_empty_promoted_generation_has_native_index_and_returns_no_candidates(self):
@@ -273,7 +273,8 @@ class OracleNativeVectorQueryTests(NativeOracleVectorFixture, unittest.TestCase)
                 actor_id=None,
                 payload={"session_id": source.conversation_id},
             )
-            self.assertEqual(session.message_vectors.search_native(query), ())
+            with self.assertRaises(MessageVectorStorageError):
+                session.message_vectors.search_native(query)
         self.assertEqual(self.search(query), ())
         with self.provider.session() as session, session.transaction():
             session.events.append(
@@ -301,51 +302,43 @@ class OracleNativeVectorQueryTests(NativeOracleVectorFixture, unittest.TestCase)
 
     def test_runtime_metadata_view_cannot_confer_catalog_or_write_authority(self):
         request, _ = self.populated()
-        with open_connection(self.runtime) as connection:
-            self.assertIsNone(
-                row(
-                    connection,
-                    "SELECT definition FROM relevance_vector_index_metadata WHERE job_id=:job",
-                    {"job": request.job_id},
-                )
-            )
         self.provisioner.build_message_index(request)
         with open_connection(self.runtime) as connection:
             require_runtime_privileges(connection, self.runtime)
             metadata = row(
                 connection,
-                "SELECT definition FROM relevance_vector_index_metadata WHERE job_id=:job",
-                {"job": request.job_id},
+                "SELECT definition FROM message_embedding_indexes WHERE space_digest=:space",
+                {"space": request.vector_space.digest},
             )
             self.assertIn("DISTANCE COSINE", metadata["definition"])
             with self.assertRaises(self.native_error):
                 row(
                     connection,
                     "SELECT DBMS_METADATA.GET_DDL('VECTOR_INDEX',:name,:owner) FROM dual",
-                    {"name": index_name(request.job_id), "owner": self.owner.user},
+                    {"name": (table_name(request.vector_space) + "_A"), "owner": self.owner.user},
                 )
             with self.assertRaises(self.native_error):
                 execute(
                     connection,
-                    "DELETE FROM relevance_vector_index_metadata WHERE job_id=:job",
-                    {"job": request.job_id},
+                    "DELETE FROM message_embedding_indexes WHERE space_digest=:space",
+                    {"space": request.vector_space.digest},
                 )
             connection.rollback()
         with open_connection(self.owner) as connection:
             execute(
                 connection,
-                f'GRANT UPDATE ON relevance_vector_index_metadata TO "{self.runtime.user}"',
+                f'GRANT UPDATE ON message_embedding_indexes TO "{self.runtime.user}"',
             )
             try:
                 with (
                     open_connection(self.runtime) as runtime,
-                    self.assertRaisesRegex(CoreStorageUnavailable, "maintenance authority"),
+                    self.assertRaisesRegex(CoreStorageUnavailable, "runtime_permissions_excessive"),
                 ):
                     require_runtime_privileges(runtime, self.runtime)
             finally:
                 execute(
                     connection,
-                    f'REVOKE UPDATE ON relevance_vector_index_metadata FROM "{self.runtime.user}"',
+                    f'REVOKE UPDATE ON message_embedding_indexes FROM "{self.runtime.user}"',
                 )
 
 
@@ -355,8 +348,17 @@ class OracleVectorMetadataCatalogTests(OracleVectorFixture, unittest.TestCase):
         with open_connection(self.owner) as connection:
             original = read_catalog(connection)
             self.assertCountEqual(
-                [item["view_name"] for item in original["views"]],
-                ["RELEVANCE_VECTOR_INDEX_METADATA", "MEMORY_VECTOR_INDEX_METADATA"],
+                [
+                    item["view_name"]
+                    for item in original["views"]
+                    if item["view_name"].endswith("VECTOR_INDEX_METADATA")
+                    or item["view_name"] == "MESSAGE_EMBEDDING_INDEXES"
+                ],
+                [
+                    "RELEVANCE_VECTOR_INDEX_METADATA",
+                    "MEMORY_VECTOR_INDEX_METADATA",
+                    "MESSAGE_EMBEDDING_INDEXES",
+                ],
             )
             definition = row(
                 connection,

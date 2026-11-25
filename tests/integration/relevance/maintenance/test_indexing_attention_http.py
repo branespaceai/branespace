@@ -139,9 +139,12 @@ class IndexingAttentionHttpTests(unittest.TestCase):
             return self.provider_call(request, context)
 
         self.vector_space = _vector_space(_target(), dimensions=1536)
+        provider = sqlite_storage_provider(self.home)
+        with provider.session(readonly=True) as session, session.read_snapshot():
+            provider = sqlite_storage_provider(self.home, expected_history=session.admitted_history)
         mounted = mounted_runtime(
             app_home=self.home,
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=provider,
             handler=provider_handler,
             supports=(
                 runtime_support(
@@ -201,11 +204,10 @@ class IndexingAttentionHttpTests(unittest.TestCase):
             mounted_runtime=mounted,
             resolve_host_local_execution_binding=self.binding_resolver,
         )
-        discovery = patch.object(
-            self.service, "_discover_routes", side_effect=lambda **_: (self.discovered,)
-        )
-        discovery.start()
-        self.addCleanup(discovery.stop)
+        for discover in ("_discover_routes", "_discover_routes_in_snapshot"):
+            self.enterContext(patch.object(
+                self.service, discover, side_effect=lambda **_: (self.discovered,)
+            ))
         self.transactions = SQLiteUnitOfWork(self.connection)
         self.store = SQLiteRelevanceHostProjectionCoordinationStore(
             self.connection,
@@ -539,7 +541,7 @@ class IndexingAttentionHttpTests(unittest.TestCase):
         self.binding_resolver.side_effect = None
         binding = RelevanceQueryLocalExecutionBinding(
             vector_space=self.vector_space,
-            open_provider_database=Mock(side_effect=AssertionError("must not open")),
+            open_projection_storage=Mock(side_effect=AssertionError("must not open")),
             embed_query=Mock(side_effect=AssertionError("must not embed")),
             revalidate_currentness=Mock(),
         )
@@ -580,7 +582,7 @@ class IndexingAttentionHttpTests(unittest.TestCase):
             worker.stop()
             preplan.assert_not_called()
             complete_plan.assert_not_called()
-            binding.open_provider_database.assert_not_called()
+            binding.open_projection_storage.assert_not_called()
             binding.embed_query.assert_not_called()
             self.provider_call.assert_not_called()
 
@@ -807,7 +809,7 @@ class IndexingAttentionHttpTests(unittest.TestCase):
         currentness = Mock()
         binding = RelevanceQueryLocalExecutionBinding(
             vector_space=self.vector_space,
-            open_provider_database=open_database,
+            open_projection_storage=open_database,
             embed_query=embed_query,
             revalidate_currentness=currentness,
         )
@@ -833,7 +835,7 @@ class IndexingAttentionHttpTests(unittest.TestCase):
         self.binding_resolver.side_effect = None
         self.binding_resolver.return_value = RelevanceQueryLocalExecutionBinding(
             vector_space=self.vector_space,
-            open_provider_database=Mock(side_effect=AssertionError("must not open")),
+            open_projection_storage=Mock(side_effect=AssertionError("must not open")),
             embed_query=Mock(side_effect=AssertionError("must not embed")),
             revalidate_currentness=Mock(),
         )

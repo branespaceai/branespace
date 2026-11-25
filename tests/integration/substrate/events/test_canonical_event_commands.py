@@ -299,6 +299,24 @@ class SQLiteCanonicalEventCommandTests(CanonicalEventCommandContract, unittest.T
     def provider(self):
         return self.selected_provider
 
+    def test_optional_append_uses_nonblocking_writer_admission(self):
+        from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
+
+        provider, history = self.selected()
+        command = CanonicalEventAppend(history, "fixture.canonical.append", None, "fixture", {})
+        admission = SQLiteUnitOfWork._writer_queue
+        modes = []
+
+        def inspect(owner, *, defer_unstarted=False):
+            modes.append(defer_unstarted)
+            return admission(owner, defer_unstarted=defer_unstarted)
+
+        with patch.object(SQLiteUnitOfWork, "_writer_queue", inspect):
+            optional = provider.append_canonical_event(command, wait_for_locks=False)
+            ordinary = provider.append_canonical_event(command)
+        self.assertEqual(modes, [True, False])
+        self.assertEqual(self.events(provider), (optional, ordinary))
+
     def test_lost_native_commit_acknowledgement_does_not_replay_or_report_rollback(self):
         import sqlite3
 

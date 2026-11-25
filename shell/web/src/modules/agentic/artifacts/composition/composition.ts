@@ -38,7 +38,6 @@ export class ArtifactCompositionController {
   constructor(private readonly options: ArtifactCompositionOptions) { }
   get importing(): boolean { return this.#importingArtifacts; }
   get pendingCount(): number { return this.#attachments.length; }
-  get includedConversationFiles(): readonly ImportedLocalArtifact[] { return this.#conversationContextAttachments; }
   get excludedVersionIds(): ReadonlySet<string> { return this.#excludedContextArtifactVersionIds; }
   dispose(): void {
     this.#disposed = true;
@@ -128,17 +127,11 @@ export class ArtifactCompositionController {
     const included = this.submissionAttachments().some(
       (candidate) => candidate.versionId === artifact.versionId,
     );
-    if (action === "exclude") {
-      if (!this.#defaultContextWarningVisible) {
-        announceHiddenAttachmentStatus(elements, "File excluded from the next prompt.");
-      }
-    } else {
-      setAttachmentStatus(
-        elements,
-        included
-          ? `${artifact.displayName} will be used in the next prompt.`
-          : `${artifact.displayName} could not be included because the bounded file context is full.`,
-      );
+    if (action === "include" && !included) {
+      setAttachmentStatus(elements, `${artifact.displayName} could not be included because the bounded file context is full.`);
+    } else if (!this.#defaultContextWarningVisible) {
+      announceHiddenAttachmentStatus(elements, action === "exclude"
+        ? "File excluded from the next prompt." : `${artifact.displayName} included.`);
     }
     this.options.onAttachmentCountChanged(previousAttachmentCount);
     this.options.onProjectionChanged(selected);
@@ -292,10 +285,9 @@ export class ArtifactCompositionController {
           request.finish();
         }
       }
-      setAttachmentStatus(
+      announceHiddenAttachmentStatus(
         elements,
-        `${imported} ${imported === 1 ? "file was" : "files were"} stored locally. ` +
-        "It will be used in the next prompt unless you remove it.",
+        `${imported} ${imported === 1 ? "file was" : "files were"} stored locally.`,
       );
     } finally {
       this.#importingArtifacts = false;
@@ -334,12 +326,12 @@ export class ArtifactCompositionController {
       this.#attachmentPreviewUrls.delete(artifactId);
     }
     renderAttachments(elements, this.#attachments, this.#attachmentPreviewUrls);
-    const session = this.options.getSession();
-    if (session !== undefined) this.syncDefaultArtifactContext(session, false);
-    setAttachmentStatus(
+    announceHiddenAttachmentStatus(
       elements,
       "Removed before sending. The imported artifact remains in local Branespace storage.",
     );
+    const session = this.options.getSession();
+    if (session !== undefined) this.syncDefaultArtifactContext(session, false);
     this.options.onAttachmentCountChanged(
       previousAttachmentCount,
     );
@@ -483,11 +475,6 @@ export class ArtifactCompositionController {
 
   private get textOnlyProfile(): boolean {
     return this.options.getSelectedProfile()?.preset.executionProfile === TEXT_FUNCTION_TOOLS;
-  }
-
-  get omitsImagesForProfile(): boolean {
-    return this.textOnlyProfile && [...this.#attachments, ...this.#conversationContextAttachments]
-      .some(artifact => artifact.mediaType.startsWith("image/"));
   }
 
   submissionAttachments(): readonly ImportedLocalArtifact[] {

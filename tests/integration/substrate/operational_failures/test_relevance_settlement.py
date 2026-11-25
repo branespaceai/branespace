@@ -315,8 +315,8 @@ class IndexingSettlementTests(TestCase):
         owner.abort_on_recovery = False
         return aborted, unresolved
 
-    def _promote(self, owner, generation, **metadata_changes):
-        successor = self._create(metadata(generation, **metadata_changes), target=1)
+    def _promote(self, owner, generation, *, target=1, **metadata_changes):
+        successor = self._create(metadata(generation, **metadata_changes), target=target)
         for _ in range(4):
             result = owner.run_once()
             if result.state is State.PROMOTED:
@@ -374,6 +374,57 @@ class IndexingSettlementTests(TestCase):
             ),
             captured=failure,
         )
+
+    def _finalize_while_source_grows(self):
+        owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)
+        original = self._create(metadata(1), target=1)
+        owner.fail_next_execute = True
+        self.assertEqual(owner.run_once().state, State.RETRY)
+        self.assertEqual(owner.run_once().state, State.RECOVERED)
+        invoke = owner._invoke_worker
+
+        def grow_after_receipt(**values):
+            receipt = invoke(**values)
+            owner.current_revision = self.source_revision = 2
+            return receipt
+
+        with patch.object(owner, "_invoke_worker", side_effect=grow_after_receipt):
+            self.assertEqual(owner.run_once().state, State.FINALIZED)
+        self.assertEqual(
+            owner.run_once().reason_code, "relevance.maintenance.target_advanced_before_promotion"
+        )
+        prior = self._record(original.job_id)
+        self.assertEqual(prior.checkpoint.coverage, Coverage.LAGGING)
+        self.assertIsNotNone(prior.checkpoint.provider_receipt_digest)
+        failure = commands.read_active_failure(
+            problem_key(prior), storage_provider=sqlite_storage_provider(self.home)
+        )
+        self.assertEqual(failure.outcome, "outcome_unknown")
+        return owner, prior, failure
+
+    def test_current_promotion_resolves_settled_job_that_fell_behind(self):
+        owner, prior, failure = self._finalize_while_source_grows()
+        self._promote(owner, 2, target=2)
+        self.assertIsNone(
+            commands.read_active_failure(
+                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
+            )
+        )
+        self.assertEqual(self._record(prior.job_id), prior)
+
+    def test_startup_resolves_settled_job_that_fell_behind_without_replaying_work(self):
+        owner, prior, failure = self._finalize_while_source_grows()
+        with patch.object(relevance, "_resolve_promotion"):
+            self._promote(owner, 2, target=2)
+        restarted = fixtures._MaintenanceHarness(home=self.home, current_revision=2)
+        self.assertTrue(relevance.reconcile_existing_indexing_failures(restarted))
+        self.assertEqual(restarted.requests, [])
+        self.assertIsNone(
+            commands.read_active_failure(
+                failure.problem_key, storage_provider=sqlite_storage_provider(self.home)
+            )
+        )
+        self.assertEqual(self._record(prior.job_id), prior)
 
     def test_proved_abort_and_current_successor_resolve_original_incident(self):
         owner = fixtures._MaintenanceHarness(home=self.home, current_revision=1)

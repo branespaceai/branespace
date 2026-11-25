@@ -93,7 +93,7 @@ export function createComputerArtifactApprovalOperations<T extends Turn>(
         const value = await client.post(`${path(turn).replace(/approval$/, "approvals")}/${uuid(options.reviewId)}/decisions`, {
           signal: options.signal, headers, maxResponseBytes: 16_384,
           body: { tool_presenter_session_id: descriptor.presenter_session_id, run_id: material.runId, worker_generation: material.workerGeneration,
-            approval_revision: material.approvalRevision, presenter_proof: proof },
+            approval_revision: material.approvalRevision, presenter_proof: proof, wait_ms: 0 },
         });
         const result = requireExactRecord(value, ["schema_id", "schema_version", "job_id", "approval_id", "state", "approval_revision"]);
         owner.requireCurrent(turn);

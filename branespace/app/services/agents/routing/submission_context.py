@@ -14,9 +14,6 @@ from branespace.app.services.agents.sessions.context.history import (
     complete_history_before,
     history_body_reader,
 )
-from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
-    require_personal_scope,
-)
 from branespace.app.services.agents.sessions.personal.projections import candidate
 from branespace.app.services.models.inference.reasoning import profile_effort
 
@@ -32,23 +29,17 @@ def routing_context(*, home, execution, record, profile, binding, generation_id,
         session = context.session
         binding.require_runtime_current(home, binding.source_roots, storage_session=session,
                                         transaction_scope=context.scope)
-        binding.require_session_current(session, scope=context.scope)
-        require_routing_profile_authority(
-            session.scoped_permissions, record=profile, binding=binding
-        )
+        if binding.classifier is None:
+            binding.require_session_current(session, scope=context.scope)
+            require_routing_profile_authority(session.scoped_permissions, record=profile, binding=binding)
         current = attempts.get(record.attempt_id)
         if current != record or current.cancellation_requested:
             raise ValueError("Routing context custody changed.")
         source = None
         if binding.classifier is not None:
-            require_shared(
-                session,
-                record.session_id,
-                lambda: (from_model_scope(session, binding.classifier.authority_scope.payload),),
-            )
             owner = RoutingContextOwner(
                 execution.provider,
-                require_personal_scope(session),
+                context.principal_scope,
                 record.session_id,
                 record.attempt_id,
                 profile,
@@ -56,7 +47,14 @@ def routing_context(*, home, execution, record, profile, binding, generation_id,
                 generation_id, prompt_observations=prompt_observations,
                 reasoning_effort=profile_effort(session.settings_registry, "routing", profile.profile_id),
             )
+            # The model-backed owner checks the routing binding and both sets of
+            # grants together in this snapshot, before reading conversation history.
             owner.require_in_session(session, scope=context.scope)
+            require_shared(
+                session,
+                record.session_id,
+                lambda: (from_model_scope(session, binding.classifier.authority_scope.payload),),
+            )
             candidates = tuple(
                 candidate(turn)
                 for turn in complete_history_before(

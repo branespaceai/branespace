@@ -10,6 +10,7 @@ import type { ProfileAccessReview } from "../../../permissions/profileAccessRevi
 import { UiAlert, UiKeyValueTable } from "../../../ui/UiPrimitives";
 import { providerDisplayName } from "../../../ui/providerLabels";
 import { ProfileDisclosure, ProfileSelect } from "../configuration/ProfileControls";
+import { createDestinationInputChoice } from "./destinationInputChoice";
 
 interface Review {
   readonly selection: ToolAwareRunAuthorityInput;
@@ -21,12 +22,13 @@ export function AgentProfileAccess(props: {
   readonly profile: SequentialCompositionPreset;
   readonly host?: AgenticHostOperations;
   readonly onBusyChange?: (busy: boolean) => void;
+  readonly onGrantStart?: () => void;
   readonly onAccessReview?: (review: ProfileAccessReview) => void;
   readonly actionHost?: HTMLElement;
   readonly onReturn?: () => void;
   readonly returnLabel?: string;
 }) {
-  const [files, setFiles] = createSignal(false);
+  const [files, setFiles] = createDestinationInputChoice(() => props.profile);
   const [review, setReview] = createSignal<readonly Review[]>();
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal<string>();
@@ -116,6 +118,7 @@ export function AgentProfileAccess(props: {
       setReview(latest);
       for (let index = 0; index < latest.length; index += 1) {
         if (isAllowed(latest[index]!)) continue;
+        props.onGrantStart?.();
         await withDeadline(operations.grantModelOnlyRunAuthority({ selection: reviewedAuthoritySelection(latest[index]!.selection, latest[index]!.authority), signal: active.signal }), 12_000, "Allow Agent permissions");
         if (disposed || current !== generation || active.signal.aborted) return;
         // Read back every outcome before another exact grant; uncertainty stops the batch.

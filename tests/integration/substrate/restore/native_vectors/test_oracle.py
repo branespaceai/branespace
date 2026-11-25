@@ -1,4 +1,4 @@
-"""Current-source Data Pump recovery of a provisioned native Oracle IVF layout."""
+"""Current-source Data Pump recovery of a provisioned configured Oracle HNSW space."""
 
 import os
 import unittest
@@ -17,11 +17,11 @@ class OracleIndexedArchiveTests(NativeOracleVectorFixture, unittest.TestCase):
         if not getattr(self, "recovery_started", False):
             super().retire_fixture_job(job_id)
 
-    def test_native_ivf_vectors_and_catalog_survive_actual_replacement(self):
-        from branespace.data_layer.oracle.database.catalog import require_catalog
+    def test_native_hnsw_vectors_and_catalog_survive_actual_replacement(self):
+        from branespace.data_layer.oracle.database.catalog import identifier, require_catalog
         from branespace.data_layer.oracle.database.connection import open_connection
         from branespace.data_layer.oracle.database.statements import execute
-        from branespace.data_layer.oracle.models.native_vector_layout import layout_name
+        from branespace.data_layer.oracle.models.embedding_spaces import table_name
         from branespace.data_layer.oracle.models.native_vector_values import from_native
         from branespace.data_layer.oracle.runtime.archive import export_core, prepare_replacement
         from branespace.data_layer.oracle.runtime.history import OracleHistoryStore
@@ -29,6 +29,10 @@ class OracleIndexedArchiveTests(NativeOracleVectorFixture, unittest.TestCase):
         from branespace.data_layer.oracle.transactions.unit_of_work import OracleUnitOfWork
         from branespace.kernel.domain.substrate.storage import CoreAnchorEnrollment
 
+        # The dump job's master table and the restored HNSW index coexist here.
+        self.assertIn(self.owner.user, self.created_users)
+        with self.admin() as connection, connection.cursor() as cursor:
+            cursor.execute("ALTER USER " + identifier(self.owner.user) + " QUOTA 128M ON USERS")
         request, vectors = self.populated(count=16, dimensions=768)
         self.promote_native_fixture(request)
         self.operator = self.owner
@@ -65,7 +69,7 @@ class OracleIndexedArchiveTests(NativeOracleVectorFixture, unittest.TestCase):
             catalog = require_catalog(snapshot._connection, transactions=snapshot._transactions)
             self.assertTrue(catalog["native_vectors"][0]["indexed"])
             backup = export_core(snapshot, path)
-        table = layout_name(request.job_id)
+        table = table_name(request.vector_space)
         # Remove actual vector values so the assertion cannot pass by reading
         # the pre-existing layout. Only this fixture's namespace is affected.
         with open_connection(self.operator) as connection:

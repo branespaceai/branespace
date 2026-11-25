@@ -1,6 +1,6 @@
 import { RoutingProfileSelection, routingSelectionValue } from "../routing/profiles";
 import type { OpenRoutingProfileDetails } from "../../../contracts/routing/profileNavigation";
-import type { AgentRunAuthorityGrantKind, AgenticViewOperations, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ProviderAccountModel } from "../../../contracts/agents/agentic";
+import type { AgentRunAuthorityGrantKind, AgenticViewOperations, AgentSessionTurn, ModelOnlyCompositionPreset, ModelOnlyRunAuthority, ProviderAccountModel } from "../../../contracts/agents/agentic";
 import type { RunRequestControls } from "../../../contracts/agents/runRequestControls";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
 import type { SequentialCompositionPreset } from "../../../contracts/onboarding/onboarding";
@@ -13,6 +13,7 @@ import { commandError, mutationOutcomeMayBeUnknown, queryError } from "../worksp
 import { type SelectableSequentialProfile, profileSupportsSequentialRun, selectableSequentialProfiles, renderPresetCatalog, renderSelectedProfile } from "./catalog";
 
 import { savedComposerProfile, saveComposerProfile } from "./preference";
+import { failedNativeTools, nativeToolRecovery, type NativeTool } from "./nativeToolRecovery";
 
 const QUERY_DEADLINE_MS = 8_000;
 // Catalog reads include browser connection queuing and Core availability checks.
@@ -21,7 +22,7 @@ const MODEL_CATALOG_DEADLINE_MS = 12_000;
 
 type ProfileOperations = Pick<AgenticViewOperations,
   | "listSequentialCompositionPresets" | "listModelOnlyCompositionPresets"
-  | "listProviderAccountModels" | "listModelOptions" | "functionTools"
+  | "listProviderAccountModels" | "listModelOptions" | "functionTools" | "readSavedNativeTools"
   | "inspectModelOnlyRunAuthority" | "grantModelOnlyRunAuthority"
   | "revokeModelOnlyRunAuthority" | "routing"
 >;
@@ -70,6 +71,7 @@ export class ProfileSelectionController {
   #profileRefreshRequested = true;
   #requestedPreferredPresetId: string | undefined;
   #authorityChanging = false;
+  #toolReview?: { key: string; request: BoundedRequest };
 
   constructor(readonly options: ProfileSelectionOptions) {
     this.#operations = options.operations;
@@ -124,6 +126,7 @@ export class ProfileSelectionController {
 
   dispose(): void {
     this.#disposed = true;
+    this.clearToolReview();
     this.routing.dispose();
     this.#functionToolProfiles?.dispose();
     this.#functionToolProfiles = undefined;
@@ -341,6 +344,7 @@ export class ProfileSelectionController {
     presetId: string,
     inheritedLoadingSequence?: number,
   ): Promise<void> {
+    this.clearToolReview();
     this.options.abortControlsCheck();
     const elements = this.#elements;
     if (elements === undefined || this.#disposed) {
@@ -779,6 +783,59 @@ export class ProfileSelectionController {
       current.companion?.presetId === expected.companion?.presetId &&
       current.companion?.revision === expected.companion?.revision
     );
+  }
+
+  reviewNativeTools(enabled: boolean, turn?: AgentSessionTurn, receiptFailures?: readonly NativeTool[]): void {
+    const elements = this.#elements;
+    const source = this.#selectedProfile;
+    const read = this.#operations?.readSavedNativeTools;
+    const sourceTurn = turn && source?.preset.presetId === turn.selection.presetId &&
+      source.preset.revision === turn.selection.presetRevision ? turn : undefined;
+    const failed = sourceTurn ? failedNativeTools(sourceTurn, receiptFailures) : [];
+    if (!enabled || !this.options.isActive() || !elements || !source || !read ||
+      (!failed.length && source.availability !== "unavailable" && !this.#functionToolProfiles?.toolsChanged)) {
+      this.clearToolReview();
+      return;
+    }
+    const hasFiles = this.options.attachmentCount() > 0;
+    const needsFiles = hasFiles || (failed.length > 0 && !!sourceTurn?.attachments.length);
+    const key = JSON.stringify([source.preset.presetId, source.preset.revision, turn?.turnId, turn?.revision, failed, hasFiles]);
+    if (this.#toolReview?.key === key) return;
+    this.clearToolReview();
+    const request = this.options.request(PROFILE_CATALOG_DEADLINE_MS);
+    this.#toolReview = { key, request };
+    const current = () => this.#toolReview?.request === request && !request.signal.aborted &&
+      !this.#disposed && this.options.isActive() && !this.options.isUncertain() &&
+      this.selectedProfileMatches(source) && hasFiles === (this.options.attachmentCount() > 0);
+    void nativeToolRecovery(source, this.#profileChoices, read, request.signal, needsFiles, failed, message => {
+      if (current()) elements.profileLoadNotice.setToolRecovery({ message });
+    }).then(result => {
+      if (!result || !current()) return;
+      const { message, candidate } = result;
+      if (!candidate) {
+        elements.profileLoadNotice.setToolRecovery({ message });
+        return;
+      }
+      const choose = async () => {
+        if (!current() || elements.profile.trigger.disabled || !this.#profileChoices.includes(candidate)) return;
+        if (failed.length && sourceTurn && !elements.goal.value && !hasFiles && !sourceTurn.attachments.length &&
+            !sourceTurn.submittedContentError && sourceTurn.submittedTextBlocks.length === 1) {
+          elements.goal.value = sourceTurn.submittedTextBlocks[0]!;
+          elements.goal.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+        await this.chooseProfile(candidate.preset.presetId);
+        if (!this.#disposed && this.options.isActive() && this.selectedProfileMatches(candidate)) elements.goal.focus();
+      };
+      elements.profileLoadNotice.setToolRecovery({ message, switchProfile: { label: `Switch to ${candidate.preset.displayName}`, choose } });
+    }).catch(() => { /* Keep the original review or failure if support could not be read. */ })
+      .finally(() => request.finish());
+  }
+
+  private clearToolReview(): void {
+    if (!this.#toolReview) return;
+    this.#toolReview.request.abort();
+    this.#toolReview = undefined;
+    this.#elements?.profileLoadNotice.setToolRecovery();
   }
 
 }

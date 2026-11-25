@@ -190,18 +190,17 @@ class AppRoutingProfilesEndpoint:
                     )
                 )
             destinations = []
-            for candidate, resolved in review.destinations:
+            for position, destination in enumerate(review.destinations, start=1):
+                candidate = destination.candidate
                 destinations.append(
                     dict(
                         alias=candidate.alias,
                         family=candidate.family,
                         preset_id=candidate.preset_id,
                         preset_revision=candidate.preset_revision,
-                        display_name=candidate.alias
-                        if resolved is None
-                        else resolved.record.document.display_name,
-                        state="unavailable" if resolved is None else "current",
-                        reason="routing_destination_changed" if resolved is None else None,
+                        display_name=destination.display_name or f"Destination {position}",
+                        state="unavailable" if destination.resolved is None else "current",
+                        reason=destination.reason,
                         permission_review_path=(
                             "/api/v1/agent-run-composition-presets/"
                             if candidate.family == AGENT_RUN_COMPOSITION_PRESET_FAMILY

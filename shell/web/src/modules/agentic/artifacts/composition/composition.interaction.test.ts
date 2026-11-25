@@ -27,6 +27,7 @@ describe("Artifact composition import lifetime", () => {
     setup.importLocalArtifact.mockRejectedValueOnce(error);
     await setup.controller.importFiles([new File(["image"], "image.png", { type: "image/png" })]);
     expect(setup.elements.attachmentStatus.textContent).toContain(expected);
+    expect(setup.elements.attachmentStatus.dataset.visible).toBe("true");
     expect(setup.elements.attachmentStatus.textContent).not.toContain("private");
     expect(setup.elements.goal.value).toBe("Preserve this unsent draft.");
     expect(setup.importLocalArtifact).toHaveBeenCalledOnce();
@@ -79,6 +80,7 @@ describe("Artifact composition import lifetime", () => {
     expect(setup.controller.pendingCount).toBe(1);
     expect(createObjectURL).toHaveBeenCalledOnce();
     expect(setup.elements.attachmentStatus.textContent).toContain("stored locally");
+    expect(setup.elements.attachmentStatus.dataset.visible).toBe("false");
     expect(setup.onAttachmentCountChanged).toHaveBeenCalledExactlyOnceWith(0);
     setup.controller.dispose();
     setup.controller.dispose();
@@ -108,6 +110,7 @@ describe("Artifact composition import lifetime", () => {
     expect(setup.elements.attachmentList.textContent).toContain("image.png");
     expect(setup.elements.attachmentList.textContent).not.toContain("second.png");
     expect(setup.elements.attachmentStatus.textContent).toContain("remains in local Branespace storage");
+    expect(setup.elements.attachmentStatus.dataset.visible).toBe("false");
     expect(revokeObjectURL).toHaveBeenCalledOnce();
     setup.controller.dispose();
     expect(revokeObjectURL).toHaveBeenCalledTimes(2);
@@ -213,6 +216,7 @@ describe("acquired file draft choices", () => {
     setup.controller.handleArtifactContextAction(action(artifact.turnId, artifact.versionId, "include"));
     expect(setup.controller.submissionAttachments()).toEqual([completedImport().artifact]);
     expect(setup.elements.attachmentList.children).toHaveLength(1);
+    expect(setup.elements.attachmentStatus.dataset.visible).toBe("false");
     setup.controller.syncDefaultArtifactContext({ ...session });
     expect(setup.controller.submissionAttachments()).toHaveLength(1);
     setup.controller.handleArtifactContextAction(action(artifact.turnId, artifact.versionId, "exclude"));
@@ -239,6 +243,7 @@ describe("acquired file draft choices", () => {
     expect(setup.controller.submissionAttachments()).toEqual(prior);
     expect(setup.controller.pendingCount).toBe(0);
     expect(setup.elements.attachmentStatus.textContent).toContain("bounded file context is full");
+    expect(setup.elements.attachmentStatus.dataset.visible).toBe("true");
     expect(setup.importLocalArtifact).not.toHaveBeenCalled();
   });
   test("an exact acquired version remains explicitly selectable with paged history but never archived history", () => {
@@ -249,6 +254,8 @@ describe("acquired file draft choices", () => {
     expect(setup.controller.submissionAttachments()).toEqual([]);
     setup.controller.handleArtifactContextAction(action(artifact.turnId, artifact.versionId, "include"));
     expect(setup.controller.submissionAttachments()).toHaveLength(1);
+    expect(setup.elements.attachmentStatus.dataset.visible).toBe("true");
+    expect(setup.elements.attachmentStatus.textContent).toContain("Conversation file context is incomplete");
     expect(setup.controller.eligibleArtifactVersionIds({ ...session, summary: { ...session.summary, archived: true } }).size).toBe(0);
   });
 });

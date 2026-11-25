@@ -1,5 +1,5 @@
 import { ConnectionDisclosure, ConnectionSelect } from "./ConnectionControls";
-import { Button } from "@brane-uikit";
+import { Button, Icon } from "@brane-uikit";
 import { For, Show, createEffect, createMemo, createSignal, onCleanup, untrack } from "solid-js";
 import type { ConnectionRecord } from "../../../contracts/connections/connections";
 import type { OAuthAuthorizationStatus, OAuthConnectionOperations } from "../../../contracts/connections/oauthConnections";
@@ -69,6 +69,8 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
   let readController: AbortController | undefined;
   let commandController: AbortController | undefined;
   let openedTools = false;
+  let gatewayHeading: HTMLHeadingElement | undefined;
+  let toolsHeading: HTMLHeadingElement | undefined;
   const clock = window.setInterval(() => setNow(Date.now()), 1_000);
 
   const candidates = createMemo(() => props.connections.filter((connection) =>
@@ -115,6 +117,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
   const catalogReady = createMemo(() => operation()?.status === "observed" && operation()?.dispatchStatus !== "unknown" && operation()?.catalogAvailable === true &&
     (operation()?.expiresAtEpochMs ?? 0) > now());
   const showResult = () => !busy() && !loading() && !unknownAttempt() && !errorMessage();
+  const currentToolCount = () => catalogReady() && showResult() ? operation()?.acceptedCount : undefined;
   createEffect(() => props.onBusyChange?.(busy() || oauthBusy()));
 
   function navigate(next: Step) {
@@ -123,6 +126,12 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
     setFeedback(undefined);
     if (next === "tools" && !freshAccess()) void review();
     if (next === "gateway" && !freshOptions() && !loading()) void refresh();
+  }
+
+  function continueToTools() {
+    const next = toolsStep();
+    navigate(next);
+    if (step() === next) (next === "tools" ? toolsHeading : gatewayHeading)?.focus();
   }
 
   function showCatalog(value: RemoteCatalogOperation | null | undefined, fromRequest = false) {
@@ -454,19 +463,25 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
       <Show when={target() !== undefined}>
         <Show when={props.source.authenticationClass === "oauth_bearer"}>
           <section class="remote-tools__step" hidden={step() !== "signin"} aria-label="Sign-in step">
-            <header><h3>Connect your account</h3></header>
             <Show when={oauthRecoveryRequired()}><p role="status">{errorMessage()}</p></Show>
-            <OAuthConnectionSetup connectionId={selectedConnectionId()} operations={props.oauthOperations} embedded
+            <OAuthConnectionSetup connectionId={selectedConnectionId()} operations={props.oauthOperations}
               sourceId={props.source.sourceId} sourceRevision={props.source.revision}
               refreshRevision={props.refreshRevision + oauthInspectionRevision()} nowEpochMs={now()} onStatusChange={showOAuthStatus} onBusyChange={setOAuthBusy}
-              reauthorizationRequired={reauthorizationRequired()} takeSignInRequest={props.takeSignInRequest} />
-            <Show when={oauthReady() && !reauthorizationRequired()}><div class="remote-tools__footer">
-              <Button variant="secondary" class="system-action" type="button" disabled={busy() || oauthBusy()} onClick={() => navigate(toolsStep())}>Continue to tools</Button>
-            </div></Show>
+              reauthorizationRequired={reauthorizationRequired()} takeSignInRequest={props.takeSignInRequest}
+              nextStep={<Show when={oauthReady() && !reauthorizationRequired()}>
+                <div class="oauth-account__next">
+                  <Button variant="primary" disabled={busy() || oauthBusy()} onClick={continueToTools}>
+                    Continue to tools<Icon name="arrow" />
+                  </Button>
+                  <Show when={currentToolCount() != null}>
+                    <small>{currentToolCount()} {currentToolCount() === 1 ? "tool" : "tools"} in the current catalog</small>
+                  </Show>
+                </div>
+              </Show>} />
           </section>
         </Show>
         <section class="remote-tools__step" hidden={step() !== "gateway"} aria-label="Connection method step">
-          <header><h3>{soleGateway() ? "Tool access" : "Connect a gateway"}</h3>
+          <header><h3 ref={gatewayHeading} tabIndex={-1}>{soleGateway() ? "Tool access" : "Connect a gateway"}</h3>
             <Show when={!soleGateway()}><p>Choose which plugin will read this server’s tool list.</p></Show></header>
           <Show when={loading()}><UiLoadingIndicator label="Reading connection methods…" variant="linear" /></Show>
           <Show when={soleGateway()} fallback={<ConnectionSelect label="Gateway" ariaLabel="MCP gateway" value={optionId()} disabled={locked() || !freshOptions()}
@@ -495,7 +510,7 @@ export function RemoteToolSetup(props: RemoteToolSetupProps) {
           </div>
         </section>
         <section class="remote-tools__step" hidden={step() !== "tools"} aria-label="Tools step">
-          <header><h3>{catalogReady() ? operation()?.acceptedCount === 0 ? "No usable tools were found" :
+          <header><h3 ref={toolsHeading} tabIndex={-1}>{catalogReady() ? operation()?.acceptedCount === 0 ? "No usable tools were found" :
             operation()?.acceptedCount == null ? "Tools available" :
             `${operation()!.acceptedCount} ${operation()!.acceptedCount === 1 ? "tool" : "tools"} available` : "Discover tools"}</h3>
             <p>{catalogReady() ? operation()?.acceptedCount === 0

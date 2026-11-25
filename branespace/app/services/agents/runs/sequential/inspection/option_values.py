@@ -72,8 +72,11 @@ class SequentialRunModelCompositionOption:
     model_id: str
     model_provider_class: str
     model_data_egress_class: str
+    supports_image_input: bool | None = None
 
     def __post_init__(self) -> None:
+        if self.supports_image_input is not None and type(self.supports_image_input) is not bool:
+            raise ValueError(SEQUENTIAL_RUN_COMPOSITION_OPTIONS_UNAVAILABLE_REASON)
         for field_name in (
             "model_provider_id",
             "model_id",
@@ -204,6 +207,7 @@ class SequentialRunCompositionOptions:
                 model_id=object.__getattribute__(option, "model_id"),
                 model_provider_class=object.__getattribute__(option, "model_provider_class"),
                 model_data_egress_class=object.__getattribute__(option, "model_data_egress_class"),
+                supports_image_input=object.__getattribute__(option, "supports_image_input"),
             ),
             identity=lambda option: (option.model_provider_id, option.model_id),
         )

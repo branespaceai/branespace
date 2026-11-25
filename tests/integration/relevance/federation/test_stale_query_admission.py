@@ -1,6 +1,5 @@
 """Real query membrane and SQLite receipts around a changing source snapshot."""
 
-import sqlite3
 import unittest
 from contextlib import contextmanager
 from dataclasses import replace
@@ -10,6 +9,7 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
+from branespace.app.runtime.storage.selection import select_core_storage
 from branespace.app.server.features.relevance_federation import AppRelevanceFederationEndpoint
 from branespace.app.server.features.spatial_semantic_neighborhoods.relevance import (
     AppRelevanceMessageNeighborhoodEndpoint,
@@ -34,11 +34,9 @@ from branespace.app.services.relevance.query.invocations import (
 from branespace.app.services.relevance.query.preparation import ProductionRelevanceQueryService
 from branespace.app.services.relevance.sources.catalog import _DiscoveredRoute
 from branespace.app.services.relevance.sources.routes import resolve_relevance_route
-from branespace.data_layer.sqlite.database.manager import (
-    database_path,
-)
 from branespace.data_layer.sqlite.operational_failures.store import SQLiteOperationalFailureStore
 from branespace.data_layer.sqlite.relevance.queries.store import SQLiteRelevanceQueryOperationStore
+from branespace.data_layer.sqlite.transactions.unit_of_work import SQLiteUnitOfWork
 from branespace.kernel.domain.extensions.relevance_declarations import (
     RelevanceQueryMode,
     RelevanceRouteKind,
@@ -57,7 +55,6 @@ from branespace.kernel.ports.substrate.transactions import (
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.relevance.context import test_message_workflow as message_fixture
 from tests.integration.relevance.federation.test_http import _route_app
-from tests.support.substrate.home import sqlite_storage_provider
 from tests.unit.app.server.test_relevance_federation_composition import _accepted_result
 from tests.unit.app.services.relevance._invocation_execution_fixture import local_execution_binding
 from tests.unit.app.services.relevance._route_fixtures import (
@@ -98,9 +95,10 @@ class StaleQueryAdmissionTests(unittest.TestCase):
             self.dispatched.append(request)
             return to_json_compatible(_query_response_for(request).payload)
 
+        storage = self.enterContext(select_core_storage(self.home)).conversation_storage()
         mounted = mounted_runtime(
             app_home=self.home,
-            storage_provider=sqlite_storage_provider(self.home),
+            storage_provider=storage,
             handler=handler,
             supports=(
                 runtime_support(
@@ -124,15 +122,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
             mounted_runtime=mounted,
             now_unix_ms=lambda: self.now,
         )
-        provider = self.resolution.sealed_route.provider
-        self.binding = local_execution_binding(
-            self.home,
-            provider_plugin_id=provider.provider_plugin_id,
-            plugin_version=provider.provider_plugin_version,
-            manifest_digest=provider.provider_manifest_digest,
-            runtime_artifact_revision=provider.provider_runtime_artifact_revision,
-            embed_calls=[],
-        )
+        self.binding = local_execution_binding(storage, embed_calls=[])
         for name, callback in (
             ("_discover_routes", self.discover),
             ("_prepare_query_lane", self.prepare),
@@ -238,7 +228,7 @@ class StaleQueryAdmissionTests(unittest.TestCase):
         def unavailable(*_):
             raise RuntimeError("local database setup unavailable")
 
-        self.binding = replace(binding, open_provider_database=unavailable)
+        self.binding = replace(binding, open_projection_storage=unavailable)
         result = self.query()
         self.assertEqual(result.lanes[0].reason_code, "relevance.invocation.provider_failed")
         self.assertEqual(self.dispatched, [])
@@ -260,14 +250,14 @@ class StaleQueryAdmissionTests(unittest.TestCase):
                 self.grant_current = True
 
                 def cutoff_during_setup(*args, cutoff=cutoff):
-                    database = binding.open_provider_database(*args)
+                    database = binding.open_projection_storage(*args)
                     if cutoff == "deadline":
                         self.now += 16_000
                     else:
                         self.grant_current = False
                     return database
 
-                self.binding = replace(binding, open_provider_database=cutoff_during_setup)
+                self.binding = replace(binding, open_projection_storage=cutoff_during_setup)
                 self.query()
                 receipt = self.receipts()[-1]
                 self.assertEqual(receipt.state, RelevanceQueryOperationState.FAILED)
@@ -805,37 +795,24 @@ class QueryWriteCommitTests(unittest.TestCase):
     def _lost_ack(self, *, commit_number=1, rollback=False):
         """Execute real SQLite boundaries, then lose one local acknowledgement."""
         committed = []
-        path = database_path(self.home)
+        writes = {}
+        execute = SQLiteUnitOfWork._execute_owned_transaction
 
-        class FaultConnection(sqlite3.Connection):
-            committed_changes = 0
-            write_transaction = False
-
-            def execute(self, sql, parameters=()):
-                result = super().execute(sql, parameters)
-                if sql in {"BEGIN", "BEGIN IMMEDIATE"}:
-                    self.write_transaction = sql == "BEGIN IMMEDIATE"
-                if sql == "COMMIT" and self.total_changes > self.committed_changes:
-                    self.committed_changes = self.total_changes
-                    committed.append(sql)
+        def lose_acknowledgement(owner, statement):
+            result = execute(owner, statement)
+            if statement == "BEGIN IMMEDIATE":
+                writes[owner] = owner._connection.total_changes
+            elif owner in writes and statement in {"COMMIT", "ROLLBACK"}:
+                start = writes.pop(owner)
+                if statement == "ROLLBACK" and rollback:
+                    raise OSError("synthetic rollback acknowledgement loss")
+                if statement == "COMMIT" and owner._connection.total_changes > start:
+                    committed.append(statement)
                     if len(committed) == commit_number and not rollback:
                         raise OSError("synthetic acknowledgement loss")
-                if sql == "ROLLBACK" and rollback and self.write_transaction:
-                    raise OSError("synthetic rollback acknowledgement loss")
-                return result
+            return result
 
-        def open_existing(_path, **_options):
-            connection = sqlite3.connect(
-                f"{path.as_uri()}?mode=rw", uri=True, autocommit=True, factory=FaultConnection
-            )
-            connection.row_factory = sqlite3.Row
-            connection.execute("PRAGMA foreign_keys = ON")
-            return connection
-
-        with patch(
-            "branespace.data_layer.sqlite.database.manager.connect_existing_database",
-            open_existing,
-        ):
+        with patch.object(SQLiteUnitOfWork, "_execute_owned_transaction", lose_acknowledgement):
             yield committed
 
     @contextmanager

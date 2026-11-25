@@ -243,6 +243,10 @@ export function SystemSurface(props: SystemSurfaceProps) {
     setSection(next);
     document.getElementById(`system-tab-${next}`)?.focus();
   }
+  function openPlugin(pluginId?: string) {
+    openSection("plugins");
+    if (pluginId) setPluginDetailsRequest({ id: ++pluginDetailsRequestId, pluginId });
+  }
 
   createEffect(() => {
     const visible = props.visible !== false;
@@ -740,11 +744,7 @@ export function SystemSurface(props: SystemSurfaceProps) {
           operationalStatusUnavailable={props.operationalStatusUnavailable}
           inventory={inventory()} inventoryLoading={systemLoading()}
           onRefresh={() => void refreshSystem()}
-          onOpenPlugins={(pluginId) => {
-            setSection("plugins");
-            document.getElementById("system-tab-plugins")?.focus();
-            if (pluginId) setPluginDetailsRequest({ id: ++pluginDetailsRequestId, pluginId });
-          }} />
+          onOpenPlugins={openPlugin} />
       </SystemPanel>
 
       <SystemPanel id="plugins" active={props.visible !== false && section() === "plugins"}>
@@ -871,6 +871,8 @@ export function SystemSurface(props: SystemSurfaceProps) {
 
       <SystemPanel id="profiles" active={props.visible !== false && section() === "profiles"}>
         <SystemProfilesPanel
+          pluginInventory={inventoryError() ? undefined : inventory()}
+          onOpenPlugin={openPlugin}
           setupProfileRequest={props.visible !== false && section() === "profiles" ? connectionProfileRequest() ?? props.sectionRequest?.setupProfileRequest : undefined}
           onSetupProfileClose={() => {
             const target = connectionProfileRequest()?.toolConnection;

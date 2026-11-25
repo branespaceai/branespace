@@ -39,6 +39,7 @@ import { SessionActivityProjection } from "../sessions/activity";
 import { ComputerApprovalController } from "../sessions/computerApproval";
 import { ResponseConstructionController } from "../sessions/responseConstruction";
 import { MessageActions } from "../sessions/messageActions";
+import { updateToolFailureMessage } from "../sessions/messages";
 import { durableSessionOperations, sessionStatusText } from "../sessions/snapshot";
 import { TurnSubmissionController, setRunActionLabel } from "../turns/submission";
 import { SpatialCandidateGeneration, SpatialNeighborhoodQueryLane } from "../semantic/projection/candidates";
@@ -81,6 +82,7 @@ export interface AgenticModuleBindings {
     viewId: string,
     summary: AgentSessionSummary,
   ) => void;
+  readonly onPromptActivityChange?: (viewId: string, label: string | undefined) => void;
   readonly onComputerOperationApprovalAttentionChange?: (
     viewId: string,
     pending: boolean,
@@ -315,7 +317,10 @@ class AgenticWorkspaceController implements FrontendViewController {
     }
     if (this.#operations?.functionTools) {
       this.#functionToolReceipts = new FunctionToolReceiptControls(
-        this.#operations.functionTools,
+        this.#operations.functionTools, (turn, activity) => {
+          updateToolFailureMessage(turn, activity);
+          if (this.#session.selected?.summary.latestTurnId === turn.turnId) this.updateCommandAvailability();
+        },
       );
       this.#functionToolRun = new FunctionToolRunControls(
         this.#operations.functionTools, this.#sessionId, elements, (pending) => {
@@ -336,6 +341,7 @@ class AgenticWorkspaceController implements FrontendViewController {
       getSession: () => this.#session.selected, isDisposed: () => this.#disposed,
       hasPendingApproval: () => this.#approval.pending || this.#responseConstruction?.pending === true, artifacts: this.#artifacts,
       functionToolRun: this.#functionToolRun, functionToolReceipts: this.#functionToolReceipts,
+      canEditFileInput: () => Boolean(this.bindings.onOpenFunctionToolProfileDetails && this.bindings.runControls?.getSnapshot()?.controls),
       onThumbnailsChanged: () => this.#artifactPresentation?.refreshThumbnails(),
     });
     this.#turns = new TurnSubmissionController({
@@ -346,7 +352,10 @@ class AgenticWorkspaceController implements FrontendViewController {
       functionToolRun: this.#functionToolRun, runControls: this.bindings.runControls,
       onOpenRunControls: this.bindings.onOpenRunControls,
       onChange: () => this.updateCommandAvailability(), onFollow: () => this.#projection?.follow(),
-      onProjectionChanged: (view) => this.renderProjection(view),
+      onProjectionChanged: (view) => {
+        this.renderProjection(view);
+        this.bindings.onSessionSnapshot?.(this.context.view.id, view.summary);
+      },
       onSpatialChanged: () => this.#spatialSurface.notify(),
       onDraftAccepted: () => {
         this.context.view.state = { schemaVersion: 1, sessionId: this.#sessionId };
@@ -583,6 +592,7 @@ class AgenticWorkspaceController implements FrontendViewController {
   }
   deactivate(): void {
     this.#active = false;
+    this.#profiles.reviewNativeTools(false);
     this.#recoveryNotice?.relatedReads.dismiss();
     this.#elements?.profile.close();
     this.#functionToolRun?.setActive(false);
@@ -637,6 +647,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#elements?.artifactDialog.dispose();
     this.#elements?.root.remove();
     this.#elements = undefined;
+    this.bindings.onPromptActivityChange?.(this.context.view.id, undefined);
   }
   private renderProjection(view: AgentSessionView): void {
     const elements = this.#elements;
@@ -698,6 +709,12 @@ class AgenticWorkspaceController implements FrontendViewController {
       this.#approval.pending || this.#responseConstruction?.pending === true;
   }
 
+  private promptActivityLabel(): string | undefined {
+    if (this.#turns?.uncertain) return "Checking delivery";
+    if (this.#turns?.checkingControls || this.#turns?.running || this.#routingTurn?.running) return "Sending prompt";
+    if (this.#routingTurn?.checkingReceipt) return "Waiting for routing";
+    return this.#queue?.activityLabel;
+  }
 
   private updateCommandAvailability(): void {
     // Authority inspection and the Tool Profile grant review carry the
@@ -719,6 +736,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     if (elements === undefined) {
       return;
     }
+    this.bindings.onPromptActivityChange?.(this.context.view.id, this.promptActivityLabel());
     const authorityAvailable = this.#operations !== undefined;
     const sessionsAvailable =
       durableSessionOperations(this.#operations) !== undefined;
@@ -747,18 +765,13 @@ class AgenticWorkspaceController implements FrontendViewController {
       this.#profiles.selectedProfile?.preset.executionProfile === TEXT_FUNCTION_TOOLS &&
       this.#artifacts.submissionAttachmentCount() > 0;
     elements.attachmentCompatibility.hidden = !textProfileHasFiles;
-    const carriedFiles = this.#artifacts.includedConversationFiles;
-    const omittedImages = this.#artifacts.omitsImagesForProfile;
-    elements.routedContext.hidden = !omittedImages && (!routing || carriedFiles.length === 0);
-    if (omittedImages) {
-      elements.routedContextSummary.textContent = "This profile sends the text of your message. Images stay in this conversation.";
-    } else if (!elements.routedContext.hidden) {
-      elements.routedContextSummary.textContent = carriedFiles.length === 1
-        ? `Your next prompt includes ${carriedFiles[0]!.displayName} from this conversation.`
-        : `${carriedFiles.length} files included from this conversation`;
-    }
     elements.excludePromptFiles.disabled = locked || sessionActive;
     elements.profile.setDisabled(locked || !authorityAvailable);
+    const session = this.#session.selected;
+    const latest = session?.summary.latestTurnState === "failed"
+      ? session.turns.find(turn => turn.turnId === session.summary.latestTurnId) : undefined;
+    this.#profiles.reviewNativeTools(!!session && !session.summary.archived && !locked && !sessionActive && !queueing && !routing && !this.#routingTurn?.pending,
+      latest, latest ? this.#functionToolReceipts?.activityFor(latest)?.failedNativeTools : undefined);
     elements.authorize.disabled =
       locked || !authorityAvailable || !presetSelected || !modelSelected || authorityActive;
     elements.revoke.disabled = locked || !authorityAvailable || !authorityActive;

@@ -155,7 +155,7 @@ def maintain_managed_selection(session, *, before, after, migration_digest):
     )
 
 
-def _maintain_selection(connection, *, before, after, migration_digest, require_custody):
+def _maintain_selection(connection, *, before, after, migration_digest, require_custody, upgrade_message_spaces=None):
     require_custody()
     if (
         before.identity != after.identity
@@ -183,6 +183,8 @@ def _maintain_selection(connection, *, before, after, migration_digest, require_
             connection, before, transactions=transactions, current_schema=False
         )
     applied = run_forward_migrations(connection, require_custody=require_custody)
+    if upgrade_message_spaces is not None:
+        upgrade_message_spaces()
     with transactions.transaction() as scope:
         require_custody()
         require_selected_revision(

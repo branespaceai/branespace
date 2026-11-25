@@ -78,6 +78,67 @@ test("a late read decision response cannot hide or unlock a later disclosure rev
   expect(f.root.textContent).not.toContain("could not be confirmed");
 });
 
+test("a slow file decision stays submitted and a pending receipt follows the live observation", async () => {
+  vi.useFakeTimers();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation(ms => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), ms);
+    return controller.signal;
+  });
+  try {
+    const f = fixture(), receipt = deferred<FunctionToolDecisionState>(), next = deferred<ComputerArtifactObservation>();
+    f.operations.observeComputerArtifact.mockResolvedValueOnce(pending("read")).mockReturnValueOnce(next.promise);
+    f.operations.decideComputerArtifact.mockReturnValueOnce(receipt.promise);
+    f.controls.start("turn");
+    await vi.advanceTimersByTimeAsync(0);
+    f.button("Read file once").click();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(f.operations.decideComputerArtifact.mock.calls[0]![0].signal!.aborted).toBe(false);
+    receipt.resolve("pending");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.root.textContent).toContain("Waiting for confirmation");
+    expect(f.button("Refresh status").hidden).toBe(true);
+    f.button("Read file once").click();
+    next.resolve(pending("disclose", 2));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(f.button("Send file once").disabled).toBe(false);
+    expect(f.operations.decideComputerArtifact).toHaveBeenCalledTimes(1);
+  } finally { timeout.mockRestore(); }
+});
+
+test("a late pending receipt cannot reopen a file decision already confirmed by Core", async () => {
+  const f = fixture(), receipt = deferred<FunctionToolDecisionState>(), next = deferred<ComputerArtifactObservation>();
+  f.operations.observeComputerArtifact.mockResolvedValueOnce(pending("read")).mockReturnValueOnce(next.promise);
+  f.operations.decideComputerArtifact.mockReturnValueOnce(receipt.promise);
+  f.controls.start("turn");
+  await vi.waitFor(() => expect(f.root.hidden).toBe(false));
+  f.button("Read file once").click();
+  next.resolve({ state: "approved", revision: 2, review: null });
+  await vi.waitFor(() => expect(f.root.hidden).toBe(true));
+  receipt.resolve("pending");
+  await Promise.resolve();
+  expect(f.root.hidden).toBe(true);
+  expect(f.operations.decideComputerArtifact).toHaveBeenCalledTimes(1);
+});
+
+test("a closed observer and a late pending receipt offer a read-only status check", async () => {
+  vi.useFakeTimers();
+  const f = fixture(), receipt = deferred<FunctionToolDecisionState>(), next = deferred<ComputerArtifactObservation>();
+  f.operations.observeComputerArtifact.mockResolvedValueOnce(pending("read")).mockReturnValueOnce(next.promise);
+  f.operations.decideComputerArtifact.mockReturnValueOnce(receipt.promise);
+  f.controls.start("turn");
+  await vi.advanceTimersByTimeAsync(0);
+  f.button("Read file once").click();
+  next.resolve({ state: "closed", revision: 2, review: null });
+  await vi.advanceTimersByTimeAsync(0);
+  receipt.resolve("pending");
+  await vi.advanceTimersByTimeAsync(0);
+  expect(f.button("Refresh status").hidden).toBe(false);
+  expect(f.root.textContent).toContain("check its outcome");
+  expect(f.operations.observeComputerArtifact).toHaveBeenCalledTimes(2);
+  expect(f.operations.decideComputerArtifact).toHaveBeenCalledTimes(1);
+});
+
 test("lost acknowledgement has a read-only recovery action and never repeats a decision", async () => {
   const f = fixture();
   f.operations.observeComputerArtifact.mockResolvedValueOnce(pending("read"));

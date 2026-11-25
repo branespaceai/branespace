@@ -5,12 +5,14 @@ only supplied rows and immutable canonical events; it never calls a getter.
 Live plugin, runtime and policy admission remains the caller's responsibility.
 """
 
+from collections import Counter
 from contextlib import suppress
 from dataclasses import dataclass
 from json import loads
 
 from branespace.data_layer.authorization_journal.source.current import validate_source_current
 from branespace.data_layer.authorization_journal.source.input_graph import validate_input_graph
+from branespace.data_layer.transactions import ImplementationBindings
 from branespace.kernel.domain.external_authorizations.registrations import ExternalRegistrationSlot
 from branespace.kernel.domain.substrate.connections import (
     CONNECTION_CREATED_EVENT_TYPE,
@@ -113,7 +115,10 @@ class InputRecordDecoder:
             if size > 2 * 1024 * 1024:
                 return None
             result.append(tuple((type(value), value) for value in values))
-        return tuple(result)
+        # Standalone and joined queries can return the same rows in different
+        # orders. Events carry their sequence, graph rows carry their positions,
+        # and the decoder checks multiplicity for both.
+        return frozenset(Counter(result).items())
 
     def decode(self, records, *, roots, event, dialect):
         from branespace.data_layer.transactions.observations import (
@@ -191,8 +196,18 @@ def catalog_rows_key(dialect, statement, parameters, maximum):
     return "catalog_source_rows", dialect, statement, tuple(sorted(parameters.items())), maximum
 
 
+def catalog_input_decoder(session):
+    """Lend a single exact-content decoder to the prompt's native catalog reads."""
+    from branespace.data_layer.transactions.canonical_commands import read_prompt_authorization
+
+    owner = getattr(session, "_prompt_observations", None)
+    if owner is None or not _CATALOG_VALIDATORS.current():
+        return None
+    return read_prompt_authorization(session, owner, ("catalog_input_decoder",), InputRecordDecoder)
+
+
 def load_current_inputs(roots, *, read, event, bind, dialect="sqlite", catalog_coordinate=None,
-                        recipient_rows=None):
+                        recipient_rows=None, decoder=None):
     part, statement, maximum = current_input_program(
         roots, bind=bind, dialect=dialect, catalog_coordinate=catalog_coordinate,
         include_recipient=recipient_rows is not None,
@@ -213,8 +228,9 @@ def load_current_inputs(roots, *, read, event, bind, dialect="sqlite", catalog_c
                 or authorization_coordinate(reservations, profile_id, event) != expected):
             _invalid()
         recipient = [row for row in records if row["record_role"] == "catalog_recipient"]
-        records = [row for row in records if row["record_role"] not in {"catalog_coordinate", "catalog_recipient"}]
-    result = decode_current_input_records(records, roots=roots, event=event, dialect=dialect)
+        records = tuple(row for row in records if row["record_role"] not in {"catalog_coordinate", "catalog_recipient"})
+    decode = decode_current_input_records if decoder is None else decoder.decode
+    result = decode(records, roots=roots, event=event, dialect=dialect)
     if recipient_rows is not None and catalog_coordinate is not None and len(recipient) == 1:
         row = recipient[0]
         binding = row["recipient_binding"]
@@ -553,3 +569,12 @@ def _parents(
         )
     ):
         _invalid()
+
+
+# A substituted validator runs on each catalog read even if the rows match.
+_CATALOG_VALIDATORS = ImplementationBindings(
+    (globals(), check.__name__, check) for check in (
+        decode_current_input_records, _decode, _one, _registration, _registration_actor,
+        _selection, _connection, _parents, validate_source_current, validate_input_graph,
+    )
+)

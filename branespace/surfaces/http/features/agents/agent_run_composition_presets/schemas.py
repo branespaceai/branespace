@@ -84,11 +84,14 @@ class AgentRunCompositionPresetResponse(BaseModel):
     deleted_at: str | None
     availability: Literal["available", "unavailable", "indeterminate"]
     availability_reason: str | None
+    supports_image_input: bool | None = Field(default=None, strict=True, exclude_if=lambda v: v is None)
 
     @classmethod
     def from_projection(
         cls,
         projection: AgentRunCompositionPresetProjection,
+        *,
+        include_input_support: bool = False,
     ) -> AgentRunCompositionPresetResponse:
         return cls(
             family=projection.family,
@@ -109,6 +112,7 @@ class AgentRunCompositionPresetResponse(BaseModel):
             deleted_at=projection.deleted_at,
             availability=projection.availability,
             availability_reason=projection.availability_reason,
+            supports_image_input=projection.supports_image_input if include_input_support else None,
         )
 
 
@@ -176,6 +180,8 @@ class AgentRunCompositionPresetListResponse(BaseModel):
     def from_projection(
         cls,
         projection: AgentRunCompositionPresetListProjection,
+        *,
+        include_input_support: bool = False,
     ) -> AgentRunCompositionPresetListResponse:
         return cls(
             family=projection.family,
@@ -189,7 +195,9 @@ class AgentRunCompositionPresetListResponse(BaseModel):
                 else AgentRunCompositionPresetDefaultResponse.from_projection(projection.default)
             ),
             presets=[
-                AgentRunCompositionPresetResponse.from_projection(preset)
+                AgentRunCompositionPresetResponse.from_projection(
+                    preset, include_input_support=include_input_support
+                )
                 for preset in projection.presets
             ],
         )

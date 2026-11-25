@@ -133,6 +133,7 @@ class SequentialAgentRunCompositionPresetListResult:
 class SequentialAgentRunCompositionPresetAvailabilityResult:
     state: str
     reason: str | None
+    supports_image_input: bool | None = None
 
     def __post_init__(self) -> None:
         if self.state not in {

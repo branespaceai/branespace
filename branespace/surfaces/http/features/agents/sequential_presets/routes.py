@@ -16,6 +16,7 @@ from branespace.surfaces.http.features.agents.agent_run_composition_presets.rout
     require_list_query,
     require_no_idempotency_key,
     require_preset_id,
+    wants_input_support,
 )
 
 from .contracts import (
@@ -65,7 +66,9 @@ async def get_sequential_agent_run_composition_presets(
     except SequentialAgentRunCompositionPresetEndpointUnavailable:
         raise_http_error(503, "Sequential composition preset registry is unavailable.")
     return no_store_model(
-        SequentialAgentRunCompositionPresetListResponse.from_projection(projection)
+        SequentialAgentRunCompositionPresetListResponse.from_projection(
+            projection, include_input_support=wants_input_support(request),
+        )
     )
 
 

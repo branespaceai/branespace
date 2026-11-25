@@ -6,7 +6,7 @@ The Run coordinator still owns worker, parent, leaf and context-egress admission
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass, field
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from branespace.app.services.agents.tools.preparation.storage import runtime_storage_provider
@@ -241,7 +241,7 @@ def _prepare_current(
         or option.availability != "available"
     ):
         raise ValueError
-    observation = tool_value_digest("model.provider_options.observation.v1", asdict(option))
+    observation = tool_value_digest("model.provider_options.observation.v1", option.binding_observation())
     if mounted.loading_result_for_host(app_home=home, source_roots=roots) is not generation:
         raise ValueError
     if any(

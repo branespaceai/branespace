@@ -33,15 +33,16 @@ function mount(entries: readonly UpdatePermissionEntry[], authorize = vi.fn<Upda
   const inspectUpdateSetup = vi.fn(async () => ({ complete: false, checkedOwnerCount: items.length, items }));
   const operations = { inspectUpdateSetup, permissions: { review, authorize } };
   const [enabled, setEnabled] = createSignal(true), onOpen = vi.fn(async () => undefined);
+  const onProfilesChanged = vi.fn();
   let controller!: UpdateSetupController;
   const host = document.createElement("div"); document.body.append(host);
   disposers.push(render(() => {
     controller = createUpdateSetupController({ operations: () => operations, controls: () => undefined,
-      enabled, renewalServices: () => services, settingsServices: () => settings, connectionServices: () => connections, focus: () => undefined, onOpen });
+      enabled, renewalServices: () => services, settingsServices: () => settings, connectionServices: () => connections, focus: () => undefined, onOpen, onProfilesChanged });
     return <FinishUpdateSetup controller={controller} />;
   }, host));
   controller.open(["updated"]);
-  return { controller, inspectUpdateSetup, review, authorize, setEnabled, onOpen };
+  return { controller, inspectUpdateSetup, review, authorize, setEnabled, onOpen, onProfilesChanged };
 }
 function button(label: string) {
   const result = [...document.querySelectorAll<HTMLButtonElement>("button")].find(node => node.textContent?.trim() === label);
@@ -50,7 +51,7 @@ function button(label: string) {
 function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
 async function openReview() { await vi.waitFor(() => expect(document.querySelector('table[aria-label="Reviewed permissions"]')).toBeTruthy()); }
 
-function savedProfileReview(remote?: ProfileRenewalServices["remote"]) {
+function savedProfileReview(remote?: ProfileRenewalServices["remote"], includeRouter = false) {
   const option = { ...TOOL_OPTIONS[remote ? 1 : 0]!, toolScopeDigest: DIGEST };
   const saved = fixtureProfile({ webSearchProviderId: "search", webSearchProviderPluginId: "search.plugin", webSearchModelId: "saved-search",
     functionToolBindings: [{ ...option, ordinal: 1, reviewDigest: "previous-model-release" }] });
@@ -76,11 +77,65 @@ function savedProfileReview(remote?: ProfileRenewalServices["remote"]) {
       return { operationId, state: "supported" as const };
     }),
   };
-  const state = mount([profile, entry("Other profile")], undefined, { profiles, native, remote });
-  return { ...state, profile, profiles, native, option, saved, newOptions };
+  const base = entry("my router", "ready");
+  const router: UpdatePermissionEntry = { ...base, ownerKey: "routing_profile:router", ownerKind: "routing_profile",
+    target: { ...base.target, kind: "routing_profile", family: "profile.routing.preset.v1" },
+    routingDestinations: [{ family: saved.family, profileId: saved.presetId, profileRevision: saved.revision }] };
+  const state = mount([...(includeRouter ? [router] : []), profile, entry("Other profile")], undefined, { profiles, native, remote });
+  return { ...state, router, profile, profiles, native, option, saved, newOptions };
 }
 
 describe("combined update permission consent", () => {
+  test("one approval saves the selected destination before renewing the router and refreshes open views once", async () => {
+    const f = savedProfileReview(undefined, true);
+    await openReview();
+    const row = document.querySelector('tbody[aria-label="my router · Routing profile"]')!;
+    expect(row.querySelector<HTMLInputElement>("input")?.checked).toBe(true);
+    expect(row.textContent).toContain("Use updated destinations");
+    expect(row.textContent).toContain(`${f.saved.displayName} · ${f.saved.modelId}`);
+    expect(f.profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+    expect(f.authorize).not.toHaveBeenCalled();
+    f.review.mockResolvedValueOnce({ reviewId: "current", expiresInSeconds: 300, entries: [f.router] });
+    button("Approve selected changes").click();
+    await vi.waitFor(() => expect(f.onProfilesChanged).toHaveBeenCalledTimes(1));
+    expect(f.authorize).toHaveBeenLastCalledWith(expect.objectContaining({ ownerKey: f.router.ownerKey, renewedDestinations: [{
+      profileId: f.saved.presetId, previousRevision: f.saved.revision, revision: "new-revision",
+    }] }));
+    expect(f.profiles.replaceFunctionToolProfile.mock.invocationCallOrder[0]).toBeLessThan(f.authorize.mock.invocationCallOrder.at(-1)!);
+    expect(row.isConnected).toBe(false);
+    expect(document.querySelector('tbody[aria-label="my router · Routing profile"]')?.textContent).toContain("Current");
+    expect(f.onOpen).not.toHaveBeenCalled();
+  });
+
+  test.each(["router", "destination"])("deselecting the %s leaves the saved router alone", async choice => {
+    const f = savedProfileReview(undefined, true);
+    await openReview();
+    f.controller.permissions.select(choice === "router" ? f.router : f.profile, false);
+    expect(f.controller.permissions.selected()).not.toContain(f.router.ownerKey);
+    if (choice === "destination") {
+      expect(document.querySelector<HTMLInputElement>('tbody[aria-label="my router · Routing profile"] input')?.disabled).toBe(true);
+    }
+    f.review.mockResolvedValueOnce({ reviewId: "next", expiresInSeconds: 300, entries: [] });
+    button("Approve selected changes").click();
+    await vi.waitFor(() => expect(f.onProfilesChanged).toHaveBeenCalledOnce());
+    expect(f.authorize.mock.calls.map(([value]) => value.ownerKey)).toEqual([entry("Other profile").ownerKey]);
+    expect(f.profiles.replaceFunctionToolProfile).toHaveBeenCalledTimes(choice === "router" ? 1 : 0);
+  });
+
+  test("a previously stale router is an actionable review item without a destination save", async () => {
+    const base = entry("my router");
+    const router: UpdatePermissionEntry = { ...base, ownerKey: "routing_profile:router", ownerKind: "routing_profile",
+      reasonCode: "routing_profile_renewal", target: { ...base.target, kind: "routing_profile" } };
+    const f = mount([router]);
+    await openReview();
+    expect(document.querySelector("table")?.textContent).toContain("Update routing profile");
+    f.review.mockResolvedValueOnce({ reviewId: "current", entries: [], expiresInSeconds: 300 });
+    button("Approve selected changes").click();
+    await vi.waitFor(() => expect(f.onProfilesChanged).toHaveBeenCalledOnce());
+    expect(f.authorize).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ reviewId: "review", ownerKey: router.ownerKey }));
+    expect(f.onOpen).not.toHaveBeenCalled();
+  });
+
   test("renews compatible connections together and sends connections missing a required credential to their editor", async () => {
     const saved = { connectionId: "account", connectionTypeId: "service.account", declaringPluginId: "service",
       displayName: "My account", connectionTypeDigest: "old", status: "active" as const, settings: { budget: 2 },

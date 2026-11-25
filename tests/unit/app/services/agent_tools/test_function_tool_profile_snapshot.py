@@ -10,6 +10,7 @@ from types import MappingProxyType, SimpleNamespace
 from unittest.mock import patch
 
 from branespace.app.services.agents.tools.preparation import snapshot as subject
+from branespace.kernel.domain.model_context.budgets import ModelContextFacts
 from branespace.kernel.domain.substrate.json_values import FrozenJsonArray
 
 
@@ -387,6 +388,26 @@ class ProfileMetadataSnapshotTests(unittest.TestCase):
         with self.assertRaises(subject._ProfileMetadataUnavailable):
             snapshot.require_matches(*original)
         self.assertEqual(snapshot.materialize()[7][0].manifest.name, "Test")
+
+    def test_model_handler_with_declared_context_limits_can_be_reviewed(self):
+        original = _fixture()
+        facts = ModelContextFacts(revision="model-v1", context_window_tokens=8192)
+        handler = replace(
+            original[1].model.handler,
+            model_request_preparer=lambda query, context: self.fail("Review invoked the model"),
+            static_model_context=(facts, "provider_reported"),
+        )
+        object.__setattr__(original[1].model, "handler", handler)
+
+        snapshot = subject.capture_profile_metadata(*original)
+        acquired = snapshot.materialize()
+        snapshot.require_matches(*acquired)
+        self.assertIs(acquired[1].model.handler, handler)
+        self.assertEqual(handler.static_model_context, (facts, "provider_reported"))
+
+        object.__setattr__(handler.static_model_context[0], "context_window_tokens", 4096)
+        with self.assertRaises(subject._ProfileMetadataUnavailable):
+            snapshot.require_integrity()
 
     def test_retained_handler_and_recipe_mutations_fail_integrity(self):
         for kind in ("handler", "recipe", "registration", "requirement"):

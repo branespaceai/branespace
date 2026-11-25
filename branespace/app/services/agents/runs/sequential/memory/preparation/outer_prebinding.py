@@ -190,6 +190,7 @@ class _AgentRunSequentialMemoryOuterPrebinding(_SequentialResponseConstructionFe
                     model_id=evidence.model.model_id,
                     source_preparation=evidence.source_preparation,
                     runtime_observation=runtime_observation,
+                    expected_requirement=evidence.agent.runtime_requirement_snapshot,
                 )
                 _require_same_evidence(current=current, expected=evidence)
                 self.__revalidate_memory_pair_currentness(evidence.loading_result)
@@ -535,7 +536,8 @@ class _SequentialMemoryProfileCallerConstructionPairCustody(
         with self.__lock:
             if self.__state not in ("assembling", "ready", "transferred"):
                 raise _unavailable()
-            if evidence is not self.__recall_evidence and evidence is not self.__observe_evidence:
+            if (evidence is not self.__recall_evidence and evidence is not self.__observe_evidence
+                    or evidence.outer_prebinding is not self.__outer_prebinding):
                 raise _unavailable()
             outer = self.__outer_prebinding
         outer._revalidate_construction_pair_custody(self, runtime_observation=runtime_observation)
@@ -722,6 +724,7 @@ def _resolve_sequential_outer_evidence(
     source_preparation: _PreparedMemoryOuterSource | None = None,
     runtime_observation=None,
     host_observations=None,
+    expected_requirement=None,
 ) -> _SequentialOuterEvidence:
     if type(mounted_runtime) is not MountedPluginRuntime:
         raise _unavailable()
@@ -785,6 +788,7 @@ def _resolve_sequential_outer_evidence(
         provider=agent_provider,
         worker_facet=worker_facet,
         source_preparation=source_preparation,
+        expected_requirement=expected_requirement,
     )
     model = _resolve_model_role(
         runtime=runtime,
@@ -813,6 +817,7 @@ def _resolve_sequential_agent_role(
     provider: object,
     worker_facet: AgentRunSequentialWorkerRuntimeFacet,
     source_preparation: _PreparedMemoryOuterSource | None = None,
+    expected_requirement: AgentRunSequentialRuntimeRequirementDescriptor | None = None,
 ) -> _SequentialAgentRoleEvidence:
     plugin_id = provider.provider_plugin_id
     if (
@@ -849,11 +854,18 @@ def _resolve_sequential_agent_role(
         source=source, activation=activation, prepared=source_preparation,
     )
     requirement = worker_facet.runtime_requirement
-    exact_requirement = AgentRunSequentialRuntimeRequirementDescriptor(
-        provider_id=provider.provider_id,
-        provider_plugin_id=plugin_id,
-        execution_profile=requirement.execution_profile,
-    )
+    # The outer owns an independent copy of the fixed host contract. Compare
+    # the live facet, payload and digest below on every handoff.
+    exact_requirement = expected_requirement
+    if exact_requirement is None:
+        exact_requirement = AgentRunSequentialRuntimeRequirementDescriptor(
+            provider_id=provider.provider_id, provider_plugin_id=plugin_id,
+            execution_profile=requirement.execution_profile,
+        )
+    elif (exact_requirement is requirement or exact_requirement.provider_id != provider.provider_id
+          or exact_requirement.provider_plugin_id != plugin_id
+          or exact_requirement.execution_profile != requirement.execution_profile):
+        raise _unavailable()
     recipe = worker_facet.worker_launch_recipe
     recipe_snapshot = rematerialize_agent_run_sequential_worker_launch_recipe(recipe)
     registration = worker_facet.handler_registration

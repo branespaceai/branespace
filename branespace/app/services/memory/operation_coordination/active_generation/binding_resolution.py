@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from dataclasses import dataclass
 from inspect import getattr_static
 from pathlib import Path
@@ -134,28 +134,23 @@ def _current_memory_profile_runtime_evidence(
                         None if published is None else published[0])
         boundary = (observe_runtime_publications(publications) if host_observations is None
                     else host_observations.host_runtime(publications))
-        with boundary as observation:
-            return _validated_memory_profile_runtime_evidence(
-                fence, provider_currentness, _source_discovery=_source_discovery,
-                runtime_observation=observation,
-            )
-    return _validated_memory_profile_runtime_evidence(
-        fence, provider_currentness, _source_discovery=_source_discovery,
-        runtime_observation=runtime_observation,
-    )
+    else:
+        boundary = nullcontext(runtime_observation)
+    with boundary as observation:
+        fence.revalidate(runtime_observation=observation)
+        current = _memory_profile_runtime_evidence(fence, provider_currentness, _source_discovery, observation)
+        fence.revalidate(runtime_observation=observation)
+        return current
 
 
-def _validated_memory_profile_runtime_evidence(
-    fence, provider_currentness, *, _source_discovery, runtime_observation,
-) -> _MemoryRuntimeEvidence:
-    fence.revalidate(runtime_observation=runtime_observation)
+def _memory_profile_runtime_evidence(fence, provider_currentness, discovery, observation):
+    """Read the provider while the caller owns the enclosing admission checks."""
     provider_evidence = _memory_provider_runtime_evidence_from_currentness(
         runtime_snapshot=fence.runtime,
         currentness=provider_currentness,
-        _source_discovery=_source_discovery,
-        runtime_observation=runtime_observation,
+        _source_discovery=discovery,
+        runtime_observation=observation,
     )
-    fence.revalidate(runtime_observation=runtime_observation)
     return _compose_memory_runtime_evidence(
         caller_activation=fence.caller_activation,
         provider_evidence=provider_evidence,
@@ -282,10 +277,7 @@ def _validate_memory_profile_callback_host(
     publication = fence.runtime._publication_metadata
     discovery = (discover_source_plugins(fence.plugin_source_roots) if publication is None
                  else publication.host_source_inputs()[0])
-    current = _current_memory_profile_runtime_evidence(
-        fence, provider_currentness, _source_discovery=discovery,
-        runtime_observation=runtime_observation,
-    )
+    current = _memory_profile_runtime_evidence(fence, provider_currentness, discovery, runtime_observation)
     if current != evidence:
         raise _pin_unavailable()
     _require_memory_profile_selected_resolver_current(

@@ -138,7 +138,10 @@ class ModelMeasurementSession:
 
     def discover_facts(self, payload):
         self._require_live()
-        if self._discovery is not None:
+        known = self.handler.static_model_context
+        if known is not None or self._discovery is not None:
+            if selected_model_id(payload) != selected_model_id(self.envelope.payload):
+                raise ContextBudgetError("model changed during context discovery")
             # Resolve the current logical binding without releasing credentials
             # or calling the provider. The measuring call admits itself later.
             connection_type = self.scope.payload["connection"]["connection_type_id"]
@@ -147,15 +150,18 @@ class ModelMeasurementSession:
                 # Core-owned context is never handed to provider code, and no
                 # credential is requested. Preparation still admits its own
                 # disclosure through _guard and re-proves every discovered fact.
-                context = self._context(None, binding_discovery=True)
+                context = self._context(None, validate_record=self._connection_record, binding_discovery=True)
                 try:
                     context.require_default_connection(connection_type)
                 finally:
                     context._invalidate_operation_scope()
-            key = self._fact_key()
-            known = self._discovery.get(key)
+            if known is None:
+                key = self._fact_key()
+                known = self._discovery.get(key)
+                if known is not None:
+                    self._discovery_key = key
             if known is not None:
-                self._discovery_key, self._discovered_facts = key, known[0]
+                self._discovered_facts = known[0]
                 self._model_identity = _model_identity(*known)
                 return known[0]
         prepared = self.prepare(payload)
@@ -218,7 +224,14 @@ class ModelMeasurementSession:
             raise ContextBudgetError("model changed during context preparation")
         self._plan = None
         envelope = replace(self.envelope, payload=payload)
-        context = self._context(requested_context_tokens)
+        connection_bound = False
+
+        def bind_connection(record):
+            nonlocal connection_bound
+            self._connection_record(record)
+            connection_bound = True
+
+        context = self._context(requested_context_tokens, validate_record=bind_connection)
         try:
             result = self.handler.model_request_preparer(envelope, context)
             # These are internal measurement facts, not a new disclosure or
@@ -229,7 +242,7 @@ class ModelMeasurementSession:
             result.require_core_request(payload)
             if (
                 self.scope.payload["connection"]["connection_type_id"] is not None
-                and self._connection is None
+                and not connection_bound
             ):
                 raise ContextBudgetError("native model preparation did not bind its connection")
             identity = _model_identity(result.facts, result.measurement.method)
@@ -249,7 +262,7 @@ class ModelMeasurementSession:
         finally:
             context._invalidate_operation_scope()
 
-    def _context(self, requested_context_tokens, *, binding_discovery=False):
+    def _context(self, requested_context_tokens, *, validate_record, binding_discovery=False):
         def require_discovery_live():
             self._require_live()
             return True
@@ -263,8 +276,8 @@ class ModelMeasurementSession:
             enforce_bound_connection_type=True,
             bound_connection_type_id=self.scope.payload["connection"]["connection_type_id"],
             operation_authority_guard=require_discovery_live if binding_discovery else self._guard,
-            connection_record_validator=(self._connection_record if binding_discovery else
-                _ConnectionValidationAuthority(self._guard, self._connection_record)),
+            connection_record_validator=(validate_record if binding_discovery else
+                _ConnectionValidationAuthority(self._guard, validate_record)),
             requested_model_context_tokens=requested_context_tokens,
             model_response_streaming=self._streaming,
             model_reasoning_effort=self.reasoning_effort,
@@ -289,7 +302,7 @@ class ModelMeasurementSession:
 
     def require_prepared_identity(self, prepared):
         """Pure ownership of an existing plan; never permission to disclose it."""
-        if self._invalidated or self._plan is not prepared:
+        if self._invalidated or prepared is None or self._plan is not prepared:
             raise ContextBudgetError("native request was not prepared by this operation")
 
     def validate_connection(self, record):

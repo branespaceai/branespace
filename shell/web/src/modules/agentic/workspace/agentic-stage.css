@@ -52,7 +52,6 @@
   .agentic-profile-menu { max-width: min(32rem, calc(100vw - 1rem)); max-height: min(24rem, var(--kb-popper-content-available-height)); overflow-y: auto; }
   .agentic-profile-menu .br-menu-item { overflow-wrap: anywhere; }
   .product-shell .agentic-attachment-status { font-size: .7rem; overflow-wrap: anywhere; }
-  .product-shell .agentic-attachment-status[data-visible="false"] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .product-shell .agentic-workspace:has(.spatial-enhancement:not(.spatial-enhancement--full)) { --agentic-semantic-field-width: 52px; }
   .product-shell .agentic-workspace:has(.spatial-enhancement:not(.spatial-enhancement--full)) .agentic-layout { width: calc(100% - var(--agentic-semantic-field-width)); margin-left: var(--agentic-semantic-field-width); }
   @media (min-width: 1040px) {

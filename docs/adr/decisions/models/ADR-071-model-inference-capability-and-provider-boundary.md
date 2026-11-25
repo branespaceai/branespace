@@ -6,6 +6,12 @@ Date: 2026-07-01
 
 Accepted
 
+Clarified 2026-11-25 for destination permission review. An inference provider
+may report image input support for the exact available model in a content-free
+options query that requests it. The host can use this evidence to preselect
+the input shown for review. Missing evidence defaults the review to text.
+The operator still chooses and approves the exact conversation scopes.
+
 Amended 2026-11-23 with ADR-136 for model-specific image rejection. The provider may
 commit the digest of one alternative native input during preparation. After a definitive
 image-modality rejection, its single release requires the same Core request, current
@@ -29,6 +35,12 @@ fresh disclosure authority and re-proves the retained facts. A mismatch fails th
 current build and evicts discovery for a later build, without replay. Ambiguous
 allocation provenance prevents retention. Unchanged selections render once within
 a build; changed handles and compaction candidates retain distinct measurements.
+
+Clarified 2026-11-24. The mounted provider may declare release-wide, fixed
+constraints and accounting method during registration. Core binds them to the
+selected connection, model and authority scope before budgeting. Every actual request receives a
+guarded native measurement which must confirm the declaration. Providers with
+deployment-specific limits or runtime allocations use per-target discovery.
 
 Clarified 2026-11-04 with ADR-121/175: constructing a bound inference child
 retains exact loaded publication and binding metadata without opening storage.

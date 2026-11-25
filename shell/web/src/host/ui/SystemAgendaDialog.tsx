@@ -13,14 +13,14 @@ interface SystemAgendaDialogProps {
   readonly headerActions?: JSX.Element;
   readonly footer?: JSX.Element;
   readonly wizard?: boolean;
-  readonly size?: "default" | "small";
+  readonly size?: "default" | "small" | "medium";
 }
 
 export function SystemAgendaDialog(props: SystemAgendaDialogProps) {
   return <DialogWindow class="system-agenda-dialog-layer" title={props.title}
     description={props.description} closeLabel={props.closeLabel}
     closeDisabled={props.closeDisabled} dismissOnOutside={!props.wizard}
-    size={props.size === "small" ? "small" : "large"} fill={props.wizard} onClose={props.onClose}
+    size={props.size === "default" ? "large" : props.size ?? "large"} fill={props.wizard} onClose={props.onClose}
     headerActions={props.headerActions} footer={props.footer}
     titleAccessory={<Show when={props.titleInfo}>{info =>
       <UiTooltip material="glass" label={info()}>{id =>

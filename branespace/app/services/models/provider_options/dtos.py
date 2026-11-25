@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +30,7 @@ class ModelProviderConnectionReviewNeeded(ModelProviderOptionsError):
 class ModelProviderOptionsQuery:
     requested_model_id: str | None
     max_options: int
+    include_input_support: bool = False
 
 
 @dataclass(frozen=True, repr=False, slots=True)
@@ -46,6 +47,13 @@ class ModelProviderOption:
     availability: str
     vector_space: Any | None
     context_facts: ModelContextFacts | None = None
+    supports_image_input: bool | None = field(default=None, compare=False)
+
+    def binding_observation(self) -> dict[str, Any]:
+        """Preserve the v1 tool-binding identity across display-only evidence changes."""
+        facts = asdict(self)
+        del facts["supports_image_input"]
+        return facts
 
 
 @dataclass(frozen=True, repr=False, slots=True)

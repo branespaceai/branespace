@@ -7,6 +7,7 @@ import type { CompositionPreset } from "../../../../contracts/onboarding/onboard
 import { UiAlert, UiKeyValueTable } from "../../../ui/UiPrimitives";
 import { ProfileSelect } from "../configuration/ProfileControls";
 import type { ProfileAccessReview } from "../../../permissions/profileAccessReview";
+import { createDestinationInputChoice } from "./destinationInputChoice";
 
 interface Review { readonly selection: LegacyModelOnlyRunAuthorityInput; readonly authority: ModelOnlyRunAuthority; }
 
@@ -15,6 +16,7 @@ export function BasicProfileAccess(props: {
   readonly profile: CompositionPreset;
   readonly host?: AgenticHostOperations;
   readonly onBusyChange?: (busy: boolean) => void;
+  readonly onGrantStart?: () => void;
   readonly onAccessReview?: (review: ProfileAccessReview) => void;
   readonly actionHost?: HTMLElement;
   readonly onReturn?: () => void;
@@ -22,7 +24,7 @@ export function BasicProfileAccess(props: {
   /** A calling review can require one exact input scope, without granting another. */
   readonly inputScope?: "text" | "text_and_files";
 }) {
-  const [selectedFiles, setFiles] = createSignal(false);
+  const [selectedFiles, setFiles] = createDestinationInputChoice(() => props.profile);
   const files = () => props.inputScope ? props.inputScope === "text_and_files" : selectedFiles();
   const inputLabel = () => files() ? "Text and selected files" : "Text";
   const [review, setReview] = createSignal<readonly Review[]>();
@@ -110,6 +112,7 @@ export function BasicProfileAccess(props: {
       for (let index = 0; index < latest.length; index += 1) {
         if (isAllowed(latest[index]!)) continue;
         const compaction = latest[index]!.authority.requiredGrants.find(item => item.kind === "context_compaction");
+        props.onGrantStart?.();
         await withDeadline(operations.grantModelOnlyRunAuthority({ selection: { ...latest[index]!.selection,
           ...(compaction ? { expectedCompactionScopeDigest: compaction.authorityScopeDigest } : {}),
         }, signal: active.signal }), 12_000, "Allow Basic profile access");

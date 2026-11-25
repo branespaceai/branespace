@@ -154,7 +154,7 @@ class _RuntimeHandoffContract(worker.SelectedWorkerFixture):
         self.arrange()
         invoke, seen = self.bound.invoke_in_move, []
         catalog = self.outer._computer._catalog
-        prepare, consume = catalog.prepare_resource, _RuntimeNamespaceObservation.consume
+        prepare, consume = catalog.inspect_bound_resource, _RuntimeNamespaceObservation.consume
         load, reloads = computer.load_plugin_runtime_providers, []
 
         def reload_runtime(**values):
@@ -203,7 +203,7 @@ class _RuntimeHandoffContract(worker.SelectedWorkerFixture):
                 parents = self.moves._parents(phase)
             with (
                 patch.object(_RuntimeNamespaceObservation, "consume", consume_runtime),
-                patch.object(type(catalog), "prepare_resource", prepare_resource),
+                patch.object(type(catalog), "inspect_bound_resource", prepare_resource),
                 patch.object(computer, "load_plugin_runtime_providers", reload_runtime),
             ):
                 def require():

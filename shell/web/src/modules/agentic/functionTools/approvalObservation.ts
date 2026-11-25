@@ -1,3 +1,8 @@
+/** Core may spend up to 30 seconds returning an approval receipt. */
+export function approvalDecisionSignal(lifetime: AbortSignal): AbortSignal {
+  return AbortSignal.any([lifetime, AbortSignal.timeout(40_000)]);
+}
+
 /** Read-only transport lifetime; changing views never aborts a decision. */
 export class ApprovalObservation {
   #active = false;

@@ -287,6 +287,7 @@ export function createOnboardingOperations(
     async listCompositionPresets(options: { signal?: AbortSignal } = {}) {
       return parsePresetList(
         await client.get("/api/v1/agent-run-composition-presets?limit=100", {
+          headers: { Accept: "application/json; profile=model-input-support" },
           signal: options.signal,
           maxResponseBytes: MAX_RESPONSE_BYTES,
         }),
@@ -591,6 +592,7 @@ export async function getSequentialCompositionPresets(
     await client.get(
       "/api/v1/agent-run-sequential-composition-presets?limit=100",
       {
+        headers: { Accept: "application/json; profile=model-input-support" },
         signal: options.signal,
         maxResponseBytes: MAX_RESPONSE_BYTES,
       },

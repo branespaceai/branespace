@@ -33,7 +33,7 @@ def _new_prepared_computer_resource(
     proxy: ComputerProviderSupervisorProxy,
     purpose: str,
 ) -> PreparedComputerResource:
-    if purpose not in {"challenge", "operation"}:
+    if purpose not in {"challenge", "operation", "inspection"}:
         raise MountedComputerResourcesUnavailable(MOUNTED_COMPUTER_RESOURCES_UNAVAILABLE_REASON)
     preparation = object.__new__(PreparedComputerResource)
     object.__setattr__(preparation, "_catalog_token", catalog_token)
@@ -44,8 +44,8 @@ def _new_prepared_computer_resource(
     object.__setattr__(preparation, "_policy", resource.policy)
     object.__setattr__(preparation, "_binding", resource.binding)
     object.__setattr__(preparation, "_purpose", purpose)
-    object.__setattr__(preparation, "_proxy", proxy)
-    object.__setattr__(preparation, "_state", "ready")
+    object.__setattr__(preparation, "_proxy", None if purpose == "inspection" else proxy)
+    object.__setattr__(preparation, "_state", "observed" if purpose == "inspection" else "ready")
     return preparation
 
 

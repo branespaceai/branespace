@@ -745,15 +745,12 @@ class OracleRelevanceHostProjectionCoordinationStore:
                 raise RelevanceHostProjectionValidationError(
                     "host relevance projection promotion lost its exact fence."
                 )
-            from branespace.data_layer.oracle.models.native_vector_publication import promote_slot
             from branespace.data_layer.oracle.models.projection_generations import (
                 OracleVectorArtifacts,
             )
 
             artifacts = OracleVectorArtifacts(self._connection)
             artifacts.promote(current.job_id)
-            if artifacts.generation(current.job_id) is not None:
-                promote_slot(self._connection, current)
             record = record_from_row(row)
             return record
 

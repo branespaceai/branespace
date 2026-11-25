@@ -237,7 +237,7 @@ class PreparedFunctionToolProfile:
             raise FunctionToolProfileUnavailable("function_tool_profile_unavailable") from None
 
     @contextmanager
-    def _current_in_storage(self, session, *, scope=None, readiness=None):
+    def _current_in_storage(self, session, *, scope=None, readiness=None, require_remote_credentials=False):
         """Join current facts in the caller's snapshot; retain no read authority."""
         with self._configuration_in_storage(session, scope=scope):
             _require_typed_authorizations(
@@ -247,6 +247,7 @@ class PreparedFunctionToolProfile:
             for tool in self.remote_tools:
                 tool._require_current_with_observations(
                     observations, _storage_session=session, _transaction_scope=scope,
+                    **({"_require_credentials": True} if require_remote_credentials else {}),
                 )
             if readiness is not None:
                 readiness.extend(observations.values())
@@ -275,10 +276,10 @@ class PreparedFunctionToolProfile:
 
     def require_binding_current(
         self, binding, *, computer, memory=None, storage_session=None, transaction_scope=None,
-        _readiness=None, _preliminary=False,
+        _readiness=None, _preliminary=False, _require_remote_credentials=False,
     ):
         """Recheck live inputs against existing facts without reconstructing the binding."""
-        if type(binding) is not SequentialAgentRunBinding:
+        if type(binding) is not SequentialAgentRunBinding or _require_remote_credentials and storage_session is None:
             raise FunctionToolProfileUnavailable("function_tool_profile_binding_unavailable")
         with self.mounted_runtime.open_operation_scope() as operation:
             def require():
@@ -286,6 +287,7 @@ class PreparedFunctionToolProfile:
                     return self._binding(computer, memory, expected=binding)
                 with self._current_in_storage(
                     storage_session, scope=transaction_scope, readiness=_readiness,
+                    **({"require_remote_credentials": True} if _require_remote_credentials else {}),
                 ):
                     self._require_captured_binding(binding, computer=computer, memory=memory,
                                                    _preliminary=_preliminary, storage_session=storage_session)

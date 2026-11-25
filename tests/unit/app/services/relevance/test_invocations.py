@@ -44,6 +44,28 @@ from tests.unit.app.services.relevance.invocation_fixtures import (
     new=lambda: _NOW_UNIX_MS / 1000,
 )
 class RelevanceQueryInvocationTests(SelectedInvocationFixture):
+    def test_denial_returned_by_an_invoked_provider_remains_a_provider_failure(self):
+        from branespace.kernel.domain.capabilities.provider_failures import (
+            CapabilityProviderFailure,
+            CapabilityProviderFailureCode,
+        )
+
+        request = self.make_request("external")
+        denied = CapabilityProviderFailure(CapabilityProviderFailureCode.ACCESS_DENIED)
+        handler = Mock(return_value=denied)
+        mounted, sealed = self.sealed_route(
+            handler=lambda envelope, context: handler(envelope, context),
+            authority_kind="external",
+        )
+        with self.assertLogs("branespace", level="WARNING") as logs:
+            result = _invoke_ready(mounted=mounted, sealed=sealed, request=request)
+        handler.assert_called_once()
+        self.assertIs(result.state, RelevanceQueryInvocationState.PROVIDER_FAILED)
+        self.assertIn(
+            "phase=provider_result outcome=provider_failed code=access_denied",
+            "\n".join(logs.output),
+        )
+
     def test_grouped_authority_failure_cannot_be_retried_or_released(self):
         from branespace.app.services.relevance.query.response_validation import (
             RelevanceQueryOperationAuthority,
@@ -845,12 +867,12 @@ class RelevanceQueryInvocationTests(SelectedInvocationFixture):
         with (
             patch(
                 "branespace.app.services.governance.connection_context.queries."
-                "resolve_activated_connection_type",
+                "resolve_activated_connection_type_in_session",
                 return_value=SimpleNamespace(plugin_id=_SOURCE_PLUGIN_ID),
             ),
             patch(
                 "branespace.app.services.governance.connection_context.queries."
-                "resolve_global_default_connection",
+                "resolve_global_default_connection_in_session",
                 return_value=default,
             ),
         ):
@@ -941,12 +963,12 @@ class RelevanceQueryInvocationTests(SelectedInvocationFixture):
         with (
             patch(
                 "branespace.app.services.governance.connection_context.queries."
-                "resolve_activated_connection_type",
+                "resolve_activated_connection_type_in_session",
                 return_value=SimpleNamespace(plugin_id=_SOURCE_PLUGIN_ID),
             ),
             patch(
                 "branespace.app.services.governance.connection_context.queries."
-                "resolve_global_default_connection",
+                "resolve_global_default_connection_in_session",
                 return_value=default,
             ),
         ):

@@ -6,6 +6,7 @@ import type { CompositionPreset } from "../../../../contracts/onboarding/onboard
 import { createAgenticHostOperations } from "../../../../bridge/agents/agenticClient";
 import { compositionPresets, modelAuthority, routeClient } from "../../../../bridge/agents/agenticClient.test.fixture";
 import { parseCompositionPresetCatalog } from "../../../../bridge/agents/agenticProfileProjections";
+import { plugin } from "../../plugins/manager/pluginManager.test.fixture";
 import { chooseProfileOption, profileControl } from "../configuration/profileTestControls";
 import { ProfileDetails } from "./SystemRunProfilesPanel";
 import { BasicProfileAccess } from "./BasicProfileAccess";
@@ -36,6 +37,54 @@ async function ready() { await vi.waitFor(() => expect(document.body.textContent
 const allow = "Allow model and conversation access";
 
 describe("Basic destination independent authority", () => {
+  test("a provider update discovered after inspection replaces the permission prompt", async () => {
+    const { host, view } = fixture();
+    const [blocked, setBlocked] = createSignal(false);
+    const update = { ...plugin(1, { installed: true, enabled: true }), pluginId: profile.modelProviderPluginId,
+      name: "Model provider", sourceVersion: "1.1.0" };
+    const openPlugin = vi.fn();
+    mount(() => <ProfileDetails profile={{ family: "model-only", preset: profile, isDefault: false }}
+      agenticHost={host} providerUpdate={blocked() ? update : undefined} onOpenPlugin={openPlugin} />);
+    await ready();
+    setBlocked(true);
+    button("Review plugin update").click();
+    expect(openPlugin).toHaveBeenCalledExactlyOnceWith(profile.modelProviderPluginId);
+    expect(document.body.textContent).not.toContain(allow);
+    expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
+  test("a provider update arriving during a grant preserves the unconfirmed outcome", async () => {
+    const { host, view } = fixture();
+    const [blocked, setBlocked] = createSignal(false);
+    const update = { ...plugin(1), pluginId: profile.modelProviderPluginId };
+    view.grantModelOnlyRunAuthority.mockImplementationOnce(async () => {
+      setBlocked(true);
+      throw new Error("lost response");
+    });
+    mount(() => <ProfileDetails profile={{ family: "model-only", preset: profile, isDefault: false }}
+      agenticHost={host} providerUpdate={blocked() ? update : undefined} />);
+    await ready();
+    button(allow).click();
+    await vi.waitFor(() => expect(document.body.textContent).toContain("Access could not be confirmed"));
+    expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledOnce();
+  });
+  test("a manual Text choice survives refresh and a new revision gets its own model default", async () => {
+    const { host, view } = fixture();
+    const [saved, setSaved] = createSignal({ ...profile, supportsImageInput: true });
+    view.listModelOnlyCompositionPresets.mockImplementation(async () => ({ presets: [saved()], defaultPresetId: null }));
+    mount(() => <BasicProfileAccess profile={saved()} host={host} />); await ready();
+    const input = () => profileControl(document.body, "Conversation input");
+    expect(input().textContent).toContain("Text and selected files");
+    chooseProfileOption(input(), "text"); await ready();
+    setSaved({ ...saved() }); await ready();
+    button("Refresh destination permissions").click(); await ready();
+    expect(input().textContent?.trim()).toBe("Text");
+    expect(document.body.textContent).not.toContain("With selected files");
+    setSaved({ ...saved(), revision: "r2" }); await ready();
+    expect(input().textContent).toContain("Text and selected files");
+    setSaved({ ...saved(), revision: "r3", supportsImageInput: false }); await ready();
+    expect(input().textContent?.trim()).toBe("Text");
+    expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
+  });
   test("reviews retention and summary calls and sends the exact reviewed compaction digest", async () => {
     const selected = { ...profile, compactionProviderId: "fixture.compact.default", compactionProviderPluginId: "fixture.compact" };
     const exact = { ...authority, requiredGrants: [...authority.requiredGrants,

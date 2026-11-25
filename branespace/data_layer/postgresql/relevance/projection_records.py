@@ -378,8 +378,10 @@ def current_operation_query_parts(request, *, known_grant_head=None):
         "ORDER BY job_id LIMIT 2)",
     ]
     keys = [
+        # These selectors can open a UNION without an admission row. Give the
+        # position its native type before PostgreSQL combines the first two NULLs.
         "SELECT 'operation_durable' AS record_role,%(operation_job)s AS record_key,"
-        "NULL AS record_position",
+        "CAST(NULL AS bigint) AS record_position",
         "SELECT 'operation_frozen',job_id,NULL FROM operation_frozen",
         "SELECT 'operation_job',%(operation_job)s,NULL",
     ]

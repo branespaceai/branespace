@@ -73,7 +73,7 @@ class RemoteExecutionFixture(profiles.ProfileFixture):
         self.gate = self.new_gate()
         self.addCleanup(self.gate.close)
 
-    def arrange_profile(self, *, static=False):
+    def arrange_profile(self, *, static=False, catalog_tools=None):
         asyncio.run(self.mounted.stop())
         shutil.copytree(REPOSITORY_ROOT / "plugins/core.tools", self.root / "core.tools")
         for name in ("provider.mcp", "integration.mcp", "core.remote_tool_catalog_caller"):
@@ -159,7 +159,8 @@ class RemoteExecutionFixture(profiles.ProfileFixture):
             if item.capability_name == "mcp.catalog.read"
         )
         self.http = handler.__wrapped__.__globals__["http"]
-        with fault_server(self.http, lambda body, _: reply(body, {"tools": [tool("synthetic")]})):
+        catalog = [tool("synthetic")] if catalog_tools is None else catalog_tools
+        with fault_server(self.http, lambda body, _: reply(body, {"tools": catalog})):
             result = self.discovery.discover(
                 authority_requirement_id=review.authority_requirement_id, command_origin="local.cli"
             )

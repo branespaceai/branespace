@@ -63,12 +63,17 @@ describe("native Agent destination permissions", () => {
     expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ selection: expect.objectContaining({ executionProfile: "agent.run.sequential.conversation_contextual_tools_trusted_host.v5" }) }));
     expect(onAccessReview).toHaveBeenLastCalledWith(expect.objectContaining({ scope: "agent_text_and_files", state: "allowed" }));
   });
-  test("the conversation companion supplies only its Agent identity, never a substitute model", async () => {
+  test.each([false, true])("the destination model's image input support (%s) sets the default independently of its companion", async supported => {
     const { host, view } = fixture();
     const companions = defaultCatalog();
-    view.listModelOnlyCompositionPresets.mockResolvedValue({ ...companions, presets: companions.presets.map(item => ({ ...item, modelId: "different-companion-model" })) });
-    mount(() => <AgentProfileAccess profile={profile} host={host} />); await ready();
-    expect(view.inspectModelOnlyRunAuthority).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ selection: expect.objectContaining({ modelId: profile.modelId, modelProviderId: profile.modelProviderId }) }));
+    view.listModelOnlyCompositionPresets.mockResolvedValue({ ...companions, presets: companions.presets.map(item => ({ ...item, modelId: "different-companion-model", supportsImageInput: !supported })) });
+    const destination = { ...profile, supportsImageInput: supported };
+    mount(() => <AgentProfileAccess profile={destination} host={host} />); await ready();
+    expect(profileControl(document.body, "Conversation input").textContent?.trim()).toBe(supported ? "Text and selected files" : "Text");
+    expect(view.inspectModelOnlyRunAuthority).toHaveBeenCalledTimes(supported ? 2 : 1);
+    for (const [{ selection }] of view.inspectModelOnlyRunAuthority.mock.calls) {
+      expect(selection).toMatchObject({ modelId: profile.modelId, modelProviderId: profile.modelProviderId });
+    }
     expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
   });
   test("Text and selected files explicitly reviews and allows both input modes", async () => {

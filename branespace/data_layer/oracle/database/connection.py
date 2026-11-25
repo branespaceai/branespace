@@ -217,6 +217,7 @@ _SUBSTRATE_TABLES = (
     _LEGACY_SUBSTRATE_TABLES
     | _STRUCTURED_CONTENT_TABLES
     | _MESSAGE_VECTOR_TABLES
+    | {"MESSAGE_EMBEDDING_SPACES", "MESSAGE_EMBEDDING_SLOT_UPGRADES"}
     | _MEMORY_CORPUS_TABLES
     | _RECORD_FIELD_TABLES
     | {"EXTERNAL_AUTHORIZATION_REGISTRATION_SELECTION_SLOTS", "OAUTH_RECIPIENT_REJECTIONS"}
@@ -606,17 +607,6 @@ class OracleConnectionOwner:
             ):
                 lease.cleanup_failed()
                 return False
-            key = getattr(transactions, "_vector_query_lock_key", None)
-            if key is not None:
-                from branespace.data_layer.oracle.database.locks import _call
-
-                # The facade has already revoked repositories and closed every
-                # retained cursor. Keep shared slot custody until that cleanup
-                # and the read-only transaction are known to have settled.
-                if type(key) is not int or not 0 <= key < 2**30 or _call(connection, "release", key, 4) != 0:
-                    lease.cleanup_failed()
-                    return False
-                transactions._vector_query_lock_key = None
             if discarded:
                 # Temporary native resources forbid reuse, but a settled transaction
                 # and acknowledged physical close still certify complete cleanup.

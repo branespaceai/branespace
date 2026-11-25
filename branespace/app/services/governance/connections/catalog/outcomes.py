@@ -51,3 +51,4 @@ class CatalogDiscoveryResult:
     duplicate: bool = False
     accepted_count: int | None = None
     rejected_count: int | None = None
+    operation_deadline_epoch_ms: int | None = None

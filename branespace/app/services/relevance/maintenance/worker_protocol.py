@@ -76,6 +76,7 @@ from .contracts import (
     PreparedRelevanceHostProjection,
     PreparedRelevanceHostProjectionOperation,
     PreparedRelevanceHostProjectionRecovery,
+    ProjectionReadAdmissionBusy,
     RelevanceHostProjectionBatch,
     RelevanceHostProjectionMaintenanceUnavailable,
     _canonical_digest,
@@ -178,7 +179,8 @@ class RelevanceHostProjectionWorkerInvoker:
         retirement_lookup: bool = False,
         _no_entry=None,
         _retirement_authority=None,
-    ) -> ValidatedRelevanceHostProjectionReceipt | ValidatedRelevanceHostProjectionRecoveryOutcome:
+    ) -> ValidatedRelevanceHostProjectionReceipt | ValidatedRelevanceHostProjectionRecoveryOutcome | None:
+        """Withhold a completed receipt if its final authority check must wait for storage."""
         recovery = type(prepared) is PreparedRelevanceHostProjectionRecovery
         retirement = request.payload["phase"] == "abandon_generation"
         if _retirement_authority is not None and (
@@ -477,13 +479,20 @@ class RelevanceHostProjectionWorkerInvoker:
             # Source writes do not invalidate an exact completed operation.
             # Keep authority/route fences, then let settlement coalesce its
             # newer watermark without misclassifying the known receipt.
-            self._require_operation_current(
-                record=record,
-                prepared=prepared,
-                operation=operation,
-                require_exact_target=False,
-                retirement=retirement,
-            )
+            try:
+                self._require_operation_current(
+                    record=record,
+                    prepared=prepared,
+                    operation=operation,
+                    require_exact_target=False,
+                    retirement=retirement,
+                )
+            except ProjectionReadAdmissionBusy:
+                if type(result) is ValidatedRelevanceHostProjectionReceipt:
+                    # Keep the operation open. The next worker reads its exact receipt
+                    # and rechecks authority before advancing the checkpoint.
+                    return None
+                raise
             return result
         except Exception:
             worker_failed = True

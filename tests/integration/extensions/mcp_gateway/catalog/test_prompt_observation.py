@@ -144,6 +144,42 @@ class OAuthSavedPromptObservationTests(unittest.TestCase):
             _prompt_observations=self.observed,
         )
 
+    def test_repeated_oauth_catalog_reads_share_decoding_and_check_authorization_each_time(self):
+        from branespace.data_layer.authorization_journal.source.inputs import (
+            decode_current_input_records,
+        )
+        from branespace.data_layer.sqlite.governance.connections.remote_catalog import (
+            SQLiteCatalogOperationStore,
+        )
+
+        self.open_observations()
+        decoded = decode_current_input_records.__code__
+        authorized = SQLiteCatalogOperationStore.require_saved_observation_authorization.__code__
+        calls = {decoded: 0, authorized: 0}
+        previous = sys.getprofile()
+        def count(frame, event, _arg):
+            if event == "call" and frame.f_code in calls:
+                calls[frame.f_code] += 1
+        try:
+            sys.setprofile(count)
+            first = self.read()
+            second = self.read()
+        finally:
+            sys.setprofile(previous)
+        self.assertEqual(first.selection, second.selection)
+        self.assertEqual(calls[decoded], 1)
+        self.assertEqual(calls[authorized], 2)
+
+    def test_replaced_source_validator_runs_after_a_warm_catalog_read(self):
+        from branespace.data_layer.authorization_journal.source import inputs
+
+        self.open_observations()
+        expected = self.read()
+        with patch.object(inputs, "validate_input_graph", wraps=inputs.validate_input_graph) as changed:
+            current = self.read()
+        changed.assert_called()
+        self.assertEqual(current.selection, expected.selection)
+
     def open_concurrent_reader(self):
         self.enterContext(patch("branespace.data_layer.sqlite.database.manager.DATABASE_JOURNAL_MODE", "WAL"))
         with closing(sqlite3.connect(database_path(self.f.home))) as connection:

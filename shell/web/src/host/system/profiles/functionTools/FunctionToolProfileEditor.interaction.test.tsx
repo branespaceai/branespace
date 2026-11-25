@@ -60,6 +60,59 @@ afterEach(() => {
 });
 
 describe("function-tool Profile editor", () => {
+  test.each([true, false])("defaults and saves input support from the chosen engine and model (file support %s)", async files => {
+    const { host, profiles } = fixture();
+    const fileModel = CHOICES.modelOptions[0]!;
+    const textModel = { ...fileModel, providerId: "fixture.text.provider", providerPluginId: "fixture.text" };
+    const textEngine = { providerId: "fixture.text.engine", providerPluginId: "fixture.other" };
+    profiles.listFunctionToolCompositionOptions.mockImplementation(async ({ executionProfile }) => ({
+      ...CHOICES, executionProfile,
+      modelOptions: executionProfile === OPTIONAL_CONTEXT_FUNCTION_TOOLS ? [fileModel] : [fileModel, textModel],
+      agentOptions: executionProfile === OPTIONAL_CONTEXT_FUNCTION_TOOLS ? CHOICES.agentOptions : [...CHOICES.agentOptions, textEngine],
+    }));
+    change(input(host, "Profile name"), DRAFT.displayName);
+    button(host, "Next").click();
+    const mode = select(host, "Function-tool input support");
+    const engine = select(host, "Agent provider");
+    const model = select(host, "Function-tool model");
+    await vi.waitFor(() => expect(engine.hasAttribute("disabled")).toBe(false));
+    expect(profileValue(mode)).toBe("");
+    change(engine, textEngine.providerId);
+    change(model, JSON.stringify([fileModel.providerId, fileModel.modelId]));
+    expect(profileValue(mode)).toBe(TEXT_FUNCTION_TOOLS);
+    change(engine, DRAFT.agentProviderId);
+    expect(profileValue(mode)).toBe(OPTIONAL_CONTEXT_FUNCTION_TOOLS);
+    const chosen = files ? fileModel : textModel;
+    change(model, JSON.stringify([chosen.providerId, chosen.modelId]));
+    const expected = files ? OPTIONAL_CONTEXT_FUNCTION_TOOLS : TEXT_FUNCTION_TOOLS;
+    expect(profileValue(mode)).toBe(expected);
+    expect(profiles.listFunctionToolCompositionOptions).toHaveBeenCalledTimes(2);
+    expect(profiles.createFunctionToolProfile).not.toHaveBeenCalled();
+    change(select(host, "Context compaction"), COMPACTION_SELECTION.compactionProviderId);
+    change(select(host, "Function-tool computer"), CHOICES.computerOptions[0]!.computerSelectionId);
+    finishButton(host).click();
+    await vi.waitFor(() => expect(profiles.createFunctionToolProfile).toHaveBeenCalledWith(expect.objectContaining({
+      executionProfile: expected, modelProviderId: chosen.providerId, modelId: chosen.modelId,
+    })));
+  });
+
+  test("keeps a saved text-only choice and defaults a newly selected multimodal model to files", async () => {
+    const { host, profiles } = fixture(fixtureProfile());
+    const original = CHOICES.modelOptions[0]!;
+    const alternate = { ...original, modelId: "another-file-model" };
+    profiles.listFunctionToolCompositionOptions.mockImplementation(async ({ executionProfile }) => ({
+      ...CHOICES, executionProfile, modelOptions: [original, alternate],
+    }));
+    await vi.waitFor(() => expect(button(host, "Next").disabled).toBe(false));
+    button(host, "Next").click();
+    const model = select(host, "Function-tool model"), mode = select(host, "Function-tool input support");
+    await vi.waitFor(() => expect(model.hasAttribute("disabled")).toBe(false));
+    expect(profileValue(mode)).toBe(TEXT_FUNCTION_TOOLS);
+    change(model, JSON.stringify([alternate.providerId, alternate.modelId]));
+    expect(profileValue(mode)).toBe(OPTIONAL_CONTEXT_FUNCTION_TOOLS);
+    expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+  });
+
   test("chooses connection tools, reviews changes, and saves on one screen", async () => {
     const preset = fixtureProfile({ functionToolBindings: [] });
     const { host, profiles, saved } = fixture(preset, true, true);
@@ -77,7 +130,7 @@ describe("function-tool Profile editor", () => {
   });
 
   test.each([
-    [TEXT_FUNCTION_TOOLS, "Text conversation"],
+    [TEXT_FUNCTION_TOOLS, "Text only"],
     [OPTIONAL_CONTEXT_FUNCTION_TOOLS, "Text and files"],
     [INSTRUCTION_CONTEXT_FUNCTION_TOOLS, "Text and files · separate agent instructions"],
     [UNIFIED_FUNCTION_TOOLS, "Unified tools, text and files"],
@@ -522,7 +575,7 @@ describe("function-tool Profile editor", () => {
       expect.objectContaining({ executionProfile: INSTRUCTION_CONTEXT_FUNCTION_TOOLS }),
     ));
     expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
-    expect(host.textContent).toContain("Review its permissions before your next Run.");
+    expect(select(host, "Function-tool input support").closest(".br-field")?.textContent).toContain("Review this profile’s permissions after saving.");
     await loadTools(host);
     expect(profiles.listFunctionToolOptions).toHaveBeenLastCalledWith(
       expect.objectContaining({ executionProfile: INSTRUCTION_CONTEXT_FUNCTION_TOOLS }),
@@ -862,7 +915,7 @@ describe("function-tool Profile editor", () => {
     await vi.advanceTimersByTimeAsync(8_000);
     expect(host.textContent).toContain("Tools could not be loaded");
     expect(host.textContent).toContain("2 selected");
-    expect(host.textContent).not.toContain("Connect your account");
+    expect(document.querySelector('[aria-label="OAuth sign-in"]')).toBeNull();
     expect(button(host, "Load tools").disabled).toBe(false);
     expect(remote.discoverRemoteCatalog).not.toHaveBeenCalled();
     expect(remote.authorizeRemoteCatalog).not.toHaveBeenCalled();

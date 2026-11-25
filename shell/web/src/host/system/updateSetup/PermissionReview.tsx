@@ -44,12 +44,13 @@ export function PermissionReview(props: { controller: UpdatePermissionsControlle
               <tr class="update-setup__permission-owner" role="row"><th scope="rowgroup" colSpan={5} role="rowheader">
                 <div class="update-setup__permission-heading">
                   <Show when={state.isEligible(entry)} fallback={<div class="update-setup__permission-owner-label"><strong>{entry.displayName}</strong><span class="update-setup__state">{ownerLabel(entry)}</span></div>}>
-                  <Checkbox class="br-checkbox" checked={state.selected().includes(entry.ownerKey)} disabled={state.phase() !== "review"} onChange={checked => state.select(entry, checked === true)}>
+                  <Checkbox class="br-checkbox" checked={state.selected().includes(entry.ownerKey)} disabled={state.phase() !== "review" || state.waitsForDestination(entry)} onChange={checked => state.select(entry, checked === true)}>
                     <Checkbox.Input /><Checkbox.Control class="br-checkbox__control"><Checkbox.Indicator><Icon name="check" /></Checkbox.Indicator></Checkbox.Control>
                     <Checkbox.Label class="update-setup__permission-owner-label"><strong>{entry.displayName}</strong><span class="update-setup__state">{ownerLabel(entry)}</span></Checkbox.Label>
                   </Checkbox>
                   </Show>
-                  <Show when={entry.state === "ready"}><span class="update-setup__state">{entry.ownerKind === "semantic_indexing" ? "Access current" : "Current"}</span></Show>
+                  <Show when={entry.reasonCode === "routing_profile_renewal" || state.renewingDestinations(entry).length && !state.waitsForDestination(entry)}><span class="update-setup__state">Update routing profile</span></Show>
+                  <Show when={state.waitsForDestination(entry)}><span class="update-setup__state">{entry.ownerKind === "semantic_indexing" ? "Access current" : "Current"}</span></Show>
                   <Show when={entry.state === "needs_attention" && !state.isEligible(entry) || state.results()[entry.ownerKey] === "rejected"}>
                     <Show when={entry.reasonCode !== "settings_review_required"} fallback={<span class="update-setup__state">Waiting for settings</span>}>
                       <Button variant="secondary" size="small" disabled={state.busy()} onClick={() => props.onOpen(entry)}>Open setup</Button>
@@ -61,6 +62,11 @@ export function PermissionReview(props: { controller: UpdatePermissionsControlle
               </th></tr>
               <Show when={entry.state === "needs_attention" && !state.isEligible(entry)}><tr><td colSpan={5}>{attentionLabel(entry)}</td></tr></Show>
               <Show when={state.plans().get(entry.ownerKey)}>{plan => <RenewalRows plan={plan()} />}</Show>
+              <Show when={state.renewingDestinations(entry).length}><tr class="update-setup__permission-row update-setup__renewal-row">
+                <th scope="row">Use updated destinations</th><td colSpan={4}>
+                  <For each={state.renewingDestinations(entry)}>{([, plan]) => <div>{plan.profile.displayName} · {plan.profile.modelId}</div>}</For>
+                  <p class="update-setup__permission-disclosure">When a selected destination is saved, update this router to use that version and renew the routing access shown below.</p>
+                </td></tr></Show>
               <Show when={state.connectionPlans().get(entry.ownerKey)}>{plan => <ConnectionRow plan={plan()} />}</Show>
               <Show when={state.settingsPlans().get(entry.ownerKey)}>{plan => <tr class="update-setup__permission-row update-setup__renewal-row">
                 <th scope="row">Keep saved settings</th><td>{plan().saved.pluginId}</td><td colSpan={3}>
@@ -196,6 +202,7 @@ function attentionLabel(entry: UpdatePermissionEntry): string {
   if (entry.reasonCode === "connection_definition_changed") return "The provider changed this connection’s definition. Review the saved settings and credential references.";
   if (entry.reasonCode === "connection_settings_incomplete") return "This connection needs updated settings or a credential before it can be used.";
   if (entry.reasonCode === "connection_owner_unavailable") return "The module that provides this connection is unavailable.";
+  if (entry.ownerKind === "routing_profile") return "Open this router to review its provider and choose any unavailable destinations.";
   if (entry.ownerKind === "plugin_settings") return "Review saved module settings.";
   if (entry.ownerKind === "connection") return "Review the connection’s settings, sign-in and tool list.";
   if (entry.reasonCode?.includes("control")) return "Review saved Run controls, then check this profile again.";

@@ -37,11 +37,15 @@ def _selectors(caller, requirements):
     ) for capability, risk, facts in requirements)
 
 
+def model_grant_selectors(facts, *, risk_class=RiskClass.HIGH):
+    return _selectors(facts.caller_plugin_id, (
+        ("model.infer", risk_class, facts.model_scope),
+        ("model.infer", risk_class, facts.context_scope),
+    ))
+
+
 def read_model_grants(store, facts):
-    return read_current_grant_set(store, _selectors(facts.caller_plugin_id, (
-        ("model.infer", RiskClass.HIGH, facts.model_scope),
-        ("model.infer", RiskClass.HIGH, facts.context_scope),
-    )))
+    return read_current_grant_set(store, model_grant_selectors(facts))
 
 
 NATIVE_GRANT_ROLES = (("image_generation", "image.generate"), ("web_search", "web.search"))
@@ -126,10 +130,7 @@ def model_release_grant_selectors(self, source_binding_digests):
     ):
         raise FunctionToolAdmissionError("tool_result_source_binding_invalid")
     caller = self._execution_facts.caller_plugin_id
-    selectors = [
-        ScopedPermissionGrant(caller, "model.infer", RiskClass.HIGH, scope.schema_id, scope.digest)
-        for scope in (self._execution_facts.model_scope, self._execution_facts.context_scope)
-    ]
+    selectors = list(model_grant_selectors(self._execution_facts))
     for binding, use, leaf in zip(
         self._bindings.bindings, self._use_scopes, self._leaf_scopes, strict=True
     ):

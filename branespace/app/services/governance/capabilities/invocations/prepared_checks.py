@@ -31,12 +31,19 @@ def _pre_handler_revalidation_result(
     if pre_handler_failure is None:
         return None
     authority_denied = pre_handler_failure == "authority_denied"
-    report_invocation_failure(
-        invocation_id=request_envelope.invocation_id,
-        phase="pre_handler",
-        outcome="admission_denied" if authority_denied else "unavailable",
-        error=error,
-    )
+    if pre_handler_failure == "superseded":
+        reason = "Request superseded before provider dispatch."
+    else:
+        reason = (
+            "pre-handler authority revalidation denied."
+            if authority_denied else "pre-handler revalidation unavailable."
+        )
+        report_invocation_failure(
+            invocation_id=request_envelope.invocation_id,
+            phase="pre_handler",
+            outcome="admission_denied" if authority_denied else "unavailable",
+            error=error,
+        )
     return CapabilityProviderInvocationResult(
         app_home=preparation.app_home,
         command_name=preparation.command_name,
@@ -47,11 +54,7 @@ def _pre_handler_revalidation_result(
         capability_name=preparation.capability_name,
         requested_provider_id=preparation.requested_provider_id,
         invocation_state=("admission_denied" if authority_denied else "unavailable"),
-        invocation_reason=(
-            "pre-handler authority revalidation denied."
-            if authority_denied
-            else "pre-handler revalidation unavailable."
-        ),
+        invocation_reason=reason,
         preparation=preparation,
         request_envelope=request_envelope,
         response_envelope=None,

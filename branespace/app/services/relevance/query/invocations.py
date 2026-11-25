@@ -44,7 +44,7 @@ from ..runtime.context import (
     RelevanceQueryOperationBindingContext,
     _RelevanceQueryCompletionEvidence,
 )
-from ..runtime.query_invocation import narrow_query_context_handler
+from ..runtime.query_invocation import relevance_query_context_scope
 from ..sources.connection_authority import bind_relevance_connection
 from ..sources.query_access import RelevanceQuerySourceAccess
 from ..sources.routes import (
@@ -93,6 +93,7 @@ class RelevanceQueryInvocationReason(StrEnum):
     MOUNTED_RUNTIME_UNAVAILABLE = "mounted_runtime_unavailable"
     ROUTE_NO_LONGER_CURRENT = "route_no_longer_current"
     GRANT_NO_LONGER_CURRENT = "grant_no_longer_current"
+    FOCUS_ARCHIVED = "focus_archived"
     SOURCE_NO_LONGER_CURRENT = "source_no_longer_current"
     OPERATION_NONCE_UNAVAILABLE = "operation_nonce_unavailable"
     PROVIDER_INVOCATION_IN_FLIGHT = "provider_invocation_in_flight"
@@ -497,27 +498,23 @@ def _invoke_while_mounted(
             expected_digest=connection.get("binding_digest"),
             require_authority=operation_authority_guard,
         )
-        membrane_handler = narrow_query_context_handler(
-            handler,
+        source_access = None
+        if request.payload["query"].get("material_class") == "conversation.message_references":
+            source_access = RelevanceQuerySourceAccess(
+                storage_provider=storage_provider,
+                app_home=app_home,
+                mounted_runtime=mounted_runtime,
+                focus=request.payload["focus"],
+                query=request.payload["query"],
+                require_authority=operation_authority_guard,
+                target_authority_id=request.payload["route"]["authority_id"],
+            )
+        context_scope = relevance_query_context_scope(
             operation_binding_context=operation_binding_context,
             local_execution_binding=local_execution_binding,
             query_text_inputs=_authority_query_text_inputs(request),
-            source_access=(
-                RelevanceQuerySourceAccess(
-                    storage_provider=storage_provider,
-                    app_home=app_home,
-                    mounted_runtime=mounted_runtime,
-                    focus=request.payload["focus"],
-                    query=request.payload["query"],
-                    require_authority=operation_authority_guard,
-                    target_authority_id=request.payload["route"]["authority_id"],
-                )
-                if request.payload["query"].get("material_class")
-                == "conversation.message_references"
-                else None
-            ),
+            source_access=source_access,
             operation_authority_guard=operation_authority_guard,
-            before_handler=lambda: pre_handler_check(),
             completion=(
                 completion
                 if sealed_route.provider.route_kind is RelevanceRouteKind.HOST_LOCAL_PROJECTION
@@ -532,6 +529,13 @@ def _invoke_while_mounted(
             RelevanceQueryInvocationState.UNAVAILABLE,
             RelevanceQueryInvocationReason.ROUTE_NO_LONGER_CURRENT,
         )
+
+    def stale_source() -> str:
+        if source_access is not None and _callback_succeeds(source_access.focus_is_archived):
+            pre_dispatch_failure.append(RelevanceQueryInvocationReason.FOCUS_ARCHIVED)
+            return "superseded"
+        pre_dispatch_failure.append(RelevanceQueryInvocationReason.SOURCE_NO_LONGER_CURRENT)
+        return "unavailable"
 
     def pre_handler_check() -> str | None:
         nonlocal nonce_consumed
@@ -550,19 +554,20 @@ def _invoke_while_mounted(
             return "unavailable"
         if validation is not None:
             checked = validation.check(request, sealed_route)
+            if checked is RelevanceQueryResponseValidation.GRANT_UNAVAILABLE:
+                pre_dispatch_failure.append(RelevanceQueryInvocationReason.GRANT_NO_LONGER_CURRENT)
+                return "authority_denied"
+            if checked is RelevanceQueryResponseValidation.LANE_UNAVAILABLE:
+                return stale_source()
             if checked is not RelevanceQueryResponseValidation.CURRENT:
-                pre_dispatch_failure.append(
-                    RelevanceQueryInvocationReason.GRANT_NO_LONGER_CURRENT
-                    if checked is RelevanceQueryResponseValidation.GRANT_UNAVAILABLE else
-                    RelevanceQueryInvocationReason.SOURCE_NO_LONGER_CURRENT)
+                pre_dispatch_failure.append(RelevanceQueryInvocationReason.SOURCE_NO_LONGER_CURRENT)
                 return "unavailable"
         else:
             if not _callback_succeeds(revalidate_currentness, request, sealed_route):
-                pre_dispatch_failure.append(RelevanceQueryInvocationReason.SOURCE_NO_LONGER_CURRENT)
-                return "unavailable"
+                return stale_source()
             if not _callback_succeeds(revalidate_grant, request, sealed_route):
                 pre_dispatch_failure.append(RelevanceQueryInvocationReason.GRANT_NO_LONGER_CURRENT)
-                return "unavailable"
+                return "authority_denied"
         if nonce_consumed or not _callback_succeeds(
             consume_operation_nonce,
             request.operation_seal.operation_nonce,
@@ -570,12 +575,15 @@ def _invoke_while_mounted(
             pre_dispatch_failure.append(RelevanceQueryInvocationReason.OPERATION_NONCE_UNAVAILABLE)
             return "unavailable"
         nonce_consumed = True
+        timings.set_phase("provider_handler")
         return None
 
     invocation = _invoke_provider_handler_membrane(
         preparation=preparation,
         request_envelope=envelope,
-        handler_ref=membrane_handler,
+        handler_ref=handler,
+        _provider_context_scope=context_scope,
+        pre_handler_check=pre_handler_check,
         plugin_source_roots=plugin_source_roots,
         storage_provider=storage_provider,
         connection_record_validator=validate_connection,
@@ -625,9 +633,9 @@ def _invoke_while_mounted(
             RelevanceQueryInvocationState.RESPONSE_INVALID,
             RelevanceQueryInvocationReason.PROVIDER_RESPONSE_INVALID,
         )
-    # The closed local context proves child settlement independently of whether
-    # final release still meets its deadline. Late output remains withheld.
-    completion_proven = completion._proven
+    # A normal provider return and closed local context can prove child
+    # settlement even when the release deadline has passed.
+    completion_proven = completion._local_work_settled
     reason = validate_invocation_release(
         request, response, sealed_route,
         deadline_expired=lambda: _deadline_expired(request, clock=clock),

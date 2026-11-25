@@ -12,9 +12,9 @@ export function FinishUpdateSetup(props: { controller: UpdateSetupController }) 
   const complete = () => state.snapshot()?.complete === true && !state.pendingIndexes().length && !state.indexCheckIncomplete();
   const choosing = () => state.scope() === "choose";
   const permissionItems = createMemo(() => state.permissions.available()
-    ? state.needsReview().filter(item => item.state === "permissions") : []);
-  const steps = createMemo(() => state.needsReview().filter(item =>
-    item.state !== "permissions" || !state.permissions.available()));
+    ? state.needsReview().filter(item => item.state === "permissions" ||
+      item.ownerKind === "routing_profile" && item.state === "profile_review") : []);
+  const steps = createMemo(() => state.needsReview().filter(item => !permissionItems().includes(item)));
   const summary = () => {
     if (choosing()) return "No update selected";
     if (state.busy()) return "Checking setup…";
@@ -58,8 +58,8 @@ export function FinishUpdateSetup(props: { controller: UpdateSetupController }) 
             </li>}</For>
             <Show when={permissionItems().length > 0}><li class="update-setup__permissions">
               <div class="update-setup__row">
-                <div><strong>Profile and service access</strong><p>Choose which requests to allow.</p></div>
-                <Button variant={steps().length ? "secondary" : "primary"} onClick={() => void state.permissions.startReview()}>Review permissions together</Button>
+                <div><strong>Profiles and permissions</strong><p>Choose which updates and access requests to approve.</p></div>
+                <Button variant={steps().length ? "secondary" : "primary"} onClick={() => void state.permissions.startReview()}>{permissionItems().some(item => item.state === "profile_review") ? "Review changes together" : "Review permissions together"}</Button>
               </div>
               <SetupDisclosure title={`Review individually (${permissionItems().length})`}>
                 <ul class="update-setup__steps" aria-label="Individual permission reviews">

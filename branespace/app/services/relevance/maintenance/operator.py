@@ -290,6 +290,32 @@ def _with_progress(value, record):
     )
 
 
+def configure_message_space(service, authorization):
+    from branespace.kernel.domain.relevance.message_source import (
+        MESSAGE_SOURCE_AUTHORITY_ID,
+        MESSAGE_SOURCE_CORPUS_ID,
+        MESSAGE_SOURCE_PLUGIN_ID,
+    )
+    from branespace.kernel.ports.relevance.native_vector_layouts import supports_message_text_layout
+
+    configure = getattr(service._native_vector_layouts, "configure_message_space", None)
+    source = authorization.source_coordinate
+    if (
+        configure is None
+        or source.source_authority_id != MESSAGE_SOURCE_AUTHORITY_ID
+        or source.source_corpus_id != MESSAGE_SOURCE_CORPUS_ID
+        or source.facet_set.source_plugin_id != MESSAGE_SOURCE_PLUGIN_ID
+        or not supports_message_text_layout(source.facet_set)
+    ):
+        return
+    space = authorization.embedding_preplan.document_embedding_child.binding.vector_space
+    with service._read_storage() as storage:
+        service._require_authorization(authorization.maintenance_authority_scope, storage=storage)
+        capabilities = storage.source.session.message_vectors.native_index_capabilities()
+    if any(capability.supports(space) for capability in capabilities):
+        configure(space)
+
+
 def start_reindex(
     service: RelevanceHostProjectionMaintenanceService,
     *,
@@ -316,6 +342,7 @@ def start_reindex(
         authorization=authorization,
         require_maintenance_authorization=service._require_authorization,
     )
+    configure_message_space(service, authorization)
     # A full shadow generation, never seeded with embeddings from the previous model.
     # Generation CAS and the one-build-per-source constraint also fence lost-reply retries.
     record = service._job_custody.create_job(

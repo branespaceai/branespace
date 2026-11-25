@@ -43,7 +43,12 @@ export class SessionController {
   }
   get selected(): AgentSessionView | undefined { return this.#selectedSession; }
   acceptTurn(session: AgentSessionView, turn: AgentSessionTurn): AgentSessionView {
-    return this.#selectedSession = sessionViewWithAcceptedTurn(session, turn);
+    // The stream can report this turn finishing before its Send receipt arrives.
+    const current = this.#selectedSession;
+    if (current?.turns.some(item => item.turnId === turn.turnId)) {
+      return this.#selectedSession = mergeSessionViews(current, sessionViewForExactTurn(current, turn));
+    }
+    return this.#selectedSession = sessionViewWithAcceptedTurn(current ?? session, turn);
   }
   applySessionView(view: AgentSessionView): void {
     if (!this.options.getElements() || this.options.isDisposed() || view.summary.sessionId !== this.options.sessionId) return;

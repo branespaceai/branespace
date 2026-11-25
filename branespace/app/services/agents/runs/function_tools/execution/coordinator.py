@@ -873,7 +873,10 @@ def _execute(
         # A transient observer cannot alter known Run truth or skip Memory.
         with suppress(BaseException):
             provisional_response_ready(terminal.response)
-    return _terminal_result(terminal, claim, native=host._native)
+    return _terminal_result(
+        terminal, claim, native=host._native,
+        reported_tool_error_invocation_id=callbacks._executor.reported_tool_error_invocation_id,
+    )
 
 
 def _begin_requested_cancellation(host, claim, live, terminalizer, *, after_worker_return=False):
@@ -941,7 +944,7 @@ def _finish_requested_cancellation(host, claim, cancellation):
     )
 
 
-def _terminal_result(terminal, claim, *, native=None):
+def _terminal_result(terminal, claim, *, native=None, reported_tool_error_invocation_id=None):
     if terminal.state in {"succeeded", "failed", "cancelled"}:
         return _known_terminal_result(
             claim=claim,
@@ -955,6 +958,9 @@ def _terminal_result(terminal, claim, *, native=None):
         job_id=claim.job.id,
         run_id=claim.run.id,
         terminalization=terminal,
+        reported_tool_error_invocation_id=(
+            reported_tool_error_invocation_id if terminal.state == "outcome_unknown" else None
+        ),
     )
 
 

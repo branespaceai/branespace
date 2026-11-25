@@ -46,6 +46,16 @@ export interface UpdatePermissionRequirement {
   readonly authorityScopeDigest: string;
   readonly grantStatus: "missing" | "active" | "revoked";
 }
+export interface ReviewedRoutingDestination {
+  readonly family: string;
+  readonly profileId: string;
+  readonly profileRevision: string;
+}
+export interface RenewedDestination {
+  readonly profileId: string;
+  readonly previousRevision: string;
+  readonly revision: string;
+}
 export interface UpdatePermissionEntry {
   readonly ownerKey: string;
   readonly ownerKind: UpdateSetupOwnerKind;
@@ -54,6 +64,7 @@ export interface UpdatePermissionEntry {
   readonly reasonCode: string | null;
   readonly target: UpdateSetupTarget;
   readonly requirements: readonly UpdatePermissionRequirement[];
+  readonly routingDestinations?: readonly ReviewedRoutingDestination[];
 }
 export interface UpdatePermissionReview {
   readonly reviewId: string;
@@ -62,7 +73,8 @@ export interface UpdatePermissionReview {
 }
 export interface UpdatePermissionOperations {
   review(options: UpdateSetupContext & { readonly signal?: AbortSignal }): Promise<UpdatePermissionReview>;
-  authorize(options: { readonly reviewId: string; readonly ownerKey: string; readonly idempotencyKey: string; readonly signal?: AbortSignal }): Promise<{
+  authorize(options: { readonly reviewId: string; readonly ownerKey: string; readonly idempotencyKey: string;
+    readonly renewedDestinations?: readonly RenewedDestination[]; readonly signal?: AbortSignal }): Promise<{
     readonly ownerKey: string;
     readonly state: "authorized" | "already_active";
   }>;

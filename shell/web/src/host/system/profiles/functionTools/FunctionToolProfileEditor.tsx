@@ -11,6 +11,8 @@ import {
 import type { AgenticProviderCatalog } from "../../../../contracts/agents/agentic";
 import type { RemoteTarget } from "../../../../contracts/connections/remoteTools";
 import {
+  OPTIONAL_CONTEXT_FUNCTION_TOOLS,
+  TEXT_FUNCTION_TOOLS,
   FunctionToolProfileMutationError,
   FunctionToolOptionsReadError,
   type FunctionToolCompositionOptions,
@@ -46,7 +48,7 @@ import { ProfileToolRow } from "../configuration/ProfileToolRow";
 import { NativeToolFields, nativeToolBindings, nativeToolLabel } from "../nativeTools/NativeToolFields";
 import type { OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
 import { FunctionToolChangeReview } from "./FunctionToolChangeReview";
-import { functionToolInputLabel, functionToolInputOptions } from "../configuration/functionToolInputSupport";
+import { defaultToolInputModes, functionToolInputLabel, functionToolInputOptions, toolModelsForAgent } from "../configuration/functionToolInputSupport";
 
 export function FunctionToolProfileEditor(props: {
   readonly preset?: FunctionToolProfile;
@@ -61,7 +63,7 @@ export function FunctionToolProfileEditor(props: {
   readonly draftName?: string;
   readonly onNameChange?: (value: string) => void;
   readonly memoryManagement?: ProfileMemoryManagement;
-  readonly initialStep?: "tools";
+  readonly initialStep?: "tools" | "file-input";
   readonly toolConnection?: RemoteTarget;
   readonly reviewPermissionsAfterSave?: boolean;
 }) {
@@ -69,7 +71,8 @@ export function FunctionToolProfileEditor(props: {
     props.preset?.displayName ?? props.draftName ?? "",
   );
   const [toolReadError, setToolReadError] = createSignal<string>();
-  const [step, setStep] = createSignal<string>(props.initialStep ?? "basics");
+  const setupFileInput = props.initialStep === "file-input" && props.preset?.executionProfile === TEXT_FUNCTION_TOOLS;
+  const [step, setStep] = createSignal<string>(setupFileInput ? "model" : props.initialStep === "tools" ? "tools" : "basics");
   const [fullEditor, setFullEditor] = createSignal(false);
   const connectionToolsOnly = () => !!props.preset && !!props.toolConnection && props.initialStep === "tools" && !fullEditor();
   const [nativeTools, setNativeTools] = createSignal(nativeToolBindings(props.preset));
@@ -77,19 +80,19 @@ export function FunctionToolProfileEditor(props: {
   const [nativeWorking, setNativeWorking] = createSignal(false);
   const [nativeIssue, setNativeIssue] = createSignal<{ message: string; open(): void }>();
   const nativeRequestBusy = nativeWorking;
-  const [profile, setProfile] = createSignal<FunctionToolExecutionProfile | "">(
-    props.preset?.executionProfile ?? "",
+  const savedMode = props.preset?.executionProfile;
+  const [explicitMode, setExplicitMode] = createSignal<FunctionToolExecutionProfile | undefined>(
+    setupFileInput ? OPTIONAL_CONTEXT_FUNCTION_TOOLS
+      : savedMode && !defaultToolInputModes.includes(savedMode) ? savedMode : undefined,
   );
+  const [modelStepVisited, setModelStepVisited] = createSignal(setupFileInput);
   const [agentId, setAgentId] = createSignal(
     props.preset?.agentProviderId ?? "",
   );
   const [compactionId, setCompactionId] = createSignal(props.preset?.compactionProviderId ?? "");
   const compactor = () => props.providers?.compactionProviders?.find(item => item.providerId === compactionId());
-  const [modelKey, setModelKey] = createSignal(
-    props.preset
-      ? modelIdentity(props.preset.modelProviderId, props.preset.modelId)
-      : "",
-  );
+  const savedModelKey = props.preset ? modelIdentity(props.preset.modelProviderId, props.preset.modelId) : "";
+  const [modelKey, setModelKey] = createSignal(savedModelKey);
   const [computerId, setComputerId] = createSignal(
     props.preset?.computerSelectionId ?? "",
   );
@@ -103,7 +106,7 @@ export function FunctionToolProfileEditor(props: {
     props.preset?.memoryObserveProviderId ?? "",
   );
   const [scope, setScope] = createSignal(props.preset?.memoryScopeId ?? "");
-  const [choices, setChoices] = createSignal<FunctionToolCompositionOptions>();
+  const [compositionChoices, setCompositionChoices] = createSignal<readonly FunctionToolCompositionOptions[]>([]);
   const [options, setOptions] = createSignal<FunctionToolOptions>();
   const [selected, setSelected] = createSignal<readonly SelectedFunctionTool[]>(
     (props.preset?.functionToolBindings ?? []).map((option) => ({
@@ -128,22 +131,50 @@ export function FunctionToolProfileEditor(props: {
   const repairTools = props.initialStep === "tools" && Boolean(props.toolConnection || props.preset?.functionToolBindings.length);
   const [appsOpen, setAppsOpen] = createSignal(repairTools);
   const [appsVisited, setAppsVisited] = createSignal(Boolean(props.toolConnection || props.preset?.functionToolBindings.length));
-  let loadInitialTools = repairTools;
+  let loadInitialTools = repairTools || setupFileInput;
   let disposed = false;
   let choicesRead: AbortController | undefined,
     toolsRead: AbortController | undefined,
     mutation: AbortController | undefined;
 
-  const agent = createMemo(() =>
-    choices()?.agentOptions.find((item) => item.providerId === agentId()),
+  const modesToRead = createMemo(() => {
+    const explicit = explicitMode();
+    if (explicit) return [explicit];
+    if (modelStepVisited()) return defaultToolInputModes;
+    return savedMode ? [savedMode] : [];
+  });
+  const preferredMode = () => explicitMode() ?? (
+    props.preset && agentId() === props.preset.agentProviderId &&
+    modelKey() === savedModelKey ? savedMode : undefined
   );
-  const model = createMemo(() =>
-    choices()?.modelOptions.find(
-      (item) =>
-        modelIdentity(item.providerId, item.modelId) === modelKey() &&
-        item.providerPluginId !== agent()?.providerPluginId,
-    ),
-  );
+  const agentChoices = createMemo(() => new Map(compositionChoices().flatMap(group =>
+    group.agentOptions.map(item => [item.providerId, item] as const))));
+  const modelChoices = createMemo(() => new Map(compositionChoices().flatMap(group =>
+    toolModelsForAgent(group, agentId()).map(item => [modelIdentity(item.providerId, item.modelId), item] as const))));
+  // The picker can list both modes. Resolve the actual engine, model and computer from one Core response.
+  const choices = createMemo(() => {
+    const preferred = preferredMode();
+    if (preferred) return compositionChoices().find(group => group.executionProfile === preferred);
+    return compositionChoices().find(group => toolModelsForAgent(group, agentId()).some(
+      item => modelIdentity(item.providerId, item.modelId) === modelKey()));
+  });
+  const profile = () => preferredMode() ?? choices()?.executionProfile ?? "";
+  const agent = createMemo(() => {
+    const group = choices();
+    return group ? group.agentOptions.find(item => item.providerId === agentId()) : agentChoices().get(agentId());
+  });
+  const model = createMemo(() => {
+    const group = choices();
+    return group && toolModelsForAgent(group, agentId()).find(item => modelIdentity(item.providerId, item.modelId) === modelKey());
+  });
+  const inputDescription = () => {
+    if (setupFileInput) {
+      if (profile() === TEXT_FUNCTION_TOOLS) return "Choose Text and files to inspect local files.";
+      if (choices() && !model()) return "Choose a compatible engine and model to enable file inspection.";
+      return "You’ll review the selected file and the model that receives it.";
+    }
+    if (props.preset && profile() && profile() !== savedMode) return "Review this profile’s permissions after saving.";
+  };
   const computer = createMemo(() =>
     choices()?.computerOptions.find(
       (item) => item.computerSelectionId === computerId(),
@@ -182,6 +213,7 @@ export function FunctionToolProfileEditor(props: {
       name().trim().length > 0 &&
       name().trim().length <= 128 &&
       profile() !== "" &&
+      !(setupFileInput && profile() === TEXT_FUNCTION_TOOLS) &&
       agent() !== undefined &&
       model() !== undefined &&
       compactor() !== undefined &&
@@ -204,11 +236,11 @@ export function FunctionToolProfileEditor(props: {
 
   createEffect(() => {
     const operations = props.services?.profiles;
-    const kind = profile();
+    const modes = modesToRead();
     generation += 1;
     choicesRead?.abort();
     choicesRead = undefined;
-    setChoices(undefined);
+    setCompositionChoices([]);
     setChoicesLoading(false);
     if (mutation) {
       mutation.abort();
@@ -217,7 +249,7 @@ export function FunctionToolProfileEditor(props: {
       setUncertain(true);
       setError(new FunctionToolProfileMutationError("outcome_unknown").message);
     }
-    if (operations && kind) untrack(() => void loadChoices());
+    if (operations && modes.length) untrack(() => void loadChoices());
   });
   createEffect(() => {
     props.services?.profiles;
@@ -251,28 +283,25 @@ export function FunctionToolProfileEditor(props: {
   });
 
   async function loadChoices() {
-    const operations = props.services?.profiles,
-      kind = profile();
-    if (!operations || !kind || busy()) return;
+    const operations = props.services?.profiles;
+    const modes = modesToRead();
+    if (!operations || !modes.length || busy()) return;
     const expected = generation;
     choicesRead?.abort();
     const active = (choicesRead = new AbortController());
     const timer = window.setTimeout(() => active.abort(), 8_000);
     setChoicesLoading(true);
-    setChoices(undefined);
+    setCompositionChoices([]);
     setError(undefined);
     try {
-      const result = await operations.listFunctionToolCompositionOptions({
-        executionProfile: kind,
-        signal: active.signal,
-      });
-      if (
-        expected === generation &&
-        choicesRead === active &&
-        !active.signal.aborted
-      )
-        setChoices(result);
+      const result = await Promise.all(modes.map(executionProfile =>
+        operations.listFunctionToolCompositionOptions({ executionProfile, signal: active.signal })));
+      if (expected !== generation || choicesRead !== active) return;
+      if (active.signal.aborted || result.some(group => group.hostGenerationId !== result[0]?.hostGenerationId))
+        throw new Error("Compatible choices changed during the read.");
+      setCompositionChoices(result);
     } catch {
+      active.abort();
       if (expected === generation && choicesRead === active)
         setError(
           "Compatible providers and computers could not be read. Refresh choices to try again.",
@@ -451,12 +480,14 @@ export function FunctionToolProfileEditor(props: {
     },
     {
       id: "model",
-      title: "Agent & model",
-      description:
-        "Choose the input this agent can use, its engine and a compatible model.",
+      title: setupFileInput ? "Enable file inspection" : "Agent & model",
+      description: setupFileInput
+        ? `Save “${props.preset!.displayName}” with Text and files, review its permissions, then retry your request.`
+        : "Choose an engine and a model. Input support follows the model unless you choose a different setting.",
       issue:
-        !profile() || !agent() || !model() || !compactor()
-          ? "Choose input support, an agent engine, a compatible model and a context compaction provider."
+        setupFileInput && profile() === TEXT_FUNCTION_TOOLS ? "Choose an input mode that accepts files to enable inspection."
+        : !profile() || !agent() || !model() || !compactor()
+          ? "Choose a compatible engine, model and context compaction provider."
           : undefined,
     },
     {
@@ -494,17 +525,31 @@ export function FunctionToolProfileEditor(props: {
         "Check the complete profile before saving. No agent starts when you finish.",
     },
   ];
-  const visibleSteps = () => connectionToolsOnly() ? [{
-    ...steps().find(item => item.id === "tools")!,
-    title: `Tools for ${props.preset!.displayName}`,
-    description: "Choose tools for this profile. You’ll review their permissions after saving.",
-  }] : steps();
+  const visibleSteps = () => {
+    const all = steps();
+    if (connectionToolsOnly()) return [{
+      ...all.find(item => item.id === "tools")!,
+      title: `Tools for ${props.preset!.displayName}`,
+      description: "Choose tools for this profile. You’ll review their permissions after saving.",
+    }];
+    if (setupFileInput) {
+      const required = all.filter(item =>
+        item.id === "model" || item.id === "review" || item.id === step() || item.issue);
+      return required.map((item, index) => item.id === "model" && required[index + 1]?.id === "review"
+        ? { ...item, nextAction: { label: "Review changes" } } : item);
+    }
+    return all;
+  };
   return (
     <ProfileWizard
       class="function-tool-editor"
       steps={visibleSteps()}
       step={step()}
-      onStep={(value) => { setStep(value); if (value === "tools" && appsVisited() && !options()) void loadTools(); }}
+      onStep={(value) => {
+        if (value === "model") setModelStepVisited(true);
+        setStep(value);
+        if (value === "tools" && appsVisited() && !options()) void loadTools();
+      }}
       editing={!!props.preset}
       busy={busy() || catalogBusy() || nativeRequestBusy() || choicesLoading() || toolsLoading()}
       canFinish={canSave()}
@@ -515,7 +560,6 @@ export function FunctionToolProfileEditor(props: {
         "Load and review your selected tools, or remove tools you no longer need."}
       notices={
         <>
-          {" "}
           <Show when={error()}>
             {(message) => <UiAlert severity="warning">
               <p>{message()}</p>
@@ -564,30 +608,27 @@ export function FunctionToolProfileEditor(props: {
         />
       </section>
       <section hidden={step() !== "model"}>
-        <div class="profile-editor-fields">
-          <ProfileSelect label="Input support" ariaLabel="Function-tool input support" required value={profile()} disabled={disabled() || catalogBusy()}
-            options={functionToolInputOptions(props.preset?.executionProfile)}
-            onChange={value => setProfile(value as FunctionToolExecutionProfile | "")} />
-          <Show when={props.preset && profile() !== props.preset.executionProfile}>
-            <p class="system-muted">Saving changes this profile’s input support. Review its permissions before your next Run.</p>
-          </Show>
+        <div class="profile-editor-fields function-tool-editor__model-fields">
           <ProfileSelect label="Agent engine" ariaLabel="Agent provider" required value={agentId()} disabled={disabled() || catalogBusy() || choicesLoading()}
-            options={[...(agentId() && !agent() ? [{ value: agentId(), label: `Unavailable · ${agentId()}`, disabled: true }] : []),
-              ...(choices()?.agentOptions ?? []).map(item => ({ value: item.providerId, label: providerDisplayName(item.providerId, item.providerPluginId) }))]}
+            options={[...(agentId() && !agentChoices().has(agentId()) ? [{ value: agentId(), label: `Unavailable · ${agentId()}`, disabled: true }] : []),
+              ...Array.from(agentChoices().values(), item => ({ value: item.providerId, label: providerDisplayName(item.providerId, item.providerPluginId) }))]}
             onChange={setAgentId} />
+          <ProfileModelCombobox label="Inference model" ariaLabel="Function-tool model" value={modelKey()} disallowEmptySelection disabled={disabled() || catalogBusy() || choicesLoading() || !agent()}
+            options={[...(modelKey() && !modelChoices().has(modelKey()) ? [{ value: modelKey(), label: "Unavailable saved model", disabled: true }] : []),
+              ...Array.from(modelChoices(), ([value, item]) => ({ value, label: `${providerDisplayName(item.providerId, item.providerPluginId)} (${item.modelId})` }))]}
+            onChange={setModelKey} />
+          <ProfileSelect label="Input support" ariaLabel="Function-tool input support" required value={profile()} disabled={disabled() || catalogBusy()}
+            placeholder="Choose a model or set input support"
+            description={inputDescription()}
+            options={functionToolInputOptions(savedMode)}
+            onChange={value => setExplicitMode(value as FunctionToolExecutionProfile)} />
           <ProfileSelect label="Context compaction" required value={compactionId()} disabled={disabled() || catalogBusy()}
             options={(props.providers?.compactionProviders ?? []).map(item => ({ value: item.providerId, label: providerDisplayName(item.providerId, item.providerPluginId) }))}
             onChange={setCompactionId} />
-          <div class="profile-editor-fields__wide">
-            <ProfileModelCombobox label="Inference model" ariaLabel="Function-tool model" value={modelKey()} disabled={disabled() || catalogBusy() || choicesLoading() || !agent()}
-              options={[...(modelKey() && !model() ? [{ value: modelKey(), label: "Unavailable saved model", disabled: true }] : []),
-                ...(choices()?.modelOptions.filter(item => item.providerPluginId !== agent()?.providerPluginId) ?? []).map(item => ({ value: modelIdentity(item.providerId, item.modelId), label: `${providerDisplayName(item.providerId, item.providerPluginId)} (${item.modelId})` }))]}
-              onChange={setModelKey} />
-          </div>
         </div>
-        <ProfileFetchButton label="Refresh compatible choices" busy={choicesLoading()} disabled={disabled() || catalogBusy() || !profile()}
+        <ProfileFetchButton label="Refresh compatible choices" busy={choicesLoading()} disabled={disabled() || catalogBusy() || !modesToRead().length}
           onClick={() => void loadChoices()} />
-        <p class="profile-wizard__hint">Remote models receive the context needed for your request. Manage saved provider credentials in Connections.</p>
+        <Show when={!setupFileInput}><p class="profile-wizard__hint">Remote models receive the context needed for your request. Manage saved provider credentials in Connections.</p></Show>
       </section>
       <section hidden={step() !== "memory"}>
         <ProfileMemoryFields

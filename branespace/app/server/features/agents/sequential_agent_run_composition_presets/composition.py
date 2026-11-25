@@ -379,6 +379,7 @@ def _preset_projection(
         deleted_at=result.deleted_at,
         availability=availability.state,
         availability_reason=availability.reason,
+        supports_image_input=availability.supports_image_input,
         image_generation_provider_id=getattr(
             result,
             "image_generation_provider_id",

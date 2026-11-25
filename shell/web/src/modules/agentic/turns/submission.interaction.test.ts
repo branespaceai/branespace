@@ -113,8 +113,8 @@ describe("Agentic workspace interaction boundary", () => {
     await waitFor(() => queryButton(host, "Send")?.disabled === false);
     queryButton(host, "Send")?.click();
 
-    await waitFor(() => host.textContent?.includes("acceptance response was uncertain"));
-    const locked = queryButton(host, "Locked pending reconciliation");
+    await waitFor(() => host.textContent?.includes("Checking whether your message was received"));
+    const locked = queryButton(host, "Checking delivery");
     expect(locked?.disabled).toBe(true);
     host.querySelector("form")?.dispatchEvent(
       new SubmitEvent("submit", { bubbles: true, cancelable: true }),
@@ -156,8 +156,8 @@ describe("Agentic workspace interaction boundary", () => {
     expect(goal.value).toBe(message);
     expect(goal.disabled).toBe(false);
     expect(queryButton(host, "Send")?.disabled).toBe(false);
-    expect(host.textContent).not.toContain("acceptance response was uncertain");
-    expect(queryButton(host, "Locked pending reconciliation")).toBeUndefined();
+    expect(host.textContent).not.toContain("Checking whether your message was received");
+    expect(queryButton(host, "Checking delivery")).toBeUndefined();
     expect(
       host.querySelector(".agentic-result-card .agentic-facts")?.textContent,
     ).toBe("");
@@ -190,7 +190,7 @@ describe("Agentic workspace interaction boundary", () => {
 
     await waitFor(() =>
       host.textContent?.includes(
-        "acceptance response was uncertain. Checking the original request",
+        "Checking whether your message was received",
       ),
     );
     expect(
@@ -231,7 +231,7 @@ describe("Agentic workspace interaction boundary", () => {
     queryButton(host, "Send")?.click();
 
     await waitFor(() => host.textContent?.includes("Keep the accepted message."));
-    expect(host.textContent).not.toContain("acceptance response was uncertain");
+    expect(host.textContent).not.toContain("Checking whether your message was received");
     await waitFor(() => goal.value === "");
     expect(submitAgentSessionTurn).toHaveBeenCalledTimes(1);
     expect(getAgentSession.mock.calls.length).toBeGreaterThanOrEqual(2);
@@ -345,7 +345,7 @@ describe("Agentic workspace interaction boundary", () => {
       await waitFor(() => queryButton(host, "Send")?.disabled === false);
       queryButton(host, "Send")?.click();
       await waitFor(
-        () => queryButton(host, "Locked pending reconciliation") !== undefined,
+        () => queryButton(host, "Checking delivery") !== undefined,
       );
       await waitFor(() => publishSnapshot !== undefined);
       expect(host.textContent).toContain("Reconnecting…");

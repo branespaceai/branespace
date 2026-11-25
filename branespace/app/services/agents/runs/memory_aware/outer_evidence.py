@@ -32,6 +32,9 @@ from branespace.app.services.extensions.runtime import (
     ProviderHandlerReference,
     runtime_admission_unavailable_reason,
 )
+from branespace.app.services.extensions.runtime.loading.provider_registration_views import (
+    rematerialize_provider_handler_reference,
+)
 from branespace.app.services.extensions.runtime.mounted.mounted_currentness import (
     _PublishedRuntimeParticipant,
     _retain_published_runtime_participant,
@@ -498,13 +501,7 @@ def _exact_handler(
     if len(matches) != 1 or type(matches[0]) is not ProviderHandlerReference:
         raise _unavailable()
     handler = matches[0]
-    exact = ProviderHandlerReference(
-        provider_id=provider.provider_id,
-        provider_plugin_id=provider.provider_plugin_id,
-        capability_name=provider.capability_name,
-        handler=handler.handler,
-        model_request_preparer=handler.model_request_preparer,
-    )
+    exact = rematerialize_provider_handler_reference(handler, provider=provider)
     if handler != exact or handler.handler is not exact.handler:
         raise _unavailable()
     return handler

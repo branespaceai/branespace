@@ -1,7 +1,10 @@
+import { Button } from "@brane-uikit";
 import { Show, createSignal, onCleanup } from "solid-js";
+import { Portal } from "solid-js/web";
 import type { RunProfile } from "./SystemRunProfilesPanel";
 import type { SequentialCompositionPreset } from "../../../../contracts/onboarding/onboarding";
 import type { FunctionToolProfile, FunctionToolProfileOperations } from "../../../../contracts/functionTools/functionTools";
+import type { PluginLifecycleProjection } from "../../../../contracts/plugins/pluginSystem";
 import type { AgenticHostOperations } from "../../../../contracts/agents/agentic";
 import type { FunctionToolCatalogReadinessError, FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
 import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
@@ -18,7 +21,11 @@ import { FunctionToolGrantPanel } from "../../../permissions/FunctionToolGrantPa
 import { UiAlert, UiKeyValueTable } from "../../../ui/UiPrimitives";
 import { needsToolAccessCheck, type ToolProfileAccess } from "./toolProfileAvailability";
 
-export function profileStatus(profile: RunProfile, access?: ToolProfileAccess) {
+export function profileStatus(profile: RunProfile, access?: ToolProfileAccess, providerUpdate?: PluginLifecycleProjection) {
+  if (providerUpdate) return {
+    label: "Provider update needed", state: "provider_update", action: "Review plugin update",
+    message: `Update ${providerUpdate.name} from ${providerUpdate.lifecycleVersion} to ${providerUpdate.sourceVersion} in Plugins to restore this profile’s provider.`,
+  };
   const { availability } = profile.preset;
   if (profile.family === "function-tools" && needsToolAccessCheck(profile.preset)) {
     switch (access?.state) {
@@ -66,6 +73,8 @@ export function profileStatus(profile: RunProfile, access?: ToolProfileAccess) {
 
 export function ProfileDetails(props: {
   readonly profile: RunProfile;
+  readonly providerUpdate?: PluginLifecycleProjection;
+  readonly onOpenPlugin?: (pluginId: string) => void;
   readonly toolAccess?: ToolProfileAccess;
   readonly checkAccessOnOpen?: boolean;
   readonly profileReasoning?: ProfileReasoningOperations;
@@ -86,6 +95,15 @@ export function ProfileDetails(props: {
   readonly basicInputScope?: "text" | "text_and_files";
 }) {
   const [setupError, setSetupError] = createSignal<string>();
+  const [startedGrant, setStartedGrant] = createSignal<string>();
+  const reviewKey = () => `${props.profile.preset.presetId}/${props.profile.preset.revision}`;
+  const grantStarted = () => setStartedGrant(reviewKey());
+  function grantBusyChanged(busy: boolean) {
+    if (busy) grantStarted();
+    props.onGrantBusyChange?.(busy);
+  }
+  // A plugin refresh must not interrupt a grant or hide its outcome.
+  const providerUpdate = () => startedGrant() === reviewKey() ? undefined : props.providerUpdate;
   let setupSequence = 0;
   let setupRequest: AbortController | undefined;
   onCleanup(() => { setupSequence += 1; setupRequest?.abort(); });
@@ -121,11 +139,17 @@ export function ProfileDetails(props: {
   const status = () => {
     const review = reviewedAccess();
     if (review?.scope !== "profile" || review.presetId !== preset().presetId || review.presetRevision !== preset().revision)
-      return profileStatus(props.profile, props.toolAccess);
+      return profileStatus(props.profile, props.toolAccess, providerUpdate());
     const state = review.state === "allowed" ? "available" : review.state === "needs_permission" ? "needs_permission"
       : review.state === "checking" ? "checking" : "unknown";
-    return profileStatus(props.profile, { state });
+    return profileStatus(props.profile, { state }, providerUpdate());
   };
+  const UpdateActions = () => <div class="profile-subdialog__actions">
+    <Show when={props.onReturn}><Button variant="quiet" onClick={props.onReturn}>{props.returnLabel ?? "Done"}</Button></Show>
+    <Show when={props.onOpenPlugin && providerUpdate()}>{plugin =>
+      <Button variant="primary" onClick={() => props.onOpenPlugin?.(plugin().pluginId)}>Review plugin update</Button>
+    }</Show>
+  </div>;
   const Details = () => <>
       <UiKeyValueTable label="Profile details" compact>
         <tr><th scope="row">Family</th><td>{familyLabel(props.profile.family)}</td></tr>
@@ -148,7 +172,7 @@ export function ProfileDetails(props: {
             </td></tr></Show>
         </Show>
       </UiKeyValueTable>
-      <Show when={status().message}>
+      <Show when={!providerUpdate() && status().message}>
         {(message) => (
           <UiAlert severity="warning">
             {message()}
@@ -191,30 +215,35 @@ export function ProfileDetails(props: {
       <Show when={props.profileReasoning}>{operations =>
         <ProfileReasoningEffort operations={operations()} scope={{ family: props.profile.family, profileId: props.profile.preset.presetId, revision: props.profile.preset.revision }} />
       }</Show>
-      <Show when={props.profile.family === "model-only" ? props.profile.preset : undefined}>{profile => <BasicProfileAccess profile={profile()} host={props.agenticHost} onBusyChange={props.onGrantBusyChange} onAccessReview={props.onAccessReview}
-        actionHost={props.grantActionHost} onReturn={props.onReturn} returnLabel={props.returnLabel} inputScope={props.basicInputScope} />}</Show>
-      <Show when={props.profile.family === "sequential" ? props.profile.preset : undefined}>{profile => <AgentProfileAccess profile={profile()} host={props.agenticHost} onBusyChange={props.onGrantBusyChange} onAccessReview={props.onAccessReview}
-        actionHost={props.grantActionHost} onReturn={props.onReturn} returnLabel={props.returnLabel} />}</Show>
-      <Show when={setupError()}>{message => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
-      <Show when={props.profile.family === "function-tools" ? props.profile.preset : undefined}>
-        {(profile) => (
-          <FunctionToolGrantPanel
-            profile={profile()}
-            operations={props.grants}
-            runControls={props.runControls}
-            onOpenRunControls={props.onOpenRunControls}
-            onReviewTools={props.onReviewTools}
-            reviewAfterSave={props.reviewAfterSave}
-            checkAccessOnOpen={props.checkAccessOnOpen}
-            availableAtLastCheck={!reviewedAccess() && props.toolAccess?.state === "available"}
-            onOpenConnectionTools={props.onOpenConnectionTools ? openConnectionTools : undefined}
-            onBusyChange={props.onGrantBusyChange}
-            actionHost={props.grantActionHost}
-            onReturn={props.onReturn}
-            returnLabel={props.returnLabel}
-            onAccessReview={reportAccess}
-          />
-        )}
+      <Show when={!providerUpdate()} fallback={<>
+        <UiAlert severity="warning">{status().message}</UiAlert>
+        <Show when={props.grantActionHost} fallback={<UpdateActions />}>{host => <Portal mount={host()}><UpdateActions /></Portal>}</Show>
+      </>}>
+        <Show when={props.profile.family === "model-only" ? props.profile.preset : undefined}>{profile => <BasicProfileAccess profile={profile()} host={props.agenticHost} onBusyChange={props.onGrantBusyChange} onGrantStart={grantStarted} onAccessReview={props.onAccessReview}
+          actionHost={props.grantActionHost} onReturn={props.onReturn} returnLabel={props.returnLabel} inputScope={props.basicInputScope} />}</Show>
+        <Show when={props.profile.family === "sequential" ? props.profile.preset : undefined}>{profile => <AgentProfileAccess profile={profile()} host={props.agenticHost} onBusyChange={props.onGrantBusyChange} onGrantStart={grantStarted} onAccessReview={props.onAccessReview}
+          actionHost={props.grantActionHost} onReturn={props.onReturn} returnLabel={props.returnLabel} />}</Show>
+        <Show when={setupError()}>{message => <UiAlert severity="warning">{message()}</UiAlert>}</Show>
+        <Show when={props.profile.family === "function-tools" ? props.profile.preset : undefined}>
+          {(profile) => (
+            <FunctionToolGrantPanel
+              profile={profile()}
+              operations={props.grants}
+              runControls={props.runControls}
+              onOpenRunControls={props.onOpenRunControls}
+              onReviewTools={props.onReviewTools}
+              reviewAfterSave={props.reviewAfterSave}
+              checkAccessOnOpen={props.checkAccessOnOpen}
+              availableAtLastCheck={!reviewedAccess() && props.toolAccess?.state === "available"}
+              onOpenConnectionTools={props.onOpenConnectionTools ? openConnectionTools : undefined}
+              onBusyChange={grantBusyChanged}
+              actionHost={props.grantActionHost}
+              onReturn={props.onReturn}
+              returnLabel={props.returnLabel}
+              onAccessReview={reportAccess}
+            />
+          )}
+        </Show>
       </Show>
       <Show when={props.onReturn} fallback={<Details />}>
         <ProfileDisclosure title="Profile details"><Details /></ProfileDisclosure>

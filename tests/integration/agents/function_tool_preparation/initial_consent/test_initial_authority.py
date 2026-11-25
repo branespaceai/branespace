@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import unittest
 from dataclasses import asdict
 from datetime import UTC, datetime
@@ -263,6 +264,36 @@ class FunctionToolInitialAuthorityTests(unittest.TestCase):
         finally:
             object.__setattr__(tools[1], "_cutoff_ns", original)
         initial_authority._participants(self.prepared)
+
+    def test_participant_locator_must_match_the_live_catalog_source_owner(self):
+        from branespace.app.services.governance.connections.catalog.saved_observations import (
+            saved_binding_observation,
+        )
+
+        self.owner.authorize(self.owner.grants.inspect())
+        tool = self.prepared.profile.remote_tools[0]
+        owner = tool._source_owner_plugin_id
+        replacement = self.prepared.binding.payload["model_provider_plugin_id"]
+        self.assertNotEqual(owner, replacement)
+        try:
+            object.__setattr__(tool, "_source_owner_plugin_id", replacement)
+            with self.assertRaises(FunctionToolInitialConsentUnavailable):
+                capture_function_tool_initial_authority(self.prepared)
+        finally:
+            object.__setattr__(tool, "_source_owner_plugin_id", owner)
+        maintenance = []
+        previous = sys.getprofile()
+        def capture_mode(frame, event, _arg):
+            if event == "call" and frame.f_code is saved_binding_observation.__code__:
+                maintenance.append(frame.f_locals["maintenance"])
+        try:
+            sys.setprofile(capture_mode)
+            captured = capture_function_tool_initial_authority(self.prepared)
+        finally:
+            sys.setprofile(previous)
+        self.assertEqual(captured.binding_digest, self.prepared.binding.digest)
+        self.assertEqual(maintenance, [False])
+        self.assertEqual(self.owner.harness.requests(), [])
 
     def test_exact_current_grants_and_participants_are_required_without_granting_or_running(self):
         before = self.owner.harness.events.list_events()

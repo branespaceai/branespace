@@ -189,6 +189,8 @@ covers writer settlement; effect/disclosure boundaries and maintenance stay fres
 The 2026-11-16 rule above supersedes the retention restrictions of these named
 host-only lanes; cross-prompt permission retention and unknown-effect replay
 remain forbidden. The ten-second wake reconciliation remains independent.
+ADR-071's 2026-11-24 clarification permits a mounted provider to declare release-wide
+static model facts and accounting identity. Native measurement verifies them on the selected target.
 
 ADR-123's 2026-11-05 cancellation-authority amendment assigns an original Run
 owner's durable turn request to its cancellation writer. That writer selects
@@ -585,7 +587,9 @@ unknown commit or failed cleanup grants no dispatch or retry. ADR-123's existing
 companion records the order; terminal commits and receipts remain separate.
 Its owner-approved 2026-10-31 vector-reuse amendment, coordinated with ADR-161,
 shares immutable projection artifacts and exact logical base membership while
-bounding each serving scope to two owned slots. Query custody spans the complete
+bounding each slot-based serving scope to two owned slots. Under the 2026-11-25
+Oracle conversation amendment the database snapshot pins published membership
+over one stable embeddings table per configured space. Query custody spans the complete
 callback and native cleanup; reuse cannot evade readers or uncertain outcomes.
 The unreleased v1 inheritance contract is corrected in place without legacy
 compatibility. Operator DDL and per-engine recipe/resource admission remain separate.
@@ -708,6 +712,11 @@ consequences. Offline-only provisioning and runtime DDL are the alternatives.
 This is an engine-independent amendment owned by ADR-175/161, not a new decision
 identity or normative companion. Implementation and engine qualification remain
 separate from this approval.
+
+The 2026-11-25 owner-approved amendment to ADR-161 and ADR-175 selects one
+database-indexed table per configured Oracle conversation embedding space.
+Explicit setup and upgrade own DDL. Transactional membership publishes new chat
+vectors while preserving current-generation and source authority.
 
 The 2026-10-31 admission review found concrete message and record projection
 consumers repeatedly copying completed bases and constructing native indexes.
@@ -907,6 +916,8 @@ The 2026-11-23 ADR-071/136/159/171 amendment distinguishes profile input authori
 from provider vision support. An image-only reduction at handoff is recorded. A
 definitive model modality rejection permits one measured reduction on the same
 model. Permission failures and uncertain outcomes retain their ordinary handling.
+ADR-071's 2026-11-25 clarification permits the destination review to preselect
+selected files using the exact model's provider-reported image input support.
 Its 2026-10-15 initial-classifier amendment permits trusted setup to save one
 validated choice when settings are absent: plugin-authored defaults precede the
 exact saved Basic Inference default. ADR-064/097/127 are amended only for this
@@ -2340,6 +2351,7 @@ same Jobs and provider facets; saved target changes require explicit rebuild
 confirmation, while read-only progress and deferred attention are projections.
 Its owner-approved 2026-10-31 amendment with ADR-175 permits immutable logical base
 inheritance and at most two serving slots under exact generation/revision custody.
+Its 2026-11-25 Oracle amendment uses one database-maintained index per conversation embedding space.
 The existing unreleased v1 API changes directly; source CRUD, current-only query
 authority, provider ranking, separate DDL authority and uncertain effects retain
 their boundaries. Native feasibility and production conformance remain required.

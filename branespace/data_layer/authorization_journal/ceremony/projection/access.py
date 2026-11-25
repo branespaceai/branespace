@@ -225,3 +225,53 @@ def prompt_current(projection, authorization_id, operation_id, *, resource_sourc
     phase.require_scope(phase.scope)
     return True, read_prompt_current(projection, session, observations, authorization_id, operation_id,
                                      selectors, resource_source=resource_source)
+
+
+def read_source_inputs(projection, roots, catalog_coordinate):
+    """Acquire current registration inputs and their recipient row in the owning snapshot."""
+    from branespace.data_layer.authorization_journal.source.input_query import catalog_source_rows
+    from branespace.data_layer.authorization_journal.source.inputs import (
+        catalog_input_decoder,
+        catalog_rows_key,
+        load_current_inputs,
+    )
+    from branespace.data_layer.transactions.canonical_commands import (
+        eligible_fixed_observation,
+        read_phase_authority,
+    )
+    from branespace.data_layer.transactions.observations import fixed_writer_reads_excluded
+    from branespace.data_layer.transactions.phase import StorageObservationPhase
+
+    journal = projection._journal
+    options = dict(event=projection._event, bind=projection._bind, dialect=projection._dialect,
+                   catalog_coordinate=catalog_coordinate)
+    if (catalog_coordinate is None
+            or getattr(projection._read, "__func__", None) is not ProjectionAccess.read
+            or not ordinary_projection(journal, dialect=projection._dialect, event=projection._event)):
+        return load_current_inputs(roots, read=projection._read, **options)
+
+    transactions = journal._transactions
+    def read(statement, parameters, maximum):
+        key = catalog_rows_key(projection._dialect, statement, parameters, maximum)
+        return read_phase_authority(transactions, journal._db, key,
+            lambda: catalog_source_rows(projection._read(statement, parameters, maximum)))
+
+    phase = getattr(transactions, "_storage_phase", None)
+    if (phase is None or type(phase) is not StorageObservationPhase
+            and eligible_fixed_observation(transactions) is not phase
+            or phase.session._connection is not journal._db or phase.session.transactions is not transactions
+            or phase.scope is not None and not fixed_writer_reads_excluded(phase.session)):
+        return load_current_inputs(roots, read=read, **options)
+
+    cut = phase.read_checkpoint(phase.scope)
+    recipient_rows = []
+    decoder = catalog_input_decoder(phase.session) if journal._ordinary_reader() else None
+    value = load_current_inputs(roots, read=read, recipient_rows=recipient_rows, decoder=decoder, **options)
+    if recipient_rows:
+        phase.require_read_unchanged(phase.scope, cut)
+        binding, row = recipient_rows[0]
+        observed = read_phase_authority(transactions, journal._db,
+            ("oauth_recipient_rejection", projection._dialect, binding), lambda: row)
+        if observed != row:
+            raise AuthorizationCeremonyUnavailable
+    return value

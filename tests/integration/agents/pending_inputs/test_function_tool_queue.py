@@ -1,7 +1,10 @@
 """Queue admission and HTTP receipt recovery retain the real MCP approval ceremony."""
 
 import unittest
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
+from threading import Event
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -34,6 +37,49 @@ from tests.support.http.fakes import FakeAuthorityVerifier
 
 
 class QueuedFunctionToolHttpTests(unittest.TestCase):
+    def test_slow_preparation_keeps_the_claim_until_one_turn_is_accepted(self):
+        from branespace.app.services.agents.sessions.runtime import function_tool_web as web
+
+        f = worker.FunctionToolHostedWebEndpointTests()
+        self.addCleanup(f.doCleanups)
+        f.setUp()
+        session = AppAgentSessionEndpoint(service=f.f.f.sessions, worker=None)
+        queue = AppPendingInputEndpoint(home=f.h.home, session=session, function_tools=f.endpoint, routing=None)
+        self.addCleanup(queue.close)
+        sid = f.f.f.session_id
+        record = f.f.roles.profile.record
+        queue.enqueue(session_id=sid, input_id=str(uuid4()), mode="queue", family="function_tools",
+            target_turn_id=None, surface=f.surface, submission=dict(preset_id=record.preset_id,
+                expected_revision=record.revision, goal=[dict(type="text", text="Use the selected tool.")],
+                computer_allowance=1, delegation_lifetime_seconds=600))
+        claim = queue.service.claim(sid)
+        entered, release = Event(), Event()
+        prepare = web.prepare_function_tool_web_roles
+
+        @contextmanager
+        def delayed(**options):
+            entered.set()
+            self.assertTrue(release.wait(10))
+            with prepare(**options) as roles:
+                yield roles
+
+        with (patch.object(web, "prepare_function_tool_web_roles", delayed),
+              patch.object(web, "_MAX_WAIT_MS", 0), ThreadPoolExecutor(max_workers=1) as pool):
+            dispatch = pool.submit(queue._dispatch, claim)
+            try:
+                self.assertTrue(entered.wait(10))
+                before = queue.snapshot(session_id=sid)
+                self.assertEqual(before["items"][0]["state"], "dispatching")
+                self.assertFalse(before["control"]["paused"])
+            finally:
+                release.set()
+            dispatch.result(timeout=10)
+        after = queue.snapshot(session_id=sid)
+        self.assertEqual(after["items"][0]["state"], "running")
+        self.assertFalse(after["control"]["paused"])
+        self.assertEqual(len(f.f.f.sessions.get_session(session_id=sid).turns), 1)
+        self.assertEqual(len(f.endpoint._owners), 1)
+
     def test_routed_queue_receipt_is_readable_but_its_key_cannot_submit_or_cancel(self):
         f = routing_fixture.RoutingHttpTests()
         self.addCleanup(f.doCleanups)

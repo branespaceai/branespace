@@ -186,10 +186,12 @@ export async function applyProfileRenewal(entry: UpdatePermissionEntry, before: 
       bindingIds: now.selection.map(tool => tool!.bindingId), signal,
     });
     if (result.preset.presetId !== profile.presetId || result.preset.status !== "active" ||
+      result.changed !== (result.preset.revision !== profile.revision) ||
       result.preset.functionToolBindings.length !== now.selection.length ||
       result.preset.functionToolBindings.some((tool, index) => tool.reviewDigest !== now.selection[index]!.reviewDigest)) {
       throw new UpdatePermissionAuthorizationError("unknown");
     }
+    if (result.changed) return result.preset;
   } catch (error) {
     throw new UpdatePermissionAuthorizationError(error instanceof FunctionToolProfileMutationError && error.outcome !== "outcome_unknown" ? "rejected" : "unknown");
   }

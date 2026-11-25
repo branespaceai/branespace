@@ -11,6 +11,7 @@ from branespace.kernel.domain.agents.sequential.contracts.sequential_requirement
     AGENT_RUN_OPTIONAL_CONTEXT_FUNCTION_TOOLS_CONTRACT_DIGEST,
     AgentRunSequentialRuntimeRequirementDescriptor,
 )
+from branespace.kernel.domain.agents.sessions import history_contracts
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrantRecord
 from branespace.kernel.domain.models.model_inference_authority import ModelInferenceAuthorityScope
 from branespace.kernel.domain.substrate.json_values import to_json_compatible
@@ -647,10 +648,10 @@ class SavedToolBindingAuthorityTests(unittest.TestCase):
             },
             "agent_run_binding_v2_digest": DIGEST,
             "saved_profile_tool_binding_set_digest": bindings.digest,
-            "history_disclosure": {"class": "completed_conversation_text_and_selected_artifacts"},
+            "history_disclosure": {"class": history_contracts.CONVERSATION_HISTORY_DISCLOSURE_CLASS},
             "selection_contract": {
-                "schema_id": "conversation.turn.context_selection.v1",
-                "digest": DIGEST,
+                "schema_id": history_contracts.AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
+                "digest": history_contracts.CONVERSATION_HISTORY_SELECTION_DIGEST,
             },
             "artifact_selection_contract": {
                 "schema_id": "conversation.turn.artifact_context_selection.v1",

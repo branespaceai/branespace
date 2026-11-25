@@ -5,6 +5,7 @@ from contextlib import contextmanager
 from branespace.bootstrap.home.paths import resolve_home
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 from branespace.kernel.domain.substrate.storage import CoreStorageUnavailable
+from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
 
 from ..sources.storage import (
     RelevanceSourceStorage,
@@ -12,6 +13,21 @@ from ..sources.storage import (
     require_relevance_storage_provider,
     runtime_relevance_storage_binding,
 )
+
+
+@contextmanager
+def _admit_read(boundary):
+    entered = False
+    try:
+        with boundary as selected:
+            entered = True
+            yield selected
+    except TransactionAdmissionBusy as error:
+        if entered or type(error) is not TransactionAdmissionBusy:
+            raise
+        from ..maintenance.contracts import ProjectionReadAdmissionBusy
+
+        raise ProjectionReadAdmissionBusy("Indexing is waiting for a database connection.") from error
 
 
 class ProjectionStorageSession:
@@ -224,9 +240,10 @@ class RelevanceProjectionStorage:
 
     @contextmanager
     def read_operation(self, request):
-        with self._provider.projection_operation_session(
+        boundary = self._provider.projection_operation_session(
             request, readonly=True, expected_history=self._history,
-        ) as (session, scope, current):
+        )
+        with _admit_read(boundary) as (session, scope, current):
             storage = self.bind_session(session, current_operation=current)
             yield storage
             current.refresh()
@@ -253,7 +270,7 @@ class RelevanceProjectionStorage:
             raise TypeError("Projection read confirmation must be explicit.")
         provider, history, principal = self._provider, self._history, self._principal
         completion = None
-        with self._phase_session(readonly=True) as owner:
+        with _admit_read(self._phase_session(readonly=True)) as owner:
             if (self._provider is not provider or self._history != history
                     or self._principal != principal):
                 raise CoreStorageUnavailable("Projection read changed its selected owner.")

@@ -62,6 +62,26 @@ ROLE_ALIASES = {
     for role in INPUT_COLUMNS
 }
 
+# Each union row carries one role. The other joined columns are padding;
+# keep the complete columns consumed by that role's decoder, including NULLs.
+_CATALOG_FIELDS = {
+    **{role: tuple(f"{ROLE_ALIASES[role]}_{name}" for name in names)
+       for role, names in INPUT_COLUMNS.items()},
+    "catalog_coordinate": tuple(f"catalog_ev_{name}" for name in _EVENT_COLUMNS),
+    "catalog_recipient": ("recipient_binding", "recipient_rejected"),
+}
+
+
+def catalog_source_rows(rows):
+    result = []
+    for row in rows:
+        fields = _CATALOG_FIELDS.get(row["record_role"])
+        if fields is None:
+            result.append(row)  # Leave an unexpected role to the ordinary decoder.
+        else:
+            result.append({name: row[name] for name in ("record_role", "record_key", "record_position", *fields)})
+    return tuple(result)
+
 
 def _bounded(statement, maximum, dialect):
     if dialect == "sqlserver":

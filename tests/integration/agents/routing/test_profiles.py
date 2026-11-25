@@ -496,20 +496,10 @@ class RoutingProfilesTests(unittest.TestCase):
                     store.record_at_event(event_id)
                 database.rollback()
 
-    def test_http_crud_review_authorize_and_closed_input(self):
-        from uuid import uuid4
-
-        from fastapi import FastAPI
-        from starlette.testclient import TestClient
-
+    def routing_endpoint(self):
         from branespace.app.server.features.agents.routing_profiles import (
             AppRoutingProfilesEndpoint,
         )
-        from branespace.kernel.domain.governance.http_command_authority import (
-            LocalHttpCommandAuthorityDecision,
-        )
-        from branespace.surfaces.http.application.dependencies import get_http_services
-        from branespace.surfaces.http.features.agents.routing_profiles.routes import router
 
         endpoint = AppRoutingProfilesEndpoint(
             home=self.home,
@@ -521,6 +511,19 @@ class RoutingProfilesTests(unittest.TestCase):
             storage_provider=self.provider,
         )
         self.addCleanup(endpoint.close)
+        return endpoint
+
+    def test_http_crud_review_authorize_and_closed_input(self):
+        from fastapi import FastAPI
+        from starlette.testclient import TestClient
+
+        from branespace.kernel.domain.governance.http_command_authority import (
+            LocalHttpCommandAuthorityDecision,
+        )
+        from branespace.surfaces.http.application.dependencies import get_http_services
+        from branespace.surfaces.http.features.agents.routing_profiles.routes import router
+
+        endpoint = self.routing_endpoint()
         services = SimpleNamespace(
             routing_profiles_endpoint=endpoint,
             local_http_command_authority_verifier=SimpleNamespace(
@@ -721,27 +724,84 @@ class RoutingProfilesTests(unittest.TestCase):
                 else:
                     self.assertEqual(detail, {"code": code})
 
-    def test_changed_destination_is_visible_in_review_without_router_conflict(self):
-        record, _ = self.create()
+    def test_review_identifies_changed_and_missing_destinations_without_accepting_either(self):
+        from branespace.surfaces.http.features.agents.routing_profiles.contracts import (
+            RoutingProfileRejected,
+        )
+
+        first = replace(self.candidate, alias="profile_1")
+        other = self.create_target()
+        second = replace(
+            first, alias="profile_2", preset_id=other.preset_id, preset_revision=other.revision
+        )
+        record, _ = self.create(candidates=(first, second), fallback_alias=first.alias)
+        endpoint = self.routing_endpoint()
+        surface = self.surface | {"presenter_session_id": str(uuid4())}
+
+        def check_blocked(router, candidate, reason):
+            query = dict(profile_id=router.profile_id, expected_revision=router.revision, **surface)
+            review = endpoint.review(**query)
+            affected, current = review["destinations"]
+            self.assertEqual(
+                (affected["display_name"], affected["state"], affected["reason"]),
+                ("Writing", "unavailable", reason),
+            )
+            self.assertEqual(
+                (affected["alias"], affected["preset_id"], affected["preset_revision"]),
+                (candidate.alias, candidate.preset_id, candidate.preset_revision),
+            )
+            self.assertEqual(
+                (current["display_name"], current["state"], current["reason"]),
+                (other.document.display_name, "current", None),
+            )
+            self.assertEqual(endpoint.availability(**query)["state"], "configuration_changed")
+            with self.assertRaises(RoutingProfileRejected):
+                endpoint.authorize(**query, review_id=review["review_id"], idempotency_key=reason)
+            self.assertEqual(self.profiles.get(router.profile_id), router)
+
         with closing(connect_existing_database(self.database)) as database:
-            AgentRunCompositionPresetService(
+            presets = AgentRunCompositionPresetService(
                 presets=SQLiteAgentRunCompositionPresetStore(database),
                 events=SQLiteEventStore(database),
                 transactions=SQLiteUnitOfWork(database),
-            ).delete(
-                preset_id=self.target.preset_id,
-                expected_revision=self.target.revision,
+            )
+            command = dict(
+                preset_id=first.preset_id,
                 timestamp="2026-10-01T12:00:01.000Z",
                 command_origin="local.cli",
                 actor_id="fixture",
             )
-        review = self.review(record)
-        self.assertEqual(review.destinations, ((self.candidate, None),))
-        self.assertEqual(
-            routing_profile_availability(self.profiles, record), "configuration_changed"
-        )
-        with self.assertRaises(RoutingProfileConflict):
-            self.authorize(record, review)
+            updated = presets.replace(
+                expected_revision=first.preset_revision,
+                document=replace(self.target.document, display_name="Writing"),
+                **command,
+            ).record
+            check_blocked(record, first, "routing_destination_revision_changed")
+            accepted = replace(first, preset_revision=updated.revision)
+            saved, _ = self.profiles.mutate(
+                operation="replace",
+                profile_id=record.profile_id,
+                expected_revision=record.revision,
+                command_origin="local.http",
+                idempotency_key="accept-current-version",
+                display_name=record.document.display_name,
+                router_provider_id="fixture.router",
+                candidates=(accepted, second),
+                fallback_alias=first.alias,
+            )
+            query = dict(profile_id=saved.profile_id, expected_revision=saved.revision, **surface)
+            refreshed = endpoint.review(**query)
+            self.assertEqual(
+                [row["state"] for row in refreshed["destinations"]], ["current", "current"]
+            )
+            self.assertEqual(refreshed["destinations"][0]["preset_revision"], updated.revision)
+            self.assertEqual(endpoint.availability(**query)["state"], "needs_permission")
+
+            presets.delete(expected_revision=updated.revision, **command)
+            check_blocked(saved, accepted, "routing_destination_unavailable")
+            self.assertEqual(
+                database.execute("SELECT COUNT(*) FROM scoped_permission_grants").fetchone()[0], 0
+            )
 
 
 class RoutingProfileDisconnectTests(unittest.IsolatedAsyncioTestCase):

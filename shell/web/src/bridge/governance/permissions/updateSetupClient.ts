@@ -53,8 +53,15 @@ export function parseUpdatePermissionReview(value: unknown): UpdatePermissionRev
   const result = object(value, ["review_id", "expires_in_seconds", "entries"]);
   if (!Number.isSafeInteger(result.expires_in_seconds) || (result.expires_in_seconds as number) <= 0) throw new TypeError("Invalid permission review lifetime.");
   const entries = array(result.entries).map((value): UpdatePermissionEntry => {
-    const entry = object(value, ["owner_key", "owner_kind", "display_name", "state", "reason_code", "target", "requirements"]);
+    const hasDestinations = value !== null && typeof value === "object" && Object.hasOwn(value, "routing_destinations");
+    const entry = object(value, ["owner_key", "owner_kind", "display_name", "state", "reason_code", "target", "requirements",
+      ...(hasDestinations ? ["routing_destinations"] : [])]);
     const target = parseTarget(entry.target), kind = member(entry.owner_kind, kinds);
+    const routingDestinations = hasDestinations ? array(entry.routing_destinations).map(value => {
+      const row = object(value, ["family", "profile_id", "profile_revision"]);
+      return { family: text(row.family), profileId: text(row.profile_id), profileRevision: text(row.profile_revision) };
+    }) : [];
+    if (routingDestinations.length && kind !== "routing_profile") throw new TypeError("Invalid routing destinations.");
     if (target.kind !== kind) throw new TypeError("Invalid permission review target.");
     const requirements = array(entry.requirements).map(value => {
       const row = object(value, ["key", "label", "capability_name", "caller_plugin_id", "recipient", "data_egress_class", "risk_class", "effect_class", "disclosures", "authority_scope_digest", "grant_status"]);
@@ -68,7 +75,7 @@ export function parseUpdatePermissionReview(value: unknown): UpdatePermissionRev
       || (state === "eligible" && !requirements.some(row => row.grantStatus !== "active"))
       || (state === "ready" && requirements.some(row => row.grantStatus !== "active"))) throw new TypeError("Invalid permission review requirements.");
     return { ownerKey: text(entry.owner_key, 1024), ownerKind: kind, displayName: text(entry.display_name), state,
-      reasonCode: nullable(entry.reason_code), target, requirements };
+      reasonCode: nullable(entry.reason_code), target, requirements, ...(routingDestinations.length ? { routingDestinations } : {}) };
   });
   if (new Set(entries.map(row => row.ownerKey)).size !== entries.length) throw new TypeError("Duplicate permission review owner.");
   return { reviewId: text(result.review_id), expiresInSeconds: result.expires_in_seconds as number, entries };
@@ -111,14 +118,18 @@ export function createUpdateSetupOperations(client: TrustedRouteClient, current:
       async review(options) {
         const parent = current();
         const result = await client.post("/api/v1/update-setup/permissions/review", {
-          body: contextBody(options), signal: options.signal, headers: headers(parent), maxResponseBytes: 4_194_304,
+          body: contextBody(options), signal: options.signal,
+          headers: { ...headers(parent), Accept: "application/json; profile=routing-updates" }, maxResponseBytes: 4_194_304,
         });
         assertCurrent(parent);
         return parseUpdatePermissionReview(result);
       },
       async authorize(options) {
         const parent = current();
-        const body = { review_id: text(options.reviewId), owner_key: text(options.ownerKey, 1024), idempotency_key: text(options.idempotencyKey) };
+        const body = { review_id: text(options.reviewId), owner_key: text(options.ownerKey, 1024), idempotency_key: text(options.idempotencyKey),
+          ...(options.renewedDestinations?.length ? { renewed_destinations: options.renewedDestinations.map(row => ({
+            profile_id: text(row.profileId), previous_revision: text(row.previousRevision), revision: text(row.revision),
+          })) } : {}) };
         try {
           const result = object(await client.post("/api/v1/update-setup/permissions/authorize", {
             body, signal: options.signal, headers: headers(parent), maxResponseBytes: 4_194_304,

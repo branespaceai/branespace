@@ -9,6 +9,9 @@ from branespace.app.services.extensions.runtime import (
     ProviderHandlerReference,
     runtime_admission_unavailable_reason,
 )
+from branespace.app.services.extensions.runtime.loading.provider_registration_views import (
+    rematerialize_provider_handler_reference,
+)
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunAuthorityScope,
     AgentRunBinding,
@@ -449,13 +452,7 @@ def _exact_handler(
     if not isinstance(handler, ProviderHandlerReference):
         raise AgentRunBindingError(stale_reason)
     try:
-        exact = ProviderHandlerReference(
-            provider_id=provider.provider_id,
-            provider_plugin_id=provider.provider_plugin_id,
-            capability_name=provider.capability_name,
-            handler=handler.handler,
-            model_request_preparer=handler.model_request_preparer,
-        )
+        exact = rematerialize_provider_handler_reference(handler, provider=provider)
     except (TypeError, ValueError) as exc:
         raise AgentRunBindingError(stale_reason) from exc
     if handler != exact:

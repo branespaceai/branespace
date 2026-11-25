@@ -141,10 +141,13 @@ def inspect_sequential_agent_run_composition_preset_availability(
         plugin_id=preset.model_provider_plugin_id,
     ):
         return _unavailable(MODEL_PLUGIN_DRIFT_REASON)
-    if not any(
-        option.model_provider_id == preset.model_provider_id and option.model_id == preset.model_id
-        for option in options.model_options
-    ):
+    model_option = next(
+        (option for option in options.model_options if (
+            option.model_provider_id == preset.model_provider_id and option.model_id == preset.model_id
+        )),
+        None,
+    )
+    if model_option is None:
         return _unavailable(MODEL_UNAVAILABLE_REASON)
     if preset.memory_mode == "bound":
         if not any(
@@ -224,6 +227,7 @@ def inspect_sequential_agent_run_composition_preset_availability(
     return SequentialAgentRunCompositionPresetAvailabilityResult(
         state=SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_AVAILABLE,
         reason=None,
+        supports_image_input=model_option.supports_image_input,
     )
 
 

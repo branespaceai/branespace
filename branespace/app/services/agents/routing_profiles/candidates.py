@@ -1,6 +1,6 @@
 """Canonical configuration lookup, not destination runtime or effect authority."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from branespace.kernel.domain.agents.presets.composition_presets import (
     AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE,
@@ -25,37 +25,81 @@ class CanonicalRoutingCandidate:
     conversation_companion: object | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class RoutingDestinationReview:
+    candidate: RoutingProfileCandidate
+    resolved: CanonicalRoutingCandidate | None
+    display_name: str | None
+    reason: str | None
+
+
 def resolve_routing_candidates(candidates, *, session):
     session.require_coherent_read()
-    result = []
+    return tuple(
+        _resolve_candidate(candidate, _candidate_record(candidate, session), session)
+        for candidate in candidates
+    )
+
+
+def current_candidate_versions(candidates, *, session):
+    """Preview only the current versions of the same ordered, saved destinations."""
+    session.require_coherent_read()
+    current = []
     for candidate in candidates:
-        if type(candidate) is not RoutingProfileCandidate:
-            raise ValueError("Routing candidate must be exact saved configuration.")
-        basic = candidate.family == AGENT_RUN_COMPOSITION_PRESET_FAMILY
-        store = session.presets if basic else session.agent_profile_presets
-        record = store.get(candidate.preset_id)
-        if (
-            record is None
-            or record.status.value != "active"
-            or record.revision != candidate.preset_revision
-            or not basic
-            and sequential_preset_family(record.document) != candidate.family
-        ):
-            raise RoutingProfileConflict("routing_destination_changed")
-        result.append(
-            CanonicalRoutingCandidate(
-                candidate.alias,
-                candidate.family,
-                record,
-                AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE
-                if basic
-                else sequential_preset_execution_profile(record.document),
-                resolve_conversation_companion(record, session.presets)
-                if candidate.family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5
-                else None,
-            )
+        record = _candidate_record(candidate, session)
+        if record is None or record.status.value != "active":
+            raise RoutingProfileConflict("routing_destination_unavailable")
+        current.append(replace(candidate, preset_revision=record.revision))
+    return tuple(current)
+
+
+def review_routing_candidate(candidate, *, session) -> RoutingDestinationReview:
+    session.require_coherent_read()
+    record = _candidate_record(candidate, session)
+    name = record.document.display_name if record is not None else None
+    if record is None or record.status.value != "active":
+        return RoutingDestinationReview(candidate, None, name, "routing_destination_unavailable")
+    try:
+        resolved = _resolve_candidate(candidate, record, session)
+    except RoutingProfileConflict:
+        reason = (
+            "routing_destination_revision_changed"
+            if record.revision != candidate.preset_revision
+            else "routing_destination_companion_unavailable"
         )
-    return tuple(result)
+        return RoutingDestinationReview(candidate, None, name, reason)
+    return RoutingDestinationReview(candidate, resolved, name, None)
+
+
+def _candidate_record(candidate, session):
+    if type(candidate) is not RoutingProfileCandidate:
+        raise ValueError("Routing candidate must be exact saved configuration.")
+    if candidate.family == AGENT_RUN_COMPOSITION_PRESET_FAMILY:
+        return session.presets.get(candidate.preset_id)
+    record = session.agent_profile_presets.get(candidate.preset_id)
+    if record is not None and sequential_preset_family(record.document) != candidate.family:
+        return None
+    return record
+
+
+def _resolve_candidate(candidate, record, session):
+    if (
+        record is None
+        or record.status.value != "active"
+        or record.revision != candidate.preset_revision
+    ):
+        raise RoutingProfileConflict("routing_destination_changed")
+    return CanonicalRoutingCandidate(
+        candidate.alias,
+        candidate.family,
+        record,
+        AGENT_RUN_COMPOSITION_PRESET_EXECUTION_PROFILE
+        if candidate.family == AGENT_RUN_COMPOSITION_PRESET_FAMILY
+        else sequential_preset_execution_profile(record.document),
+        resolve_conversation_companion(record, session.presets)
+        if candidate.family == SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_FAMILY_V5
+        else None,
+    )
 
 
 def resolve_conversation_companion(agent, store):

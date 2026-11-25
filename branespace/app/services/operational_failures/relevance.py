@@ -193,12 +193,13 @@ def _historical_attempt_is_settled(record):
             and record.terminal_provider_outcome_digest is not None
         )
     checkpoint = record.checkpoint
-    # Finalization cannot be reached until earlier opened operations settle.
-    # A later invalidation may preserve that proof without ever promoting it.
+    # Finalization settles the original watermark after all earlier receipts.
+    # Source growth can mark that checkpoint lagging while retaining its receipt.
+    # An incomplete provider finalization stays partial even when the target grows.
     return (
         record.terminal_provider_outcome is None
         and record.terminal_provider_outcome_digest is None
-        and checkpoint.coverage is Coverage.COMPLETE
+        and checkpoint.coverage in (Coverage.COMPLETE, Coverage.LAGGING)
         and checkpoint.settled_operation_kind is OperationKind.FINALIZE
         and checkpoint.settled_operation_id is not None
         and checkpoint.provider_receipt_digest is not None

@@ -336,25 +336,33 @@ def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, accepted_s
         )
     )
     items = () if inspection is None else inspection["record"]["moves"]["items"]
+    if known:
+        reason_code = f"function_tool_run_{result.state}"
+        if result.state == "cancelled":
+            reason = "The function-tool Run was cancelled."
+        elif inspection["reason_code"] == "memory_recall_failed":
+            reason = "The Run failed while reading its selected Memory."
+        else:
+            reason = "The function-tool Run failed."
+    elif publication_unknown:
+        reason_code = "function_tool_turn_publication_unknown"
+        reason = (
+            "Branespace couldn’t confirm that the final answer was saved. "
+            "Check the conversation before sending the request again."
+        )
+    else:
+        reason_code = "function_tool_run_outcome_unknown"
+        reason = _unconfirmed_run_reason(
+            inspection, profile.record.document.function_tool_bindings,
+            reported_tool_error_invocation_id=result.reported_tool_error_invocation_id,
+        )
     terminal = service.fail_turn(
         claimed=claimed,
         generation_id=claimed.claimed_generation_id,
         expected_history=history,
         outcome_unknown=not known,
-        reason_code=f"function_tool_run_{result.state}"
-        if known
-        else "function_tool_turn_publication_unknown"
-        if publication_unknown
-        else "function_tool_run_outcome_unknown",
-        reason=(
-            "The function-tool Run was cancelled."
-            if result.state == "cancelled"
-            else "The Run failed while reading its selected Memory."
-            if inspection["reason_code"] == "memory_recall_failed"
-            else "The function-tool Run failed."
-        )
-        if known
-        else "The function-tool turn outcome could not be proven.",
+        reason_code=reason_code,
+        reason=reason,
         agent_run_invocation_id=claimed.agent_run_invocation_id,
         job_id=claimed.job_id,
         run_id=claimed.run_id,
@@ -363,6 +371,25 @@ def _execute_turn(custody, launch, *, answer_snapshot_publisher=None, accepted_s
     return _require_terminal_readback(
         profile.home, claimed, terminal, storage_provider=provider, expected_history=history
     )
+
+
+def _unconfirmed_run_reason(inspection, bindings, *, reported_tool_error_invocation_id=None):
+    intent = None if inspection is None else inspection["record"]["unresolved_tool_intent"]
+    if intent is None or intent["dispatch_event_id"] is None:
+        return "Branespace couldn’t confirm how this request ended. Review tool activity before sending it again."
+    tool = "a tool"
+    for binding in bindings.bindings:
+        if binding.digest == intent["binding_digest"]:
+            name = binding.payload["public_name"]
+            if name.isprintable() and name.strip():
+                tool = f"“{name}”"
+            break
+    if intent["invocation_id"] == reported_tool_error_invocation_id:
+        return (
+            f"{tool} returned an error. Branespace stopped because the service may have "
+            "completed part of the request. Review tool activity before trying again."
+        )
+    return f"Branespace tried to call {tool} but couldn’t confirm the result. Review tool activity before trying again."
 
 
 def _inspect_bound_run(home, claimed, *, storage_provider=None, expected_history=None):

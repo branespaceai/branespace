@@ -1,5 +1,5 @@
 import type { SpatialSemanticNeighborhood } from "../relevance/spatial";
-import type { SequentialCompositionPresetList } from "../onboarding/onboarding";
+import type { NativeToolOption, NativeToolSelection, SequentialCompositionPresetList } from "../onboarding/onboarding";
 import type { FunctionToolConversationOperations } from "../functionTools/functionToolRuns";
 import type { RunRequestControls } from "./runRequestControls";
 
@@ -140,6 +140,7 @@ export interface ModelOnlyCompositionPreset {
   readonly modelProviderId: string;
   readonly modelProviderPluginId: string;
   readonly modelId: string;
+  readonly supportsImageInput?: boolean;
   readonly compactionProviderId?: string | null;
   readonly compactionProviderPluginId?: string | null;
   readonly revision: string;
@@ -633,6 +634,7 @@ export type SpatialSemanticNeighborhoodQueryOptions =
     };
 
 export interface AgenticViewOperations {
+  readSavedNativeTools?(selections: readonly NativeToolSelection[], signal: AbortSignal): Promise<readonly NativeToolOption[]>;
   readonly pendingInputs?: import("./pendingInputs").PendingInputOperations;
   readonly routing?: import("../routing/routingRuns").RoutingConversationOperations;
   readonly skills?: Pick<import("./skills").SkillOperations, "list">;

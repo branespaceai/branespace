@@ -377,7 +377,7 @@ class FunctionToolOptionsCatalog:
         )
         if option.provider_plugin_id != owner.plugin_id or option.capability_name != "model.infer":
             raise ValueError
-        model_digest = tool_value_digest("model.provider_options.observation.v1", asdict(option))
+        model_digest = tool_value_digest("model.provider_options.observation.v1", option.binding_observation())
         discovery = (
             discover_source_plugins(self._roots) if source_inputs is None else source_inputs[0]
         )

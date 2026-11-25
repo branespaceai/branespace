@@ -64,8 +64,13 @@ def candidate_inputs(store, read_candidates, *, dialect):
 def _changed(connection, prior, native):
     bind, table, dialect = native.bind, native.table, native.dialect
     identity = native.identity("input_id")
+    # SQLite's event-type index ends in the rowid (event sequence). The
+    # input-identity index groups cheaply but scans the entire closed history.
+    event_source = table("events") + " e"
+    if dialect == "sqlite":
+        event_source += " INDEXED BY events_event_type_idx"
     branches = (
-        f"SELECT {identity} AS input_id FROM {table('events')} e "
+        f"SELECT {identity} AS input_id FROM {event_source} "
         f"WHERE e.event_type='{INPUT_EVENT}' AND e.sequence>{bind('sequence')}",
         f"SELECT input_id FROM {table('input_projection_changes')} WHERE revision>{bind('revision')}",
         f"SELECT input_id FROM {table('conversation_pending_inputs')} "

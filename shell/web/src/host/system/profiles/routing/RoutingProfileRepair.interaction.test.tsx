@@ -110,7 +110,8 @@ describe("explicit routing destination repair", () => {
     const { operations } = await mount(choices, { ...profile, candidates: [writer, retired], fallbackAlias: retired.alias });
     button("Use current version and continue").click();
     expect(document.body.textContent).toContain("Remove unavailable destinations to continue.");
-    button("Remove unavailable destination retired").click();
+    expect(document.querySelector('[aria-label="When to use Destination 2"]')).not.toBeNull();
+    button("Remove Destination 2").click();
     const purpose = document.querySelector<HTMLInputElement>('input[aria-label="When to use Writing"]')!;
     purpose.value = " Writing"; purpose.dispatchEvent(new Event("input", { bubbles: true }));
     button("Use current version and continue").click();
@@ -132,7 +133,7 @@ describe("explicit routing destination repair", () => {
     }
     button("Next").click();
     expect(document.body.textContent).toContain("Remove unavailable destinations to continue.");
-    button("Remove unavailable destination writing").click();
+    button("Remove Destination 1").click();
     button("Next").click();
     expect(document.body.textContent).toContain("Choose at least one destination profile.");
     expect(operations.replaceProfile).not.toHaveBeenCalled();

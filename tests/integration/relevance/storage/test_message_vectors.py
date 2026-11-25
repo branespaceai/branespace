@@ -13,7 +13,10 @@ from branespace.app.services.agents.conversations.messages.message_graph import 
     record_message_graph_in_current_transaction,
 )
 from branespace.app.services.agents.conversations.messages.storage import registry_for
-from branespace.data_layer.relevance.vectors.artifact_values import artifact_value
+from branespace.data_layer.relevance.vectors.artifact_values import (
+    artifact_value,
+    scope_coordinates,
+)
 from branespace.data_layer.relevance.vectors.records import (
     SPACE_COLUMNS,
     space_from_row,
@@ -259,7 +262,8 @@ class MessageVectorContract:
 
     def artifact(self, job, space, vector):
         with self.provider.session(readonly=True) as session, session.read_snapshot():
-            return artifact_value(session.relevance_projections.get(job), space, vector)
+            parent = session.relevance_projections.get(job)
+            return artifact_value(parent, space, vector, scope_digest=scope_coordinates(parent)[0])
 
     def _native_statement(self, session, statement, values=()):
         # Test-only dialect binding. Bypass the typed writer to challenge native constraints.
@@ -676,33 +680,38 @@ class MessageVectorContract:
     def test_lexical_pages_preserve_exact_sources_without_reading_vectors(self):
         job, space, vectors, conversation = self.fixture(count=3)
         self.publish(job, space, vectors)
-        with self.provider.session(readonly=True) as session:
-            with self.assertRaises(TransactionScopeError):
-                session.message_vectors.read_lexical_page(job_id=job)
-            with session.read_snapshot():
-                store = session.message_vectors
-                read_rows = store._rows
-                statements = []
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.provider.session(readonly=True) as session,
+        ):
+            session.message_vectors.read_lexical_page(job_id=job)
+        with self.provider.session(readonly=True) as session, session.read_snapshot():
+            store = session.message_vectors
+            read_rows = store._rows
+            selected_columns = set()
 
-                def observe(statement, parameters):
-                    statements.append(statement)
-                    return read_rows(statement, parameters)
+            def observe(statement, parameters):
+                rows = read_rows(statement, parameters)
+                for item in rows:
+                    selected_columns.update(item.keys())
+                return rows
 
-                with patch.object(store, "_rows", observe):
-                    first = store.read_lexical_page(job_id=job, limit=2)
-                    last = store.read_lexical_page(
-                        job_id=job, after_message_id=first[-1].message_id
-                    )
-                actual = first + last
-                self.assertEqual(
-                    [(v.message_id, v.content_object_id, v.lexical_terms) for v in actual],
-                    [(v.message_id, v.content_object_id, v.lexical_terms) for v in vectors],
+            with patch.object(store, "_rows", observe):
+                first = store.read_lexical_page(job_id=job, limit=2)
+                last = store.read_lexical_page(
+                    job_id=job, after_message_id=first[-1].message_id
                 )
-                self.assertTrue(all(not hasattr(v, "vector_f32le") for v in actual))
-                self.assertTrue(all("vector_data" not in sql for sql in statements))
-                for kwargs in ({"limit": True}, {"limit": 33}, {"after_message_id": "bad"}):
-                    with self.assertRaises(MessageVectorStorageError):
-                        store.read_lexical_page(job_id=job, **kwargs)
+            actual = first + last
+            self.assertEqual(
+                [(v.message_id, v.content_object_id, v.lexical_terms) for v in actual],
+                [(v.message_id, v.content_object_id, v.lexical_terms) for v in vectors],
+            )
+            self.assertTrue(all(not hasattr(v, "vector_f32le") for v in actual))
+            self.assertIn("message_id", selected_columns)
+            self.assertNotIn("vector_data", selected_columns)
+            for kwargs in ({"limit": True}, {"limit": 33}, {"after_message_id": "bad"}):
+                with self.assertRaises(MessageVectorStorageError):
+                    store.read_lexical_page(job_id=job, **kwargs)
         with self.provider.session() as session, session.transaction():
             session.events.append(
                 event_type="kernel.conversation.session.archived",
@@ -745,15 +754,20 @@ class MessageVectorContract:
 
     def test_writer_scope_and_read_snapshot_are_required(self):
         job, space, vectors, _ = self.fixture()
-        with self.provider.session() as session:
-            with self.assertRaises(TransactionScopeError):
-                session.message_vectors.publish(
-                    job_id=job, vector_space=space, vectors=vectors, scope=None
-                )
-            with self.assertRaises(TransactionScopeError):
-                session.message_vectors.read_page(job_id=job)
-            with self.assertRaises(TransactionScopeError):
-                session.message_vectors.count(job_id=job)
+        with self.assertRaises(TransactionScopeError), self.provider.session() as session:
+            session.message_vectors.publish(
+                job_id=job, vector_space=space, vectors=vectors, scope=None
+            )
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.provider.session(readonly=True) as session,
+        ):
+            session.message_vectors.read_page(job_id=job)
+        with (
+            self.assertRaises(TransactionScopeError),
+            self.provider.session(readonly=True) as session,
+        ):
+            session.message_vectors.count(job_id=job)
         self.publish(job, space, vectors)
         for bound in (0, 33, True):
             with self.assertRaises(MessageVectorStorageError):
@@ -918,22 +932,25 @@ class OracleMessageVectorTests(MessageVectorContract, OracleVectorFixture, unitt
         self.assertEqual(self.read(job), (vector,))
 
     def test_native_vector_dimensions_and_cosine_sql(self):
+        from branespace.data_layer.oracle.models.embedding_spaces import table_name
         from branespace.data_layer.oracle.models.native_vector_layout import (
             INDEX_DIGEST,
             INDEX_KIND,
-            layout_name,
         )
         from branespace.data_layer.oracle.models.native_vector_provisioning import (
             OracleNativeVectorLayoutProvisioner,
         )
-        from branespace.data_layer.oracle.models.native_vector_publication import binding
         from branespace.kernel.domain.substrate.storage import CoreStorageRevision
         from branespace.kernel.ports.relevance.native_vector_layouts import (
             NativeVectorLayoutRequest,
         )
 
         job, space, vectors, _ = self.fixture(
-            index_kind=(INDEX_KIND, INDEX_DIGEST), open_apply=False
+            space=ModelEmbeddingVectorSpace.from_payload(
+                {**vector_space().payload, "model_id": "native-distance"}
+            ),
+            index_kind=(INDEX_KIND, INDEX_DIGEST),
+            open_apply=False,
         )
         with self.provider.session() as session, session.transaction():
             parent = session.relevance_projections.get(job)
@@ -951,20 +968,20 @@ class OracleMessageVectorTests(MessageVectorContract, OracleVectorFixture, unitt
             self.initialization_identity, 1, "2" * 64, self.initialization_identity.bootstrap_digest
         )
         provisioner = OracleNativeVectorLayoutProvisioner(self.owner, self.runtime, revision)
+        provisioner.configure_message_space(space)
         provisioner.prepare_message_layout(request)
         with self.provider.session() as session, session.transaction():
             reserve_vector_apply(session, session.relevance_projections.get(job), len(vectors), NOW)
         self.publish(job, space, vectors)
         query = array("f", struct.unpack("<3f", vectors[0].vector_f32le))
         with self.provider.session(readonly=True) as session, session.read_snapshot():
-            selected = binding(session._connection, job)
-            table = layout_name(selected["origin_job_id"])
             rows = session.message_vectors._rows(
-                "SELECT message_id,VECTOR_DIMENSION_COUNT(vector_data) AS dimensions,"
-                "VECTOR_DIMENSION_FORMAT(vector_data) AS format,"
-                "VECTOR_DISTANCE(vector_data,:1,COSINE) AS distance "
-                f'FROM "{table}" WHERE scope_digest=:2 ORDER BY distance,message_id',
-                (query, selected["scope_digest"]),
+                "SELECT v.message_id,VECTOR_DIMENSION_COUNT(v.vector_data) AS dimensions,"
+                "VECTOR_DIMENSION_FORMAT(v.vector_data) AS format,"
+                "VECTOR_DISTANCE(v.vector_data,:1,COSINE) AS distance "
+                f'FROM "{table_name(space)}" v JOIN relevance_vector_members m '
+                "ON m.artifact_digest=v.artifact_digest WHERE m.job_id=:2 ORDER BY distance,v.message_id",
+                (query, job),
             )
         self.assertEqual([row["message_id"] for row in rows], [item.message_id for item in vectors])
         self.assertEqual([row["dimensions"] for row in rows], [3, 3])

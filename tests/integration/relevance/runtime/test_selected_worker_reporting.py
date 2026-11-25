@@ -13,7 +13,10 @@ from branespace.app.services.operational_failures.relevance import (
     reconcile_existing_indexing_failures,
 )
 from branespace.kernel.domain.extensions.runtime import JobState
-from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+from branespace.kernel.ports.substrate.transactions import (
+    TransactionAdmissionBusy,
+    TransactionOutcomeUnknownError,
+)
 from tests.integration.relevance.runtime import test_selected_worker as worker
 from tests.integration.relevance.runtime.test_selected_worker import SelectedWorkerContract
 from tests.integration.substrate.restore.native.fixture import PostgreSQLRestoreFixture
@@ -734,6 +737,86 @@ class SelectedWorkerReportingContract:
         with self.storage.session(readonly=True) as session, session.read_snapshot():
             history = session.operational_failures.history(failure.failure_id)
         self.assertTrue(any(event.event_type.endswith("resolved") for event in history))
+
+    def test_busy_verification_of_returned_receipt_waits_without_repeating_the_embedding(self):
+        service, authorization = self.start()
+        check = service._worker_invoker._require_operation_current
+        checked = []
+
+        def busy_after_receipt(**values):
+            if not values["require_exact_target"] and "require_material_authority" not in values:
+                checked.append(values["operation"].operation_id)
+                busy = TransactionAdmissionBusy("receipt check waiting for storage")
+                with (
+                    patch.object(type(self.storage), "phase_session") as general_read,
+                    patch.object(type(self.storage), "projection_operation_session") as operation_read,
+                ):
+                    general_read.return_value.__enter__.side_effect = busy
+                    operation_read.return_value.__enter__.side_effect = busy
+                    return check(**values)
+            return check(**values)
+
+        with patch.object(service._worker_invoker, "_require_operation_current", busy_after_receipt):
+            for _ in range(2):
+                waiting = service.run_once()
+                self.assertEqual(waiting.reason_code, "relevance.maintenance.database_busy")
+                self.assertFalse(waiting.more_work)
+                record = service.read_recovery_record(waiting.job_id)
+                self.assertIsNotNone(record.inflight_operation)
+                self.assertIsNone(record.checkpoint.provider_receipt_digest)
+                self.assertIsNone(self.failure(record))
+
+        self.assertEqual(checked, [record.inflight_operation.operation_id] * 2)
+        self.assertEqual(str(service.run_once().state), "recovered")
+        self.finish(service, authorization, calls=1)
+
+    def test_incremental_receipt_waits_for_a_connection_to_recheck_the_provider_plan(self):
+        from branespace.data_layer.transactions.connections import ConnectionOwner
+
+        service, authorization = self.start()
+        self.finish(service, authorization)
+        self.message(self.focus, text="Another message to index")
+        self.assertEqual(service.reconcile().created, 1)
+        self.assertEqual(str(service.run_once().state), "seeded")
+        check = service._worker_invoker._require_operation_current
+        complete_plan = service._planner._complete_provider_plan
+
+        def busy_plan(**coordinates):
+            with patch.object(ConnectionOwner, "_reserve", side_effect=TransactionAdmissionBusy()):
+                return complete_plan(**coordinates)
+
+        def recheck_after_receipt(**values):
+            if not values["require_exact_target"] and "require_material_authority" not in values:
+                # A plan without a reusable observation must reread the selected store.
+                with (
+                    patch.object(service._planner, "_revalidate_provider_plan", None),
+                    patch.object(service._planner, "_complete_provider_plan", busy_plan),
+                ):
+                    return check(**values)
+            return check(**values)
+
+        with patch.object(service._worker_invoker, "_require_operation_current", recheck_after_receipt):
+            waiting = service.run_once()
+        self.assertEqual(waiting.reason_code, "relevance.maintenance.database_busy")
+        self.assertIsNone(self.failure(service.read_recovery_record(waiting.job_id)))
+        self.assertEqual(str(service.run_once().state), "recovered")
+        self.finish(service, authorization, calls=2)
+
+    def test_busy_provider_without_returned_receipt_reports_unknown_outcome(self):
+        service, authorization = self.start()
+        invoke = service._invoke_worker
+
+        def lose_receipt(**values):
+            invoke(**values)
+            raise TransactionAdmissionBusy("provider did not return its receipt")
+
+        with patch.object(service, "_invoke_worker", lose_receipt):
+            attempt = service.run_once()
+        self.assertEqual(attempt.reason_code, "relevance.maintenance.provider_outcome_unresolved")
+        record = service.read_recovery_record(attempt.job_id)
+        self.assertEqual(self.failure(record).outcome, "outcome_unknown")
+        self.assertEqual(str(service.run_once().state), "recovered")
+        self.finish(service, authorization, calls=1)
 
     def test_startup_observes_unreported_inflight_operation_without_replaying_it(self):
         service, _authorization = self.start()

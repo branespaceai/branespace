@@ -1,3 +1,4 @@
+import { functionToolInputLabel } from "../configuration/functionToolInputSupport";
 import { Show, createSignal } from "solid-js";
 import type { SystemProfilesController } from "../catalog/systemProfilesController";
 import { profileModelChoice } from "../catalog/modelDiscovery";
@@ -328,6 +329,8 @@ export function SystemRunProfileEditor(props: {
               ),
             },
             { label: "Model", value: controller.modelId() },
+            ...(props.family === "sequential" && tools().selection
+              ? [{ label: "Conversation inputs", value: functionToolInputLabel(tools().selection!.executionProfile) }] : []),
             { label: "Context compaction", value: controller.compactionProviderId() },
             { label: "Inference provider", value: providerDisplayName(controller.modelProviderId(),
               controller.agenticProviders()?.modelProviders.find(item => item.providerId === controller.modelProviderId())?.providerPluginId ?? "") },

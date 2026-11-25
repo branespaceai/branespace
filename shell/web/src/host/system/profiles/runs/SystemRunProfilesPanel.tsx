@@ -38,6 +38,7 @@ import { FunctionToolProfileEditor } from "../functionTools/FunctionToolProfileE
 import type { ProfileMemoryManagement } from "../configuration/ProfileMemoryFields";
 import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
 import type { AgentDebuggerOperations } from "../../../../contracts/agents/agentDebugger";
+import type { PluginLifecycleProjection } from "../../../../contracts/plugins/pluginSystem";
 import { AgentDebuggerDialog } from "../debugger/AgentDebuggerDialog";
 
 import type { RoutingCandidate, RoutingTargetFamily } from "../../../../contracts/routing/routingProfiles";
@@ -83,6 +84,8 @@ export interface RunProfileDetailsRequest {
 }
 
 interface SystemRunProfilesPanelProps extends SystemProfilesControllerProps {
+  readonly providerUpdateFor: (preset: RunProfile["preset"]) => PluginLifecycleProjection | undefined;
+  readonly onOpenPlugin?: (pluginId: string) => void;
   readonly runProfiles: readonly RunProfile[];
   readonly additionalRows?: () => JSX.Element;
   readonly additionalCount?: number;
@@ -119,7 +122,9 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
   const [reviewAfterSave, setReviewAfterSave] = createSignal(false);
   const [checkAccessOnOpen, setCheckAccessOnOpen] = createSignal(false);
   const checkedAccess = createToolProfileAvailability({
-    get profiles() { return props.functionProfiles.error() ? [] : props.functionProfiles.presets(); },
+    get profiles() {
+      return props.functionProfiles.error() ? [] : props.functionProfiles.presets().filter(preset => !props.providerUpdateFor(preset));
+    },
     get operations() { return props.functionTools?.grants; },
     get controls() { return props.runControls; },
     get paused() { return props.functionProfiles.loading() || !!detailsProfile() || !!editor() || !!props.externalReviewOpen; },
@@ -584,6 +589,8 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
                   {(profile) => (
                     <RunProfileRow
                       profile={profile}
+                      providerUpdate={props.providerUpdateFor(profile.preset)}
+                      onOpenPlugin={props.onOpenPlugin}
                       toolAccess={toolAccess(profile)}
                       busy={
                         controller.busyPresetId() !== undefined ||
@@ -738,6 +745,11 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
             >
               <ProfileDetails
                 profile={profile()}
+                providerUpdate={props.providerUpdateFor(profile().preset)}
+                onOpenPlugin={!hasParentNavigation() && props.onOpenPlugin ? id => {
+                  closeDetails();
+                  props.onOpenPlugin?.(id);
+                } : undefined}
                 toolAccess={toolAccess(profile())}
                 checkAccessOnOpen={checkAccessOnOpen()}
                 profileReasoning={props.operations?.profileReasoning}
@@ -821,6 +833,8 @@ export function SystemRunProfilesPanel(props: SystemRunProfilesPanelProps) {
 
 function RunProfileRow(props: {
   readonly profile: RunProfile;
+  readonly providerUpdate?: PluginLifecycleProjection;
+  readonly onOpenPlugin?: (pluginId: string) => void;
   readonly toolAccess?: ToolProfileAccess;
   readonly busy: boolean;
   readonly mutable: boolean;
@@ -832,7 +846,7 @@ function RunProfileRow(props: {
   readonly onDelete: (event: MouseEvent) => void;
 }) {
   const profile = () => props.profile;
-  const status = () => profileStatus(profile(), props.toolAccess);
+  const status = () => profileStatus(profile(), props.toolAccess, props.providerUpdate);
   return <tr data-profile-id={profile().preset.presetId}>
     <th scope="row"><strong class="profile-inventory__name">{profile().preset.displayName}</strong>
       <span class="profile-inventory__secondary">{familyLabel(profile().family)}</span>
@@ -848,7 +862,11 @@ function RunProfileRow(props: {
       <Show when={status().action}>{label =>
         <Button variant="quiet" class="profile-inventory__status-action" disabled={props.busy}
           aria-label={`${label()} for ${profile().preset.displayName}`}
-          onClick={event => status().state === "tools_changed" ? props.onReviewTools(event) : props.onDetails(event, true)}>{label()}</Button>
+          onClick={event => {
+            if (props.providerUpdate && props.onOpenPlugin) props.onOpenPlugin(props.providerUpdate.pluginId);
+            else if (status().state === "tools_changed") props.onReviewTools(event);
+            else props.onDetails(event, true);
+          }}>{label()}</Button>
       }</Show>
     </td>
     <td><Show when={profile().isDefault} fallback={<span class="system-muted">—</span>}>

@@ -201,10 +201,12 @@ class RelevanceMaintenanceAuthorizationCeremony:
         *,
         app_home: Path,
         planner: RelevanceHostProjectionPlanner,
+        configure_embedding_space=None,
     ) -> None:
         self._app_home = resolve_home(app_home)
         if type(planner) is not RelevanceHostProjectionPlanner:
             raise TypeError("relevance maintenance authorization planner is unavailable")
+        self._configure_embedding_space = configure_embedding_space
         self._planner = planner
         self._storage = planner._storage
 
@@ -450,6 +452,21 @@ class RelevanceMaintenanceAuthorizationCeremony:
             authority_scope_digest=authority_scope_digest,
             expected_state=RelevanceMaintenanceAuthorizationState.AUTHORIZED,
         )
+        if self._configure_embedding_space is not None:
+            sources, records = self._planner.source_catalogs()
+            source = next(
+                (item for item in sources if item.source_plugin_id == source_plugin_id), None
+            )
+            if source is None:
+                raise RelevanceAuthorizationCeremonyConflict("The selected source changed.")
+            prepared = self._planner.prepare_authorization_route(
+                source=source, records=records.get(source_plugin_id, ()), generation=None
+            )
+            if prepared.maintenance_authority_scope != scope:
+                raise RelevanceAuthorizationCeremonyConflict(
+                    "The selected embedding configuration changed."
+                )
+            self._configure_embedding_space(prepared)
         return (after, applied_state) if return_grant_state else after
 
     def revoke(

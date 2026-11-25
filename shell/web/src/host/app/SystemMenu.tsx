@@ -47,8 +47,13 @@ export function SystemMenu(props: {
     <Badge id={id} class="br-badge system-menu__notification-count" title={unreadDescription()}
       aria-label={unreadDescription()}>{props.notificationUnread.count}</Badge>
   </Show>;
-  const statusTone = () => props.operationalStatus.unavailable ? "warning" :
-    props.operationalStatus.issueCount > 0 ? "danger" : "success";
+  const statusTone = () => {
+    const status = props.operationalStatus;
+    if (status.unavailable) return "warning";
+    if (status.attentionCount > 0) return "danger";
+    if (status.mode === "incomplete") return "warning";
+    return status.mode === "normal" ? "success" : undefined;
+  };
   const issueDescription = () => `${props.operationalStatus.unavailable ? "Last known: " : ""}${props.operationalStatus.attentionCount} operational ${props.operationalStatus.attentionCount === 1 ? "issue needs" : "issues need"} attention${props.operationalStatus.unavailable ? "; current status unavailable" : ""}`;
   return <DropdownMenu open={props.open} onOpenChange={props.onOpenChange}
     placement="bottom-end" gutter={8} fitViewport>
@@ -107,15 +112,15 @@ export function SystemMenu(props: {
         </SystemSubmenu>
         <DropdownMenu.Separator class="br-menu-separator" />
         <DropdownMenu.Item class="br-menu-item" aria-haspopup="dialog"
-          aria-label={`Operational status: ${props.operationalStatus.label}`}
+          aria-label={`Operational status: ${statusTone() ? props.operationalStatus.label : "All warnings dismissed"}`}
           onSelect={props.onOpenOperationalStatus}>
           <span>Operational status</span>
-          <svg class="br-icon system-menu__status-icon" data-tone={statusTone()}
+          <Show when={statusTone()}>{tone => <svg class="br-icon system-menu__status-icon" data-tone={tone()}
             viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"
             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="9" />
-            <path d={statusTone() === "success" ? "m8 12 3 3 5-6" : "M12 7v6m0 4v.01"} />
-          </svg>
+            <path d={tone() === "success" ? "m8 12 3 3 5-6" : "M12 7v6m0 4v.01"} />
+          </svg>}</Show>
         </DropdownMenu.Item>
         <DropdownMenu.Separator class="br-menu-separator" />
         <DropdownMenu.Item class="br-menu-item" aria-haspopup="dialog"

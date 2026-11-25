@@ -240,6 +240,7 @@ class PreparedRemoteFunctionTool:
     _cutoff_ns: int = field(compare=False)
     _expires_at_epoch_ms: int = field(compare=False)
     _review_destination: str = field(compare=False)
+    _source_owner_plugin_id: str | None = field(compare=False)
     _selected_definitions: tuple[tuple[str, str], ...] | None = field(default=None, compare=False)
     _catalog_connection_id: str | None = field(default=None, compare=False)
 
@@ -262,11 +263,13 @@ class PreparedRemoteFunctionTool:
         self._require_current_with_observations({})
 
     def _require_current_with_observations(
-        self, observations, *, _storage_session=None, _transaction_scope=None,
+        self, observations, *, _storage_session=None, _transaction_scope=None, _require_credentials=False,
     ) -> None:
         """Share exact witness reads within one caller-owned checkpoint only."""
         self._require_source_current(
-            observations, result_release=False, _storage_session=_storage_session, _transaction_scope=_transaction_scope
+            observations, result_release=False,
+            _storage_session=_storage_session, _transaction_scope=_transaction_scope,
+            **({"_require_credentials": True} if _require_credentials else {}),
         )
 
     def _require_admitted_run_current_with_observations(
@@ -289,7 +292,7 @@ class PreparedRemoteFunctionTool:
 
     def _require_source_current(
         self, observations, *, result_release, admitted_run=False, _storage_session=None, _transaction_scope=None,
-        _prompt_observations=None,
+        _prompt_observations=None, _require_credentials=False,
     ):
         try:
             with self._catalog._mounted.open_operation_scope() as scope:
@@ -312,6 +315,8 @@ class PreparedRemoteFunctionTool:
                     )
                     if request is not None:
                         key = (*key, "provider")
+                    elif _require_credentials:
+                        key = (*key, "active_credential")
                     if key not in observations:
                         from branespace.app.services.agents.tools.authority.binding_observation import (
                             borrowed_prompt_observations,
@@ -320,7 +325,7 @@ class PreparedRemoteFunctionTool:
 
                         sources = borrowed_source_inputs(observations, self._catalog)
                         observations[key] = self._binding_observation(
-                            maintenance=request is None,
+                            maintenance=request is None and not _require_credentials,
                             result_release=result_release,
                             admitted_run=admitted_run,
                             _storage_session=_storage_session, _transaction_scope=_transaction_scope,
@@ -405,6 +410,7 @@ class PreparedRemoteFunctionTool:
             item.journal.record.payload["operation_id"] != self._operation_id
             or item.readiness_revision != self._readiness_revision
             or item.generation is not self._route._runtime_snapshot
+            or item.selection.source_binding.payload["owner_plugin_id"] != self._source_owner_plugin_id
             or type(self._review_destination) is not str
             or self._review_destination != item.selection.endpoint_projection.payload["endpoint"]
         ):
@@ -581,6 +587,7 @@ def _prepare_remote_tools(catalog, bindings, home, roots, mounted, retained, sto
                 if previous is None
                 else min(observation.expires_at_epoch_ms, previous._expires_at_epoch_ms),
                 observation.selection.endpoint_projection.payload["endpoint"],
+                observation.selection.source_binding.payload["owner_plugin_id"],
                 selections[(revision, key[1])],
                 observation.selection.connection_id,
             )

@@ -130,11 +130,6 @@ class OracleRelevanceProjectionGenerationStore:
                 self._artifacts.retain_facets(parent, tuple(facet for _, _, facet in negative))
                 changes = tuple((source, facet, None) for source, _, facet in negative)
                 self._artifacts.stage(parent, changes)
-                from branespace.data_layer.oracle.models.native_vector_publication import (
-                    remove_sources,
-                )
-
-                remove_sources(self._connection, self._transactions, record=parent, changes=changes)
             self._execute(
                 "INSERT INTO relevance_vector_batch_completions VALUES (:1,:2,:3)",
                 (job_id, operation.operation_id, inputs),
@@ -389,9 +384,27 @@ class OracleVectorArtifacts:
             "(job_id,scope_digest,lineage_id,epoch,base_job_id,member_count) VALUES (:1,:2,:3,:4,:5,0)",
             (parent.job_id, coordinates[0], lineage, epoch, base_id),
         )
+        from branespace.data_layer.oracle.models.native_vector_layout import (
+            INDEX_DIGEST,
+            INDEX_KIND,
+        )
+
+        if (
+            parent.ranking_descriptor.index_kind_id,
+            parent.ranking_descriptor.index_kind_digest,
+        ) == (INDEX_KIND, INDEX_DIGEST):
+            # Empty generations still have a concrete space before their first payload.
+            execute(
+                self.db,
+                "INSERT INTO relevance_vector_generations(job_id,space_digest) "
+                "SELECT :1,e.space_digest FROM message_embedding_spaces e WHERE e.space_digest=:2 "
+                "AND e.ready_event_id IS NOT NULL AND NOT EXISTS "
+                "(SELECT 1 FROM relevance_vector_generations WHERE job_id=:3)",
+                (parent.job_id, parent.ranking_descriptor.vector_space_digest, parent.job_id),
+            )
         return self.generation(parent.job_id, lock=True)
 
-    def retain_generation(self, job_id, vector_space):
+    def retain_space(self, vector_space):
         from branespace.data_layer.relevance.vectors.records import (
             SPACE_COLUMNS,
             space_from_row,
@@ -415,6 +428,9 @@ class OracleVectorArtifacts:
             )
         elif space_from_row(existing) != vector_space:
             raise MessageVectorStorageError("Stored vector space conflicts.")
+
+    def retain_generation(self, job_id, vector_space):
+        self.retain_space(vector_space)
         existing = row(
             self.db,
             "SELECT space_digest FROM relevance_vector_generations WHERE job_id=:1",

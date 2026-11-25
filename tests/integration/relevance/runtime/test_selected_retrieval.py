@@ -347,6 +347,84 @@ class SelectedRetrievalContract:
 
         assert_prepared_grant_revocation(self)
 
+    def test_archiving_the_focus_skips_an_admitted_lookup_without_alerting(self):
+        from branespace.app.services.relevance.query.response_validation import (
+            RelevanceQueryValidation,
+        )
+        from branespace.kernel.domain.substrate.notifications import PUBLISHED
+        from branespace.kernel.domain.substrate.operational_failures import (
+            OPERATIONAL_FAILURE_EVENT_TYPES,
+        )
+
+        self.prepare_index()
+        self.authorize_query()
+        check = RelevanceQueryValidation.check
+
+        def archive_before_dispatch(validator, request, route, response=None):
+            sources.SelectedSourcesContract.mutate(self, self.focus, "archive")
+            return check(validator, request, route, response)
+
+        def alerts():
+            with self.storage.session(readonly=True) as session, session.read_snapshot():
+                return session.events.list_events_by_type(
+                    event_types=(*OPERATIONAL_FAILURE_EVENT_TYPES, PUBLISHED)
+                )
+
+        before = alerts()
+        service = self.composition.query_service
+        with (
+            patch.object(RelevanceQueryValidation, "check", archive_before_dispatch),
+            patch.object(service, "_query_once", wraps=service._query_once) as attempts,
+            self.assertNoLogs("branespace", level="WARNING"),
+        ):
+            response = self.query()
+        attempts.assert_called_once()
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["results"], [])
+        self.assertEqual(
+            [route["failure_code"] for route in payload["routes"]["failed"]],
+            ["relevance.invocation.focus_archived"],
+        )
+        receipts = [event.payload["record"] for event in self.query_facts()]
+        self.assertEqual(
+            [record["state"] for record in receipts], ["prepared", "prepared", "failed"]
+        )
+        self.assertEqual(
+            receipts[-1]["failure_code"], "relevance.invocation.focus_archived"
+        )
+        self.assertIsNone(receipts[-1]["nonce_consumed_at"])
+        self.assertEqual(alerts(), before)
+
+    def test_active_focus_change_can_still_refresh_an_undispatched_lookup(self):
+        from branespace.app.services.relevance.query.response_validation import (
+            RelevanceQueryValidation,
+        )
+
+        self.prepare_index()
+        self.authorize_query()
+        check = RelevanceQueryValidation.check
+        service = self.composition.query_service
+        changed = False
+
+        def change_before_dispatch(validator, request, route, response=None):
+            nonlocal changed
+            if not changed:
+                self.message(self.focus, text="A new message in the active conversation")
+                changed = True
+            return check(validator, request, route, response)
+
+        with (
+            patch.object(RelevanceQueryValidation, "check", change_before_dispatch),
+            patch.object(service, "_query_once", wraps=service._query_once) as attempts,
+        ):
+            self.query()
+        self.assertEqual(attempts.call_count, 2)
+        receipts = [event.payload["record"] for event in self.query_facts()]
+        first = next(record for record in receipts if record["state"] == "failed")
+        self.assertEqual(first["failure_code"], "relevance.invocation.source_no_longer_current")
+        self.assertIsNone(first["nonce_consumed_at"])
+
     def test_large_source_catalog_reuses_parsing_during_real_retrieval(self):
         self.prepare_index()
         for index in range(65):

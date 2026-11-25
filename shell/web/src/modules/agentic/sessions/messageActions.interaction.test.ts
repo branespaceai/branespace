@@ -1,5 +1,6 @@
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
+import { OPTIONAL_CONTEXT_FUNCTION_TOOLS, TEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
 import { completedSessionTurn, completedSubmission, functionToolSessionTurn, sessionWithTurn, emptySession, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
 import type { AgenticModuleBindings } from "../workspace/module";
 import { deferred, queryButton, selectComposerProfile, waitForElement, waitFor } from "../interactionFixtures/browser.test.fixture";
@@ -78,6 +79,34 @@ describe("Agentic workspace interaction boundary", () => {
     expect(operations.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
   });
 
+
+  test("opens file setup for the exact text-only destination from a completed reply", async () => {
+    const turn = { ...functionToolSessionTurn("failed"), state: "completed" as const, reasonCode: "completed",
+      executionProfile: TEXT_FUNCTION_TOOLS, outputTextBlocks: ["I can see the filename."],
+    };
+    const tools = functionToolOperations();
+    const open = vi.fn<NonNullable<AgenticModuleBindings["onOpenFunctionToolProfileDetails"]>>().mockResolvedValue("closed");
+    const { host, operations } = await renderAgentic({
+      durableSession: sessionWithTurn(emptySession(), turn), functionTools: tools, onOpenFunctionToolProfileDetails: open,
+    });
+    const activity = host.querySelector<HTMLDetailsElement>("details.agentic-live-activity")!;
+    expect(activity.open).toBe(false);
+    activity.open = true;
+    const setup = activity.querySelector<HTMLButtonElement>('[data-message-action="setup-file-input"]')!;
+    expect(setup.textContent).toBe("Set up file inspection");
+    const hint = setup.parentElement?.querySelector("p")?.textContent;
+    expect(hint).toContain("Save this profile with Text and files");
+    expect(setup.getAttribute("aria-description")).toBe(hint);
+    setup.click();
+    await waitFor(() => open.mock.calls.length === 1);
+    expect(open).toHaveBeenCalledWith(expect.objectContaining({ mode: "file-input", presetId: turn.selection.presetId,
+      expectedRevision: turn.selection.presetRevision }));
+    expect(tools.submit).not.toHaveBeenCalled();
+    expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    expect(renderSessionMessage({ ...turn, executionProfile: OPTIONAL_CONTEXT_FUNCTION_TOOLS }, "assistant",
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, true).textContent).not.toContain("Set up file inspection");
+    expect(renderSessionMessage(turn, "assistant").textContent).not.toContain("Set up file inspection");
+  });
 
   test("renders minimal messages and exposes exact copy and response-fork actions", async () => {
     const response = [

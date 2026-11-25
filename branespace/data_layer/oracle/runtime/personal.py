@@ -154,6 +154,9 @@ class OraclePersonalCoreStorageBootstrap:
                 )
 
     def maintain(self, before, after, migration_digest):
+        from branespace.data_layer.oracle.models.embedding_space_upgrade import (
+            upgrade_message_spaces,
+        )
         from branespace.data_layer.transactions.connections import fence_local_storage_mutation
 
         with (
@@ -170,6 +173,9 @@ class OraclePersonalCoreStorageBootstrap:
                 after=after,
                 migration_digest=migration_digest,
                 require_custody=lease.require_held,
+                upgrade_message_spaces=lambda: upgrade_message_spaces(
+                    connection, self._runtime.user, lease.require_held
+                ),
             )
             grant_runtime_access(connection, self._runtime)
             return applied
@@ -709,7 +715,7 @@ def restore_recovery_grants(connection, catalog, runtime, require_current):
             require_current()
             execute(
                 connection,
-                "GRANT SELECT,INSERT,DELETE ON "
+                ("GRANT SELECT,INSERT ON " if obj["family"] == "message-space" else "GRANT SELECT,INSERT,DELETE ON ")
                 + identifier(obj["table"])
                 + " TO "
                 + identifier(runtime.user),

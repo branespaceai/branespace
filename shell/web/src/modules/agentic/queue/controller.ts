@@ -11,7 +11,7 @@ const labels = { pending: "Waiting", dispatching: "Starting…", running: "In pr
 /** Displays Core-owned intent; this controller never executes a queued turn. */
 export class PromptQueueController {
   #snapshot: PendingInputSnapshot | undefined;
-  #busy = false;
+  #mutation: "enqueue" | "update" | undefined;
   #disposed = false;
   #active = true;
   #reading: Promise<void> | undefined;
@@ -67,12 +67,24 @@ export class PromptQueueController {
     void this.refresh();
   }
   get available(): boolean { return this.#snapshot !== undefined; }
-  get busy(): boolean { return this.#busy; }
+  get busy(): boolean { return this.#mutation !== undefined; }
   get hasWork(): boolean { return !!this.#snapshot?.items.length || this.#snapshot?.paused === true; }
   get uncertain(): boolean { return this.#pending !== undefined; }
+  private get nextActiveInput(): PendingInput | undefined {
+    const queue = this.#snapshot;
+    return queue?.items.find(item => item.state !== "held" && (item.state !== "pending" || !queue.paused));
+  }
+  get activityLabel(): string | undefined {
+    if (this.#mutation === "enqueue") return "Sending prompt";
+    switch (this.nextActiveInput?.state) {
+      case "pending": return "Prompt queued";
+      case "dispatching": return "Starting prompt";
+      case "running":
+      case "applied": return "Prompt in progress";
+    }
+  }
   private get hasLiveWork(): boolean {
-    return this.uncertain || !!this.#snapshot?.items.some(item =>
-      item.state !== "held" && (item.state !== "pending" || !this.#snapshot?.paused));
+    return this.uncertain || this.nextActiveInput !== undefined;
   }
   private get observing(): boolean {
     // Queued work can acquire a turn (and an approval) after this tab loses focus.
@@ -91,7 +103,7 @@ export class PromptQueueController {
   }
   refresh(): Promise<void> {
     clearTimeout(this.#fallbackTimer);
-    if (this.#disposed || this.#busy || !this.observing) return Promise.resolve();
+    if (this.#disposed || this.busy || !this.observing) return Promise.resolve();
     if (this.#reading) return this.#reading;
     const sequence = ++this.#readSequence;
     const controller = new AbortController();
@@ -122,24 +134,24 @@ export class PromptQueueController {
   }
   updateControls(disabled: boolean, unsentFiles = false): void {
     this.steer.hidden = this.#snapshot?.steeringTurnId == null;
-    this.steer.disabled = disabled || unsentFiles || this.#busy || !this.options.elements.goal.value.trim();
+    this.steer.disabled = disabled || unsentFiles || this.busy || !this.options.elements.goal.value.trim();
     this.steer.title = unsentFiles ? "Queue this prompt to include the selected files. Steering accepts text updates."
       : "Add a user update at the next model call. Running tools and approvals continue unchanged.";
-    this.pause.disabled = this.#busy;
+    this.pause.disabled = this.busy;
     for (const button of this.panel.querySelectorAll<HTMLButtonElement>('[data-queue-action="edit"]'))
-      button.disabled = this.#busy || this.#editing !== undefined;
+      button.disabled = this.busy || this.#editing !== undefined;
     // Disabling a focused dialog action can drop keyboard focus onto the page.
-    if (this.#busy && this.#details?.body.contains(document.activeElement))
+    if (this.busy && this.#details?.body.contains(document.activeElement))
       this.#details.element?.querySelector<HTMLButtonElement>(".br-dialog-window__close")?.focus();
     for (const button of this.#details?.body.querySelectorAll<HTMLButtonElement>("button") ?? [])
-      button.disabled = this.#busy;
+      button.disabled = this.busy;
     this.#detailsFeedback.textContent = this.#feedback ?? "";
   }
   async enqueue(steering = false): Promise<void> {
-    if (this.#busy || this.#disposed || !this.#snapshot) return;
+    if (this.busy || this.#disposed || !this.#snapshot) return;
     const draft = this.options.elements.goal.value;
     if (!draft.trim() && !this.#pending) return;
-    this.beginMutation();
+    this.beginMutation("enqueue");
     try {
       if (!this.#pending) {
         const signal = AbortSignal.any([this.#abort.signal, AbortSignal.timeout(360_000)]);
@@ -168,7 +180,7 @@ export class PromptQueueController {
         this.status.textContent = this.#feedback;
       }
     } finally {
-      this.#busy = false;
+      this.#mutation = undefined;
       if (!this.#disposed) { this.options.onChange(); void this.refresh(); }
     }
   }
@@ -224,7 +236,7 @@ export class PromptQueueController {
     const actions = document.createElement("div"); actions.className = "agentic-queue__actions";
     if (item.state === "pending") {
       actions.append(this.iconButton("Edit queued prompt", "edit", () => {
-        if (this.#busy || this.#editing) return;
+        if (this.busy || this.#editing) return;
         this.#editing = item.inputId;
         card.dataset.editing = "true";
         const input = document.createElement("textarea"); input.value = item.text; input.setAttribute("aria-label", "Edit queued prompt");
@@ -312,7 +324,7 @@ export class PromptQueueController {
     }
     if (canControlQueue)
       actions.append(this.button(snapshot.paused ? "Resume queue" : "Pause queue", () => void this.togglePause()));
-    for (const button of actions.querySelectorAll<HTMLButtonElement>("button")) button.disabled = this.#busy;
+    for (const button of actions.querySelectorAll<HTMLButtonElement>("button")) button.disabled = this.busy;
     const focused = document.activeElement instanceof HTMLButtonElement && dialog.body.contains(document.activeElement)
       ? document.activeElement.textContent : undefined;
     dialog.body.replaceChildren(prompt, explanation, actions, this.#detailsFeedback);
@@ -329,22 +341,22 @@ export class PromptQueueController {
       revision: snapshot.revision, paused: !snapshot.paused }));
   }
   private async mutate(action: () => Promise<PendingInputSnapshot>, finish?: () => void) {
-    if (this.#busy || this.#disposed) return;
-    this.beginMutation();
+    if (this.busy || this.#disposed) return;
+    this.beginMutation("update");
     try { const snapshot = await action(); if (!this.#disposed) { finish?.(); this.apply(snapshot); } }
     catch { if (!this.#disposed) {
       this.#feedback = "The queue changed or could not be updated. Review the current queue before retrying.";
       this.status.textContent = this.#feedback;
     } }
-    finally { this.#busy = false; if (!this.#disposed) { this.options.onChange(); void this.refresh(); } }
+    finally { this.#mutation = undefined; if (!this.#disposed) { this.options.onChange(); void this.refresh(); } }
   }
-  private beginMutation(): void {
+  private beginMutation(kind: "enqueue" | "update"): void {
     // A read begun before this command cannot undo its acknowledged projection.
     // Pause polling while preparation/admission is in flight; refresh afterward.
     this.#readSequence++; clearTimeout(this.#fallbackTimer);
     this.#readAbort?.abort(); this.#readAbort = undefined; this.#reading = undefined;
     this.#feedback = undefined;
-    this.#busy = true; this.options.onChange();
+    this.#mutation = kind; this.options.onChange();
   }
   private button(label: string, action: () => void) {
     const button = document.createElement("button"); button.type = "button";

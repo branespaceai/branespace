@@ -83,6 +83,7 @@ class SequentialAgentRunCompositionPresetProjection:
     deleted_at: str | None
     availability: str
     availability_reason: str | None
+    supports_image_input: bool | None = field(default=None, kw_only=True)
     image_generation_provider_id: str | None = None
     image_generation_provider_plugin_id: str | None = None
     image_generation_model_id: str | None = None

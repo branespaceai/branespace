@@ -146,6 +146,9 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
     def test_existing_hosted_worker_approvals_and_effect_custody_survive_routed_acceptance(self):
         self.exercise_routed_worker(expired=False)
 
+    def test_routed_mcp_uses_fresh_reads_with_an_explicit_storage_provider(self):
+        self.exercise_routed_worker(expired=False, explicit_provider=True)
+
     def test_table_follow_up_completes_on_a_legacy_profile_with_its_original_receipt(self):
         self.exercise_routed_worker(expired=False, image_follow_up=True)
 
@@ -155,7 +158,8 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
     def test_slow_acceptance_observes_the_same_owner_after_acknowledgement_timeout(self):
         self.exercise_routed_worker(expired=False, delayed_ack=True)
 
-    def exercise_routed_worker(self, *, expired, delayed_ack=False, image_follow_up=False):
+    def exercise_routed_worker(self, *, expired, delayed_ack=False, image_follow_up=False,
+                               explicit_provider=False):
         from branespace.app.services.agents.sessions.runtime import function_tool_web
         from tests.integration.agents.function_tools.storage import test_launch
 
@@ -185,6 +189,14 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
                 fallback_alias=None,
             ),
         )
+        execution = fixture.f.f.sessions._execution
+        if explicit_provider:
+            from branespace.app.services.agents.sessions.personal.storage import (
+                select_personal_execution_storage,
+            )
+
+            execution = select_personal_execution_storage(fixture.h.home, execution.provider)
+            self.assertIsNone(execution.expected_history)
         owner = AppRoutingSessionEndpoint(
             app_home=fixture.h.home,
             plugin_source_roots=fixture.f.roles.profile.source_roots,
@@ -192,7 +204,7 @@ class RoutingFunctionToolHandoffTests(unittest.TestCase):
             session_endpoint=AppAgentSessionEndpoint(service=fixture.f.f.sessions, worker=None),
             function_tool_endpoint=fixture.endpoint,
             remote_catalog=fixture.f.f.f.catalog,
-            execution=fixture.f.f.sessions._execution,
+            execution=execution,
         )
         self.addCleanup(owner.close)
         cached = []
@@ -343,7 +355,9 @@ class RoutingCatalogPreflightTests(unittest.TestCase):
         self.readiness = readiness
         self.catalog = object.__new__(RemoteCatalogDiscovery)
         self.fresh, self.calls, self.checked = set(), [], []
-        self.latest = dict(status="observed", dispatch_status="completed", diagnostic_code=None)
+        self.latest = dict(status="observed", dispatch_status="completed", diagnostic_code=None,
+                           operation_deadline_epoch_ms=time.time_ns() // 1_000_000 + 60_000)
+        self.deadline_ns = time.monotonic_ns() + 30_000_000_000
         self.bindings = tuple(
             SimpleNamespace(payload={"source_class": "remote_mcp", "source": source,
                 "observed_catalog_revision": index + 1,
@@ -394,6 +408,7 @@ class RoutingCatalogPreflightTests(unittest.TestCase):
             self.catalog,
             profile=self.profile,
             attempt_id="exact-attempt",
+            deadline_ns=self.deadline_ns,
             require_current=require_current,
         )
 
@@ -446,6 +461,7 @@ class RoutingCatalogPreflightTests(unittest.TestCase):
     def test_pending_refresh_wait_is_bounded_and_never_replays(self):
         self.latest.update(status="dispatch_started", dispatch_status="started")
         clock = SimpleNamespace(now=time.monotonic_ns(), waits=[])
+        self.deadline_ns = clock.now + 500_000_000
 
         def sleep(seconds):
             clock.waits.append(seconds)
@@ -453,7 +469,6 @@ class RoutingCatalogPreflightTests(unittest.TestCase):
 
         # Expire a positive wait budget without delaying the test.
         with (
-            patch.object(self.readiness, "_CATALOG_SETTLEMENT_WAIT_NS", 500_000_000),
             patch.object(
                 self.readiness,
                 "time",
@@ -468,6 +483,16 @@ class RoutingCatalogPreflightTests(unittest.TestCase):
             self.run_preflight()
         self.assertEqual(sum(clock.waits), 0.5)
         self.assertEqual(caught.exception.reason_code, "routing_catalog_outcome_unknown")
+        self.assertEqual(self.calls, [])
+
+    def test_expired_pending_catalog_is_reported_without_waiting_or_rediscovery(self):
+        self.latest.update(status="dispatch_started", dispatch_status="started",
+                           operation_deadline_epoch_ms=time.time_ns() // 1_000_000 - 1)
+        with (patch.object(self.readiness.time, "sleep") as sleep,
+              self.assertRaises(self.readiness.RoutingCatalogPreflightFailed) as caught):
+            self.run_preflight()
+        self.assertEqual(caught.exception.reason_code, "routing_catalog_outcome_unknown")
+        sleep.assert_not_called()
         self.assertEqual(self.calls, [])
 
     def test_pending_refresh_wait_rechecks_original_cancellation_and_deadline(self):

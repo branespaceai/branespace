@@ -262,7 +262,7 @@ export class RoutingTurnController {
             ? "The routing model reached its output limit before choosing a destination. Your draft is preserved."
           : "Routing did not start a turn. Review the routing Profile and its destinations before sending again."), "warning");
         if (preparationFailure) {
-          if (receipt.reasonCode === "routing_target_files_unsupported" && elements.routedContext.hidden) {
+          if (receipt.reasonCode === "routing_target_files_unsupported" && this.options.artifacts.submissionAttachmentCount() > 0) {
             const exclude = document.createElement("button");
             exclude.type = "button"; exclude.className = "br-button agentic-secondary-action";
             exclude.textContent = "Exclude files from next prompt";

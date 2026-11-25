@@ -43,8 +43,6 @@ from branespace.kernel.domain.agents.sessions import history_contracts
 from branespace.kernel.domain.agents.sessions.session_turns import (
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
     AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID,
-    AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
-    CONVERSATION_HISTORY_SELECTION_DIGEST,
 )
 from branespace.kernel.domain.capabilities.contract_encoding import canonical_json_bytes
 from branespace.kernel.domain.capabilities.contract_primitives import CANONICAL_JSON_PROTOCOL
@@ -312,6 +310,10 @@ class SequentialAgentRunAuthorityScope:
 
 
 def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
+    return freeze_json_like(_validated_run_binding_object(payload))
+
+
+def _validated_run_binding_object(payload: Any) -> dict[str, Any]:
     exact = _json_object(payload, "sequential agent binding")
     profile = exact.get("execution_profile")
     function_tools = profile in AGENT_RUN_FUNCTION_TOOL_EXECUTION_PROFILES
@@ -440,7 +442,8 @@ def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
                 "function tool binding is invalid."
             ) from exc
         if (
-            bindings.digest != exact["function_tool_binding_set_digest"]
+            scope.payload["tool_context"]["saved_profile_tool_binding_set_digest"]
+            != exact["function_tool_binding_set_digest"]
             or scope.digest != exact["model_authority_scope_digest"]
             or any(
                 scope.payload[group][field] != exact[binding_field]
@@ -521,19 +524,18 @@ def validate_sequential_agent_run_binding(payload: Any) -> Mapping[str, Any]:
         exact["computer_output_flow_id"],
         SEQUENTIAL_COMPUTER_OUTPUT_FLOW_ID,
     )
-    expected_requirement_digest = requirement.digest
-    if exact["runtime_requirement_digest"] != expected_requirement_digest:
+    if exact["runtime_requirement_digest"] != requirement.digest:
         raise SequentialAgentSessionMetadataValidationError(
             "runtime_requirement_digest does not match the host-fixed requirement."
         )
-    return freeze_json_like(exact)
+    return exact
 
 
 def sequential_agent_run_binding_digest(
     binding: SequentialAgentRunBinding | Mapping[str, Any],
 ) -> str:
     payload = binding.payload if isinstance(binding, SequentialAgentRunBinding) else binding
-    exact = validate_sequential_agent_run_binding(payload)
+    exact = _validated_run_binding_object(payload)
     return _domain_separated_digest(
         protocol=(
             "agent.run.sequential.binding_digest.v2"
@@ -612,66 +614,68 @@ def sequential_computer_binding_digest(binding: Mapping[str, Any]) -> str:
     )
 
 
+def _context_egress_fields(value: Mapping[str, Any]) -> dict[str, Any]:
+    return {
+        "execution_profile": value["execution_profile"],
+        "agent_provider": {
+            "provider_id": value["agent_provider_id"],
+            "provider_plugin_id": value["agent_provider_plugin_id"],
+        },
+        "model_tools_authority_scope": {
+            "schema_id": value["model_authority_scope_schema_id"],
+            "canonical_scope": value["model_tools_authority_scope"],
+            "digest": value["model_authority_scope_digest"],
+        },
+        "saved_profile_tool_binding_set_digest": value["function_tool_binding_set_digest"],
+        "history_disclosure": {"class": history_contracts.CONVERSATION_HISTORY_DISCLOSURE_CLASS},
+        "selection_contract": {
+            "schema_id": history_contracts.AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
+            "digest": history_contracts.CONVERSATION_HISTORY_SELECTION_DIGEST,
+        },
+        "artifact_selection_contract": {
+            "schema_id": AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID,
+            "digest": AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
+        },
+    }
+
+
 def sequential_function_tool_context_egress_scope(
     binding: SequentialAgentRunBinding,
 ) -> FunctionToolContextEgressAuthorityScope:
-    """Derive v3 disclosure authority from exact v2 binding and host selection contracts."""
     if type(binding) is not SequentialAgentRunBinding or binding.payload["schema_version"] != 2:
         raise SequentialAgentSessionMetadataValidationError("function-tool binding is not exact.")
-    value = binding.payload
-    return FunctionToolContextEgressAuthorityScope(
-        {
-            "schema_version": 3,
-            "execution_profile": value["execution_profile"],
-            "agent_provider": {
-                "provider_id": value["agent_provider_id"],
-                "provider_plugin_id": value["agent_provider_plugin_id"],
-            },
-            "model_tools_authority_scope": {
-                "schema_id": value["model_authority_scope_schema_id"],
-                "canonical_scope": value["model_tools_authority_scope"],
-                "digest": value["model_authority_scope_digest"],
-            },
-            "agent_run_binding_v2_digest": binding.digest,
-            "saved_profile_tool_binding_set_digest": value["function_tool_binding_set_digest"],
-            "history_disclosure": {
-                "class": history_contracts.CONVERSATION_HISTORY_DISCLOSURE_CLASS
-            },
-            "selection_contract": {
-                "schema_id": AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
-                "digest": CONVERSATION_HISTORY_SELECTION_DIGEST,
-            },
-            "artifact_selection_contract": {
-                "schema_id": AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_SCHEMA_ID,
-                "digest": AGENT_SESSION_ARTIFACT_CONTEXT_SELECTION_CONTRACT_DIGEST,
-            },
-        }
-    )
+    fields = _context_egress_fields(binding.payload)
+    fields["schema_version"] = 3
+    fields["agent_run_binding_v2_digest"] = binding.digest
+    return FunctionToolContextEgressAuthorityScope(fields)
+
+
+def sequential_function_tool_disclosure_inputs(
+    binding: SequentialAgentRunBinding,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Common scope fields and a detached disclosure payload for the v4 and v5 derivations."""
+    if type(binding) is not SequentialAgentRunBinding:
+        raise SequentialAgentSessionMetadataValidationError("function-tool binding is not exact.")
+    disclosure = _validated_run_binding_object(binding.payload)
+    if disclosure["schema_version"] != 2:
+        raise SequentialAgentSessionMetadataValidationError("function-tool binding is not exact.")
+    fields = _context_egress_fields(disclosure)
+    del disclosure["host_generation_id"]
+    del disclosure["computer_binding"]["host_generation_id"]
+    del disclosure["computer_binding"]["resource_reference"]
+    return fields, disclosure
 
 
 def sequential_function_tool_context_egress_scope_v4(
     binding: SequentialAgentRunBinding,
 ) -> FunctionToolContextEgressAuthorityScope:
-    """Derive current disclosure intent without changing the exact Run binding."""
-    # The historical derivation validates the complete closed v2 binding first.
-    scope = dict(sequential_function_tool_context_egress_scope(binding).payload)
-    disclosure_binding = to_json_compatible(binding.payload)
-    del disclosure_binding["host_generation_id"]
-    del disclosure_binding["computer_binding"]["host_generation_id"]
-    del disclosure_binding["computer_binding"]["resource_reference"]
-    del scope["agent_run_binding_v2_digest"]
-    scope["schema_version"] = 4
-    scope["history_disclosure"] = {"class": history_contracts.CONVERSATION_HISTORY_DISCLOSURE_CLASS}
-    scope["selection_contract"] = {
-        "schema_id": history_contracts.AGENT_SESSION_CONTEXT_SELECTION_SCHEMA_ID,
-        "digest": history_contracts.CONVERSATION_HISTORY_SELECTION_DIGEST,
-    }
-    scope["agent_run_disclosure_binding_v1_digest"] = _domain_separated_digest(
+    fields, disclosure = sequential_function_tool_disclosure_inputs(binding)
+    fields["schema_version"] = 4
+    fields["agent_run_disclosure_binding_v1_digest"] = _domain_separated_digest(
         protocol="agent.run.function_tool_disclosure_binding.v1",
-        field_name="binding",
-        payload=disclosure_binding,
+        field_name="binding", payload=disclosure,
     )
-    return FunctionToolContextEgressAuthorityScope(scope)
+    return FunctionToolContextEgressAuthorityScope(fields)
 
 
 def sequential_agent_run_authority_scope(

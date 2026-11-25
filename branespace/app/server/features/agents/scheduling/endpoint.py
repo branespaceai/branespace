@@ -1,7 +1,7 @@
 """One bounded host clock, independent of browser tabs and plugin-owned timers."""
 
 import time
-from concurrent.futures import ThreadPoolExecutor, wait
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from threading import Event, RLock, Thread
 
 from branespace.app.services.agents.scheduling.planner import CalendarPlanner
@@ -23,6 +23,7 @@ class AppSchedulerEndpoint:
         self.service = ScheduledTasks(home, self.planner, execution=sessions._service._execution)
         self._work_poll = work_poll
         self._stop, self._lock = Event(), RLock()
+        self._submission_shutdown = Future()
         self._thread = None
         self._starting = False
         self._tick_active = False
@@ -236,6 +237,8 @@ class AppSchedulerEndpoint:
     def begin_shutdown(self):
         with self._lock:
             self._stop.set()
+            if not self._submission_shutdown.done():
+                self._submission_shutdown.set_result(None)
 
     def stop(self):
         self.begin_shutdown()

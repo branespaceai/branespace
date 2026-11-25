@@ -19,6 +19,7 @@ export function createUpdateSetupController(options: {
   settingsServices?(): SettingsRenewalServices | undefined;
   connectionServices?(): ConnectionRenewalServices | undefined;
   indexes?: UpdateIndexes;
+  onProfilesChanged?(): void;
   enabled(): boolean;
   focus(): { sessionId: string; turnId?: string } | undefined;
   onOpen(item: UpdateSetupItem): Promise<void>;
@@ -67,6 +68,7 @@ export function createUpdateSetupController(options: {
     settingsServices,
     connectionServices,
     indexes: options.indexes,
+    onProfilesChanged: options.onProfilesChanged,
     enabled: () => opened() && enabled() && scope() !== "choose",
     async context(signal) {
       const ids = scope() === "update" ? [...updatedPluginIds()] : undefined;

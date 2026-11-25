@@ -1,4 +1,5 @@
 import unittest
+from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
 from types import SimpleNamespace
@@ -38,6 +39,114 @@ def prepare(request, context):
 
 
 class ProviderPreparationTests(unittest.TestCase):
+    def test_static_discovery_counts_only_the_real_request_and_keeps_disclosure_guard(self):
+        facts = ModelContextFacts("capacity-unreported")
+        current, calls = Mock(), []
+
+        def measure(request, context):
+            calls.append(request.payload)
+            return prepared_native_model_request(
+                core_request=request.payload, native_request=request.payload, facts=facts,
+                input_tokens=42, kind="measured", method="fixture",
+            )
+
+        session, payload = self.measurement_session(measure, current, static=(facts, "fixture"))
+        with self.assertRaisesRegex(ContextBudgetError, "model changed"):
+            session.discover_facts({**payload, "model": {"requested_model_id": "other"}})
+        self.assertEqual(session.discover_facts(payload), facts)
+        current.assert_not_called()
+        self.assertEqual(calls, [])
+        with self.assertRaises(ContextBudgetError):
+            session.require_prepared_identity(None)
+        target = session.target
+        actual = {**payload, "generation": {"max_output_tokens": 100}}
+        plan = session.prepare(actual)
+        plan.require_core_request(actual)
+        self.assertEqual((plan.measurement.input_tokens, session.target), (42, target))
+        current.assert_called_once()
+        current.side_effect = ContextBudgetError("revoked")
+        with self.assertRaisesRegex(ContextBudgetError, "revoked"):
+            session.require_dispatch(plan)
+        with self.assertRaisesRegex(ContextBudgetError, "revoked"):
+            session.prepare(payload)
+        self.assertEqual(calls, [actual])
+
+    def test_static_accounting_mismatch_invalidates_the_build(self):
+        declared = ModelContextFacts("capacity-unreported")
+
+        def native(request, context):
+            return prepared_native_model_request(
+                core_request=request.payload, native_request=request.payload,
+                facts=facts, input_tokens=1, kind="measured", method=method,
+            )
+
+        for facts, method in ((ModelContextFacts("changed"), "fixture"),
+                              (ModelContextFacts("capacity-unreported", 500), "fixture"),
+                              (declared, "different-counter")):
+            with self.subTest(facts=facts, method=method):
+                session, payload = self.measurement_session(native, static=(declared, "fixture"))
+                session.discover_facts(payload)
+                with self.assertRaises(ContextBudgetError):
+                    session.prepare(payload)
+                with self.assertRaisesRegex(ContextBudgetError, "invalidated"):
+                    session.discover_facts(payload)
+
+    def test_logical_default_cannot_stand_in_for_a_connection_bound_by_the_preparer(self):
+        from dataclasses import replace
+
+        from branespace.app.services.governance.connection_context import queries
+        from branespace.kernel.domain.substrate.connections import ConnectionRecord
+
+        connection_type = "ai.example.provider.connection.account"
+        default = ConnectionRecord(
+            "conn_" + "1" * 32, "First", connection_type, "ai.example.provider",
+            "sha256:" + "0" * 64, "active", {}, {}, "now", "now",
+        )
+        facts = ModelContextFacts("fixed")
+        resolve_in_preparer = False
+
+        def resolve(*, connection_record_validator, **kwargs):
+            connection_record_validator(default)
+            return default
+
+        def native(request, context):
+            if resolve_in_preparer:
+                context.require_default_connection(connection_type)
+            return prepared_native_model_request(
+                core_request=request.payload, native_request=request.payload,
+                facts=facts, input_tokens=5, kind="measured", method="fixture",
+            )
+
+        with patch.object(queries, "_resolve_default_connection", side_effect=resolve):
+            session, payload = self.measurement_session(native, static=(facts, "fixture"), connection=connection_type)
+            session.discover_facts(payload)
+            self.assertEqual(session.target.connection_id, default.connection_id)
+            with self.assertRaisesRegex(ContextBudgetError, "did not bind its connection"):
+                session.prepare(payload)
+            resolve_in_preparer = True
+            session.require_prepared_identity(session.prepare(payload))
+            default = replace(default, connection_id="conn_" + "2" * 32)
+            with self.assertRaisesRegex(ContextBudgetError, "connection changed"):
+                session.prepare(payload)
+
+    def test_static_declaration_rejects_runtime_allocation_and_missing_or_duplicate_preparer(self):
+        from branespace.kernel.services.capabilities.registry import CapabilityRegistrationError
+
+        registration = RuntimeRegistrationContext("ai.example.provider")
+        provider = "ai.example.provider.infer"
+        facts = ModelContextFacts("fixed")
+        with self.assertRaises(CapabilityRegistrationError):
+            registration.declare_static_model_context(provider_id=provider, facts=facts, accounting_method="test")
+        registration.provide_capability(provider_id=provider, capability_name="model.infer", risk_class="high",
+                                        handler=handler, model_request_preparer=prepare)
+        for dynamic in (ModelContextFacts("live", runtime_context_tokens=500),
+                        ModelContextFacts("unloaded", requires_runtime_allocation=True)):
+            with self.subTest(dynamic=dynamic), self.assertRaises(ValueError):
+                registration.declare_static_model_context(provider_id=provider, facts=dynamic, accounting_method="test")
+        registration.declare_static_model_context(provider_id=provider, facts=facts, accounting_method="test")
+        with self.assertRaises(CapabilityRegistrationError):
+            registration.declare_static_model_context(provider_id=provider, facts=facts, accounting_method="other")
+
     def test_fact_discovery_is_reused_but_every_new_payload_is_measured(self):
         from branespace.kernel.domain.model_context.budgets import (
             ContextBudgetPolicy,
@@ -252,7 +361,7 @@ class ProviderPreparationTests(unittest.TestCase):
             session.require_dispatch(prepared, model_guard=parent)
         self.assertEqual(parent.call_count, 4)
 
-    def measurement_session(self, prepare_native, current=None, **options):
+    def measurement_session(self, prepare_native, current=None, *, static=None, connection=None, **options):
         registration = RuntimeRegistrationContext("ai.example.provider")
         registration.provide_capability(
             provider_id="ai.example.provider.infer",
@@ -261,6 +370,10 @@ class ProviderPreparationTests(unittest.TestCase):
             handler=handler,
             model_request_preparer=prepare_native,
         )
+        if static is not None:
+            registration.declare_static_model_context(
+                provider_id="ai.example.provider.infer", facts=static[0], accounting_method=static[1],
+            )
         reference = rematerialize_provider_handler_reference(registration.provider_handlers[0])
         payload = {
             "model": {"requested_model_id": "alias"},
@@ -291,7 +404,7 @@ class ProviderPreparationTests(unittest.TestCase):
                 provider_class="deterministic_test",
                 model_id="alias",
                 data_egress_class="none",
-                connection_type_id=None,
+                connection_type_id=connection,
             ),
             require_current=(lambda: None) if current is None else current,
             release_revision="release-a",
@@ -331,6 +444,13 @@ class ProviderPreparationTests(unittest.TestCase):
             session.require_dispatch(current)
 
 
+@dataclass(frozen=True)
+class _CompactionRequest:
+    acquisition_id: str
+    authority: object
+    fresh_authority: bool = False
+
+
 class CompactionCurrentnessTests(unittest.TestCase):
     def setUp(self):
         from branespace.kernel.domain.governance.permissions import RiskClass
@@ -361,7 +481,7 @@ class CompactionCurrentnessTests(unittest.TestCase):
             ),
         )
         selector = ScopedPermissionGrant("engine", "context.compact", RiskClass.HIGH, "scope", "sha256:" + "0" * 64)
-        self.request = SimpleNamespace(
+        self.request = _CompactionRequest(
             acquisition_id="request", authority=SimpleNamespace(
                 runtime_cursors=(cursor,), settings_plugin_ids=("compactor",), scoped_grants=(selector,),
             ),

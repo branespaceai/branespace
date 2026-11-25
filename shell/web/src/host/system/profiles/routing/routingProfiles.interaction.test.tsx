@@ -465,13 +465,28 @@ describe("routing profile configuration and exact access review", () => {
     expect(api.authorize).not.toHaveBeenCalled();
   });
 
-  test("unavailable destination explains the repair and cannot open a different saved revision", async () => {
+  test.each([
+    ["routing_destination_revision_changed", "Writing", "Writing", "New version", "Review the current version"],
+    ["routing_destination_unavailable", "Destination 1", "Destination 1", "Unavailable", "Remove or replace it"],
+    ["routing_destination_unavailable", "Writing", "Writing", "Unavailable", "Remove or replace it"],
+    ["routing_destination_companion_unavailable", "Writing", "Writing", "Unavailable", "compatible Basic Inference profile"],
+    ["routing_destination_changed", "profile_1", "Destination 1", "Unavailable", "Check this saved destination"],
+    ["routing_destination_revision_changed", "profile_1", "profile_1", "New version", "Review the current version"],
+  ])("explains %s for %s without opening or granting a different revision", async (reason, name, label, status, detail) => {
     const api = operations(); const destination = vi.fn();
-    api.review.mockResolvedValue({ ...REVIEW, destinations: REVIEW.destinations.map(item => ({ ...item, state: "unavailable" })) });
-    mount(() => <RoutingProfileReview operations={api} profile={PROFILE} onOpenDestination={destination} />);
-    await vi.waitFor(() => expect(document.body.textContent).toContain("Update the router’s destination selection"));
-    expect(button("Review permissions for Writing").disabled).toBe(true);
-    button("Review permissions for Writing").click();
+    const candidate = { ...PROFILE.candidates[0]!, alias: "profile_1" };
+    const profile = { ...PROFILE, candidates: [candidate], fallbackAlias: candidate.alias };
+    api.review.mockResolvedValue({ ...REVIEW, profile, destinations: [
+      { ...REVIEW.destinations[0]!, ...candidate, state: "unavailable", displayName: name, reason },
+    ] });
+    mount(() => <RoutingProfileReview operations={api} profile={profile} onOpenDestination={destination} />);
+    await vi.waitFor(() => expect(document.querySelector(".routing-access__destination strong")?.textContent).toBe(label));
+    const row = button(`Review permissions for ${label}`).closest("tr")!;
+    expect(row.textContent).toContain(detail); expect(row.textContent).toContain(status);
+    expect(document.body.textContent).not.toContain("Allow reviewed access");
+    expect(document.querySelector('[aria-label="Routing permission review steps"]')).toBeNull();
+    expect(button(`Review permissions for ${label}`).disabled).toBe(true);
+    button(`Review permissions for ${label}`).click();
     expect(destination).not.toHaveBeenCalled(); expect(api.authorize).not.toHaveBeenCalled();
   });
 

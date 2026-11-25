@@ -8,15 +8,18 @@ from array import array
 from oracledb import DB_TYPE_VECTOR
 
 from branespace.data_layer.oracle.database.statements import execute, row, rows
+from branespace.data_layer.oracle.models.embedding_spaces import require_ready, table_name
 from branespace.data_layer.oracle.models.native_vector_layout import (
     INDEX_CAPABILITY,
+    INDEX_DIGEST,
+    INDEX_KIND,
     admitted_index_version,
 )
 from branespace.data_layer.oracle.models.native_vector_publication import (
-    publish_layout,
     retain_artifacts,
 )
 from branespace.data_layer.oracle.models.native_vector_query import search_candidates
+from branespace.data_layer.oracle.models.native_vector_values import from_native
 from branespace.data_layer.oracle.models.native_vector_values import from_payload as _vector_bytes
 from branespace.data_layer.oracle.runtime.personal import _require_personal_namespace
 from branespace.data_layer.relevance.vectors.commands import vector_publication
@@ -86,19 +89,32 @@ class OracleMessageVectorStore:
                 item.message_id: item.content_object_id.value for item in vectors
             }:
                 raise MessageVectorStorageError("Exact eligible message content is unavailable.")
-            artifacts = self._retain_vectors(record, vector_space, vectors, sources)
-            publish_layout(
-                self._connection,
-                self._transactions,
-                record=record,
-                vector_space=vector_space,
-                artifacts=artifacts,
-            )
+            native_table = None
+            if INDEX_CAPABILITY.supports(vector_space):
+                # Serialize cutover with writers that still see the old BLOB representation.
+                self._row(
+                    "SELECT space_digest FROM relevance_vector_spaces WHERE space_digest=:1 FOR UPDATE",
+                    (vector_space.digest,),
+                )
+                saved = self._row(
+                    "SELECT table_name FROM message_embedding_spaces "
+                    "WHERE space_digest=:1 AND ready_event_id IS NOT NULL",
+                    (vector_space.digest,),
+                )
+                if saved:
+                    native_table = table_name(vector_space)
+                    if saved["table_name"] != native_table:
+                        raise MessageVectorStorageError("Stored embedding space conflicts.")
+            if record.ranking_descriptor.index_kind_id == INDEX_KIND:
+                if record.ranking_descriptor.index_kind_digest != INDEX_DIGEST:
+                    raise MessageVectorStorageError("Native vector index recipe differs.")
+                require_ready(self._connection, vector_space)
+            self._retain_vectors(record, vector_space, vectors, sources, native_table)
 
     def _retain_generation(self, job_id, vector_space):
         self._artifacts.retain_generation(job_id, vector_space)
 
-    def _retain_vectors(self, record, vector_space, vectors, sources):
+    def _retain_vectors(self, record, vector_space, vectors, sources, native_table):
         versions = []
         for item in vectors:
             existing = sources[item.message_id]
@@ -123,6 +139,7 @@ class OracleMessageVectorStore:
             record=record,
             vector_space=vector_space,
             vectors=vectors,
+            native_table=native_table,
         )
 
     def _read_terms(self, job_id, message_ids):
@@ -140,12 +157,35 @@ class OracleMessageVectorStore:
             )
         )
 
+    def _descriptor(self, job_id):
+        return self._row(
+            "SELECT s.*,e.table_name AS native_table FROM relevance_vector_generations g "
+            "JOIN relevance_vector_spaces s ON s.space_digest=g.space_digest "
+            "LEFT JOIN message_embedding_spaces e ON e.space_digest=s.space_digest AND e.ready_event_id IS NOT NULL "
+            "WHERE g.job_id=:1",
+            (job_id,),
+        )
+
+    @staticmethod
+    def _projection(descriptor):
+        if descriptor is None or descriptor["native_table"] is None:
+            return "relevance_message_vectors", _vector_bytes
+        table = table_name(space_from_row(descriptor))
+        if table != descriptor["native_table"]:
+            raise MessageVectorStorageError("Stored embedding space conflicts.")
+        return (
+            f"(SELECT m.job_id,m.message_id,m.facet_id,m.facet_digest,m.material_evidence_digest,n.vector_data "
+            f'FROM relevance_message_vectors m LEFT JOIN "{table}" n ON n.artifact_digest=m.artifact_digest)',
+            from_native,
+        )
+
     def count(self, *, job_id):
         self._require_readable()
         require_page(job_id, None, 1)
+        projection, _ = self._projection(self._descriptor(job_id))
         result = self._row(
             "SELECT COUNT(*) AS vector_count,COUNT(CASE WHEN v.vector_data IS NULL THEN 1 END) AS missing_payloads "
-            "FROM relevance_message_vectors v "
+            f"FROM {projection} v "
             "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
             "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
             "AND s.content_object_id=m.content_object_id "
@@ -161,18 +201,15 @@ class OracleMessageVectorStore:
         require_candidates(job_id, vector_space, candidates)
         if not candidates:
             return ()
-        descriptor = self._row(
-            "SELECT s.* FROM relevance_vector_spaces s "
-            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=:1",
-            (job_id,),
-        )
+        descriptor = self._descriptor(job_id)
+        projection, decode_vector = self._projection(descriptor)
         if descriptor is None or space_from_row(descriptor) != vector_space:
             raise MessageVectorStorageError(
                 "Exact message vector generation or space is unavailable."
             )
         markers = ",".join(":" + str(i) for i in range(2, len(candidates) + 2))
         values = self._rows(
-            "SELECT v.message_id,m.content_object_id,v.vector_data FROM relevance_message_vectors v "
+            f"SELECT v.message_id,m.content_object_id,v.vector_data FROM {projection} v "
             "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
             "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
             "AND s.content_object_id=m.content_object_id WHERE v.job_id=:1 AND s.eligible=1 "
@@ -182,25 +219,22 @@ class OracleMessageVectorStore:
         )
         terms = self._read_terms(job_id, tuple(item["message_id"] for item in values))
         values = tuple(
-            {**item, "vector_data": _vector_bytes(item["vector_data"])} for item in values
+            {**item, "vector_data": decode_vector(item["vector_data"])} for item in values
         )
         return candidate_vectors_from_rows(candidates, vector_space, values, terms)
 
     def read_lexical_page(self, *, job_id, after_message_id=None, limit=32):
         self._require_readable()
         require_page(job_id, after_message_id, limit)
-        descriptor = self._row(
-            "SELECT s.* FROM relevance_vector_spaces s "
-            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=:1",
-            (job_id,),
-        )
+        descriptor = self._descriptor(job_id)
+        projection, decode_vector = self._projection(descriptor)
         if descriptor is None:
             raise MessageVectorStorageError("Message vector generation is unavailable.")
         comparison = ">=" if after_message_id is None else ">"
         values = self._rows(
             "SELECT v.message_id,m.content_object_id,"
             "CASE WHEN v.vector_data IS NULL THEN 1 ELSE 0 END AS missing_payload "
-            "FROM relevance_message_vectors v "
+            f"FROM {projection} v "
             "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
             "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
             "AND s.content_object_id=m.content_object_id WHERE v.job_id=:1 AND s.eligible=1 "
@@ -220,17 +254,14 @@ class OracleMessageVectorStore:
     def read_page(self, *, job_id, after_message_id=None, limit=32):
         self._require_readable()
         require_page(job_id, after_message_id, limit)
-        descriptor = self._row(
-            "SELECT s.* FROM relevance_vector_spaces s "
-            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=:1",
-            (job_id,),
-        )
+        descriptor = self._descriptor(job_id)
+        projection, decode_vector = self._projection(descriptor)
         if descriptor is None:
             raise MessageVectorStorageError("Message vector generation is unavailable.")
         vector_space = space_from_row(descriptor)
         comparison = ">=" if after_message_id is None else ">"
         values = self._rows(
-            "SELECT v.message_id,m.content_object_id,v.vector_data FROM relevance_message_vectors v "
+            f"SELECT v.message_id,m.content_object_id,v.vector_data FROM {projection} v "
             "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
             "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
             "AND s.content_object_id=m.content_object_id WHERE v.job_id=:1 AND s.eligible=1 "
@@ -243,7 +274,7 @@ class OracleMessageVectorStore:
         terms = self._read_terms(job_id, tuple(item["message_id"] for item in values))
         return tuple(
             message_from_row(
-                {**item, "vector_data": _vector_bytes(item["vector_data"])},
+                {**item, "vector_data": decode_vector(item["vector_data"])},
                 vector_space,
                 terms.get(item["message_id"], ()),
             )
@@ -253,11 +284,8 @@ class OracleMessageVectorStore:
     def read_facet_page(self, *, job_id, after=None, limit=32):
         self._require_readable()
         require_facet_page(job_id, after, limit)
-        descriptor = self._row(
-            "SELECT s.* FROM relevance_vector_spaces s "
-            "JOIN relevance_vector_generations g ON g.space_digest=s.space_digest WHERE g.job_id=:1",
-            (job_id,),
-        )
+        descriptor = self._descriptor(job_id)
+        projection, decode_vector = self._projection(descriptor)
         if descriptor is None:
             raise MessageVectorStorageError("Message vector generation is unavailable.")
         space = space_from_row(descriptor)
@@ -266,7 +294,7 @@ class OracleMessageVectorStore:
         values = self._rows(
             "SELECT v.message_id,m.content_object_id,v.vector_data,v.facet_id,"
             "v.facet_digest,v.material_evidence_digest "
-            "FROM relevance_message_vectors v "
+            f"FROM {projection} v "
             "JOIN relevance_vector_message_versions m ON m.message_id=v.message_id "
             "JOIN conversation_relevance_messages s ON s.message_id=m.message_id "
             "AND s.content_object_id=m.content_object_id WHERE v.job_id=:1 AND s.eligible=1 "
@@ -280,7 +308,7 @@ class OracleMessageVectorStore:
         )
         return tuple(
             message_from_row(
-                {**item, "vector_data": _vector_bytes(item["vector_data"])},
+                {**item, "vector_data": decode_vector(item["vector_data"])},
                 space,
                 terms.get(item["message_id"], ()) if item["facet_id"] == "message.text" else (),
             )

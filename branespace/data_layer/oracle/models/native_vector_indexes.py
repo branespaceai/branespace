@@ -73,8 +73,12 @@ def index_name(job_id):
 
 
 def create_index_sql(request):
+    return create_hnsw_index_sql(layout_name(request.job_id))
+
+
+def create_hnsw_index_sql(table):
     return (
-        f'CREATE VECTOR INDEX "{index_name(request.job_id)}" ON "{layout_name(request.job_id)}" (vector_data) '
+        f'CREATE VECTOR INDEX "{table}_A" ON "{table}" (vector_data) '
         "ORGANIZATION INMEMORY NEIGHBOR GRAPH DISTANCE COSINE "
         f"WITH TARGET ACCURACY {INDEX_RECIPE['target_accuracy']} "
         f"PARAMETERS(TYPE HNSW, NEIGHBORS {INDEX_RECIPE['neighbors']}, "
@@ -95,12 +99,16 @@ def create_ivf_index_sql(*, table, index, recipe):
 
 def inspect_index(connection, request):
     """Only absence returns False; partial or changed native definitions fail."""
+    return inspect_hnsw_index(connection, layout_name(request.job_id))
+
+
+def inspect_hnsw_index(connection, table):
     return _inspect_index(
         connection,
-        table=layout_name(request.job_id),
-        index=index_name(request.job_id),
+        table=table,
+        index=table + "_A",
         subtype="INMEMORY_NEIGHBOR_GRAPH_HNSW",
-        validate=lambda metadata, owner: require_index_recipe(metadata, owner, request.job_id),
+        validate=lambda metadata, owner: require_hnsw_recipe(metadata, owner, table),
     )
 
 
@@ -178,9 +186,13 @@ def _inspect_index(connection, *, table, index, subtype, validate):
 
 
 def require_index_recipe(metadata, owner, job_id):
+    require_hnsw_recipe(metadata, owner, layout_name(job_id))
+
+
+def require_hnsw_recipe(metadata, owner, table):
     expected = (
-        f'CREATE VECTOR INDEX "{owner}"."{index_name(job_id)}" '
-        f'ON "{owner}"."{layout_name(job_id)}" ("VECTOR_DATA") '
+        f'CREATE VECTOR INDEX "{owner}"."{table}_A" '
+        f'ON "{owner}"."{table}" ("VECTOR_DATA") '
         "ORGANIZATION INMEMORY NEIGHBOR GRAPH WITH DISTANCE COSINE "
         f"WITH TARGET ACCURACY {INDEX_RECIPE['target_accuracy']} "
         f"PARAMETERS (TYPE HNSW, NEIGHBORS {INDEX_RECIPE['neighbors']}, "
@@ -405,8 +417,14 @@ def hnsw_auxiliaries(connection, obj):
             )
     except ElementTree.ParseError, ValueError, TypeError:
         raise CoreStorageUnavailable("Oracle HNSW recovery metadata is invalid.") from None
-    identity_prefix = f"VECTOR${index}${base_id}_{index_id}_"
-    prefix = identity_prefix + "0$HNSW_"
+    object_ids = f"${base_id}_{index_id}_"
+
+    def auxiliary_name(generation, suffix):
+        # Oracle retains the object IDs and role in full, shortening only the
+        # ASCII index name when a generated identifier would exceed 128 bytes.
+        tail = f"{object_ids}{generation}$HNSW_{suffix}"
+        return "VECTOR$" + index[: 128 - len("VECTOR$") - len(tail)] + tail
+
     # Oracle refreshes the row map independently of the stable index object.
     # Resolve its single current generation, still bound to both exact object
     # IDs. A name alone never admits it: every definition is checked below.
@@ -414,18 +432,26 @@ def hnsw_auxiliaries(connection, obj):
         item["table_name"]
         for item in rows(
             connection,
-            "SELECT table_name FROM user_tables WHERE SUBSTR(table_name,1,:length)=:prefix "
+            "SELECT table_name FROM user_tables WHERE table_name LIKE 'VECTOR$%' "
+            "AND INSTR(table_name,:object_ids)>0 "
             "ORDER BY table_name FETCH FIRST 4 ROWS ONLY",
-            {"length": len(identity_prefix), "prefix": identity_prefix},
+            {"object_ids": object_ids},
         )
     }
-    maps = names - {prefix + "CHECKPOINTS", prefix + "SHARED_JOURNAL_CHANGE_LOG"}
+    maps = names - {
+        auxiliary_name(0, "CHECKPOINTS"),
+        auxiliary_name(0, "SHARED_JOURNAL_CHANGE_LOG"),
+    }
     _require_recovery(len(names) == 3 and len(maps) == 1)
     map_name = next(iter(maps))
-    generation = re.fullmatch(
-        re.escape(identity_prefix) + r"(0|[1-9][0-9]{0,18})\$HNSW_ROWID_VID_MAP", map_name
+    generation = re.search(
+        re.escape(object_ids) + r"(0|[1-9][0-9]{0,18})\$HNSW_ROWID_VID_MAP\Z", map_name
     )
-    _require_recovery(generation is not None and int(generation[1]) < 2**63)
+    _require_recovery(
+        generation is not None
+        and int(generation[1]) < 2**63
+        and map_name == auxiliary_name(generation[1], "ROWID_VID_MAP")
+    )
     definitions = {
         "CHECKPOINTS": (
             ("CHECKPOINT_ID", "NUMBER", "N"),
@@ -449,13 +475,15 @@ def hnsw_auxiliaries(connection, obj):
         ),
     }
     for suffix, columns in definitions.items():
-        selected_prefix = map_name.removesuffix(suffix) if suffix == "ROWID_VID_MAP" else prefix
-        _hnsw_table(connection, selected_prefix, suffix, columns, dimensions, index_id)
+        selected_generation = generation[1] if suffix == "ROWID_VID_MAP" else 0
+        _hnsw_table(
+            connection, auxiliary_name, selected_generation, suffix, columns, dimensions, index_id
+        )
     return names
 
 
-def _hnsw_table(connection, prefix, suffix, columns, dimensions, index_id):
-    name = prefix + suffix
+def _hnsw_table(connection, auxiliary_name, generation, suffix, columns, dimensions, index_id):
+    name = auxiliary_name(generation, suffix)
     partitioned = "YES" if suffix == "SHARED_JOURNAL_CHANGE_LOG" else "NO"
     _require_recovery(
         row(
@@ -514,9 +542,14 @@ def _hnsw_table(connection, prefix, suffix, columns, dimensions, index_id):
     expected = {c["index_name"]: ("LOB", "UNIQUE") for c in lobs}
     column_map = {}
     if suffix == "ROWID_VID_MAP":
-        column_map[prefix + "ROWID_VID_IDX"] = ("BASE_TABLE_ROWID",)
+        column_map[auxiliary_name(generation, "ROWID_VID_IDX")] = ("BASE_TABLE_ROWID",)
     elif partitioned == "YES":
-        column_map[prefix + "SHARED_JOURNAL_IDX"] = ("USN", "SLOT", "SEQ", "DML_OP")
+        column_map[auxiliary_name(generation, "SHARED_JOURNAL_IDX")] = (
+            "USN",
+            "SLOT",
+            "SEQ",
+            "DML_OP",
+        )
     expected.update({key: ("NORMAL", "NONUNIQUE") for key in column_map})
     _require_recovery(
         len(indexes) == len(expected) and {c["index_name"] for c in indexes} == set(expected)

@@ -578,6 +578,8 @@ class RelevanceHostProjectionMaintenanceService:
                 "relevance.maintenance.provider_outcome_unresolved",
                 record,
             )
+        if receipt is None:
+            return database_admission_wait(record)
         return self._settle_known_receipt(
             record=record,
             prepared=prepared,
@@ -633,6 +635,8 @@ class RelevanceHostProjectionMaintenanceService:
                 "relevance.maintenance.receipt_recovery_unavailable",
                 record,
             )
+        if result is None:
+            return database_admission_wait(record)
         if type(result) is _ValidatedRecoveryOutcome:
             if result.outcome == "outcome_unknown":
                 with self._write_projection() as storage:
@@ -859,7 +863,7 @@ class RelevanceHostProjectionMaintenanceService:
         request: RelevanceHostProjectionWorkerRequest,
         require_exact_target: bool,
         _no_entry=None,
-    ) -> _ValidatedReceipt | _ValidatedRecoveryOutcome:
+    ) -> _ValidatedReceipt | _ValidatedRecoveryOutcome | None:
         return self._worker_invoker.invoke(
             record=record,
             prepared=prepared,

@@ -16,6 +16,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from functools import partial
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -30,6 +31,9 @@ from tests.integration.agents.function_tool_preparation.coordinators import (
 )
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_preparation as profile_fixture,
+)
+from tests.integration.agents.function_tool_preparation.submissions import (
+    test_submission,
 )
 from tests.integration.agents.function_tool_preparation.submissions import (
     test_web_controls as web_fixture,
@@ -83,7 +87,7 @@ class ComputerArtifactHostedHttpTests(unittest.TestCase):
 def handle(request, context):
     if not context.computer_artifact_acquisition_available:
         raise RuntimeError('exact optional acquisition role missing')
-    base = context.seal_base_blocks(tuple(request['goal']))
+    base = (*context.conversation_history_handles, *context.seal_base_blocks(tuple(request['goal'])))
     first = context.invoke_bound_tool_model_inference(layout=base, generation={{}})
     result = context.acquire_computer_artifact({{"schema_version": 1, "path": {str(self.path)!r}}})
     if set(result) - {{'schema_version', 'state', 'artifact'}}:
@@ -122,6 +126,12 @@ def handle(request, context):
         fixture = web_fixture.FunctionToolWebHttpWorkerTests()
         self.addCleanup(fixture.doCleanups)
         with (
+            # The fixture meter counts serialized bytes, including the real Engine instructions.
+            patch.object(
+                test_submission,
+                "with_context_install",
+                partial(test_submission.with_context_install, context_limit=65_536),
+            ),
             patch.object(profile_fixture.FunctionToolProfilePreparationTests, "harness", harness),
             patch.object(profile_fixture, "COMPUTER_PLUGIN_ID", provider_id),
             patch.object(

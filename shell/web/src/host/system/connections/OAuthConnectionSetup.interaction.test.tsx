@@ -1,4 +1,4 @@
-import { chooseConnectionOption, openConnectionDisclosure } from "./connectionTestControls";
+import { chooseConnectionOption } from "./connectionTestControls";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -45,7 +45,7 @@ function view(step: OAuthSetupView["step"], phase: OAuthReview["phase"] = "metad
 }
 
 function button(element: HTMLElement, text: string): HTMLButtonElement {
-  const found = Array.from(element.querySelectorAll("button")).find((item) => item.textContent === text &&
+  const found = Array.from(element.querySelectorAll("button")).find((item) => (item.getAttribute("aria-label") ?? item.textContent) === text &&
     item.closest(".br-accordion__content:not([data-expanded])") === null);
   if (found === undefined) throw new Error("Missing action: " + text);
   return found;
@@ -288,9 +288,10 @@ describe("OAuth sign-in status", () => {
     expect(element.textContent).not.toContain("Request specific permissions");
     expect(element.textContent).not.toContain("Choose permissions on the service’s sign-in page");
     expect(element.textContent).not.toContain("Saved permission limit still applies");
-    openConnectionDisclosure(element, "Sign-in options");
-    for (const label of ["Change client setup", "Disconnect", "Refresh sign-in status"])
-      expect(button(element, label).dataset.variant).toBe("secondary");
+    expect(button(element, "Refresh sign-in status").dataset.variant).toBe("quiet");
+    button(element, "Manage sign-in").click();
+    expect(button(element, "Edit client settings").dataset.variant).toBe("secondary");
+    expect(button(element, "Disconnect").dataset.variant).toBe("danger-quiet");
     expect(prepare).not.toHaveBeenCalled();
     expect(disconnect).not.toHaveBeenCalled();
 
@@ -315,6 +316,8 @@ describe("OAuth sign-in status", () => {
       reauthorizationRequired refreshRevision={0} nowEpochMs={Date.now()} onStatusChange={changed} />, element));
     await vi.waitFor(() => expect(button(element, "Sign in again").disabled).toBe(false));
     expect(element.textContent).toContain("Sign-in needs review");
+    button(element, "Manage sign-in").click();
+    expect(Array.from(element.querySelectorAll("button")).filter(item => item.textContent === "Sign in again")).toHaveLength(1);
     expect(changed).toHaveBeenLastCalledWith(ready);
     expect(prepare).not.toHaveBeenCalled();
     button(element, "Sign in again").click();
@@ -393,7 +396,7 @@ describe("OAuth sign-in status", () => {
     expect(button(element, "Refresh sign-in status").disabled).toBe(false);
     button(element, "Refresh sign-in status").click();
     await vi.advanceTimersByTimeAsync(0);
-    expect(button(element, "Connect").disabled).toBe(false);
+    expect(button(element, "Sign in").disabled).toBe(false);
     expect(prepare).not.toHaveBeenCalled();
   });
 
@@ -408,11 +411,11 @@ describe("OAuth sign-in status", () => {
       operations={{ inspectOAuthAuthorization: inspect, inspectOAuthSetup: inspectSetup, prepareOAuthSetup: prepare }}
       refreshRevision={0} nowEpochMs={Date.now()} />, element));
     await vi.advanceTimersByTimeAsync(0);
-    button(element, "Connect").click();
+    button(element, "Sign in").click();
     await vi.advanceTimersByTimeAsync(120_000);
     expect(prepare.mock.calls[0]![0].signal?.aborted).toBe(true);
     expect(element.textContent).toContain("The sign-in review could not be opened");
-    expect(button(element, "Connect").disabled).toBe(false);
+    expect(button(element, "Sign in").disabled).toBe(false);
     expect(button(element, "Refresh sign-in status").disabled).toBe(false);
     finish(view("options"));
     await vi.advanceTimersByTimeAsync(0);
@@ -420,7 +423,7 @@ describe("OAuth sign-in status", () => {
     expect(prepare).toHaveBeenCalledTimes(1);
     button(element, "Refresh sign-in status").click();
     await vi.advanceTimersByTimeAsync(0);
-    expect(button(element, "Connect").disabled).toBe(false);
+    expect(button(element, "Sign in").disabled).toBe(false);
     expect(prepare).toHaveBeenCalledTimes(1);
   });
 
@@ -448,12 +451,15 @@ describe("OAuth sign-in status", () => {
       operations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue(ready), disconnectOAuth: disconnect }}
       refreshRevision={0} nowEpochMs={Date.now()} />, element));
     await vi.advanceTimersByTimeAsync(0);
-    openConnectionDisclosure(element, "Sign-in options");
+    await vi.waitFor(() => expect(button(element, "Manage sign-in").getAttribute("aria-expanded")).toBe("false"));
+    button(element, "Manage sign-in").click();
     button(element, "Disconnect").click();
     await vi.advanceTimersByTimeAsync(120_000);
     expect(disconnect.mock.calls[0]![0].signal?.aborted).toBe(true);
     expect(element.textContent).toContain("This action could not be confirmed");
     expect(element.textContent).not.toContain("Disconnected");
+    expect(element.querySelector('[role="status"]')?.textContent).toBe("Sign-in change unconfirmed");
+    expect(element.querySelector('[role="status"]')?.getAttribute("data-tone")).toBe("warning");
     expect(button(element, "Disconnect").disabled).toBe(true);
     expect(button(element, "Refresh sign-in status").disabled).toBe(false);
     expect(disconnect).toHaveBeenCalledTimes(1);
@@ -468,8 +474,8 @@ describe("OAuth sign-in status", () => {
     dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION} sourceId="fixture-source" sourceRevision={1}
       operations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue(status()), prepareOAuthSetup: prepare, selectOAuthSetup: select }}
       refreshRevision={0} nowEpochMs={Date.now()} />, element));
-    await vi.waitFor(() => expect(button(element, "Connect").disabled).toBe(false));
-    const connect = button(element, "Connect");
+    await vi.waitFor(() => expect(button(element, "Sign in").disabled).toBe(false));
+    const connect = button(element, "Sign in");
     connect.click(); connect.click();
     expect(prepare).toHaveBeenCalledTimes(1);
     expect(connect.getAttribute("aria-busy")).toBe("true");
@@ -499,12 +505,12 @@ describe("OAuth sign-in status", () => {
     dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION} sourceId="fixture-source" sourceRevision={1}
       operations={{ inspectOAuthAuthorization: inspect, prepareOAuthSetup: prepare }}
       refreshRevision={0} nowEpochMs={Date.now()} />, element));
-    await vi.waitFor(() => expect(button(element, "Connect").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(element, "Sign in").disabled).toBe(false));
     inspect.mockImplementationOnce(() => new Promise<OAuthAuthorizationStatus>((resolve) => { finishRead = resolve; }));
     window.dispatchEvent(new Event("focus"));
     const backgroundSignal = inspect.mock.calls[1][0].signal;
-    expect(button(element, "Connect").disabled).toBe(false);
-    button(element, "Connect").click();
+    expect(button(element, "Sign in").disabled).toBe(false);
+    button(element, "Sign in").click();
     await vi.waitFor(() => expect(prepare).toHaveBeenCalledTimes(1));
     expect(backgroundSignal.aborted).toBe(true);
     finishRead({ ...status(), lifecycleState: "disconnected" });
@@ -529,7 +535,7 @@ describe("OAuth sign-in status", () => {
       ? "The sign-in refresh result could not be confirmed" : "could not confirm the local sign-in");
     expect(() => button(element, "Sign in again")).toThrow();
     expect(() => button(element, "Disconnect")).toThrow();
-    expect(() => button(element, "Refresh sign-in status")).toThrow();
+    expect(button(element, "Refresh sign-in status").dataset.variant).toBe("quiet");
     button(element, "Check sign-in result").click();
     await vi.waitFor(() => expect(button(element, "Sign in again").disabled).toBe(false));
     expect(element.textContent).toContain(recoveredMessage);
@@ -637,7 +643,7 @@ describe("OAuth sign-in status", () => {
     await vi.waitFor(() => expect(inspectSetup).toHaveBeenCalledTimes(2));
     const signal = inspectSetup.mock.calls[1][0].signal;
     setConnection(OTHER);
-    await vi.waitFor(() => expect(button(element, "Connect").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(element, "Sign in").disabled).toBe(false));
     expect(signal.aborted).toBe(true);
     finishRead(view("review"));
     await Promise.resolve();
@@ -647,13 +653,17 @@ describe("OAuth sign-in status", () => {
     expect(recover).toHaveBeenCalledTimes(1); expect(prepare).not.toHaveBeenCalled();
   });
 
-  test("expired sign-in offers the next action outside advanced options", async () => {
+  test.each([
+    { expiresAtEpochMs: 1, label: "Sign-in expired" },
+    { expiresAtEpochMs: null, label: "Sign-in expiry unavailable" },
+  ])("$label offers a new sign-in outside account settings", async ({ expiresAtEpochMs, label }) => {
     const element = host();
     dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION} sourceId="fixture-source" sourceRevision={1}
-      operations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue({ ...status(), lifecycleState: "ready", expiresAtEpochMs: Date.now() - 1 }),
+      operations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue({ ...status(), lifecycleState: "ready", expiresAtEpochMs }),
         prepareOAuthSetup: vi.fn() }} refreshRevision={0} nowEpochMs={Date.now()} />, element));
     await vi.waitFor(() => expect(button(element, "Sign in again").disabled).toBe(false));
-    expect(element.textContent).toContain("Sign-in expired");
+    expect(element.querySelector('[role="status"]')?.textContent).toBe(label);
+    expect(element.querySelector('[role="status"]')?.getAttribute("data-tone")).toBe("warning");
   });
 
   test.each([{ scopes: [] }, { scopes: ["account:read", "user:read"] }])("shows readable service permissions $scopes while retaining the exact signed review", ({ scopes }) => {
@@ -726,7 +736,6 @@ describe("OAuth sign-in status", () => {
     await vi.waitFor(() => expect(button(element, "Read sign-in settings").disabled).toBe(false));
     expect(decide).not.toHaveBeenCalled();
     if (mode === "customize") {
-      openConnectionDisclosure(element, "Sign-in options");
       const customize = Array.from(element.querySelectorAll<HTMLLabelElement>("label"))
         .find(label => label.textContent?.includes("Customize the client"));
       customize!.closest(".br-checkbox")!.querySelector<HTMLInputElement>("input")!.click();
@@ -768,8 +777,8 @@ describe("OAuth sign-in status", () => {
     dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION} sourceId="fixture.source" sourceRevision={1}
       operations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue(status()), inspectOAuthSetup: vi.fn().mockResolvedValue(view("idle")), prepareOAuthSetup: prepare, selectOAuthSetup: select }}
       refreshRevision={0} nowEpochMs={Date.now()} />, element));
-    await vi.waitFor(() => expect(button(element, "Connect").disabled).toBe(false));
-    button(element, "Connect").click();
+    await vi.waitFor(() => expect(button(element, "Sign in").disabled).toBe(false));
+    button(element, "Sign in").click();
     await vi.waitFor(() => expect(element.textContent).toContain("Sign-in cannot start yet"));
     expect(element.querySelector('button[aria-label="OAuth client registration"]')).toBeNull();
     expect(prepare).toHaveBeenCalledTimes(1); expect(select).not.toHaveBeenCalled();
@@ -799,8 +808,8 @@ describe("OAuth sign-in status", () => {
     dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION}
       sourceId="fixture.plugin.source" sourceRevision={null} operations={operations}
       refreshRevision={0} nowEpochMs={Date.now()} />, element));
-    await vi.waitFor(() => expect(button(element, "Connect").disabled).toBe(false));
-    button(element, "Connect").click();
+    await vi.waitFor(() => expect(button(element, "Sign in").disabled).toBe(false));
+    button(element, "Sign in").click();
     await vi.waitFor(() => expect(button(element, "Use this client").disabled).toBe(false));
     expect(prepare.mock.calls[0][0].expectedSourceRevision).toBeNull();
     expect(select).not.toHaveBeenCalled();
@@ -829,9 +838,9 @@ describe("OAuth sign-in status", () => {
     };
     dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION} sourceId="fixture-source" sourceRevision={1}
       operations={operations} refreshRevision={0} nowEpochMs={Date.now()} />, element));
-    await vi.waitFor(() => expect(button(element, "Connect").disabled).toBe(false));
+    await vi.waitFor(() => expect(button(element, "Sign in").disabled).toBe(false));
     expect(prepare).not.toHaveBeenCalled();
-    button(element, "Connect").click();
+    button(element, "Sign in").click();
     await vi.waitFor(() => expect(button(element, "Review connection").disabled).toBe(false));
     expect(select).not.toHaveBeenCalled(); expect(decide).not.toHaveBeenCalled();
     button(element, "Review connection").click();
@@ -858,19 +867,44 @@ describe("OAuth sign-in status", () => {
     const current = { ...status(), authorizationId: id, lifecycleState: "ready" as const,
       authorizationRevision: 8, leaseGeneration: 4, generation: 1, credentialRevision: 1,
       expiresAtEpochMs: Date.now() + 60_000 };
+    const inspect = vi.fn().mockResolvedValue(current);
     const disconnect = vi.fn().mockResolvedValue({ ...current, lifecycleState: "disconnected" });
     const element = host();
     dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION}
-      operations={{ inspectOAuthAuthorization: vi.fn().mockResolvedValue(current), disconnectOAuth: disconnect }}
+      operations={{ inspectOAuthAuthorization: inspect, disconnectOAuth: disconnect }}
       refreshRevision={0} nowEpochMs={Date.now()} />, element));
-    openConnectionDisclosure(element, "Sign-in options");
+    await vi.waitFor(() => expect(button(element, "Manage sign-in").getAttribute("aria-expanded")).toBe("false"));
+    expect(element.querySelector('[role="status"]')?.getAttribute("data-tone")).toBe("success");
+    const trigger = button(element, "Manage sign-in");
+    expect(trigger.closest(".br-accordion__heading")).not.toBeNull();
+    expect(() => button(element, "Disconnect")).toThrow();
+    button(element, "Refresh sign-in status").click();
+    await vi.waitFor(() => expect(inspect).toHaveBeenCalledTimes(2));
+    trigger.click();
     await vi.waitFor(() => expect(button(element, "Disconnect").disabled).toBe(false));
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    const description = button(element, "Disconnect").getAttribute("aria-describedby")!;
+    expect(document.getElementById(description)?.textContent).toContain("Remove credentials from this device");
     expect(disconnect).not.toHaveBeenCalled();
     button(element, "Disconnect").click();
     await vi.waitFor(() => expect(disconnect).toHaveBeenCalledTimes(1));
     expect(disconnect.mock.calls[0][0]).toMatchObject({
       connectionId: CONNECTION, authorizationId: id, expectedAuthorizationRevision: 8, expectedLeaseGeneration: 4,
     });
+  });
+
+  test("pending local cleanup shows its recovery action without opening account settings", async () => {
+    const current = { ...status(), authorizationId: "fixture-authorization", lifecycleState: "ready" as const,
+      disconnectPending: true, expiresAtEpochMs: Date.now() + 60_000 };
+    const disconnect = vi.fn();
+    const element = host();
+    dispose.push(render(() => <OAuthConnectionSetup connectionId={CONNECTION}
+      operations={{ inspectOAuthAuthorization: async () => current, disconnectOAuth: disconnect }}
+      refreshRevision={0} nowEpochMs={Date.now()} />, element));
+    await vi.waitFor(() => expect(button(element, "Finish disconnecting").disabled).toBe(false));
+    expect(element.querySelector('[role="status"]')?.getAttribute("data-tone")).toBe("warning");
+    expect(() => button(element, "Manage sign-in")).toThrow();
+    expect(disconnect).not.toHaveBeenCalled();
   });
   test("reconstructs a pending sign-in from a status read without starting another action", async () => {
     const inspect = vi.fn().mockResolvedValue({ ...status(), lifecycleState: "authorizing",
@@ -950,7 +984,6 @@ describe("OAuth sign-in status", () => {
     await vi.advanceTimersByTimeAsync(10000);
     expect(inspect).toHaveBeenCalledTimes(1);
     expect(element.textContent).toContain("Sign-in needs recovery");
-    openConnectionDisclosure(element, "Sign-in options");
     button(element, "Refresh sign-in status").click();
     await Promise.resolve();
     expect(inspect).toHaveBeenCalledTimes(2);

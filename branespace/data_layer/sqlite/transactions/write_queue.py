@@ -192,7 +192,8 @@ def _timeout_evidence(entry: _Entry, budget: _WriterAdmission, now: float):
 
 @contextmanager
 def queued_writer(connection: sqlite3.Connection, *, defer_unstarted=False) -> Iterator[_WriterAdmission | None]:
-    with _queued_writer(_file_admission(connection, defer_unstarted=defer_unstarted)) as admission:
+    with _queued_writer(_file_admission(connection, defer_unstarted=defer_unstarted),
+                        defer_unstarted=defer_unstarted) as admission:
         yield admission
 
 
@@ -201,11 +202,11 @@ def _queued_fixed_writer(connection, *, filename, timeout_ms, set_timeout, defer
     return _queued_writer((str(filename), _WriterAdmission(
         connection, 0 if defer_unstarted else timeout_ms, monotonic(), set_timeout=set_timeout,
         restore_timeout_ms=timeout_ms,
-    )))
+    )), defer_unstarted=defer_unstarted)
 
 
 @contextmanager
-def _queued_writer(admission):
+def _queued_writer(admission, *, defer_unstarted=False):
     if admission is None:
         yield None
         return
@@ -229,8 +230,9 @@ def _queued_writer(admission):
                 now = monotonic()
                 remaining = budget.deadline - now
                 if remaining <= 0:
-                    with suppress(BaseException):
-                        timeout_evidence = _timeout_evidence(entry, budget, now)
+                    if not defer_unstarted:
+                        with suppress(BaseException):
+                            timeout_evidence = _timeout_evidence(entry, budget, now)
                     raise SQLiteWriterAdmissionTimeout("SQLite writer admission timed out.")
                 registry.condition.wait(remaining)
             ticket.admitted_at = monotonic()

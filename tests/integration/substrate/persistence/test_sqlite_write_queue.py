@@ -228,6 +228,21 @@ class SQLiteWriteQueueTests(unittest.TestCase):
                     second.execute("CREATE TABLE second_only (value TEXT)")
                 self._assert_idle()
 
+    def test_deferred_busy_writer_leaves_the_queue_without_a_timeout_warning(self):
+        def try_contender():
+            with closing(self._connect()) as contender:
+                with (self.assertRaises(write_queue.SQLiteWriterAdmissionTimeout),
+                      SQLiteUnitOfWork(contender).transaction(defer_unstarted=True)):
+                    self.fail("A deferred write started while another writer held the queue")
+                self.assertFalse(contender.in_transaction)
+
+        with (closing(self._connect()) as holder, SQLiteUnitOfWork(holder).transaction(),
+              self.assertNoLogs(write_queue._LOGGER, level="WARNING"),
+              patch.object(write_queue, "_timeout_evidence", wraps=write_queue._timeout_evidence) as capture):
+            self._finished(self._worker(try_contender))
+            capture.assert_not_called()
+            self._wait_for_tickets(1)
+
     def test_zero_timeout_admits_idle_writer_and_rejects_queued_writer(self):
         def try_contender():
             with (

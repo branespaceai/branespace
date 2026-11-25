@@ -72,7 +72,15 @@ class AppUpdateSetupEndpoint:
         ):
             raise UpdateSetupUnavailable
 
-    def review_permissions(self, *, authority_scope, shell_origin, presenter_session_id, **context):
+    def review_permissions(
+        self,
+        *,
+        authority_scope,
+        shell_origin,
+        presenter_session_id,
+        include_routing_updates=False,
+        **context,
+    ):
         try:
             return self._permissions.review(
                 surface=dict(
@@ -81,6 +89,7 @@ class AppUpdateSetupEndpoint:
                     presenter_session_id=presenter_session_id,
                 ),
                 context=context,
+                include_routing_updates=include_routing_updates,
             )
         except UpdatePermissionConflict:
             raise UpdateSetupPermissionConflict from None

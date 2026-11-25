@@ -772,6 +772,7 @@ function validateMemorySelection(source: Record<string, unknown>): {
 }
 
 function parseCompositionPreset(value: unknown): ModelOnlyCompositionPreset {
+  const candidate = requireRecord(value, "Composition preset");
   const record = requireExactRecord(value, [
     "family",
     "execution_profile",
@@ -791,6 +792,7 @@ function parseCompositionPreset(value: unknown): ModelOnlyCompositionPreset {
     "deleted_at",
     "availability",
     "availability_reason",
+    ...("supports_image_input" in candidate ? ["supports_image_input"] : []),
   ]);
   if (
     record.family !== "agent.run.composition_preset.model_only.v1" ||
@@ -844,6 +846,7 @@ function parseCompositionPreset(value: unknown): ModelOnlyCompositionPreset {
       "Model provider plugin identity",
     ),
     modelId: requireString(record.model_id, 1, 255, "Model identity"),
+    supportsImageInput: record.supports_image_input === undefined ? undefined : requireBoolean(record.supports_image_input, "Image input support"),
     compactionProviderId: requireNullableIdentity(record.compaction_provider_id, "Compaction provider"),
     compactionProviderPluginId: requireNullableIdentity(record.compaction_provider_plugin_id, "Compaction plugin"),
     revision: requirePattern(

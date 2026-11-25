@@ -1,20 +1,32 @@
 """A routed submission observes another command's actual catalog settlement."""
 
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from threading import Event
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.services.agents.routing import catalog_readiness
 from branespace.app.services.agents.routing.catalog_readiness import (
     RoutingCatalogPreflightFailed,
     refresh_routed_catalogs,
 )
+from branespace.app.services.governance.connections.catalog.outcomes import (
+    RemoteCatalogDiscoveryBusy,
+)
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_remote_preparation as remote_fixture,
 )
 from tests.support.extensions.mcp_gateway import fault_server, reply, tool
+
+
+def slow_refresh_clock(wait_started):
+    clock = Mock(wraps=time)
+    clock.monotonic_ns.side_effect = lambda: time.monotonic_ns() + (
+        14_000_000_000 if wait_started.is_set() else 0
+    )
+    return clock
 
 
 class RoutedCatalogOverlapTests(unittest.TestCase):
@@ -78,7 +90,8 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
         with (counter.capture(),
               patch("socket.getaddrinfo", side_effect=AssertionError("Warm readiness made DNS"))):
             refresh_routed_catalogs(remote.catalog, profile=remote.harness.preset,
-                attempt_id="ready-stage", require_current=independent_read, read_stage=read_stage)
+                attempt_id="ready-stage", deadline_ns=time.monotonic_ns() + 30_000_000_000,
+                require_current=independent_read, read_stage=read_stage)
         self.assertEqual(counter.snapshot()["visits"], 1)
         self.assertEqual(len(stages), 1)
         disable_connection(home=remote.harness.home,
@@ -87,7 +100,8 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
         with (patch("socket.getaddrinfo", side_effect=AssertionError("Changed binding made DNS")),
               self.assertRaises(RoutingCatalogPreflightFailed)):
             refresh_routed_catalogs(remote.catalog, profile=remote.harness.preset,
-                attempt_id="changed-stage", require_current=independent_read, read_stage=read_stage)
+                attempt_id="changed-stage", deadline_ns=time.monotonic_ns() + 30_000_000_000,
+                require_current=independent_read, read_stage=read_stage)
         self.assertEqual(len(stages), 2)
 
     def test_ready_catalog_cannot_escape_failed_stage_cleanup(self):
@@ -105,11 +119,15 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
         with (patch("socket.getaddrinfo", side_effect=AssertionError("Failed cleanup made DNS")),
               self.assertRaises(RoutingCatalogPreflightFailed) as caught):
             refresh_routed_catalogs(remote.catalog, profile=remote.harness.preset,
-                attempt_id="failed-cleanup", require_current=lambda: None, read_stage=read_stage)
+                attempt_id="failed-cleanup", deadline_ns=time.monotonic_ns() + 30_000_000_000,
+                require_current=lambda: None, read_stage=read_stage)
         self.assertEqual(caught.exception.reason_code, "routing_catalog_unavailable")
 
     def test_refresh_preparation_is_joined_before_a_catalog_operation_exists(self):
         self.exercise_preparation_overlap()
+
+    def test_staged_route_can_join_a_fourteen_second_refresh_before_reservation(self):
+        self.exercise_preparation_overlap(staged=True)
 
     def test_refresh_preparation_join_rechecks_changed_saved_tools(self):
         self.exercise_preparation_overlap(changed=True)
@@ -117,7 +135,7 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
     def test_refresh_preparation_join_preserves_original_cancellation(self):
         self.exercise_preparation_overlap(cancel=True)
 
-    def exercise_preparation_overlap(self, *, changed=False, cancel=False):
+    def exercise_preparation_overlap(self, *, changed=False, cancel=False, staged=False):
         remote = remote_fixture.RemoteFunctionToolPreparationTests()
         remote.setUp(remote_only=True)
         self.addCleanup(remote.doCleanups)
@@ -125,8 +143,9 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
         profile = remote.harness.preset
         selected = profile.document.function_tool_bindings.bindings
         (initial,) = catalog_readiness.selected_binding_observations(remote.catalog, selected)
-        discover = remote.catalog.discover_command
         cancelled = Event()
+        stage_entered = Event()
+        wait = RemoteCatalogDiscoveryBusy.wait_for_owner
 
         def prepare_credentials(*_):
             preparing.set()
@@ -134,12 +153,11 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
                 raise AssertionError("The test did not release credential preparation.")
             return False
 
-        def discover_command(**arguments):
-            try:
-                return discover(**arguments)
-            except Exception:
+        def wait_for_owner(owner, timeout):
+            if not busy_seen.is_set():
                 busy_seen.set()
-                raise
+                return False
+            return wait(owner, timeout)
 
         def fresh(observations):
             return all(item.readiness_revision != initial.readiness_revision for item in observations)
@@ -148,10 +166,19 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
             if cancelled.is_set():
                 raise RoutingCatalogPreflightFailed("cancelled")
 
+        @contextmanager
+        def read_stage():
+            stage_entered.set()
+            current()
+            with (remote.catalog._provider.phase_session(readonly=True) as owner,
+                  owner.admitted_read() as (session, _)):
+                yield session
+
         with (
             patch("branespace.app.services.governance.connections.catalog.discovery."
                   "prepare_catalog_credentials", side_effect=prepare_credentials),
-            patch.object(remote.catalog, "discover_command", side_effect=discover_command),
+            patch.object(RemoteCatalogDiscoveryBusy, "wait_for_owner", wait_for_owner),
+            patch.object(catalog_readiness, "time", slow_refresh_clock(busy_seen)),
             patch.object(catalog_readiness, "_fresh", side_effect=fresh),
             fault_server(remote.http, lambda body, _: reply(
                 body, {"tools": [tool(name) for name in (
@@ -166,9 +193,12 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
                 readiness = pool.submit(
                     refresh_routed_catalogs, remote.catalog, profile=profile,
                     attempt_id="overlapping-credential-preparation", require_current=current,
+                    deadline_ns=time.monotonic_ns() + 30_000_000_000,
+                    read_stage=read_stage if staged else None,
                 )
                 self.assertTrue(busy_seen.wait(5))
                 self.assertFalse(readiness.done())
+                self.assertEqual(stage_entered.is_set(), staged)
                 if cancel:
                     cancelled.set()
                     with self.assertRaises(RoutingCatalogPreflightFailed) as caught:
@@ -218,6 +248,7 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
         with (
             fault_server(remote.http, respond) as requests,
             patch.object(remote.catalog, "inspect_latest", side_effect=inspect_latest),
+            patch.object(catalog_readiness, "time", slow_refresh_clock(pending_seen)),
             ThreadPoolExecutor(max_workers=2) as pool,
         ):
             refresh = pool.submit(remote.catalog.discover, **remote.command)
@@ -228,6 +259,7 @@ class RoutedCatalogOverlapTests(unittest.TestCase):
                     remote.catalog,
                     profile=profile,
                     attempt_id="overlapping-submission",
+                    deadline_ns=time.monotonic_ns() + 30_000_000_000,
                     require_current=lambda: None,
                 )
                 self.assertTrue(pending_seen.wait(5))

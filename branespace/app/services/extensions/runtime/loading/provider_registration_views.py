@@ -261,13 +261,17 @@ def _validate_sync_function(
 
 def rematerialize_provider_handler_reference(
     handler: ProviderHandlerReference,
+    *,
+    provider: ActiveCapabilityProviderDescriptor | None = None,
 ) -> ProviderHandlerReference:
+    identity = handler if provider is None else provider
     return ProviderHandlerReference(
-        provider_id=object.__getattribute__(handler, "provider_id"),
-        provider_plugin_id=object.__getattribute__(handler, "provider_plugin_id"),
-        capability_name=object.__getattribute__(handler, "capability_name"),
+        provider_id=object.__getattribute__(identity, "provider_id"),
+        provider_plugin_id=object.__getattribute__(identity, "provider_plugin_id"),
+        capability_name=object.__getattribute__(identity, "capability_name"),
         handler=object.__getattribute__(handler, "handler"),
         model_request_preparer=object.__getattribute__(handler, "model_request_preparer"),
+        static_model_context=object.__getattribute__(handler, "static_model_context"),
     )
 
 

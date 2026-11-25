@@ -101,6 +101,8 @@ from branespace.kernel.domain.governance.computer_delegation_policy import MAX_E
 from branespace.kernel.domain.tools.agent.values.json_values import bounded_json_value
 from branespace.kernel.domain.tools.agent.values.primitives import require_correlation_id
 
+from .function_tool_wait import submission_receipt
+
 _UNAVAILABLE = "function_tool_web_turn_unavailable"
 _MAX_WAIT_MS = 30_000
 _MAX_WAITERS = 16
@@ -232,7 +234,7 @@ class FunctionToolWebTurn:
         self._observation_links = []
         self._thread = None
         self._waiters = 0
-        self._submitted = Future()
+        self._submitted, self._submission_shutdown = Future(), Future()
         self._pending = None
         self._deciding = False
         self._decisions = {}
@@ -303,11 +305,12 @@ class FunctionToolWebTurn:
 
         self._wake.observe_retirement(self._presenters, presenter_session_id)
 
-    def submit(self, **surface):
-        """Start at most once; an acknowledgement timeout never authorizes replay."""
+    def submit(self, *, _caller_shutdown=None, **surface):
+        """Start at most once and return this owner's acceptance receipt."""
         self._require_surface(preliminary=True, **surface)
         with self._condition:
-            if self._stop.is_set() or self._waiters >= _MAX_WAITERS:
+            if (self._stop.is_set() or self._waiters >= _MAX_WAITERS
+                    or _caller_shutdown is not None and _caller_shutdown.done()):
                 raise FunctionToolWebTurnUnavailable()
             self._waiters += 1
             if self._thread is None:
@@ -322,7 +325,7 @@ class FunctionToolWebTurn:
                     self._stop.set()
                     raise FunctionToolWebTurnUnavailable() from None
         try:
-            return self._submitted.result(timeout=_MAX_WAIT_MS / 1000)
+            return submission_receipt(self, _caller_shutdown, _MAX_WAIT_MS / 1000, surface)
         except TimeoutError:
             raise FunctionToolWebTurnOutcomeUnknown() from None
         finally:
@@ -475,24 +478,21 @@ class FunctionToolWebTurn:
         from .function_tool_preparation import preparation_input_cancellation
 
         parent_key, self._routing_parent_key = self._routing_parent_key, None
-        runtime = self._mounted.loading_result
-        provider = runtime_storage_provider(self._home, runtime)
-        publication = runtime._publication_metadata
-        service = AgentSessionService(
-            app_home=self._home,
-            plugin_source_roots=self._roots,
-            storage_provider=provider,
-            # Keep the mounted history admission when composing the worker's
-            # service. Dropping it forces every nested repository to reopen the
-            # same history graph instead of sharing the admitted writer.
-            execution_storage=PersonalExecutionStorage(provider,
-                expected_history=None if publication is None else publication.history),
-        )
-        generation = str(uuid4())
         acceptance_started = False
         started_execution = False
-        stage = "roles"
+        stage = "initialization"
         try:
+            runtime = self._mounted.loading_result
+            provider = runtime_storage_provider(self._home, runtime)
+            publication = runtime._publication_metadata
+            # Keep nested repositories on the mounted history's admitted writer.
+            service = AgentSessionService(
+                app_home=self._home, plugin_source_roots=self._roots, storage_provider=provider,
+                execution_storage=PersonalExecutionStorage(provider,
+                    expected_history=None if publication is None else publication.history),
+            )
+            generation = str(uuid4())
+            stage = "roles"
             with prepare_function_tool_web_roles(
                 home=self._home,
                 plugin_source_roots=self._roots,
@@ -956,6 +956,8 @@ class FunctionToolWebTurn:
     def begin_shutdown(self):
         self._stop.set()
         with self._condition:
+            if not self._submission_shutdown.done():
+                self._submission_shutdown.set_result(None)
             custody, presenter, computer = self._custody, self._presenter, self._computer_presenter
             if self._thread is None:
                 self._blocks = None

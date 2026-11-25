@@ -88,6 +88,7 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
         with _patched_host_facts() as host_facts:
             (record,) = _inspect(catalog)
             before_host_calls = host_facts.call_count
+            before_prepare = calls
             with self.assertRaises(MountedComputerResourcesUnavailable):
                 catalog.prepare_resource(
                     resource_reference=record.descriptor.resource_reference,
@@ -98,7 +99,8 @@ class MountedComputerResourceCatalogTests(unittest.TestCase):
                     durable_quarantined_physical_resource_lock_ids=(),
                 )
 
-        self.assertEqual(calls, 2)
+        self.assertGreater(before_prepare, 0)
+        self.assertEqual(calls, before_prepare + 1)
         self.assertEqual(host_facts.call_count, before_host_calls + 2)
 
     def test_challenge_prepare_derives_current_identity_without_provider_invocation(

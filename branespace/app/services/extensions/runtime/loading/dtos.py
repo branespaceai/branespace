@@ -4,7 +4,7 @@ import inspect
 import keyword
 import re
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -15,6 +15,7 @@ from branespace.kernel.domain.agents.memory_aware.memory_aware_requirements impo
 from branespace.kernel.domain.agents.runs.agent_run_contracts import (
     AgentRunModelRequirementDescriptor,
 )
+from branespace.kernel.domain.model_context.budgets import ModelContextFacts
 from branespace.kernel.domain.models.model_inference_composites import (
     ModelInferenceDownstreamProviderRequirementDescriptor,
 )
@@ -93,6 +94,7 @@ class ProviderHandlerReference:
     handler: ProviderHandler
     accepts_context: bool = False
     model_request_preparer: Callable[[Any, Any], Any] | None = field(default=None, repr=False)
+    static_model_context: tuple[ModelContextFacts, str] | None = field(default=None, kw_only=True)
     _runtime_artifact_snapshot: object | None = field(
         default=None,
         repr=False,
@@ -121,6 +123,16 @@ class ProviderHandlerReference:
             if self.capability_name != "model.infer":
                 raise TypeError("model request preparation requires model.infer")
             validate_model_provider_options_resolver(self.model_request_preparer)
+        if self.static_model_context is not None:
+            metadata = self.static_model_context
+            if (self.model_request_preparer is None or type(metadata) is not tuple or len(metadata) != 2
+                    or type(metadata[0]) is not ModelContextFacts):
+                raise TypeError("Static model context requires an inference preparer and model facts.")
+            facts = replace(metadata[0])
+            if facts.requires_runtime_allocation or facts.runtime_context_tokens is not None:
+                raise ValueError("Runtime allocation must be discovered for the selected model.")
+            method = require_non_empty("accounting_method", metadata[1])
+            object.__setattr__(self, "static_model_context", (facts, method))
 
         object.__setattr__(
             self,

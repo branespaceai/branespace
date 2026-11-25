@@ -21,14 +21,19 @@ from branespace.app.services.agents.sequential_presets.function_tool_authority i
 )
 from branespace.app.services.agents.sessions.context.function_tool_context import (
     FunctionToolTurnContextOutcomeUnknown,
+    FunctionToolTurnContextPermissionRequired,
     FunctionToolTurnContextUnavailable,
     prepare_function_tool_cli_turn,
+    require_function_tool_context_authority,
 )
 from branespace.app.services.agents.sessions.context.selection import read_context_selection
 from branespace.app.services.agents.sessions.context.turn_context import conversation_context
 from branespace.app.services.agents.sessions.lifecycle.commands import AgentSessionService
 from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
     execute_function_tool_cli_turn,
+)
+from branespace.app.services.agents.sessions.runtime.function_tool_run_binding import (
+    claimed_consent_facts,
 )
 from branespace.data_layer.sqlite.agents.delegations.function_tool_turns import (
     function_tool_turn_context_events,
@@ -53,6 +58,7 @@ from tests.integration.agents.function_tool_preparation.initial_consent import (
 from tests.integration.agents.function_tool_preparation.profiles import (
     test_preparation as profile_fixture,
 )
+from tests.support.substrate.home import sqlite_storage_provider
 
 
 def selection(home, event):
@@ -181,6 +187,40 @@ class FunctionToolTurnContextTests(unittest.TestCase):
         with self.assertRaises(FunctionToolTurnContextUnavailable):
             self.build()
         self.assertEqual(self.f.owner.harness.events.list_events(), after)
+        self.assertEqual(self.f.owner.harness.requests(), [])
+
+    def test_prefetched_grant_keys_cannot_authorize_a_revoked_context(self):
+        prepared = self.build()
+        selected = next(
+            item for item in self.f.owner.grants.inspect().requirements
+            if item.role == "conversation_context"
+        )
+        facts = prepared.execution_facts
+        foreign = facts._replace(caller_plugin_id="ai.fixture.different")
+        self.f.owner.kernel_revoke(selected)
+        provider = sqlite_storage_provider(
+            prepared.profile.home, expected_history=prepared.computer._storage_history,
+        )
+        for hint in (facts, foreign):
+            with (
+                self.subTest(caller=hint.caller_plugin_id),
+                provider.phase_session(readonly=True) as owner,
+                owner.admitted_read() as (storage, _),
+            ):
+                with patch(
+                    "branespace.app.services.agents.sessions.context.function_tool_context.context_grant_selectors",
+                    side_effect=AssertionError("Prefetch rebuilt the disclosure scope"),
+                ):
+                    current = claimed_consent_facts(
+                        storage, self.f.turn.turn_id, self.f.turn, prepared.profile,
+                        prepared.binding, prepared.memory, execution_facts=hint,
+                    )
+                self.assertEqual(current.private_turns, (self.f.turn,))
+                with self.assertRaises(FunctionToolTurnContextPermissionRequired):
+                    require_function_tool_context_authority(
+                        None, storage=storage, profile=prepared.profile, binding=prepared.binding,
+                        memory=prepared.memory,
+                    )
         self.assertEqual(self.f.owner.harness.requests(), [])
 
     def test_missing_either_exact_egress_grant_refuses_before_content_materialization(self):

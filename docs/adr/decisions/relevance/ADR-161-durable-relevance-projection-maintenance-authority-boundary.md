@@ -13,6 +13,7 @@ fresh admission. A lost signal is repaired by reconciliation or restart; no inte
 
 | Amendment | Scope |
 | --- | --- |
+| Owner-approved 2026-11-25 with ADR-175 | Oracle conversation embeddings use one native table per semantic space and transactional membership for publication. |
 | Owner-approved 2026-11-16 with ADR-167 | Replaces operator-only unfinished-index retirement with one bounded automatic local recovery; avoids permanent user repair for interrupted derived work without replaying uncertain effects. |
 | Clarified 2026-11-08 | Prospective live no-entry custody; provider-owned terminal proof and uncertainty fences. |
 | In-place amended on 2026-11-07 with owner approval | Immutable-message eligibility before new embedding dispatch closes the archive-during-preparation gap. |
@@ -160,13 +161,15 @@ privacy, ranking descriptor, and authority still match. Provider-private data ca
 relabel the active host generation. Queries accept only the exact Core-promoted generation and
 ranking facts and revalidate every returned identity against current source truth.
 
-The selected adapter may retain at most two serving slots for one exact source/provider, corpus, facet set,
+Oracle conversation search shares one native table and index per configured semantic space. Within an admitted snapshot, transactional membership and the published checkpoint select visible vectors under the current source and generation checks.
+Physical migration preserves the exact artifact bytes. Unpublished and retired generations grant no query authority.
+Adapters using physical serving slots may retain at most two for one exact source/provider, corpus, facet set,
 vector/index semantics, privacy and tenant scope. Each serving revision binds an exact logical generation;
 immutable artifact membership and unfinished-operation custody remain independent of slot reuse. Preparing a
 successor cannot change the promoted view. Historical membership or retained generation facts do not authorize
 a new query against a superseded index.
 
-Every query callback acquires selected-database shared custody before its coherent snapshot, verifies the
+Each query callback using a reusable slot acquires selected-database shared custody before its coherent snapshot, verifies the
 exact promoted generation and serving revision, and retains custody through native cleanup. Reuse requires
 exclusive custody across all processes using that object set. Existing readers may finish coherently, while
 fresh release checks still reject changed promotion or authority. A timeout is not proof that native work

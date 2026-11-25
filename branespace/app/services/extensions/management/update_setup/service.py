@@ -176,9 +176,9 @@ class UpdateSetupInspection:
             if not selected(deps) and not stale_destination and not unknown_destination:
                 continue
             selected_routers.append((record, deps))
-            # Routing grants do not establish the destination's model, history or tool access.
-            # Only inspect exact saved destinations; a newer revision still needs router review.
-            router_destinations.update(destinations)
+            # The router may explicitly adopt a new revision. Show that same saved
+            # profile's independent access alongside the router, even in a filtered update.
+            router_destinations.update((family, identity) for family, identity, _ in destinations)
 
         results = [
             value for value in settings_items.values() if selected(value.dependency_plugin_ids)
@@ -199,7 +199,7 @@ class UpdateSetupInspection:
             if (
                 not selected(deps)
                 and not unknown_affected
-                and (*identity, record.revision) not in router_destinations
+                and identity not in router_destinations
             ):
                 continue
             stale_rows = tuple(

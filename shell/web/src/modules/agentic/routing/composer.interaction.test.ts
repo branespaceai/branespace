@@ -1,9 +1,9 @@
 import { describe, expect, test, vi } from "vitest";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
-import type { RoutingConversationOperations, RoutingSubmission } from "../../../contracts/routing/routingRuns";
-import type { RoutingProfile, RoutingProfileReview } from "../../../contracts/routing/routingProfiles";
+import type { RoutingSubmission } from "../../../contracts/routing/routingRuns";
+import { profile, review, receipt, routing } from "../interactionFixtures/routing.test.fixture";
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
-import { queryButton, selectComposerProfile, waitFor, deferred, mockObjectUrls } from "../interactionFixtures/browser.test.fixture";
+import { queryArtifactContextButton, queryButton, selectComposerProfile, waitFor, deferred, mockObjectUrls } from "../interactionFixtures/browser.test.fixture";
 import { completedArtifactImport, completedSessionTurn, completedSubmission, emptySession, functionToolSessionTurn, sessionWithTurn, SESSION_ID } from "../interactionFixtures/sessions.test.fixture";
 import { functionToolOperations, toolReview } from "../../../../test-support/functionToolConversation";
 import { routingSelectionValue } from "./profiles";
@@ -11,37 +11,6 @@ import { COMPOSER_PROFILE_STORAGE_KEY } from "../profiles/preference";
 import { runControlsFixture } from "../interactionFixtures/profiles.test.fixture";
 import type { PendingInputOperations, PendingInputSnapshot } from "../../../contracts/agents/pendingInputs";
 
-const profile: RoutingProfile = {
-  family: "profile.routing.preset.v1", profileId: "router-one", revision: "router-revision", status: "active",
-  displayName: "Choose for me", routerProviderId: "router", routerPluginId: "router-plugin",
-  routerManifestDigest: "manifest", routerRuntimeArtifactRevision: "artifact", routerSettingsRevision: null,
-  candidates: [{ alias: "general", family: "agent.run.composition_preset.model_only.v1", presetId: "basic", presetRevision: "revision", description: "General tasks" }],
-  fallbackAlias: null, createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-01T00:00:00Z", deletedAt: null,
-};
-const review: RoutingProfileReview = { profile, reviewId: "review", expiresInSeconds: 60,
-  requirements: [{ role: "routing_disclosure", callerPluginId: "conversations", capabilityName: "profile.route", riskClass: "high",
-    authorityScopeSchemaId: "scope", authorityScopeDigest: "digest", grantStatus: "active", grantRevision: 1, destination: "router", dataEgressClass: "local" }],
-  destinations: [{ ...profile.candidates[0]!, displayName: "General", state: "current", reason: null, permissionReviewPath: "profiles" }],
-};
-function receipt(state: RoutingSubmission["state"]): RoutingSubmission {
-  return { attemptId: "attempt", sessionId: SESSION_ID, routerProfileId: profile.profileId, routerProfileRevision: profile.revision,
-    revision: 1, state, reasonCode: null, selectedTarget: state === "submitted" ? profile.candidates[0]! : null,
-    routerInvocationId: "router-invocation", classifierInvocationId: null,
-    submission: state === "submitted" ? { turn: completedSessionTurn(["Please help"], completedSubmission()), duplicate: false } : null };
-}
-function routing() {
-  return {
-    profiles: {
-      listProfiles: vi.fn(async () => ({ profiles: [profile], limit: 100, returnedCount: 1, nextAfterProfileId: null })),
-      inspectProfile: vi.fn(), createProfile: vi.fn(), replaceProfile: vi.fn(), deleteProfile: vi.fn(), listChoices: vi.fn(),
-      review: vi.fn(async () => review), authorize: vi.fn(),
-    },
-    submit: vi.fn<RoutingConversationOperations["submit"]>(async () => receipt("submitted")),
-    recover: vi.fn<RoutingConversationOperations["recover"]>(async () => null),
-    cancel: vi.fn<RoutingConversationOperations["cancel"]>(async () => receipt("cancelled")),
-    inspectTurn: vi.fn<RoutingConversationOperations["inspectTurn"]>(async () => receipt("submitted")), acknowledgeUnknown: vi.fn(), clear: vi.fn(),
-  } satisfies RoutingConversationOperations;
-}
 function writeGoal(host: HTMLElement) {
   const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
   goal.value = "Please help"; goal.dispatchEvent(new Event("input", { bubbles: true })); return goal;
@@ -284,37 +253,45 @@ describe("routing in the existing Composer", () => {
     expect(host.querySelector(".agentic-profile-trigger")?.textContent).toContain("Choose for me");
   });
 
-  test("sends the carried image with the table request in one action", async () => {
+  test.each([1, 2])("sends a routed table request without a file announcement (file count %i)", async count => {
     const operations = routing();
     const artifact = completedArtifactImport(new File(["fixture image"], "forecast.png", { type: "image/png" })).artifact!;
+    const files = [artifact, { ...artifact, displayName: "weekly-forecast.png", artifactId: `brane_${"b".repeat(32)}`,
+      versionId: `brane_${"c".repeat(32)}`, contentObjectId: "d".repeat(64) }].slice(0, count);
     const completed = completedSessionTurn(["Generate a forecast"], completedSubmission());
-    const turn = { ...completed, outputArtifacts: [{ ...artifact, position: 1, sessionId: SESSION_ID, turnId: completed.turnId }] };
+    const turn = { ...completed, outputArtifacts: files.map((file, i) => ({ ...file, position: i + 1, sessionId: SESSION_ID, turnId: completed.turnId })) };
     const { host } = await renderAgentic({ routing: operations, durableSession: sessionWithTurn(emptySession(), turn) });
     await selectRouter(host);
     const goal = writeGoal(host);
     goal.value = "Put the data points in a table";
     goal.dispatchEvent(new Event("input", { bubbles: true }));
-    const banner = host.querySelector<HTMLElement>(".agentic-routed-context")!;
-    await waitFor(() => !banner.hidden && banner.textContent?.includes("forecast.png"));
+    await waitFor(() => files.every(file => !!queryArtifactContextButton(host, "Don’t use in next prompt", file.displayName)));
+    expect(goal.form!.textContent).not.toMatch(/Your next prompt includes|files included from this conversation|forecast\.png/i);
+    expect(goal.form!.querySelector(".agentic-routed-context")).toBeNull();
     expect(queryButton(host, "Use text only")).toBeUndefined();
     expect(goal.value).toBe("Put the data points in a table");
     expect(operations.submit).not.toHaveBeenCalled();
     queryButton(host, "Send")!.click();
     await waitFor(() => operations.submit.mock.calls.length === 1);
-    expect(operations.submit.mock.calls[0][0]).toMatchObject({ attachments: [{ mediaType: "image/png" }], attachmentEgressConfirmed: true,
+    expect(operations.submit.mock.calls[0][0]).toMatchObject({ attachments: files, attachmentEgressConfirmed: true,
       goalTextBlocks: ["Put the data points in a table"] });
   });
 
   test.each([
-    ["routing_target_files_unsupported", "the selected profile accepts text only"],
-    ["routing_target_file_required", "The selected profile requires a file"],
-  ] as const)("keeps a draft and offers recovery for %s", async (reasonCode, message) => {
+    ["routing_target_files_unsupported", "uploaded", "the selected profile accepts text only"],
+    ["routing_target_files_unsupported", "inherited", "the selected profile accepts text only"],
+    ["routing_target_file_required", "none", "The selected profile requires a file"],
+  ] as const)("keeps a draft and offers recovery for %s (%s)", async (reasonCode, fileSource, message) => {
     const operations = routing();
     operations.submit.mockResolvedValue({ ...receipt("failed"), reasonCode });
     const file = new File(["table"], "forecast.txt", { type: "text/plain" });
-    const { host } = await renderAgentic({ routing: operations, importLocalArtifact: async () => completedArtifactImport(file) });
+    const stored = completedArtifactImport(file);
+    const priorTurn = completedSessionTurn(["Show the forecast."], completedSubmission());
+    const durableSession = fileSource === "inherited"
+      ? sessionWithTurn(emptySession(), { ...priorTurn, attachments: [{ ...stored.artifact!, position: 1 }] }) : emptySession();
+    const { host } = await renderAgentic({ routing: operations, durableSession, importLocalArtifact: async () => stored });
     await selectRouter(host);
-    if (reasonCode === "routing_target_files_unsupported") {
+    if (fileSource === "uploaded") {
       const input = host.querySelector<HTMLInputElement>('input[type="file"]')!;
       Object.defineProperty(input, "files", { configurable: true, value: [file] });
       input.dispatchEvent(new Event("change", { bubbles: true }));
@@ -329,6 +306,7 @@ describe("routing in the existing Composer", () => {
       queryButton(result, "Exclude files from next prompt")!.click();
       expect(host.querySelector(".agentic-attachment-item")).toBeNull();
       expect(queryButton(result, "Exclude files from next prompt")).toBeUndefined();
+      if (fileSource === "inherited") expect(queryArtifactContextButton(host, "Use in next prompt", file.name)).toBeDefined();
     }
     expect(goal.value).toBe("Please help");
     expect(operations.submit).toHaveBeenCalledOnce();
@@ -442,6 +420,22 @@ describe("routing in the existing Composer", () => {
     await waitFor(() => open.mock.calls.length === 1 && queryButton(host, "Send")?.disabled === false);
     expect(host.querySelector<HTMLElement>(".agentic-provider-message")?.hidden).toBe(true);
     expect(host.querySelector(".agentic-provider-message")?.textContent).toBe("");
+    expect(operations.profiles.authorize).not.toHaveBeenCalled(); expect(operations.submit).not.toHaveBeenCalled();
+  });
+
+  test("points to the destination selection when routing access is allowed but a saved destination changed", async () => {
+    const operations = routing();
+    operations.profiles.review.mockResolvedValue({ ...review, destinations: review.destinations.map(item => ({
+      ...item, state: "unavailable", reason: "routing_destination_revision_changed",
+    })) });
+    const open = vi.fn(async () => "closed" as const);
+    const { host } = await renderAgentic({ routing: operations, onOpenRoutingProfileDetails: open });
+    await selectRouter(host); const goal = writeGoal(host);
+    await waitFor(() => host.textContent?.includes("Update this router’s destination selection before sending."));
+    expect(queryButton(host, "Send")?.disabled).toBe(true);
+    queryButton(host, "Review routing Profile")!.click();
+    await waitFor(() => open.mock.calls.length === 1);
+    expect(goal.value).toBe("Please help");
     expect(operations.profiles.authorize).not.toHaveBeenCalled(); expect(operations.submit).not.toHaveBeenCalled();
   });
 

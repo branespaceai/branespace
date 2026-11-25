@@ -586,7 +586,7 @@ class ArtifactApprovalTests(unittest.TestCase):
                         run_id=self.run_id,
                         worker_generation=self.worker,
                         approval_revision=revision,
-                        wait_ms=2000,
+                        wait_ms=0 if stage == "disclose" else 2000,
                         presenter_proof=to_json_compatible(command["proof"].payload),
                     )
                     signed_headers = headers | {"Idempotency-Key": command["idempotency_key"]}
@@ -603,8 +603,20 @@ class ArtifactApprovalTests(unittest.TestCase):
                     response = client.post(path, headers=signed_headers, json=body)
                     self.assertEqual(response.status_code, 200, response.text)
                     receipt = response.json()
-                    self.assertEqual(receipt["state"], "approved")
-                    repeated = client.post(path, headers=signed_headers, json=body)
+                    if stage == "disclose":
+                        self.assertIn(receipt["state"], {"pending", "approved"})
+                        observed = client.get(
+                            f"/api/v1/agent-runs/{self.job_id}/computer-artifact-approval",
+                            headers=headers, params={"tool_presenter_session_id": self.session.presenter_session_id,
+                                                     "after_revision": revision, "wait_ms": 2000},
+                        )
+                        self.assertEqual(observed.status_code, 200, observed.text)
+                        status = observed.json()
+                        self.assertEqual((status["state"], status["approval_id"]), ("approved", snapshot.approval_id))
+                        receipt = receipt | {"state": status["state"], "approval_revision": status["approval_revision"]}
+                    else:
+                        self.assertEqual(receipt["state"], "approved")
+                    repeated = client.post(path, headers=signed_headers, json=body | {"wait_ms": 2000})
                     self.assertEqual(repeated.status_code, 200, repeated.text)
                     self.assertEqual(repeated.json(), receipt)
                     revision = receipt["approval_revision"]

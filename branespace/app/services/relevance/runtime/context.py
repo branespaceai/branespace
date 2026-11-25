@@ -49,7 +49,6 @@ class _RelevanceQueryCompletionEvidence:
         self._owner_thread_id = get_ident()
         self._opened = False
         self._closed = False
-        self._returned = False
         self._pending = 0
         self._failed = False
 
@@ -67,12 +66,11 @@ class _RelevanceQueryCompletionEvidence:
             self._pending -= 1
 
     @property
-    def _proven(self) -> bool:
+    def _local_work_settled(self) -> bool:
         return (
             get_ident() == self._owner_thread_id
             and self._opened
             and self._closed
-            and self._returned
             and self._pending == 0
             and not self._failed
         )

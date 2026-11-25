@@ -165,6 +165,12 @@ class AppRelevanceFederationEndpoint:
             if lane.state is RelevanceCoordinationLaneState.RESPONSE_ACCEPTED
         )
         if not accepted_lanes:
+            if all(
+                lane.state is RelevanceCoordinationLaneState.INVOCATION_FAILED
+                and lane.reason_code == "relevance.invocation.focus_archived"
+                for lane in enabled_lanes
+            ):
+                return RelevanceFederationEndpointProjection(payload=result.federation.payload)
             # Only explicit pre-dispatch deferrals can invite another read.
             # A partial federation, lost response or unavailable route cannot.
             if all(

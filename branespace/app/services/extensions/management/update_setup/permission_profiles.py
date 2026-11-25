@@ -4,22 +4,64 @@ from branespace.app.services.agents.runs.core.model_authority import (
     grant_agent_run_model_authority,
     inspect_agent_run_model_authority,
 )
+from branespace.kernel.domain.agents.presets.composition_presets import new_preset_revision
 from branespace.kernel.domain.agents.presets.sequential_composition_presets import (
     SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY,
     sequential_preset_family,
 )
 from branespace.kernel.domain.governance.scoped_permissions import ScopedPermissionGrant
 
-from .permission_contracts import PermissionObservation, read_states, requirement
+from .permission_contracts import (
+    PermissionObservation,
+    UpdatePermissionConflict,
+    read_states,
+    requirement,
+)
+
+
+def reviewed_destination_replacements(entries, receipts, context):
+    """Only link function-tool saves offered to this presenter in the same review."""
+    replacements = {}
+    for receipt in receipts:
+        identity = receipt["profile_id"]
+        previous, revision = receipt["previous_revision"], receipt["revision"]
+        entry = entries.get(f"agent_profile:{identity}")
+        if entry is None or identity in replacements or revision == previous:
+            raise UpdatePermissionConflict("reviewed_routing_destination_changed")
+        item, observation, reason = entry
+        offered = reason in {"profile_binding_changed", "profile_catalog_expired"} or (
+            reason == "review_required"
+            and context.get("computer_allowance") is not None
+            and context.get("delegation_lifetime_seconds") is not None
+        )
+        if (
+            not offered
+            or observation is not None
+            or item.target.family != SEQUENTIAL_AGENT_RUN_FUNCTION_TOOL_PRESET_FAMILY
+            or item.target.profile_revision != previous
+        ):
+            raise UpdatePermissionConflict("destination_not_reviewed_for_renewal")
+        replacements[identity] = previous, revision
+    return replacements
 
 
 class ProfilePermissions:
     def __init__(self, inspection, router_reviews):
         self.inspection, self.routers = inspection, router_reviews
 
-    def observe(self, item, context, surface, *, actionable=False):
+    @staticmethod
+    def can_renew_router(item):
+        return (
+            item.owner_kind == "routing_profile"
+            and item.state == "profile_review"
+            and "profile_binding_changed" in item.reason_codes
+        )
+
+    def observe(self, item, context, surface, *, actionable=False, renewal_revision=None):
         if item.owner_kind == "routing_profile":
-            return self._router(item, surface)
+            if self.can_renew_router(item):
+                renewal_revision = renewal_revision or new_preset_revision()
+            return self._router(item, surface, renewal_revision)
         storage = self.inspection.storage_provider
         with storage.session(readonly=True) as session, session.read_snapshot():
             store = (
@@ -165,9 +207,12 @@ class ProfilePermissions:
         )
         return PermissionObservation(commitment, tuple(rows), states, ("function", review))
 
-    def _router(self, item, surface):
+    def _router(self, item, surface, renewal_revision):
         review = self.routers.inspect(
-            profile_id=item.owner_id, expected_revision=item.target.profile_revision, **surface
+            profile_id=item.owner_id,
+            expected_revision=item.target.profile_revision,
+            renewal_revision=renewal_revision,
+            **surface,
         )
         rows = []
         for (role, request, destination, egress), profile in zip(
@@ -177,6 +222,30 @@ class ProfilePermissions:
                 role == "context_compaction" and request.authority_scope.get("strategy") == "recent"
             )
             disclosures = []
+            if role == "routing_disclosure":
+                if review.previous is not None:
+                    disclosures.append(
+                        "Save the reviewed routing configuration and renew its access."
+                    )
+                    if (
+                        review.previous.document.router_runtime_artifact_revision
+                        != review.record.document.router_runtime_artifact_revision
+                    ):
+                        disclosures.append(f"Use the updated routing provider {destination}.")
+                saved = (review.previous or review.record).document
+                for old, target in zip(saved.candidates, review.destinations, strict=True):
+                    if target.resolved is None:
+                        raise ValueError("routing_destination_unavailable")
+                    doc = target.resolved.record.document
+                    label = (
+                        "Update"
+                        if old.preset_revision != target.candidate.preset_revision
+                        else "Destination"
+                    )
+                    fallback = " (fallback)" if old.alias == saved.fallback_alias else ""
+                    disclosures.append(
+                        f"{label} {doc.display_name}{fallback} · {doc.model_id} · {doc.model_provider_id}"
+                    )
             if recent:
                 disclosures.append(
                     f"Use up to {review.record.document.recent_context_tokens} recent tokens for routing. "
@@ -198,6 +267,7 @@ class ProfilePermissions:
             for (_, request, _, _), state in zip(review.requests, review.states, strict=True)
         }
         commitment = (
+            review.previous,
             review.record,
             review.requests,
             review.destinations,
@@ -205,7 +275,7 @@ class ProfilePermissions:
             review.request_profiles,
             rows,
         )
-        return PermissionObservation(commitment, rows, states, ("router", review))
+        return PermissionObservation(commitment, rows, states, ("router", review), renewal_revision)
 
     def authorize(self, observation, idempotency_key, surface, *, require_review_current):
         kind, *values = observation.action
@@ -255,7 +325,7 @@ class ProfilePermissions:
             states = self.routers.authorize(
                 **surface,
                 profile_id=review.record.profile_id,
-                expected_revision=review.record.revision,
+                expected_revision=(review.previous or review.record).revision,
                 review_id=review.review_id,
                 idempotency_key=idempotency_key,
                 return_grant_states=True,

@@ -122,6 +122,45 @@
 .remote-tools__client-configuration { display: grid; gap: 12px; min-width: 0; }
 .remote-tools__oauth .system-action { justify-self: start; }
 .remote-tools__oauth .remote-tools__actions { align-items: center; margin-top: 0; }
+.oauth-account__header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .875rem 1.25rem;
+}
+.remote-tools__oauth .oauth-account__header h3 {
+  margin: 0;
+  font-size: 1.2rem;
+  line-height: 1.25;
+  letter-spacing: -.025em;
+}
+.oauth-account__identity, .oauth-account__next { display: grid; gap: .375rem; min-width: 0; }
+.oauth-account__status { display: flex; align-items: center; gap: .3rem; }
+.oauth-account__badge {
+  min-width: 0;
+  padding: .2rem .6rem;
+  white-space: normal;
+  font-size: .75rem;
+  font-weight: 550;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  border-color: color-mix(in srgb, currentColor 23%, transparent);
+}
+.oauth-account__badge .br-icon { width: .875rem; height: .875rem; }
+.oauth-account__refresh[aria-busy="true"] > .br-icon { visibility: hidden; }
+.oauth-account__next { justify-items: end; }
+.oauth-account__next small { color: var(--br-text-secondary); font-size: .75rem; }
+.oauth-account__settings { border-top: 1px solid var(--br-border); }
+.oauth-account__settings .connection-disclosure__body { gap: 0; padding-bottom: 0; }
+.oauth-account__setting {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .5rem 1.25rem;
+  padding: .75rem .5rem;
+}
+.oauth-account__setting + .oauth-account__setting { border-top: 1px solid var(--br-border); }
+.oauth-account__setting p { margin: 0; padding: 0; color: var(--br-text-secondary); font-size: .8rem; line-height: 1.5; }
 .remote-tools__decision {
   display: grid;
   gap: 12px;
@@ -162,6 +201,8 @@
   .remote-tool-review { padding: 12px; }
   .remote-tools__actions > label { width: 100%; }
   .remote-tool-setup .system-agenda__select { max-width: 100%; }
+  .oauth-account__header, .oauth-account__setting { flex-direction: column; align-items: flex-start; }
+  .oauth-account__next { justify-items: start; }
 }
 
 }

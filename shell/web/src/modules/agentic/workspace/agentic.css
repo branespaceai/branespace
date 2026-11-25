@@ -183,6 +183,21 @@
   font-weight: 600;
 }
 
+.agentic-session-activity__file-setup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  margin-block-start: 0.7rem;
+}
+
+.agentic-session-activity__file-setup p {
+  margin: 0;
+  color: var(--br-text-muted);
+  font-size: 0.78rem;
+  line-height: 1.5;
+}
+
 /* After tool receipts, the timeline starts its own section. */
 .agentic-live-activity > .agentic-session-activity__heading {
   margin-block: 0.75rem 0.4rem;

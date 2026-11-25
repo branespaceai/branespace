@@ -27,10 +27,6 @@ _KEEP_ALL_RESULTS = object()
 _LOOKUP_ONLY = object()
 
 
-class _StageInvalidated(ValueError):
-    """The prompt's local observations changed during a coherent read."""
-
-
 @dataclass(frozen=True, slots=True)
 class _Answer:
     value: object
@@ -205,9 +201,12 @@ class PreparationObservations:
             # commit can keep pure decodes keyed by all freshly fetched bytes.
             self._event_decoding.clear()
             self._catalog_resource_keys = None
-        self._answers.clear()
-        if self._stage is not None:
-            self._stage._pending.clear()
+        # Detach both generations. An in-flight publisher must not write back
+        # into the new cache after this notification, or iterate a cleared dict.
+        self._answers = {}
+        stage = self._stage
+        if stage is not None:
+            stage._pending = {}
         self._prompt_answers = ({} if changed_domains is None else
             {key: value for key, value in self._prompt_answers.copy().items()
              if value[2] is not None and value[2] not in changed_domains})
@@ -382,6 +381,7 @@ class PreparationObservations:
     def _checked_host_frontier(self, cursor):
         from branespace.app.runtime.storage.managed_history import has_native_phase_reader
 
+        revision = self._discard_revision
         check = self._read_cancellation
         cached = (self._answers.get((("pending_input", check), PROMPT_DEPENDENCIES))
                   if type(check) is PendingInputCancellation else None)
@@ -390,11 +390,12 @@ class PreparationObservations:
         reader = getattr(type(self.provider), "host_runtime_changes", None)
         if (cursor is not None and can_check and self._stage is None and reader is not None
                 and has_native_phase_reader(self.provider)):
-            revision = self._discard_revision
             if check is not None:
                 check.require_running()
             with self.decode_events():
                 result = reader(self.provider, self.history, cursor)
+            if self._last_explicit_discard > revision:
+                raise ValueError("host_preparation_observation_discarded")
             if result is not NotImplemented and revision == self._discard_revision:
                 value, proof = result
                 if check is None or (type(proof) is CorePromptReadObservation and proof == cached.version
@@ -409,14 +410,6 @@ class PreparationObservations:
         value = self._checked_host_frontier(publication.cursor)
         if value is not NotImplemented:
             return value
-        if self._read_cancellation is None or type(self._read_cancellation) is PendingInputCancellation:
-            # This stage reads only the pending input and runtime namespace.
-            # A concurrent commit may invalidate it even during admission.
-            try:
-                with self.stage(runtime_cursor=cursor, host_only=True, _recover_discard=True) as stage:
-                    return stage.runtime_namespace(publication)
-            except _StageInvalidated:
-                pass
         with self.stage(runtime_cursor=cursor, host_only=True) as stage:
             return stage.runtime_namespace(publication)
 
@@ -462,12 +455,15 @@ class PreparationObservations:
             # One current database proof per host stage. Nested pure validators
             # share this cut; the next callback/effect owner opens its own cut.
             # A change while reading must also invalidate the next use of this value.
+            prompt_lifetime = self._last_explicit_discard
             version = None if self._changes is None else self._changes.capture(None)
             value = self._host_runtime_changes(publication, cursors[0])
 
             def refresh():
                 nonlocal value, version
                 self.require_open()
+                if self._last_explicit_discard != prompt_lifetime:
+                    raise ValueError("host_preparation_observation_discarded")
                 if self._changes is None or not self._changes.current(version, publishing=True):
                     version = None if self._changes is None else self._changes.capture(None)
                     value = self._host_runtime_changes(publication, publication.cursor)
@@ -532,13 +528,15 @@ class PreparationObservations:
                 observed.close()
 
     @contextmanager
-    def stage(self, *, read_cancellation=None, runtime_cursor=None, host_only=False, _recover_discard=False):
+    def stage(self, *, read_cancellation=None, runtime_cursor=None, host_only=False):
         self.require_open()
         if self._stage is not None:
             raise ValueError("host_preparation_stage_already_open")
-        started = monotonic()
         versions = None if self._changes is None else self._changes.capture(None)
-        stage = _PreparationStage(self, started, versions)
+        check = self._read_cancellation
+        fixed_input = (type(check) is PendingInputCancellation and type(check).__call__ is _PENDING_CHECK
+                       and type(check).require_running is _PENDING_RUNNING)
+        stage = _PreparationStage(self, versions, host_only and (check is None or fixed_input))
         self._stage = stage
         try:
             with (
@@ -555,13 +553,12 @@ class PreparationObservations:
                 if stage.proof is not None and (type(stage.proof) is not CorePromptReadObservation
                                                or stage.proof.history != self.history):
                     raise ValueError("prompt_observation_invalid")
-                check = self._read_cancellation
-                if host_only and type(check) is PendingInputCancellation:
+                if host_only and fixed_input:
                     # This cut only constructs host metadata. The checked private
                     # input is valid for the exact database proof; local stop and
                     # all subsequent release owners still run their own checks.
                     stage.answer(("pending_input", check), dependencies=PROMPT_DEPENDENCIES,
-                                 read=check, require_local=check.require_running)
+                                 read=check, require_local=check.require_running, snapshot_read=True)
                 else:
                     self.require_input_current(session)
                 if read_cancellation is not None and read_cancellation is not self._read_cancellation:
@@ -573,11 +570,11 @@ class PreparationObservations:
             if cleanup is not None and cleanup.confirmed is not True:
                 raise ValueError("host_preparation_cleanup_unconfirmed")
             self.require_open()
+            if host_only:
+                stage.check_lifetime(snapshot_read=True)
+                if fixed_input:
+                    check.require_running()
             stage.publish()
-        except _StageInvalidated:
-            if not _recover_discard:
-                self.close()
-            raise
         except BaseException:
             self.close()
             raise
@@ -587,44 +584,57 @@ class PreparationObservations:
 
 
 class _PreparationStage:
-    def __init__(self, owner, started, versions):
-        self.owner, self.started, self.versions = owner, started, versions
+    def __init__(self, owner, versions, host_snapshot):
+        self.owner, self.versions = owner, versions
+        self._host_snapshot = host_snapshot
         self.discard_revision = owner._discard_revision
         self.session = self.proof = None
         self._pending = {}
 
-    def _require(self):
+    def check_lifetime(self, *, snapshot_read):
+        """Return whether this read can still borrow or publish prompt facts."""
+        if self.discard_revision == self.owner._discard_revision:
+            return True
+        if (snapshot_read and self._host_snapshot
+                and self.owner._last_explicit_discard <= self.discard_revision):
+            # This host reader owns a coherent readonly snapshot. A peer write
+            # retires reuse across reads, while the freshly read value can
+            # still serve this preliminary check. Explicit discards end the loan.
+            return False
+        raise ValueError("host_preparation_observation_discarded")
+
+    def _require(self, *, snapshot_read):
         self.owner.require_open()
         if self.owner._stage is not self or self.session is None:
             raise ValueError("host_preparation_stage_unavailable")
-        if self.discard_revision != self.owner._discard_revision:
-            raise _StageInvalidated("host_preparation_observation_discarded")
         self.session.require_coherent_read()
+        return self.check_lifetime(snapshot_read=snapshot_read)
 
-    def answer(self, key, *, dependencies, read, require_local, deadline=None):
+    def answer(self, key, *, dependencies, read, require_local, deadline=None, snapshot_read=False):
         """Reuse only under current database/local change proof, never a TTL.
 
         Semantic credential/catalog deadlines and local custody still apply.
         Missing proof takes the ordinary reader. This is not exit authority.
         """
-        self._require()
+        reuse = self._require(snapshot_read=snapshot_read)
         key = key, frozenset(dependencies)
         owner = self.owner
-        previous = self._pending.get(key, owner._answers.get(key))
+        previous = self._pending.get(key, owner._answers.get(key)) if reuse else None
         if previous is not None and (monotonic() >= previous.deadline or self.proof is None
                 or previous.version != self.proof):
             owner._answers.pop(key, None)
             previous = None
         if previous is not None:
             self._require_value(previous.value, require_local)
-            self._require()
-            return previous.value
+            if self._require(snapshot_read=snapshot_read):
+                return previous.value
         value = read(self.session)
         self._require_value(value, require_local)
-        self._require()
+        if not self._require(snapshot_read=snapshot_read):
+            return value
         limit = float("inf") if deadline is None else deadline(value)
-        self._require()
-        self._pending[key] = _Answer(value, self.proof, limit)
+        if self._require(snapshot_read=snapshot_read):
+            self._pending[key] = _Answer(value, self.proof, limit)
         return value
 
     def _require_value(self, value, require_local):
@@ -641,7 +651,7 @@ class _PreparationStage:
         Subsequent pure host validators may reuse this bounded observation;
         plugin callbacks and effects still acquire their own current authority.
         """
-        self._require()
+        self._require(snapshot_read=True)
         if (publication.storage_provider is not self.owner.provider
                 or publication.history != self.owner.history):
             raise ValueError("host_preparation_runtime_owner_changed")
@@ -650,7 +660,7 @@ class _PreparationStage:
             dependencies=frozenset(("plugin_runtime", item[0])
                                    for item in publication.activation_namespace),
             read=lambda session: session.preparation_changes.read(cursor=before, runtime_only=True),
-            require_local=lambda _value: self.owner.require_open())
+            require_local=lambda _value: self.owner.require_open(), snapshot_read=True)
 
     def profile(self, profile):
         from .storage import require_profile_readiness_after_read
@@ -671,7 +681,7 @@ class _PreparationStage:
         return self.answer(("profile", id(profile)),
             dependencies=profile._configuration.dependency_keys | {
                 ("permissions", "*"), ("catalog", "*"), ("oauth", "*")},
-            read=read, require_local=local,
+            read=read, require_local=local, snapshot_read=True,
             deadline=lambda values: min((v.cutoff_ns / 1e9 for v in values), default=float("inf")))
 
     def roles(self, roles):
@@ -712,18 +722,19 @@ class _PreparationStage:
         return self.answer(("roles", id(roles)),
             dependencies=roles.profile._configuration.dependency_keys | {
                 ("permissions", "*"), ("catalog", "*"), ("oauth", "*"), ("delegation_policy", "*")},
-            read=read, require_local=local,
+            read=read, require_local=local, snapshot_read=True,
             deadline=lambda values: min((expires, *(v.cutoff_ns / 1e9 for v in values))))
 
     def publish(self):
         changes = self.owner._changes
+        answers = self.owner._answers
         if (changes is None or self.proof is None
                 or self.discard_revision != self.owner._discard_revision
                 or not changes.current(self.versions, publishing=True)):
             return
         for key, answer in self._pending.items():
             if monotonic() < answer.deadline:
-                self.owner._answers[key] = answer
-        if len(self.owner._answers) > 128:
+                answers[key] = answer
+        if len(answers) > 128:
             # A pathological preparation loses reuse, never admission behavior.
-            self.owner._answers.clear()
+            answers.clear()

@@ -70,6 +70,16 @@ class RelevanceQuerySourceAccess:
             expected_history=self._history,
         )
 
+    def focus_is_archived(self) -> bool:
+        """Identify an expected skip after the host's currentness check failed."""
+        if not self._require_authority():
+            return False
+        with self._storage() as owner, owner.snapshot():
+            conversation = owner.conversations.get_private_session(
+                self._focus["conversation_brane_id"], owner.principal
+            )
+            return conversation is not None and conversation.archived
+
     def _require_current(self, owner=None) -> None:
         if owner is None and type(self._require_authority) is RelevanceQueryOperationAuthority:
             with self._storage() as selected:

@@ -6,7 +6,7 @@ export interface ProfileOption { value: string; label: string; description?: str
 
 export function ProfileSelect(props: {
   label: string; ariaLabel?: string; value: string; options: readonly ProfileOption[]; placeholder?: string;
-  disabled?: boolean; required?: boolean; onChange: (value: string) => void;
+  disabled?: boolean; required?: boolean; description?: string; onChange: (value: string) => void;
 }) {
   let root!: HTMLDivElement;
   const [owner, setOwner] = createSignal<HTMLElement>();
@@ -25,6 +25,7 @@ export function ProfileSelect(props: {
       <Select.Value<ProfileOption>>{state => state.selectedOption()?.label}</Select.Value>
       <Select.Icon><Icon name="chevron" /></Select.Icon>
     </Select.Trigger>
+    <Show when={props.description}>{text => <Select.Description class="profile-wizard__hint">{text()}</Select.Description>}</Show>
     <Select.Portal mount={owner()}><Select.Content class="br-popup br-select-popup"><Select.Listbox class="br-listbox" /></Select.Content></Select.Portal>
   </Select>;
 }

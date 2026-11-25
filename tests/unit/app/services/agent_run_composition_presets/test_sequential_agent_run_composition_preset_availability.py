@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from branespace.app.services.agents.runs.sequential.inspection.option_values import (
     SequentialRunCompositionOptionsState,
@@ -28,10 +28,21 @@ from branespace.app.services.agents.sequential_presets.dtos import (
     SEQUENTIAL_AGENT_RUN_COMPOSITION_PRESET_UNAVAILABLE,
     SequentialAgentRunCompositionPresetResultV5,
 )
+from branespace.app.services.agents.sequential_presets.storage import SequentialProfileStorage
 from branespace.kernel.domain.substrate.secrets import SecretRef
+from branespace.kernel.ports.agents.conversation_storage import ConversationStorageProvider
 
 
 class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
+    def setUp(self):
+        self.storage = SequentialProfileStorage(
+            Mock(spec_set=ConversationStorageProvider), _legacy_local_reads_allowed=True
+        )
+        self.enterContext(patch(
+            "branespace.app.services.agents.sequential_presets.availability.select_sequential_profile_storage",
+            return_value=self.storage,
+        ))
+
     def test_retained_family_is_inspectable_but_unavailable_for_live_selection(self) -> None:
         preset = _preset()
         retained = replace(
@@ -88,6 +99,7 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
                 SimpleNamespace(
                     model_provider_id=preset.model_provider_id,
                     model_id=preset.model_id,
+                    supports_image_input=True,
                 ),
             ),
             memory_bound_options=(),
@@ -118,6 +130,7 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
         )
         query.assert_called_once_with(
             home=Path("/tmp/branespace-test"),
+            storage_context=self.storage,
             plugin_source_roots=(Path("/tmp/plugins"),),
             mounted_runtime=runtime,
             agent_provider_id=preset.agent_provider_id,
@@ -126,6 +139,7 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
             exact_model_id=preset.model_id,
             exact_model_only=True,
         )
+        self.assertIs(availability.supports_image_input, True)
 
     def test_bound_tool_becomes_unavailable_after_credential_disappears(self) -> None:
         preset = _preset(web_search=True)
@@ -145,6 +159,7 @@ class SequentialAgentRunCompositionPresetAvailabilityTests(TestCase):
                 SimpleNamespace(
                     model_provider_id=preset.model_provider_id,
                     model_id=preset.model_id,
+                    supports_image_input=None,
                 ),
             ),
             memory_bound_options=(),

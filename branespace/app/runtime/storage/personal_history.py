@@ -89,6 +89,11 @@ class HistoryBoundRecordPreparation(_HistoryCalls):
 
 
 class HistoryBoundMessageVectors(_HistoryCalls):
+    def configure_message_space(self, space):
+        configure = getattr(self.native, "configure_message_space", None)
+        if configure is not None:
+            return _call(self.binding, configure, space)
+
     def prepare_message_layout(self, request):
         return self._call("prepare_message_layout", request)
 

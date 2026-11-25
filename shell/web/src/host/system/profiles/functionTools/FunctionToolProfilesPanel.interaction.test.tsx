@@ -22,6 +22,8 @@ import {
   type FunctionToolLeafDependents as DependencyPage,
 } from "../../../../contracts/functionTools/functionTools";
 import type { OnboardingOperations, SequentialCompositionPresetV5 } from "../../../../contracts/onboarding/onboarding";
+import type { PluginInventory } from "../../../../contracts/plugins/pluginSystem";
+import { inventory, plugin } from "../../plugins/manager/pluginManager.test.fixture";
 import type { AgentDebuggerOperations } from "../../../../contracts/agents/agentDebugger";
 import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
 import { debuggerOverview } from "../debugger/agentDebugger.test.fixture";
@@ -82,7 +84,8 @@ function savedToolProfile(input: Partial<FunctionToolProfile> & { readonly bindi
 
 function fixture(initial: readonly FunctionToolProfile[] = [], initialAgents: readonly SequentialCompositionPresetV5[] = [],
   savedLimits = { computerAllowance: 16, delegationLifetimeSeconds: 1800 },
-  profileDetailsRequest?: FunctionToolProfileDetailsNavigationRequest, agentDebugger?: AgentDebuggerOperations) {
+  profileDetailsRequest?: FunctionToolProfileDetailsNavigationRequest, agentDebugger?: AgentDebuggerOperations,
+  getInventory?: () => PluginInventory) {
   let agents = initialAgents;
   let savedTools = initial;
   let agentDefault: string | null = initialAgents[0]?.presetId ?? null;
@@ -194,6 +197,7 @@ function fixture(initial: readonly FunctionToolProfile[] = [], initialAgents: re
     notify() { listeners.forEach(listener => listener()); },
   };
   const openSettings = vi.fn();
+  const openPlugin = vi.fn();
   const closeDetails = vi.fn();
   const host = document.createElement("div");
   document.body.append(host);
@@ -201,6 +205,8 @@ function fixture(initial: readonly FunctionToolProfile[] = [], initialAgents: re
     render(
       () => (
         <SystemProfilesPanel
+          pluginInventory={getInventory?.()}
+          onOpenPlugin={openPlugin}
           profiles={undefined}
           loading={false}
           error={undefined}
@@ -223,7 +229,7 @@ function fixture(initial: readonly FunctionToolProfile[] = [], initialAgents: re
       host,
     ),
   );
-  return { host: document.body, old, profiles, changed, grants, runControls, openSettings, closeDetails };
+  return { host: document.body, old, profiles, changed, grants, runControls, openSettings, openPlugin, closeDetails };
 }
 const button = profileButton;
 function change(_host: HTMLElement, label: string, value: string) {
@@ -395,6 +401,47 @@ describe("function-tool profiles in Settings", () => {
   });
 
   const checkedProfile = () => fixtureProfile({ ...GRANT_PROFILE, availability: "indeterminate", availabilityReason: "function_tool_run_review_required" });
+  test("takes a blocked profile to its provider update and resumes access checks after activation", async () => {
+    const profile = checkedProfile();
+    const update = { ...plugin(1, { installed: true, enabled: true }), pluginId: profile.modelProviderPluginId,
+      name: "Model provider", lifecycleVersion: "1.0.0", sourceVersion: "1.1.0", installedReleaseActivated: true };
+    const [catalog, setCatalog] = createSignal(inventory([update]));
+    const { host, openPlugin, grants, profiles } = fixture([profile], [], undefined, undefined, undefined, catalog);
+    const row = () => host.querySelector<HTMLElement>(`[data-profile-id="${profile.presetId}"]`)!;
+    await vi.waitFor(() => expect(row()?.textContent).toContain("Provider update needed"));
+    button(row(), `Review plugin update for ${profile.displayName}`).click();
+    expect(openPlugin).toHaveBeenCalledWith(update.pluginId);
+    button(row(), `View details for ${profile.displayName}`).click();
+    await vi.waitFor(() => expect(host.querySelector('[role="dialog"]')?.textContent).toContain("Model provider from 1.0.0 to 1.1.0"));
+    expect(grants.inspectFunctionToolAccessStatus).not.toHaveBeenCalled();
+    expect(grants.inspectFunctionToolGrants).not.toHaveBeenCalled();
+    button(host.querySelector<HTMLElement>('[role="dialog"]')!, "Review plugin update").click();
+    expect(openPlugin).toHaveBeenCalledTimes(2);
+    grants.inspectFunctionToolAccessStatus.mockResolvedValue(0);
+    setCatalog(inventory([{ ...update, activated: true, runtimeLoaded: true, lifecycleVersion: "1.1.0" }]));
+    await vi.waitFor(() => expect(row().querySelector(".profile-availability")?.textContent).toBe("Available"));
+    expect(grants.inspectFunctionToolAccessStatus).toHaveBeenCalled();
+    expect(grants.authorizeFunctionToolGrants).not.toHaveBeenCalled();
+    expect(profiles.replaceFunctionToolProfile).not.toHaveBeenCalled();
+  });
+  test("keeps checking access when a newer provider release is already running or belongs to another profile", async () => {
+    const profile = checkedProfile();
+    const update = { ...plugin(1, { installed: true, enabled: true }), sourceVersion: "1.1.0", installedReleaseActivated: true };
+    const { host } = fixture([profile], [], undefined, undefined, undefined,
+      () => inventory([update, { ...update, pluginId: profile.modelProviderPluginId, runtimeLoaded: true }]));
+    await vi.waitFor(() => expect(host.querySelector(".profile-availability")?.textContent).toBe("Needs permission"));
+  });
+  test.each([
+    { memoryMode: "bound" as const, memoryPluginId: "fixture.extra", memoryScopeId: "fixture.scope" },
+    { webSearchProviderId: "fixture.extra.search", webSearchProviderPluginId: "fixture.extra", webSearchModelId: "search" },
+  ])("identifies a pending update to a selected Memory or native tool provider", async selection => {
+    const profile = { ...checkedProfile(), ...selection };
+    const update = { ...plugin(1, { installed: true, enabled: true }), pluginId: "fixture.extra",
+      sourceVersion: "1.1.0", installedReleaseActivated: true };
+    const { host, grants } = fixture([profile], [], undefined, undefined, undefined, () => inventory([update]));
+    await vi.waitFor(() => expect(host.querySelector(".profile-availability")?.textContent).toBe("Provider update needed"));
+    expect(grants.inspectFunctionToolAccessStatus).not.toHaveBeenCalled();
+  });
   test("identifies an open Shell session that predates automatic checks", async () => {
     const { grants, host } = fixture([checkedProfile()]);
     Reflect.deleteProperty(grants, "inspectFunctionToolAccessStatus");

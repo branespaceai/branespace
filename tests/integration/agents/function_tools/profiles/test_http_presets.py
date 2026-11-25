@@ -246,6 +246,7 @@ class FunctionToolHttpLifecycleTests(unittest.TestCase):
                 "binding_id",
                 "selection_key",
                 "review_digest",
+                "tool_scope_digest",
                 "ordinal",
                 "source_class",
                 "source_id",

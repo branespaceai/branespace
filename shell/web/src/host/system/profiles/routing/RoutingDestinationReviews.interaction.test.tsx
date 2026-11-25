@@ -57,7 +57,7 @@ function savedToolReview(profile: ReturnType<typeof fixtureProfile>): FunctionTo
     ...requirements.slice(2),
   ] };
 }
-function fixture(setup?: SetupProfileRequest, toolProfile = GRANT_PROFILE) {
+function fixture(setup?: SetupProfileRequest, toolProfile = GRANT_PROFILE, basic = BASIC) {
   const granted = new Set<string>();
   const [request, setRequest] = createSignal<RoutingProfileNavigationRequest | undefined>(setup ? undefined : { id: "review", target: { profileId: PROFILE.profileId, expectedRevision: PROFILE.revision } });
   const [setupRequest, setSetupRequest] = createSignal(setup);
@@ -82,7 +82,7 @@ function fixture(setup?: SetupProfileRequest, toolProfile = GRANT_PROFILE) {
   const controls = { revision: 1, policyRevision: 1, selectionRevision: null, controls: { computerAllowance: 16, delegationLifetimeSeconds: 1800, responseOperators: null } };
   const runControls: RunRequestControlsSource = { getSnapshot: () => controls, refresh: vi.fn(async () => controls), subscribe: () => ({ dispose() {} }) };
   const view = {
-    listModelOnlyCompositionPresets: vi.fn(async () => ({ presets: [BASIC, ...defaultCatalog().presets], defaultPresetId: null })),
+    listModelOnlyCompositionPresets: vi.fn(async () => ({ presets: [basic, ...defaultCatalog().presets], defaultPresetId: null })),
     listSequentialCompositionPresets: vi.fn(async () => ({ presets: [NATIVE], defaultPresetId: null })),
     inspectModelOnlyRunAuthority: vi.fn<AgenticViewOperations["inspectModelOnlyRunAuthority"]>(async ({ selection }) => {
       const state = granted.has(selection.executionProfile) ? "active" : "missing";
@@ -90,7 +90,7 @@ function fixture(setup?: SetupProfileRequest, toolProfile = GRANT_PROFILE) {
         const native = toolAuthority("inspect", selection.executionProfile, { leaf_model: state, conversation_history: state, memory_retention: state, memory_embedding: state, image_generation: state, web_search: state });
         return { ...native, requiredGrants: native.requiredGrants.filter(item => !item.kind.startsWith("memory_")) };
       }
-      return { ...AUTHORITY, executionProfile: selection.executionProfile, conjunctionActive: granted.has(selection.executionProfile), requiredGrants: AUTHORITY.requiredGrants.map(item => ({ ...item, state })) };
+      return { ...AUTHORITY, modelId: basic.modelId, modelProviderId: basic.modelProviderId, modelProviderPluginId: basic.modelProviderPluginId, executionProfile: selection.executionProfile, conjunctionActive: granted.has(selection.executionProfile), requiredGrants: AUTHORITY.requiredGrants.map(item => ({ ...item, state })) };
     }),
     grantModelOnlyRunAuthority: vi.fn<AgenticViewOperations["grantModelOnlyRunAuthority"]>(async ({ selection }) => { granted.add(selection.executionProfile); return { ...AUTHORITY, operation: "grant", conjunctionActive: true, executionProfile: selection.executionProfile }; }),
   };
@@ -191,7 +191,9 @@ describe("router destination review round trip", () => {
     expect(current.grants.authorizeFunctionToolGrants).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ presetId: saved.presetId, expectedPresetRevision: saved.revision }));
     current.routing.review.mockResolvedValue({ ...REVIEW, destinations: REVIEW.destinations.map(item => item.alias === "agent" ? { ...item, state: "unavailable", reason: "routing_destination_revision_changed" } : item) });
     button("Back to router").click();
-    await vi.waitFor(() => expect(document.body.textContent).toContain("This saved profile changed or is unavailable."));
+    await vi.waitFor(() => expect(button(`Review permissions for ${profile.displayName}`).closest("tr")?.textContent).toContain("New version"));
+    expect(button(`Review permissions for ${profile.displayName}`).disabled).toBe(true);
+    expect(button("Review permissions for Writing").disabled).toBe(false);
     expect(document.body.querySelector('[aria-label="Profile permissions"]')).toBeNull();
     expect(current.routing.review).toHaveBeenCalledTimes(2);
     expect(current.routing.review).toHaveBeenLastCalledWith(expect.objectContaining({ profileId: PROFILE.profileId, expectedRevision: PROFILE.revision }));
@@ -257,9 +259,15 @@ describe("router destination review round trip", () => {
     expect(view.grantModelOnlyRunAuthority).toHaveBeenCalledOnce();
     expect(document.body.textContent).not.toContain("private failure");
   });
-  test("reports both reviewed input modes after the combined explicit approval", async () => {
-    const { view } = fixture(); const origin = await openDestination();
-    chooseProfileOption(profileControl(document.body, "Conversation input"), "files");
+  test("a vision-capable Gemma destination opens with both scopes and grants them only on Allow", async () => {
+    const { view } = fixture(undefined, GRANT_PROFILE, { ...BASIC, modelId: "gemma4:latest", supportsImageInput: true });
+    const origin = await openDestination();
+    expect(profileControl(document.body, "Conversation input").textContent).toContain("Text and selected files");
+    expect(view.inspectModelOnlyRunAuthority.mock.calls.map(([input]) => input.selection.executionProfile)).toEqual([
+      "agent.run.single_move.conversation_history.model_only.v1",
+      "agent.run.single_move.conversation_history.contextual.v1",
+    ]);
+    expect(view.grantModelOnlyRunAuthority).not.toHaveBeenCalled();
     await vi.waitFor(() => expect(button("Allow model and conversation access").disabled).toBe(false));
     button("Allow model and conversation access").click();
     await vi.waitFor(() => expect(document.body.textContent).toContain("Model and conversation access is allowed for Text and selected files."));
@@ -315,7 +323,7 @@ describe("router destination review round trip", () => {
 const basicSetup = (mode: SetupProfileRequest["mode"]): SetupProfileRequest => ({ id: "setup", family: "agent.run.composition_preset.model_only.v1", profileId: BASIC.presetId, expectedRevision: BASIC.revision, mode });
 describe("Finish update saved profile navigation", () => {
   test("setup reviews the missing text permission even when access with files is already allowed", async () => {
-    const { view, granted, onSetupClose } = fixture(basicSetup("permissions"));
+    const { view, granted, onSetupClose } = fixture(basicSetup("permissions"), GRANT_PROFILE, { ...BASIC, supportsImageInput: true });
     granted.add("agent.run.single_move.conversation_history.contextual.v1");
     await vi.waitFor(() => expect(button("Allow model and conversation access").disabled).toBe(false));
     expect(document.body.textContent).toContain("Conversation input: Text");

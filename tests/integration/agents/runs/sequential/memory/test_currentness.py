@@ -30,6 +30,34 @@ from tests.support.agents.sequential.runtime import sequential_runtime_fixture
 
 
 class SequentialAgentMemoryCurrentnessTests(unittest.TestCase):
+    def test_recall_and_observe_each_check_the_live_outer_once(self):
+        from . import test_outer_prebinding as fixture
+
+        case = fixture.SequentialMemoryOuterPrebindingTests()
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        self.addCleanup(case.tearDown)
+        outer = case._outer()
+        self.addCleanup(outer._revoke)
+        recall, observe = case._selections()
+        selections = ((recall,), (observe,))
+        claims = fixture._begin_sequential_memory_profile_caller_construction_pair(
+            outer_prebinding=outer, recall_selections=selections[0], observe_selections=selections[1],
+        )
+        with patch.object(fixture.outer_module, "_resolve_sequential_outer_evidence",
+                          wraps=fixture.outer_module._resolve_sequential_outer_evidence) as resolve:
+            for claim, selected in zip(claims, selections, strict=True):
+                claim._revalidate_construction_evidence(outer_prebinding=outer, selections=selected)
+        self.assertEqual(resolve.call_count, 2)
+        requirement = case.facet.runtime_requirement
+        original = requirement.digest
+        try:
+            object.__setattr__(requirement, "_digest", fixture._CHANGED_DIGEST)
+            with self.assertRaises(fixture._MemoryProfileScopedCallerUnavailable):
+                claims[0]._revalidate_construction_evidence(outer_prebinding=outer, selections=selections[0])
+        finally:
+            object.__setattr__(requirement, "_digest", original)
+
     def test_unbound_recall_cannot_open_an_authority_observation(self):
         with (
             tempfile.TemporaryDirectory() as temporary,

@@ -27,6 +27,7 @@ from branespace.kernel.domain.agents.runs.agent_run_primitives import (
     AGENT_RUN_SINGLE_MOVE_CONVERSATION_ARTIFACTS_MODEL_ONLY_EXECUTION_PROFILE,
 )
 from branespace.kernel.domain.governance.commands import LOCAL_HTTP_COMMAND_ORIGIN
+from branespace.kernel.domain.model_context.budgets import ModelContextFacts
 from branespace.kernel.domain.models.model_inference import MODEL_INFER_CAPABILITY_NAME
 from branespace.kernel.domain.models.model_inference_authority import (
     DATA_EGRESS_CLASS_DELEGATED,
@@ -77,6 +78,20 @@ def legacy_agent_handler(request):
 
 
 class AgentRunBindingGoldenTests(unittest.TestCase):
+    def test_provider_reported_context_facts_survive_exact_model_handler_validation(self):
+        snapshot = runtime_snapshot()
+        agent, model = snapshot.provider_handlers
+        metadata = (ModelContextFacts("provider-release", context_window_tokens=8192), "provider_estimate")
+
+        def prepare(query, context):
+            self.fail("Inspecting a profile invoked its model preparer")
+
+        model = replace(model, model_request_preparer=prepare, static_model_context=metadata)
+        prepared = prepare_from_snapshot(replace(snapshot, provider_handlers=(agent, model)))
+        self.assertEqual(prepared.model_handler.static_model_context, metadata)
+        self.assertIs(prepared.model_handler.model_request_preparer, prepare)
+        self.assertEqual(prepared.binding.digest, BINDING_DIGEST)
+
     def test_prepares_exact_golden_binding_and_authority(self) -> None:
         prepared = prepared_binding()
 

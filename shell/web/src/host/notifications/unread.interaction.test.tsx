@@ -114,7 +114,7 @@ test("the System trigger and first menu item use neutral Kobalte badges separate
     const [open, setOpen] = createSignal(false), [unread, update] = createSignal<NotificationUnreadState>({ count: 4, unavailable: false }); setUnread = update;
     return <SystemMenu open={open()} onOpenChange={setOpen} triggerRef={() => undefined} settingsOpen={false}
       workspace={{ archiveDialogOpen: false, archivedSessionCount: 0, busy: false, safeMode: false, spatialEnabled: false }}
-      releaseDifferenceCount={0} operationalStatus={{ label: "Alternate", issueCount: 2, attentionCount: 2, unavailable: false, open() {} }}
+      releaseDifferenceCount={0} operationalStatus={{ label: "Alternate", mode: "alternate", issueCount: 2, attentionCount: 2, unavailable: false, open() {} }}
       notificationUnread={unread()} appearance={appearanceDefaults} onAppearanceChange={() => undefined}
       onWorkspaceCommand={() => undefined} onOpenSection={() => undefined} onOpenOnboarding={() => undefined}
       onOpenAbout={() => undefined} onOpenRestart={() => undefined} onOpenOperationalStatus={() => undefined} onOpenNotifications={() => undefined}

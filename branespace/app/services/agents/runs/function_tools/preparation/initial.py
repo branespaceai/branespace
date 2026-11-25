@@ -125,10 +125,10 @@ class PreparedFunctionToolInitialConsent:
 
     def require_current(
         self, *, now: datetime | None = None, _storage_session=None, _transaction_scope=None,
-        _readiness=None,
+        _readiness=None, _require_remote_credentials=False,
     ) -> None:
         try:
-            if _transaction_scope is not None and _storage_session is None:
+            if (_transaction_scope is not None or _require_remote_credentials) and _storage_session is None:
                 raise ValueError
             if _storage_session is None:
                 from .initial_observation import require_consent_in_owned_read
@@ -156,6 +156,7 @@ class PreparedFunctionToolInitialConsent:
                     **({} if _storage_session is None else {"storage_session": _storage_session}),
                     **({} if _transaction_scope is None else {"transaction_scope": _transaction_scope}),
                     **({} if _readiness is None else {"_readiness": _readiness}),
+                    **({"_require_remote_credentials": True} if _require_remote_credentials else {}),
                 )
                 if self.execution_facts is not None and (
                     type(self.execution_facts) is not FunctionToolExecutionFacts

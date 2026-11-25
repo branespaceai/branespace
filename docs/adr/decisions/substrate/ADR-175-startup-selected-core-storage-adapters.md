@@ -5,6 +5,9 @@ Date: 2026-10-05
 ## Status
 
 Accepted
+
+Owner-approved 2026-11-25 with ADR-161. Oracle conversation search provisions one native
+table per configured embedding space during explicit setup or storage maintenance.
 Owner-approved 2026-11-18 with ADR-159/160: native visit boundaries replace repeated fixed-read witnesses and prompt-time structural audits; direct exit authority and writer predicates stay current.
 The 2026-11-16 prompt-owned change proof replaces the 2026-11-12 timed host-only and 2026-11-15 writer-only limits. Unchanged derived facts need no repeated acquisition or reconstruction.
 With ADR-095/105/138, the owner-approved 2026-11-14 context delta amendment uses this same canonical writer and current-boundary discipline on all engines.
@@ -255,7 +258,14 @@ model/revision, preprocessing, normalization and metric space; dimensions alone 
 identifiers and variable-width/scoped indexes or fixed-width child tables. Native FKs preserve source/version/generation integrity;
 canonical application tables cannot be altered.
 
-Compatible updates share immutable artifacts and at most two admitted serving slots per exact source/provider, corpus, facets,
+Under the owner-approved 2026-11-25 amendment with ADR-161, Oracle conversation search
+uses one recognizably named, fixed-dimension embeddings table and one database-maintained
+cosine index per configured semantic space. Explicit configuration or storage maintenance
+owns creation and upgrades. Chat, projection catch-up, publication and search use DML and
+reads. An upgrade verifies retained vectors before retiring the old physical layouts.
+Current source eligibility, scope, logical generation and history still govern every read.
+
+Adapters using reusable serving slots share immutable artifacts and at most two slots per exact source/provider, corpus, facets,
 privacy/tenant and vector/index-semantic scope. Persist generation-to-serving bindings and membership in the selected DB. Names,
 dimensions or history confer no query/reuse authority. ADR-161 owns inheritance receipts/current-only lifetime; all adapters implement
 the same logical contract. Publication uses bounded DML on private successors. DDL, initial construction, reorganization and retirement

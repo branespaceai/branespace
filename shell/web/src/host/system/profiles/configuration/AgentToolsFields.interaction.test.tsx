@@ -1,4 +1,5 @@
 import { render } from "solid-js/web";
+import { createSignal } from "solid-js";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { CHOICES, DRAFT, OPTIONS, PRESET_ID, REVISION, SOURCE, TOOL_OPTIONS } from "../../../../../test-support/functionTools";
 import type { ConnectionOperations } from "../../../../contracts/connections/connections";
@@ -54,11 +55,12 @@ function fixture() {
     remoteTools: remote as unknown as RemoteToolOperations,
     connections: connections as unknown as ConnectionOperations };
   const changed = vi.fn<(draft: AgentToolsDraft) => void>(), busy = vi.fn();
+  const [model, setModel] = createSignal(DRAFT.modelId);
   return {
-    profiles, remote, connections, changed, busy,
+    profiles, remote, connections, changed, busy, setModel,
     mount(onChooseModel?: () => void) {
       dispose = render(() => <AgentToolsFields services={services}
-        agentProviderId={DRAFT.agentProviderId} modelProviderId={DRAFT.modelProviderId} modelId={DRAFT.modelId}
+        agentProviderId={DRAFT.agentProviderId} modelProviderId={DRAFT.modelProviderId} modelId={model()}
         presetId={PRESET_ID} presetRevision={REVISION} disabled={false}
         onChooseModel={onChooseModel} onChange={changed} onBusyChange={busy} />, document.body);
     },
@@ -66,6 +68,29 @@ function fixture() {
 }
 
 describe("Agent tool options with installed MCP integration and no connections", () => {
+  test("rechecks the default for a different model and respects a manual choice", async () => {
+    const f = fixture();
+    const textModel = "another-model";
+    f.profiles.listFunctionToolCompositionOptions.mockImplementation(async ({ executionProfile }) => ({
+      ...CHOICES, executionProfile, modelOptions: executionProfile === TEXT_FUNCTION_TOOLS
+        ? [...CHOICES.modelOptions, { ...CHOICES.modelOptions[0]!, modelId: textModel }] : CHOICES.modelOptions,
+    }));
+    f.mount();
+    const control = profileControl(document, "Conversation inputs for tools");
+    await vi.waitFor(() => expect(control.dataset.value).toBe(OPTIONAL_CONTEXT_FUNCTION_TOOLS));
+    f.setModel(textModel);
+    await vi.waitFor(() => expect(control.dataset.value).toBe(TEXT_FUNCTION_TOOLS));
+    f.setModel(DRAFT.modelId);
+    await vi.waitFor(() => expect(control.dataset.value).toBe(OPTIONAL_CONTEXT_FUNCTION_TOOLS));
+    chooseProfileOption(control, TEXT_FUNCTION_TOOLS);
+    f.setModel(textModel);
+    await vi.waitFor(() => expect(f.profiles.listFunctionToolOptions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ modelId: textModel, executionProfile: TEXT_FUNCTION_TOOLS })));
+    f.setModel(DRAFT.modelId);
+    await vi.waitFor(() => expect(f.profiles.listFunctionToolOptions).toHaveBeenLastCalledWith(
+      expect.objectContaining({ modelId: DRAFT.modelId, executionProfile: TEXT_FUNCTION_TOOLS })));
+  });
+
   test.each([true, false])("automatically uses the inputs supported by this model and engine (file support %s)", async acceptsFiles => {
     const f = fixture();
     f.profiles.listFunctionToolCompositionOptions.mockImplementation(async ({ executionProfile }) =>
@@ -77,6 +102,8 @@ describe("Agent tool options with installed MCP integration and no connections",
     expect(f.profiles.listFunctionToolOptions).toHaveBeenCalledWith(expect.objectContaining({
       executionProfile: acceptsFiles ? OPTIONAL_CONTEXT_FUNCTION_TOOLS : TEXT_FUNCTION_TOOLS,
     }));
+    expect(profileButton(document, "Conversation inputs").getAttribute("aria-expanded")).toBe(String(!acceptsFiles));
+    if (!acceptsFiles) expect(document.body.textContent).toContain("can’t inspect images");
   });
 
   test.each(["model", "engine"] as const)("explains an incompatible %s and takes the user to the right choice", async which => {
@@ -104,7 +131,7 @@ describe("Agent tool options with installed MCP integration and no connections",
     const control = profileControl(document, "Conversation inputs for tools");
     await vi.waitFor(() => expect(control.hasAttribute("disabled")).toBe(false));
     expect(profileOptions(control).map(option => option.textContent?.trim())).toEqual([
-      "Unified tools, text and files", "Text and files · separate agent instructions", "Text conversation", "Text and files",
+      "Unified tools, text and files", "Text and files · separate agent instructions", "Text only", "Text and files",
     ]);
     chooseProfileOption(control, INSTRUCTION_CONTEXT_FUNCTION_TOOLS);
     profileButton(document, "Browse installed tools").click();

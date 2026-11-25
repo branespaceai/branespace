@@ -141,7 +141,10 @@ def read_catalog(connection, *, transactions=None, captured_grants=None, fixed_t
         connection,
         "SELECT view_name,text,bequeath,read_only FROM user_views ORDER BY view_name",
     )
-    if {v["view_name"] for v in views} != _VIEWS or any(
+    expected_views = _VIEWS
+    if fixed_tables is not None and "MESSAGE_EMBEDDING_SPACES" not in fixed_tables:
+        expected_views = _VIEWS - {"MESSAGE_EMBEDDING_INDEXES"}
+    if {v["view_name"] for v in views} != expected_views or any(
         v["bequeath"] != "DEFINER" or v["read_only"] != "Y" for v in views
     ):
         raise CoreStorageUnavailable("Oracle recovery has an unsupported view inventory.")
@@ -516,6 +519,7 @@ _NATIVE_FIELDS = {
     "generation_pin",
 }
 _VIEWS = {
+    "MESSAGE_EMBEDDING_INDEXES",
     "RELEVANCE_VECTOR_INDEX_METADATA",
     "MEMORY_VECTOR_INDEX_METADATA",
     "PLUGIN_RECORD_OBJECT_METADATA",
@@ -540,23 +544,32 @@ def validate_native_manifest(
     names, slots = set(), set()
     for obj in objects:
         _require_native(type(obj) is dict)
-        _require_native(type(obj.get("family")) is str and obj["family"] in _NATIVE_FAMILIES)
+        _require_native(
+            type(obj.get("family")) is str
+            and (obj["family"] in _NATIVE_FAMILIES or obj["family"] == "message-space")
+        )
         fields = _NATIVE_FIELDS | (
             {"scope_digest", "slot"} if obj["family"] == "message" else set()
         )
         _require_native(set(obj) == fields)
         identity = obj["identity"]
         _require_native(type(identity) is str and re.fullmatch(r"[A-Za-z0-9_.:-]{1,256}", identity))
-        table = (
-            _NATIVE_FAMILIES[obj["family"]][1]
-            + sha256(identity.encode("ascii")).hexdigest()[:24].upper()
-        )
-        _require_native(obj["table"] == table and table not in names)
-        names.add(table)
         try:
             space = ModelEmbeddingVectorSpace.from_payload(obj["vector_space"])
         except ValueError, TypeError, KeyError:
             raise CoreStorageUnavailable("Oracle recovery vector space is invalid.") from None
+        if obj["family"] == "message-space":
+            from branespace.data_layer.oracle.models.embedding_spaces import table_name
+
+            _require_native(identity == space.digest)
+            table = table_name(space)
+        else:
+            table = (
+                _NATIVE_FAMILIES[obj["family"]][1]
+                + sha256(identity.encode("ascii")).hexdigest()[:24].upper()
+            )
+        _require_native(obj["table"] == table and table not in names)
+        names.add(table)
         _require_native(
             space.payload["distance_metric"] == "cosine" and 1 <= space.dimensions <= 8192
         )
@@ -573,7 +586,7 @@ def validate_native_manifest(
         _require_native(not obj["indexed"] or obj["granted"])
         _require_native(
             (type(obj["partitions"]) is int and obj["partitions"] in (1, 8))
-            if obj["indexed"] and obj["family"] != "message"
+            if obj["indexed"] and obj["family"].startswith("memory-")
             else obj["partitions"] is None
         )
         if obj["family"] == "message":
@@ -589,6 +602,12 @@ def validate_native_manifest(
             coordinate = (obj["scope_digest"], obj["slot"])
             _require_native(coordinate not in slots)
             slots.add(coordinate)
+        elif obj["family"] == "message-space":
+            _require_native(
+                obj["scope_key"] is None
+                and obj["generation_pin"] is None
+                and obj["request_digest"] == identity
+            )
         else:
             _require_native(
                 type(obj["scope_key"]) is str and re.fullmatch(r"[0-9a-f]{64}", obj["scope_key"])
@@ -620,6 +639,10 @@ def validate_native_manifest(
 def native_definition(obj):
     space = ModelEmbeddingVectorSpace.from_payload(obj["vector_space"])
     table = obj["table"]
+    if obj["family"] == "message-space":
+        from branespace.data_layer.oracle.models.embedding_spaces import definition
+
+        return definition(space)
     if obj["family"] != "message":
         return generation_definition(
             table,
@@ -753,7 +776,7 @@ def _native_one(
     return obj
 
 
-def _message_origins(connection):
+def _message_origins(connection, *, upgraded=frozenset()):
     """Reconcile shared physical origins once, independently of historical Jobs."""
     origins, coordinates = {}, {}
     for item in rows(
@@ -806,7 +829,7 @@ def _message_origins(connection):
             and type(state["applied_epoch"]) is int
             and state["applied_epoch"] >= 0
         )
-        if state["ready"]:
+        if state["ready"] and coordinates[coordinate] not in upgraded:
             expected = current["published_epoch"]
             expected = (current["base_epoch"] or 0) if expected is None else expected
             _require_native(
@@ -865,7 +888,82 @@ def read_native_objects(connection, *, transactions=None, captured_grants=None):
     )
     result, auxiliaries = [], set()
     try:
-        origins = _message_origins(connection)
+        upgraded = set()
+        if row(connection, "SELECT 1 FROM user_tables WHERE table_name='MESSAGE_EMBEDDING_SPACES'"):
+            from branespace.data_layer.oracle.models.embedding_space_setup import (
+                check_event,
+                inspect_space,
+                setup_facts,
+            )
+            from branespace.data_layer.relevance.vectors.records import space_from_row
+
+            events = OracleEventStore(connection, transactions)
+            for saved in rows(
+                connection,
+                "SELECT v.*,s.table_name,s.runtime_user,s.setup_event_id,s.ready_event_id "
+                "FROM message_embedding_spaces s JOIN relevance_vector_spaces v ON v.space_digest=s.space_digest",
+            ):
+                space = space_from_row(saved)
+                facts = setup_facts(space, saved["runtime_user"])
+                _require_native(saved["table_name"] == facts["table_name"])
+                check_event(events, saved["setup_event_id"], "requested", facts)
+                table = facts["table_name"]
+                present, granted, indexed = inspect_space(
+                    connection,
+                    space,
+                    saved["runtime_user"],
+                    captured_grant=None if grants is None else grants.get(table, False),
+                )
+                if saved["ready_event_id"]:
+                    check_event(events, saved["ready_event_id"], "ready", facts)
+                    _require_native(present and granted and indexed)
+                obj = dict(
+                    family="message-space",
+                    identity=space.digest,
+                    table=table,
+                    vector_space=dict(space.payload),
+                    runtime_user=saved["runtime_user"],
+                    request_digest=space.digest,
+                    scope_key=None,
+                    generation_pin=None,
+                    present=present,
+                    granted=granted,
+                    indexed=indexed,
+                    partitions=None,
+                )
+                if indexed:
+                    auxiliaries.update(hnsw_auxiliaries(connection, obj))
+                result.append(obj)
+            for item in rows(
+                connection,
+                "SELECT u.origin_job_id,u.space_digest,s.ready_event_id,t.intent_event_id "
+                "FROM message_embedding_slot_upgrades u "
+                "JOIN message_embedding_spaces s ON s.space_digest=u.space_digest "
+                "LEFT JOIN relevance_native_vector_steps t ON t.job_id=u.origin_job_id AND t.step='table'",
+            ):
+                _require_native(item["ready_event_id"] is not None)
+                intent = (
+                    events.get_event(item["intent_event_id"]) if item["intent_event_id"] else None
+                )
+                _require_native(
+                    intent is not None and intent.payload.get("job_id") == item["origin_job_id"]
+                )
+                original_space = ModelEmbeddingVectorSpace.from_payload(
+                    to_json_compatible(intent.payload["vector_space"])
+                )
+                _require_native(original_space.digest == item["space_digest"])
+                from branespace.data_layer.oracle.models.native_vector_layout import layout_name
+
+                if (
+                    row(
+                        connection,
+                        "SELECT 1 FROM user_tables WHERE table_name=:1",
+                        (layout_name(item["origin_job_id"]),),
+                    )
+                    is None
+                ):
+                    upgraded.add(item["origin_job_id"])
+        origins = _message_origins(connection, upgraded=upgraded)
         for family, (journal, _prefix) in _NATIVE_FAMILIES.items():
             identities = rows(
                 connection,
@@ -874,6 +972,8 @@ def read_native_objects(connection, *, transactions=None, captured_grants=None):
             if family == "message":
                 _require_native({item["identity"] for item in identities} == set(origins))
             for item in identities:
+                if family == "message" and item["identity"] in upgraded:
+                    continue
                 obj = _native_one(
                     connection, transactions, family, item["identity"], journal, grants, origins
                 )

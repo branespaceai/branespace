@@ -234,13 +234,13 @@ def inspect_grants(connection, request, runtime_user):
     return inspect_table_grants(connection, layout_name(request.job_id), runtime_user)
 
 
-def inspect_table_grants(connection, table, runtime_user):
+def inspect_table_grants(connection, table, runtime_user, *, privileges=("SELECT", "INSERT", "DELETE")):
     actual = rows(
         connection,
         "SELECT grantee,privilege,grantable FROM user_tab_privs_made WHERE table_name=:name",
         {"name": table},
     )
-    expected = {(runtime_user, privilege, "NO") for privilege in ("SELECT", "INSERT", "DELETE")}
+    expected = {(runtime_user, privilege, "NO") for privilege in privileges}
     grants = {(item["grantee"], item["privilege"], item["grantable"]) for item in actual}
     _require(grants <= expected)
     # One Oracle GRANT installs the complete set. A partial set is neither

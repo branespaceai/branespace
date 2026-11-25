@@ -98,6 +98,8 @@ class SequentialAgentPrelaunchCurrentnessTests(unittest.TestCase):
                 patch.object(provider_type, "phase_session", side_effect=AssertionError("helper phase")),
                 patch.object(type(fixture.mounted_runtime.computer_resources), "prepare_resource",
                              side_effect=AssertionError("resource callback in phase")),
+                patch.object(type(fixture.mounted_runtime.computer_resources), "inspect_bound_resource",
+                             side_effect=AssertionError("resource inspection in phase")),
             ):
                 captured = capture_sequential_agent_execution_currentness_custody(
                     app_home=fixture.app_home, plugin_source_roots=(fixture.source_root,),

@@ -1,3 +1,4 @@
+import { TEXT_FUNCTION_TOOLS } from "../../../contracts/functionTools/functionTools";
 import type { AgentSessionTurn, AgentSessionView } from "../../../contracts/agents/agentic";
 import type { RunRequestControls } from "../../../contracts/agents/runRequestControls";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
@@ -21,8 +22,8 @@ export class MessageActions {
     const turnId = button.dataset.turnId;
     const role = button.dataset.messageRole;
     const turn = this.options.getSession()?.turns.find((item) => item.turnId === turnId);
-    if (turn !== undefined && role === "assistant" && action === "review-profile") {
-      await this.reviewFailedProfile(button, turn);
+    if (turn !== undefined && role === "assistant" && (action === "review-profile" || action === "setup-file-input")) {
+      await this.openTurnProfile(button, turn, action);
       return;
     }
     if (
@@ -64,12 +65,14 @@ export class MessageActions {
     }
   }
 
-  private async reviewFailedProfile(button: HTMLButtonElement, turn: AgentSessionTurn): Promise<void> {
+  private async openTurnProfile(button: HTMLButtonElement, turn: AgentSessionTurn, action: "review-profile" | "setup-file-input"): Promise<void> {
     const open = this.options.onOpenProfileDetails;
     const controls = this.options.getRunControls?.();
-    if (turn.sessionId !== this.options.sessionId || turn.state !== "failed" ||
-        (turn.reasonCode !== "function_tool_initial_unavailable" &&
-          turn.reasonCode !== "function_tool_context_permission_required") || !open || !controls ||
+    const eligible = action === "setup-file-input"
+      ? turn.state === "completed" && turn.executionProfile === TEXT_FUNCTION_TOOLS
+      : turn.state === "failed" && (turn.reasonCode === "function_tool_initial_unavailable" ||
+        turn.reasonCode === "function_tool_context_permission_required");
+    if (turn.sessionId !== this.options.sessionId || !eligible || !open || !controls ||
         !Number.isSafeInteger(controls.computerAllowance) || controls.computerAllowance < 1 ||
         !Number.isSafeInteger(controls.delegationLifetimeSeconds) || controls.delegationLifetimeSeconds < 1) {
       setMessageActionState(button, "error");
@@ -79,6 +82,7 @@ export class MessageActions {
     button.dataset.state = "working";
     try {
       await open({
+        ...(action === "setup-file-input" ? { mode: "file-input" as const } : {}),
         presetId: turn.selection.presetId,
         expectedRevision: turn.selection.presetRevision,
         computerAllowance: controls.computerAllowance,

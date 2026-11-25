@@ -14,6 +14,7 @@ import "./operational.css";
 
 export interface OperationalStatusControl {
   readonly label: string;
+  readonly mode: OperationalStatusSnapshot["mode"] | undefined;
   readonly issueCount: number;
   readonly attentionCount: number;
   readonly unavailable: boolean;
@@ -285,6 +286,7 @@ export function OperationalStatus(props: {
     <>
       {props.children({
         get label() { return label(); },
+        get mode() { return snapshot()?.mode; },
         get issueCount() { return snapshot()?.unresolvedCount ?? 0; },
         get attentionCount() { return needingAttention(); },
         get unavailable() { return unavailable(); },

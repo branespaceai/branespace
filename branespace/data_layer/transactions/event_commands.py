@@ -333,7 +333,7 @@ def append_canonical_event(provider, command, *, dialect, wait_for_locks=True):
     committed = False
     try:
         with _writer(selected, wait_for_locks=wait_for_locks) as owner:
-            written = _append(owner, command, dialect=dialect)
+            written = _append(owner, command, dialect=dialect, defer_unstarted=not wait_for_locks)
             committed = True
         _require_physical_completion(owner)
         return written
@@ -402,10 +402,10 @@ def _acquire(owner, *, dialect, expected_history):
     return observation
 
 
-def _append(owner, command, *, dialect):
+def _append(owner, command, *, dialect, defer_unstarted):
     session = _enter(owner, command.expected_history)
     try:
-        with session.transactions.transaction() as scope:
+        with session.transactions.transaction(defer_unstarted=defer_unstarted) as scope:
             original = session.transactions.phase_checkpoint(scope)
             observation = _acquire(owner, dialect=dialect, expected_history=command.expected_history)
             session.transactions.require_phase_unchanged(scope, original)

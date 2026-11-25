@@ -344,7 +344,8 @@ export function FunctionToolCatalogPicker(props: {
       </Show>
       <Show when={after()}><Button variant="secondary" type="button" disabled={locked()} onClick={() => void refreshConnections(true)}>More connections</Button></Show>
     </fieldset>
-    <Show when={setup()} keyed>{row => <DialogWindow title={`Set up ${row.connection.displayName}`} size="wide"
+    <Show when={setup()} keyed>{row => <DialogWindow title={`Set up ${row.connection.displayName}`}
+      size={row.source.authenticationClass === "oauth_bearer" ? "medium" : "wide"}
       description="This connection and its sign-in are shared by your profiles. Your profile draft stays open."
       closeLabel="Close connection setup" closeDisabled={setupBusy()} dismissOnOutside={false}
       onClose={() => closeSetup()} onCloseAutoFocus={() => { if (setupTrigger?.isConnected) setupTrigger.focus({ preventScroll: true }); }}

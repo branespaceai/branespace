@@ -292,6 +292,7 @@ class RemoteFunctionToolExecutor:
         self._admission, self._journal, self._custody = admission, journal, custody
         self._network = CatalogNetworkPolicy()
         self._thread, self._closed, self._busy, self._live = current_thread(), Event(), False, None
+        self.reported_tool_error_invocation_id: str | None = None
 
     def invoke(
         self,
@@ -468,12 +469,13 @@ class RemoteFunctionToolExecutor:
                         )
                         report()
                         return settled
-                    if (
-                        not context._acknowledged
-                        or result["status"] != "succeeded"
-                        or self._journal.inspect(seal).dispatch is None
-                    ):
+                    if not context._acknowledged or self._journal.inspect(seal).dispatch is None:
                         raise ValueError
+                    if result["status"] == "failed":
+                        # A correlated error explains the stop. It cannot settle a remote effect.
+                        if response_code in {"tool_failed", "tool_rejected"}:
+                            self.reported_tool_error_invocation_id = invocation_id
+                        self._unknown()
                     phase, phase_started = "settlement_currentness", diagnostic_monotonic()
                     # The settlement command below checks current authority in
                     # its own writer before any result can be published. Custom

@@ -1,6 +1,6 @@
 """Bounded Core ownership of pending handoffs, independent of browser visibility."""
 
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import nullcontext
 from pathlib import Path
 from threading import Condition, Event, Thread
@@ -23,6 +23,7 @@ from branespace.surfaces.http.features.agents.agent_sessions.contracts import (
 )
 
 from .composition import acknowledge_submission
+from .function_tools import submit_claimed_tool_turn
 
 
 class _HandoffReadback(NamedTuple):
@@ -42,6 +43,7 @@ class AppPendingInputEndpoint:
         self._work_poll = work_poll
         self.session, self.tools, self.routing = session, function_tools, routing
         self._stop = Event()
+        self._submission_shutdown = Future()
         self._condition = Condition()
         self._starting = self._startup_failed = self._polling = False
         self._update_pause: object | None = None
@@ -624,7 +626,7 @@ class AppPendingInputEndpoint:
                         result["state"], result.get("reason_code")
                     ))
             elif command["family"] == "function_tools":
-                result = self.tools.submit(**common, **surface, **body)
+                result = submit_claimed_tool_turn(self.tools, self._submission_shutdown, **common, **surface, **body)
                 return self._acknowledge(item, result)
             else:
                 body.setdefault("model_id", None)
@@ -668,8 +670,8 @@ class AppPendingInputEndpoint:
         from branespace.kernel.ports.agents.personal_turns import PersonalConversationRead
 
         private = PersonalConversationRead(session_id, queue="claim") if _current is None and claim else None
-        with (self.service.content_transaction(wait_for_locks=False, atomic=True, private_read=private) if _current is None
-              else nullcontext(_current)) as (context, store):
+        with (self.service.content_transaction(wait_for_locks=False, atomic=True, private_read=private)
+              if _current is None else nullcontext(_current)) as (context, store):
             if claim:
                 # Carry detached intent after this writer acknowledges the claim.
                 # The accepting owner still rereads its exact claim and command
@@ -692,6 +694,8 @@ class AppPendingInputEndpoint:
     def close(self):
         with self._condition:
             self._stop.set()
+            if not self._submission_shutdown.done():
+                self._submission_shutdown.set_result(None)
             if getattr(self.session._service, "terminal_turn_listener", None) == self.offer_terminal_turn:
                 self.session._service.terminal_turn_listener = None
             if getattr(self.session._service, "queued_answer_owner", None) is self:

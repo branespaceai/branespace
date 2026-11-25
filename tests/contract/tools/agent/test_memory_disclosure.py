@@ -2,7 +2,9 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import replace
+from unittest.mock import patch
 
+from branespace.kernel.domain.agents.sequential.contracts import sequential_session_metadata
 from branespace.kernel.domain.agents.sequential.contracts.sequential_session_metadata import (
     SequentialAgentRunBinding,
     sequential_function_tool_context_egress_scope,
@@ -358,22 +360,38 @@ class MemoryDisclosureTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             _scope((binding, evidence))
 
-    def test_v5_requires_current_history_while_v3_v4_keep_historical_grammar(self):
-        pair = _pair()
-        legacy = sequential_function_tool_context_egress_scope(pair[0])
-        history = {
-            key: to_json_compatible(legacy.payload[key])
-            for key in ("history_disclosure", "selection_contract")
-        }
-        for derive in (
-            sequential_function_tool_context_egress_scope,
-            sequential_function_tool_context_egress_scope_v4,
+    def test_disclosure_derives_one_validated_binding_and_preserves_existing_grant_digests(self):
+        binding, evidence = _pair(active=True)
+        validate = sequential_session_metadata._validated_run_binding_object
+        for derive, digest in (
+            (lambda: sequential_function_tool_context_egress_scope(binding),
+             "sha256:891bfe3e2928f1f805d787d3df81a29250c7c02f26fe4df079c7923a65ec80ad"),
+            (lambda: sequential_function_tool_context_egress_scope_v4(binding),
+             "sha256:0c6b2b0c955f2526f1ac36e5fe356d2ea7e90e124fe19ee4f5432f3d81a072eb"),
+            (lambda: _scope((binding, evidence)),
+             "sha256:b321fa960955e40ca37f7fc78575001cd1337f9ff0d6fd8fe443f788b2df2a04"),
         ):
-            historical = to_json_compatible(derive(pair[0]).payload) | history
-            self.assertEqual(
-                FunctionToolContextEgressAuthorityScope(historical).payload, historical
-            )
-        current = _scope(pair)
-        self.assertEqual(FunctionToolContextEgressAuthorityScope(current.payload), current)
-        with self.assertRaises(AgentToolContractValidationError):
-            FunctionToolContextEgressAuthorityScope(to_json_compatible(current.payload) | history)
+            with self.subTest(digest=digest), patch.object(
+                sequential_session_metadata, "_validated_run_binding_object", wraps=validate,
+            ) as checked:
+                self.assertEqual(derive().digest, digest)
+                checked.assert_called_once_with(binding.payload)
+
+    def test_generated_scopes_require_the_current_history_contract(self):
+        pair = _pair()
+        for scope in (
+            sequential_function_tool_context_egress_scope(pair[0]),
+            sequential_function_tool_context_egress_scope_v4(pair[0]),
+            _scope(pair),
+        ):
+            self.assertEqual(FunctionToolContextEgressAuthorityScope(scope.payload), scope)
+            for change in (
+                {"history_disclosure": {"class": "completed_conversation_text_and_selected_artifacts"}},
+                {"selection_contract": dict(scope.payload["selection_contract"])
+                 | {"schema_id": "conversation.turn.context_selection.v1"}},
+                {"selection_contract": dict(scope.payload["selection_contract"]) | {"digest": OTHER}},
+            ):
+                with self.subTest(schema=scope.schema_id, change=change), self.assertRaises(
+                    AgentToolContractValidationError
+                ):
+                    FunctionToolContextEgressAuthorityScope(dict(scope.payload) | change)

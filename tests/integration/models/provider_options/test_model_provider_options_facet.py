@@ -449,6 +449,45 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
         self.assertEqual(result.options, ())
         self.assertEqual(provider_call_count, 0)
 
+    def test_only_available_inference_models_report_a_boolean_image_input_hint(self) -> None:
+        for capability, availability, evidence, expected_state in (
+            (MODEL_INFER_CAPABILITY_NAME, "available", True, "ready"),
+            (MODEL_INFER_CAPABILITY_NAME, "available", False, "ready"),
+            (MODEL_INFER_CAPABILITY_NAME, "available", "true", "unavailable"),
+            (MODEL_INFER_CAPABILITY_NAME, "unavailable", True, "unavailable"),
+            (MODEL_EMBED_CAPABILITY_NAME, "available", True, "unavailable"),
+        ):
+            with (
+                self.subTest(capability=capability, availability=availability, evidence=evidence),
+                tempfile.TemporaryDirectory() as tmpdir,
+            ):
+                target = "TARGET" if capability == MODEL_EMBED_CAPABILITY_NAME else "None"
+                inference = capability == MODEL_INFER_CAPABILITY_NAME
+                result_source = (
+                    "return _envelope([{'model_id': MODEL_ID, "
+                    f"'availability': {availability!r}, 'supports_image_input': {evidence!r}, "
+                    f"'resolved_target': {target}}}])"
+                )
+                fixture = _build_fixture(
+                    Path(tmpdir),
+                    capability_name=capability,
+                    resolver_body=_resolver_body(
+                        pre_return_source=f"assert query.include_input_support is {inference}",
+                        return_source=result_source,
+                    ),
+                )
+                result = list_model_provider_options(
+                    home=fixture.app_home, plugin_source_roots=(fixture.plugin_source_root,), provider_id=PROVIDER_ID,
+                )
+                self.assertEqual(result.state, expected_state)
+                self.assertEqual(fixture.provider_call_count, 0)
+                if expected_state == "ready":
+                    option, = result.options
+                    self.assertIs(option.supports_image_input, evidence)
+                    self.assertNotIn("supports_image_input", option.binding_observation())
+                    prior = replace(option, supports_image_input=None)
+                    self.assertEqual(option.binding_observation(), prior.binding_observation())
+
     def test_inference_and_unavailable_embedding_options_have_no_vector_space(self) -> None:
         inference_source = (
             "return _envelope([{'model_id': MODEL_ID, 'availability': 'available', "
@@ -470,6 +509,7 @@ class ModelProviderOptionsQueryTests(unittest.TestCase):
         self.assertEqual(len(inference_result.options), 1)
         self.assertEqual(inference_result.options[0].availability, "available")
         self.assertIsNone(inference_result.options[0].vector_space)
+        self.assertIsNone(inference_result.options[0].supports_image_input)
 
         unavailable_source = (
             "return _envelope([{'model_id': MODEL_ID, 'availability': 'unavailable', "

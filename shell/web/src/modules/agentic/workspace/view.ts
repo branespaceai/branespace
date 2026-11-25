@@ -70,8 +70,6 @@ export interface WorkspaceElements {
   readonly attachmentLoading: HTMLElement;
   readonly attachmentStatus: HTMLElement;
   readonly attachmentCompatibility: HTMLElement;
-  readonly routedContext: HTMLElement;
-  readonly routedContextSummary: HTMLElement;
   readonly excludePromptFiles: HTMLButtonElement;
   readonly disposeAttachmentCompatibility: () => void;
   readonly attachmentList: HTMLElement;
@@ -625,13 +623,6 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
   }), attachmentCompatibility);
   form.append(attachmentCompatibility);
 
-  const routedContext = element("div", "agentic-routed-context");
-  routedContext.hidden = true;
-  const routedContextSummary = element("span");
-  routedContext.setAttribute("role", "status");
-  routedContext.append(routedContextSummary);
-  form.append(routedContext);
-
   const goal = document.createElement("textarea");
   goal.rows = 2;
   goal.maxLength = 16_384;
@@ -666,11 +657,7 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
       "Add files and images",
     ),
   );
-  const attachmentStatus = element(
-    "p",
-    "agentic-attachment-status",
-    "Attach files or images when you need them.",
-  );
+  const attachmentStatus = element("p", "agentic-attachment-status");
   attachmentStatus.setAttribute("role", "status");
   attachmentStatus.dataset.visible = "false";
   const attachmentLoading = loadingIndicator(
@@ -788,7 +775,6 @@ export function buildWorkspace(viewId: string, onProfileSelect: (value: string) 
     attachmentList,
     goal,
     attachmentCompatibility,
-    routedContext, routedContextSummary,
     excludePromptFiles,
     disposeAttachmentCompatibility,
     run,

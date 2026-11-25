@@ -3,14 +3,16 @@ import { Show, createEffect, createSignal, onCleanup, untrack } from "solid-js";
 
 import { withDeadline } from "../../../../composition/lifecycle";
 import type { FunctionToolCatalogReadinessError, FunctionToolGrantOperations } from "../../../../contracts/functionTools/functionToolGrants";
-import type {
-  FunctionToolProfile,
-  FunctionToolProfileOperations,
+import {
+  TEXT_FUNCTION_TOOLS,
+  type FunctionToolProfile,
+  type FunctionToolProfileOperations,
 } from "../../../../contracts/functionTools/functionTools";
 import type { FunctionToolProfileDetailsNavigationRequest } from "../../../../contracts/functionTools/profileNavigation";
 import type { RunRequestControlsSource } from "../../../../contracts/agents/runRequestControls";
 import type { AgenticProviderCatalog } from "../../../../contracts/agents/agentic";
 import type { OnboardingOperations } from "../../../../contracts/onboarding/onboarding";
+import type { PluginLifecycleProjection } from "../../../../contracts/plugins/pluginSystem";
 import type { FunctionToolProfileServices } from "./functionToolProfilesController";
 import type { ProfileMemoryManagement } from "../configuration/ProfileMemoryFields";
 import { FunctionToolProfileEditor } from "./FunctionToolProfileEditor";
@@ -30,6 +32,7 @@ export function FunctionToolProfileDetailsNavigation(props: {
   readonly onReviewFinished?: () => void;
   readonly onInspectSaved?: () => void;
   readonly defaultPresetId?: string | null;
+  readonly providerUpdateFor?: (profile: FunctionToolProfile) => PluginLifecycleProjection | undefined;
   readonly runControls?: RunRequestControlsSource;
   readonly onOpenRunControls?: () => void;
   readonly onOpenConnectionTools?: (target: NonNullable<FunctionToolCatalogReadinessError["target"]>) => void;
@@ -39,7 +42,7 @@ export function FunctionToolProfileDetailsNavigation(props: {
   const [loading, setLoading] = createSignal(false);
   const [error, setError] = createSignal<string>();
   const [busy, setBusy] = createSignal(false);
-  const [editingTools, setEditingTools] = createSignal(false);
+  const [editorStep, setEditorStep] = createSignal<"tools" | "file-input">();
   const [reviewAfterSave, setReviewAfterSave] = createSignal(false);
   const [actionHost, setActionHost] = createSignal<HTMLDivElement>();
   let active: AbortController | undefined;
@@ -56,7 +59,7 @@ export function FunctionToolProfileDetailsNavigation(props: {
     setProfile(undefined);
     setError(undefined);
     setLoading(false);
-    setEditingTools(false);
+    setEditorStep(undefined);
     setReviewAfterSave(false);
     savedDuringReview = false;
     setBusy(false);
@@ -127,7 +130,8 @@ export function FunctionToolProfileDetailsNavigation(props: {
         props.onOpenConnectionTools(target);
       } else {
         setProfile(current);
-        setEditingTools(navigation.target.mode === "tools");
+        setEditorStep(navigation.target.mode === "file-input" && current.executionProfile !== TEXT_FUNCTION_TOOLS
+          ? undefined : navigation.target.mode);
       }
     } catch {
       if (version === sequence) {
@@ -168,20 +172,21 @@ export function FunctionToolProfileDetailsNavigation(props: {
     setProfile(saved);
     savedDuringReview = true;
     setReviewAfterSave(true);
-    setEditingTools(false);
+    setEditorStep(undefined);
     props.onSaved?.(saved);
   }
 
   return (
     <Show when={props.request}>
         <ProfileDialog
-          title={editingTools() ? "Edit run profile" : profile()?.displayName ?? "Profile details"}
-          description={editingTools() ? `Review and update ${profile()?.displayName}.` : "Review access for the selected profile."}
-          wizard={editingTools()}
+          title={editorStep() ? "Edit run profile" : profile()?.displayName ?? "Profile details"}
+          description={editorStep() ? `Review and update ${profile()?.displayName}.` : "Review access for the selected profile."}
+          wizard={!!editorStep()}
+          size={editorStep() === "file-input" ? "medium" : undefined}
           closeLabel="Return to conversation"
           locked={busy()}
           onClose={close}
-          footer={<Show when={!editingTools()}>
+          footer={<Show when={!editorStep()}>
             <div class="profile-access-footer" ref={setActionHost}>
               <Show when={!profile()}>
                 <Button variant="secondary" type="button" ref={closeButton} disabled={busy()} onClick={close}>
@@ -199,8 +204,9 @@ export function FunctionToolProfileDetailsNavigation(props: {
           </Show>
           <Show when={profile()}>
             {(current) => (
-              <Show when={editingTools()} fallback={
+              <Show when={editorStep()} fallback={
                 <ProfileDetails
+                  providerUpdate={props.providerUpdateFor?.(current())}
                   profile={{
                     family: "function-tools",
                     preset: current(),
@@ -222,7 +228,7 @@ export function FunctionToolProfileDetailsNavigation(props: {
               }>
                 <FunctionToolProfileEditor
                   preset={current()}
-                  initialStep="tools"
+                  initialStep={editorStep()}
                   reviewPermissionsAfterSave
                   services={props.services ?? { profiles: props.operations, remoteTools: undefined, connections: undefined }}
                   nativeToolOperations={props.nativeToolOperations}

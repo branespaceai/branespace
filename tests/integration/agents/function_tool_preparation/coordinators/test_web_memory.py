@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import sys
 import unittest
-from contextlib import ExitStack, closing
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack, closing, contextmanager
 from threading import Event, Lock, Thread, get_ident, local
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -90,6 +91,41 @@ class FunctionToolWebMemoryHttpTests(unittest.TestCase):
                 setattr(module, name, original_discover)
 
         self.addCleanup(restore_later_imports)
+
+    def test_bound_memory_turn_completes_while_other_conversations_commit(self):
+        from branespace.app.services.agents.sessions.runtime import function_tool_preparation
+
+        prepare = function_tool_preparation._prepare_sequential_bound_memory
+        sessions = self.http.f.f.sessions
+        overlapped = []
+        with ThreadPoolExecutor(max_workers=1) as peer:
+            def create_conversation():
+                created = peer.submit(sessions.create_session, command_origin="local.http",
+                                      authority_scope=self.http.surface["authority_scope"],
+                                      idempotency_key=str(uuid4())).result(timeout=10)
+                return created.session.session_id
+
+            def prepare_with_commits(**options):
+                observations = options["host_observations"]
+                admission = observations.admission
+                create_conversation()  # Invalidate any warm cancellation proof.
+
+                @contextmanager
+                def overlap(storage, **selectors):
+                    if len(overlapped) < 2:
+                        overlapped.append(create_conversation())
+                    with admission(storage, **selectors) as read:
+                        yield read
+
+                with patch.object(observations, "admission", overlap):
+                    return prepare(**options)
+
+            with patch.object(function_tool_preparation, "_prepare_sequential_bound_memory", prepare_with_commits):
+                self.http.exercise_hosted_tool_worker(retire=False)
+
+        self.assertEqual(len(set(overlapped)), 2)
+        self.assertEqual(self.http.f.f.f.memory_log.read_text().splitlines(),
+                         ["recall provider call sentinel", "observe provider call sentinel"])
 
     def test_closed_approval_channels_remain_readable_during_post_response_memory(self):
         entered, release = Event(), Event()

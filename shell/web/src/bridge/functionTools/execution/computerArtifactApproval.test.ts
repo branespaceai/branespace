@@ -87,7 +87,7 @@ test("read decision cannot disclose; fresh disclosure review is separately signe
   await expect(f.ops.decideComputerArtifact({ ...coordinates, reviewId: APPROVAL, decision: "approve" })).rejects.toThrow();
   const request = f.post.mock.calls[0]!;
   expect(request[0]).toBe(`/api/v1/agent-runs/${JOB}/computer-artifact-approvals/${APPROVAL}/decisions`);
-  expect(request[1].body).toMatchObject({ tool_presenter_session_id: CHILD, presenter_proof: { stage: "read" } });
+  expect(request[1].body).toMatchObject({ wait_ms: 0, tool_presenter_session_id: CHILD, presenter_proof: { stage: "read" } });
   f.get.mockResolvedValue(response("disclose", id(44), 3));
   const review = await f.ops.observeComputerArtifact(coordinates);
   expect(review.review?.stage).toBe("disclose");

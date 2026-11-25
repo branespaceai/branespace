@@ -68,9 +68,11 @@ def inspect_agent_run_composition_preset_availability(
         capability_name=MODEL_INFER_CAPABILITY_NAME,
     )
     if inspection.state == MODEL_PROVIDER_OPTION_INSPECTION_AVAILABLE:
+        assert inspection.option is not None
         return AgentRunCompositionPresetAvailabilityResult(
             state=AGENT_RUN_COMPOSITION_PRESET_AVAILABLE,
             reason=None,
+            supports_image_input=inspection.option.supports_image_input,
         )
     if inspection.state == MODEL_PROVIDER_OPTION_INSPECTION_REJECTED:
         return _unavailable(MODEL_REJECTED_REASON)

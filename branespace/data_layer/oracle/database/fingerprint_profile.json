@@ -1,6 +1,6 @@
 {
-  "catalog_digest": "9c6b5cd9de579ed3f56248080e787412c3d6d9e29a60823edea3aa9c8a63890c",
-  "migration_digest": "477267c3d74122f150a15c10f65ace509a9814eb9c1a73b52a0a3ab17548b2a8",
+  "catalog_digest": "c3631cb87593fd472c7a08f4806330d9edff9a0679fe5ec3b69722cff29ab0a1",
+  "migration_digest": "ab2c30c905aaaecb07294738fc8d50b634145b988610b577df3f96dae4414ee5",
   "oracle_major": 23,
   "schema_version": 1,
   "tables": [
@@ -93,6 +93,8 @@
     "MEMORY_NATIVE_VECTOR_LAYOUTS",
     "MEMORY_NATIVE_VECTOR_STEPS",
     "MEMORY_REVECTORIZATION_JOB_AUTHORIZATIONS",
+    "MESSAGE_EMBEDDING_SLOT_UPGRADES",
+    "MESSAGE_EMBEDDING_SPACES",
     "MODEL_EMBEDDING_TARGET_PRESETS",
     "MODEL_EMBEDDING_TARGET_PRESET_DEFAULT",
     "MOVES",

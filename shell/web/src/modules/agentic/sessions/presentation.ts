@@ -156,6 +156,7 @@ export function renderAgentSession(
   > = new Map(),
   onActivityDisclosureToggle?: (turnId: string, open: boolean) => void,
   toolActivityForTurn?: (turn: AgentSessionTurn) => FunctionToolActivityElements | undefined,
+  canEditFileInput = false,
 ): void {
   const focusedActivityTurnId = focusedActivitySummaryTurnId(elements.history);
   const focusedToolControl =
@@ -251,6 +252,7 @@ export function renderAgentSession(
         activityDisclosureByTurn.get(turn.turnId),
         onActivityDisclosureToggle,
         toolActivityForTurn?.(turn),
+        canEditFileInput,
       ),
     );
   }

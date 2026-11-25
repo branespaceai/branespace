@@ -28,6 +28,7 @@ export interface RenderOptions {
   readonly sequentialCatalog?: SequentialCompositionPresetList;
   readonly listModelOnlyCompositionPresets?: AgenticViewOperations["listModelOnlyCompositionPresets"];
   readonly listSequentialCompositionPresets?: AgenticViewOperations["listSequentialCompositionPresets"];
+  readonly readSavedNativeTools?: AgenticViewOperations["readSavedNativeTools"];
   readonly durableSession?: AgentSessionView;
   readonly importLocalArtifact?: AgenticViewOperations["importLocalArtifact"];
   readonly submitModelOnlyRun?: AgenticViewOperations["submitModelOnlyRun"];
@@ -225,6 +226,7 @@ export function createWorkspaceFixture() {
       listModelOnlyCompositionPresets:
         options.listModelOnlyCompositionPresets ??
         vi.fn(async () => options.catalog ?? defaultCatalog()),
+      readSavedNativeTools: options.readSavedNativeTools,
       listSequentialCompositionPresets:
         options.listSequentialCompositionPresets ??
         vi.fn(async () => options.sequentialCatalog ?? defaultSequentialCatalog()),
