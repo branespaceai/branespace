@@ -180,8 +180,11 @@ class RememberedWebCoordinatorTests(unittest.TestCase):
         self.assertEqual(result.state.value, "completed", result.reason_code)
         self.assertEqual(receipt.state, "approved")
         self.assertEqual(len(seen), 2)
-        consent, = [event.payload["record"] for event in self.h.events.list_events()
-                    if event.event_type == REMEMBERED_TOOL_APPROVAL_EVENT]
+        (consent,) = [
+            event.payload["record"]
+            for event in self.h.events.list_events()
+            if event.event_type == REMEMBERED_TOOL_APPROVAL_EVENT
+        ]
         self.assertEqual(consent["scope"], "request")
         self.assertEqual(consent["conversation_id"], self.turn.conversation_id)
         self.assertEqual(consent["source_approval"]["run_id"], self.turn.run_id)
@@ -196,12 +199,19 @@ class RememberedWebCoordinatorTests(unittest.TestCase):
         other = deepcopy(self.responses[0])
         other["proposal"]["tool_alias"] = bindings[1].definition.payload["tool_alias"]
         self.responses.insert(1, other)
-        result, seen, _ = self.execute(remember_scope="request", additional_decisions=(("approve", "request"),))
+        result, seen, _ = self.execute(
+            remember_scope="request", additional_decisions=(("approve", "request"),)
+        )
         self.assertEqual(result.state.value, "completed", result.reason_code)
         self.assertEqual(len(seen), 2)
-        consents = [event.payload["record"] for event in self.h.events.list_events()
-                    if event.event_type == REMEMBERED_TOOL_APPROVAL_EVENT]
-        self.assertEqual({c["tool_name"] for c in consents}, {b.payload["remote_tool_id"] for b in bindings})
+        consents = [
+            event.payload["record"]
+            for event in self.h.events.list_events()
+            if event.event_type == REMEMBERED_TOOL_APPROVAL_EVENT
+        ]
+        self.assertEqual(
+            {c["tool_name"] for c in consents}, {b.payload["remote_tool_id"] for b in bindings}
+        )
         self.assertEqual(len({c["source_id"] for c in consents}), 1)
         self.assertEqual([c["scope"] for c in consents], ["request", "request"])
 
@@ -225,7 +235,9 @@ class RememberedWebCoordinatorTests(unittest.TestCase):
         _, turn = self.f.f.submit_web(roles, idempotency_key=str(uuid4()))
         _, plan, _ = web.consent_fixture.payloads(turn.execution_profile)
         self.f.prepared = prepare_function_tool_web_turn(
-            roles=roles, claimed=turn, computer_predicates=plan["computer_predicates"],
+            roles=roles,
+            claimed=turn,
+            computer_predicates=plan["computer_predicates"],
         )
         self.f.owner = prepare_function_tool_web_initial_run(self.f.prepared)
         self.addCleanup(self.f.owner.close)

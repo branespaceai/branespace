@@ -331,7 +331,9 @@ async def get_sequential_computer_operation_approval(
         if type(projection) is not SequentialComputerOperationApprovalQueryProjection:
             raise TypeError
         response = SequentialComputerOperationApprovalQueryResponse.from_projection(
-            projection, request_scope=request.headers.get("accept") == "application/json; profile=request-approval"
+            projection,
+            request_scope=request.headers.get("accept")
+            == "application/json; profile=request-approval",
         )
         status_code = operation_query_status_code(projection.state)
     except HTTPException:

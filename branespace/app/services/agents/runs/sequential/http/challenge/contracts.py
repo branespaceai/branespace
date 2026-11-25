@@ -528,7 +528,8 @@ class SequentialHttpOperationApprovalDecisionCommand:
         proof = self.presenter_proof
         if (
             proof.target_kind not in ("computer_operation", "computer_operation_for_request")
-            or proof.target_kind == "computer_operation_for_request" and proof.decision != "approve"
+            or proof.target_kind == "computer_operation_for_request"
+            and proof.decision != "approve"
             or proof.target_id != approval_id
             or proof.decision != self.decision.value
             or proof.target_commitment != self.approval_plan_commitment

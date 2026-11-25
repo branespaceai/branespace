@@ -565,7 +565,7 @@ jobs:
 
       - name: Check deep package resources for every database provider
         if: ${{ inputs.focused_check != 'windows-media' && inputs.focused_check != 'windows-listeners' }}
-        run: python -B -m unittest -v tests.unit.substrate.storage.test_package_resources
+        run: python -B -m unittest -v tests.unit.substrate.storage.schema.test_package_resources
 
       - name: Check Windows listener ownership after inherited child exit
         if: ${{ inputs.focused_check == '' || inputs.focused_check == 'all' || inputs.focused_check == 'windows-listeners' }}

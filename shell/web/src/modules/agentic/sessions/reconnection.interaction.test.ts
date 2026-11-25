@@ -1,8 +1,8 @@
 import { createWorkspaceFixture } from "../interactionFixtures/workspace.test.fixture";
 import { describe, test, vi, expect } from "vitest";
-import { deferred, waitForElement, waitFor, waitForAbort, queryButton } from "../interactionFixtures/browser.test.fixture";
+import { deferred, waitForElement, waitFor, waitForAbort, queryButton, flushMicrotasks } from "../interactionFixtures/browser.test.fixture";
 import type { AgentSessionView, AgenticViewOperations, AgentSessionSummary, AgentSessionTurn, AgenticHostOperations } from "../../../contracts/agents/agentic";
-import { emptySession, emptySessionFor, SESSION_ID, completedSessionTurn, completedSubmission, sessionWithTurn } from "../interactionFixtures/sessions.test.fixture";
+import { emptySession, emptySessionFor, SESSION_ID, completedSessionTurn, completedSubmission, sessionWithTurn, pendingComputerOperationApproval } from "../interactionFixtures/sessions.test.fixture";
 import type { AgenticModuleBindings } from "../workspace/module";
 import { authority, defaultCatalog, defaultSequentialCatalog } from "../interactionFixtures/profiles.test.fixture";
 import { testSessionOperations, testHostOperations, moduleContext, viewContext } from "../interactionFixtures/workspace.test.fixture";
@@ -38,6 +38,39 @@ describe("Agentic workspace interaction boundary", () => {
       await vi.advanceTimersByTimeAsync(10_000);
       expect(read).toHaveBeenCalledTimes(failOnce ? 3 : 2);
       await controller.dispose();
+    } finally { vi.useRealTimers(); }
+  });
+
+  test("ignores a late decision response after the session moves to a different active turn", async () => {
+    vi.useFakeTimers();
+    try {
+      const turn = { ...completedSessionTurn(["Work"], completedSubmission()),
+        state: "running" as const, outputMessageId: null, outputTextBlocks: [], terminalAt: null };
+      const next = { ...turn, turnId: "8aaaaaaa-0000-4000-8000-000000000008" };
+      const decision = deferred<{ state: "outcome_unknown"; approvalId: string }>();
+      let publish: ((view: AgentSessionView) => void) | undefined;
+      const get = vi.fn(async () => pendingComputerOperationApproval());
+      const { host } = await renderAgentic({ awaitReady: false,
+        durableSession: sessionWithTurn(emptySession(), turn),
+        streamAgentSession: async ({ onSnapshot, signal }) => { publish = onSnapshot; await waitForAbort(signal); },
+        getAgentSessionComputerOperationApproval: get,
+        decideAgentSessionComputerOperation: () => decision.promise });
+      await flushMicrotasks();
+      await vi.advanceTimersByTimeAsync(0);
+      const panel = host.querySelector<HTMLElement>(".agentic-operation-approval")!;
+      queryButton(panel, "Approve once")!.click();
+      await flushMicrotasks();
+      publish!(sessionWithTurn(emptySession(), next));
+      await flushMicrotasks();
+      expect(panel.hidden).toBe(true);
+      decision.resolve({ state: "outcome_unknown", approvalId: pendingComputerOperationApproval().operation!.approvalId });
+      await flushMicrotasks();
+      expect(panel.hidden).toBe(true);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(get.mock.calls.length).toBeGreaterThan(1);
+      expect(panel.textContent).toContain("Allow this computer operation?");
+      expect(panel.textContent).not.toContain("state unknown");
+      expect(queryButton(panel, "Approve once")?.disabled).toBe(false);
     } finally { vi.useRealTimers(); }
   });
 

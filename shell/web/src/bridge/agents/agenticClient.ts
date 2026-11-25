@@ -233,7 +233,7 @@ export function createAgenticHostOperations(
 
   const operations: AgenticHostOperations = Object.freeze({
     sessionWorkspace,
-    setWorkspaceDocument: functionTools?.setWorkspaceDocument,
+    ...(functionTools?.setWorkspaceDocument ? { setWorkspaceDocument: functionTools.setWorkspaceDocument } : {}),
     bindAgenticView(attribution: AgenticViewAttribution, receipts: AgenticViewReceiptCustody = {}): AgenticViewOperations {
       const exactAttribution = validateAttribution(attribution);
       const routed = functionTools?.bindRoutingView?.(exactAttribution);

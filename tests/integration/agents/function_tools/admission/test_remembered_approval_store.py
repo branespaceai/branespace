@@ -168,7 +168,8 @@ class RememberedApprovalStoreTests(unittest.TestCase):
             if command[0] == "list":
                 self.assertEqual(status, 0, stderr.getvalue())
                 self.assertEqual(
-                    json.loads(stdout.getvalue()), {"profile_id": PROFILE, "approvals": [], "next_cursor": None}
+                    json.loads(stdout.getvalue()),
+                    {"profile_id": PROFILE, "approvals": [], "next_cursor": None},
                 )
             else:
                 self.assertEqual(status, 1)

@@ -79,8 +79,11 @@ class RememberedToolConsentService:
                 with session.transaction() as scope:
                     principal = self._require_current(session, scope)
                     expected = store.get(consent_id, principal_scope=principal)
-                    if (expected is None or expected.payload["scope"] == "request"
-                            or expected.source_profile_id != profile_id):
+                    if (
+                        expected is None
+                        or expected.payload["scope"] == "request"
+                        or expected.source_profile_id != profile_id
+                    ):
                         raise RememberedConsentManagementUnavailable("remembered_consent_not_found")
                     require_private_consent(session, expected, principal)
                     if expected.payload["state"] == "revoked":

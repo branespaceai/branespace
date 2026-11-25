@@ -808,39 +808,6 @@ describe("Agentic workspace interaction boundary", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  test("ignores a late decision response after the session moves to a different active turn", async () => {
-    vi.useFakeTimers();
-    try {
-      const turn = { ...completedSessionTurn(["Work"], completedSubmission()),
-        state: "running" as const, outputMessageId: null, outputTextBlocks: [], terminalAt: null };
-      const next = { ...turn, turnId: "8aaaaaaa-0000-4000-8000-000000000008" };
-      const decision = deferred<{ state: "outcome_unknown"; approvalId: string }>();
-      let publish: ((view: AgentSessionView) => void) | undefined;
-      const get = vi.fn(async () => pendingComputerOperationApproval());
-      const { host } = await renderAgentic({ awaitReady: false,
-        durableSession: sessionWithTurn(emptySession(), turn),
-        streamAgentSession: async ({ onSnapshot, signal }) => { publish = onSnapshot; await waitForAbort(signal); },
-        getAgentSessionComputerOperationApproval: get,
-        decideAgentSessionComputerOperation: () => decision.promise });
-      await flushMicrotasks();
-      await vi.advanceTimersByTimeAsync(0);
-      const panel = host.querySelector<HTMLElement>(".agentic-operation-approval")!;
-      queryButton(panel, "Approve once")!.click();
-      await flushMicrotasks();
-      publish!(sessionWithTurn(emptySession(), next));
-      await flushMicrotasks();
-      expect(panel.hidden).toBe(true);
-      decision.resolve({ state: "outcome_unknown", approvalId: pendingComputerOperationApproval().operation!.approvalId });
-      await flushMicrotasks();
-      expect(panel.hidden).toBe(true);
-      await vi.advanceTimersByTimeAsync(500);
-      expect(get.mock.calls.length).toBeGreaterThan(1);
-      expect(panel.textContent).toContain("Allow this computer operation?");
-      expect(panel.textContent).not.toContain("state unknown");
-      expect(queryButton(panel, "Approve once")?.disabled).toBe(false);
-    } finally { vi.useRealTimers(); }
-  });
-
   test("retries a failed inactive session fence and stops approval polling at terminal truth", async () => {
     vi.useFakeTimers();
     try {

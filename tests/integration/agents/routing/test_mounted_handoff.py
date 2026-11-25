@@ -19,6 +19,7 @@ from branespace.app.server.features.agents.agent_sessions.function_tools import 
     AppFunctionToolWebEndpoint,
 )
 from branespace.app.server.features.agents.agent_sessions.routing import AppRoutingSessionEndpoint
+from branespace.app.services.agents.routing import invocation
 from branespace.app.services.governance.identity.local import initialize_local_identity_in_session
 from branespace.surfaces.http.application.asgi import create_asgi_app
 from tests.integration.agents.routing.runtime_fixture import ROUTER_AVAILABLE, RuntimeFixture
@@ -294,6 +295,98 @@ class MountedRoutingHandoffTests(MountedRoutingHandoffContract, unittest.TestCas
             self.assertIsNotNone(source.context_owner)
             self.assertIsNone(alias)
             check_binding.assert_called_once()
+
+
+@unittest.skipUnless(ROUTER_AVAILABLE, "standalone routing plugin required")
+class MountedRoutingEntryAdmissionTests(unittest.TestCase):
+    def setUp(self):
+        self.fixture = RuntimeFixture()
+        self.addCleanup(self.fixture.close)
+        self.fixture.create_profile()
+
+    def test_busy_entry_read_admits_one_classifier_after_fresh_permission_check(self):
+        from branespace.app.services.agents.routing import context
+        from branespace.data_layer.transactions.connections import ConnectionOwner
+        from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+
+        fixture = self.fixture
+        original = context.read_routing_context_current
+        for revoke in (False, True):
+            source = fixture.context_source(("Earlier forecast.",))
+            reads = 0
+            calls_before = len(fixture.model_calls())
+
+            def read(*, revoke=revoke, **kwargs):
+                nonlocal reads
+                reads += 1
+                if reads <= 2:
+                    if reads == 2 and revoke:
+                        fixture.revoke("classifier_model")
+                    with patch.object(ConnectionOwner, "_reserve", side_effect=TransactionAdmissionBusy):
+                        return original(**kwargs)
+                return original(**kwargs)
+
+            with self.subTest(revoke=revoke), patch.object(context, "read_routing_context_current", read):
+                result = fixture.invoke(context_source=source, _binding=source.context_owner.binding)
+                self.assertGreaterEqual(reads, 3)
+                self.assertEqual(result.state, "failed" if revoke else "selected", result)
+                self.assertEqual(len(fixture.model_calls()) - calls_before, 0 if revoke else 1)
+
+    def test_cancellation_and_deadline_during_entry_contention_do_not_start_a_classifier(self):
+        from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+
+        fixture = self.fixture
+        for cancel in (True, False):
+            cancellation = Event()
+            with (self.subTest(cancel=cancel),
+                  patch.object(invocation, "monotonic_ns", return_value=1) as clock):
+                def busy(cancel=cancel, cancellation=cancellation):
+                    if cancel:
+                        cancellation.set()
+                    clock.return_value = 2
+                    raise TransactionAdmissionBusy()
+
+                with patch.object(invocation._RoutingContext, "require_current", side_effect=busy) as read:
+                    result = fixture.invoke(cancellation=cancellation, deadline_ns=2)
+                self.assertEqual((result.state, result.reason_code), (
+                    ("cancelled", "routing_cancelled") if cancel else ("failed", "routing_storage_busy")
+                ))
+                read.assert_called_once()
+                self.assertIsNone(result.classifier_invocation_id)
+                self.assertEqual(fixture.model_calls(), [])
+
+    def test_unconfirmed_permission_read_is_not_retried_as_contention(self):
+        from branespace.kernel.ports.governance.permissions import ScopedPermissionGrantReadError
+        from branespace.kernel.ports.substrate.transactions import TransactionOutcomeUnknownError
+
+        fixture = self.fixture
+        error = ScopedPermissionGrantReadError()
+        error.__cause__ = TransactionOutcomeUnknownError()
+        with patch.object(invocation._RoutingContext, "require_current", side_effect=error) as read:
+            result = fixture.invoke()
+        read.assert_called_once()
+        self.assertEqual((result.state, result.reason_code), ("failed", "routing_unavailable"))
+        self.assertEqual(fixture.model_calls(), [])
+
+    def test_storage_refusal_after_model_entry_never_repeats_the_route(self):
+        from branespace.kernel.ports.substrate.transactions import TransactionAdmissionBusy
+
+        fixture = self.fixture
+        original = invocation._RoutingContext.require_current
+        refused = []
+
+        def current(context, *args, **kwargs):
+            if context.phase == "settled":
+                refused.append(context.child_id)
+                raise TransactionAdmissionBusy()
+            return original(context, *args, **kwargs)
+
+        with patch.object(invocation._RoutingContext, "require_current", current):
+            result = fixture.invoke()
+        self.assertEqual(result.state, "failed", result)
+        self.assertNotEqual(result.reason_code, "routing_storage_busy")
+        self.assertEqual(refused, [result.classifier_invocation_id])
+        self.assertEqual(len(fixture.model_calls()), 1)
 
 
 @unittest.skipUnless(

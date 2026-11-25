@@ -654,7 +654,9 @@ class SequentialHttpRouteTests(unittest.TestCase):
         path = f"{CHALLENGES}/{_id(1)}/computer-operation-approval"
         headers = {"Authorization": AUTHORIZATION, "Branespace-Presenter-Session-Id": _id(14)}
         legacy = self.client.get(path, headers=headers)
-        modern = self.client.get(path, headers=headers | {"Accept": "application/json; profile=request-approval"})
+        modern = self.client.get(
+            path, headers=headers | {"Accept": "application/json; profile=request-approval"}
+        )
         self.assertEqual(legacy.status_code, 200, legacy.text)
         self.assertEqual(modern.status_code, 200, modern.text)
         self.assertNotIn("can_remember_for_request", legacy.json())

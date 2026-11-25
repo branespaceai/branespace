@@ -7,10 +7,132 @@ import { createTrustedShellSession } from "../governance/authority/trustedShellS
 import type { TrustedRouteClient } from "../transport/trustedRouteClient";
 import { createPolicySchema } from "../../../test-support/computerDelegationPolicy";
 import { createAgentPolicySchema } from "../../../test-support/agentRunPolicy";
-import { createAgenticHostOperations } from "./agenticClient";
-import { CHALLENGE_ID, SESSION_ID, TURN_ID, currentPresenterAuthority, routeClient } from "./agenticClient.test.fixture";
+import { createAgenticHostOperations, type AgenticPresenterAuthority } from "./agenticClient";
+import {
+  APPROVAL_COMMITMENT, APPROVAL_ID, CHALLENGE_ID, CURRENT_PRESENTER_ID, SEQUENTIAL_PRESET_ID,
+  SESSION_ID, TURN_ID, computerOperationApprovalResponse, currentPresenterAuthority, routeClient,
+  sequentialPresetCatalogResponse,
+} from "./agenticClient.test.fixture";
 
-describe("computer approval discovery during Run settlement", () => {
+describe("computer operation approval and settlement", () => {
+  test.each([false, true])("signs the selected computer scope, request-scoped %s", async (remember) => {
+    const get = vi.fn<TrustedRouteClient["get"]>(async (path, options) => {
+      if (path === "/api/v1/agent-run-sequential-composition-presets?limit=100") {
+        return sequentialPresetCatalogResponse();
+      }
+      if (
+        path ===
+        `/api/v1/agent-sessions/${SESSION_ID}/turns/${TURN_ID}/sequential-challenge`
+      ) {
+        return {
+          schema_id: "conversation.turn.sequential_challenge.v1",
+          schema_version: 1,
+          state: "active",
+          challenge_id: CHALLENGE_ID,
+        };
+      }
+      if (
+        path ===
+        `/api/v1/agent-runs/sequential/challenges/${CHALLENGE_ID}` +
+          "/computer-operation-approval"
+      ) {
+        expect(options?.headers).toEqual({
+          "Branespace-Presenter-Session-Id": CURRENT_PRESENTER_ID,
+          Accept: "application/json; profile=request-approval",
+        });
+        return { ...computerOperationApprovalResponse(), ...(remember ? { can_remember_for_request: true } : {}) };
+      }
+      throw new Error(`unexpected GET ${path}`);
+    });
+    const post = vi.fn<TrustedRouteClient["post"]>(async () => ({
+      schema_id: "agent.run.computer_operation_approval_decision_result.v1",
+      schema_version: 1,
+      approval_id: APPROVAL_ID,
+      state: "approved",
+    }));
+    const sign = vi.fn<AgenticPresenterAuthority["sign"]>(async (unsigned) => ({
+      ...unsigned,
+      mac: `hmac-sha256:${"f".repeat(64)}`,
+    }));
+    const presenterAuthority: AgenticPresenterAuthority = {
+      currentMetadata: () => ({
+        presenterSessionId: CURRENT_PRESENTER_ID,
+        shellOrigin: "http://127.0.0.1:5173",
+        actorId: "local.node.operator",
+        authorityScope: "app_home:/tmp/branespace-dev",
+        issuedAt: "2026-08-27T10:00:00Z",
+        expiresAt: "2026-08-27T18:00:00Z",
+      }),
+      sign,
+    };
+    const host = createAgenticHostOperations(
+      routeClient(get, post),
+      presenterAuthority,
+    );
+    const operations = host.operations.bindAgenticView({
+      moduleId: "ai.branespace.shell.agentic",
+      viewId: "view-computer-approval",
+    });
+
+    const presets = await operations.listSequentialCompositionPresets?.();
+    const query = await operations.getAgentSessionComputerOperationApproval?.({
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+    });
+    if (!remember) {
+      await expect(operations.decideAgentSessionComputerOperation?.({
+        sessionId: SESSION_ID, turnId: TURN_ID, approvalId: APPROVAL_ID, decision: "approve", rememberForRequest: true,
+      })).rejects.toThrow("no longer current");
+      expect(sign).not.toHaveBeenCalled();
+    }
+    const outcome = await operations.decideAgentSessionComputerOperation?.({
+      sessionId: SESSION_ID,
+      turnId: TURN_ID,
+      approvalId: APPROVAL_ID,
+      decision: "approve",
+      ...(remember ? { rememberForRequest: true } : {}),
+    });
+
+    expect(presets?.defaultPresetId).toBe(SEQUENTIAL_PRESET_ID);
+    expect(query).toEqual({
+      state: "pending",
+      operation: {
+        approvalId: APPROVAL_ID,
+        ...(remember ? { canRememberForRequest: true } : {}),
+        executable: "/usr/bin/env",
+        arguments: ["lp", "-d", "HP30138B534DD6", "summary.pdf"],
+        cwd: "/tmp/branespace-work/outputs",
+        resourceReference: "aaaaaaaa-0000-4000-8000-00000000000a",
+        principalClass: "current_user",
+        fingerprint: "aaaaaaaaaaaaaaaa",
+        expiresAt: "2026-08-27T10:05:00Z",
+      },
+    });
+    expect(sign).toHaveBeenCalledWith(
+      expect.objectContaining({
+        presenter_session_id: CURRENT_PRESENTER_ID,
+        target_kind: remember ? "computer_operation_for_request" : "computer_operation",
+        target_id: APPROVAL_ID,
+        target_commitment: APPROVAL_COMMITMENT,
+        presenter_nonce: "A".repeat(43),
+      }),
+    );
+    expect(outcome).toEqual({ approvalId: APPROVAL_ID, state: "approved" });
+    expect(post).toHaveBeenCalledWith(
+      `/api/v1/agent-runs/sequential/challenges/${CHALLENGE_ID}` +
+        `/computer-operation-approvals/${APPROVAL_ID}/decisions`,
+      expect.objectContaining({
+        acceptedStatuses: [409, 410, 503],
+        body: expect.objectContaining({
+          approval_id: APPROVAL_ID,
+          approval_plan_commitment: APPROVAL_COMMITMENT,
+          decision: "approve",
+        }),
+      }),
+    );
+    host.clear();
+  });
+
   test.each([
     ["unavailable", "none", "none", 3],
     ["unavailable", "active", "unavailable", 3],

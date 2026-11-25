@@ -26,7 +26,9 @@ WEB_SHELL_PRESENTER_SESSION_KEY_CHARACTERS = 43
 WEB_SHELL_PRESENTER_BOOTSTRAP_MAX_BYTES = 16_384
 WEB_SHELL_PRESENTER_PROOF_MAX_BYTES = 16_384
 
-WEB_SHELL_PRESENTER_TARGET_KINDS = frozenset({"run_plan", "computer_operation", "computer_operation_for_request"})
+WEB_SHELL_PRESENTER_TARGET_KINDS = frozenset(
+    {"run_plan", "computer_operation", "computer_operation_for_request"}
+)
 WEB_SHELL_PRESENTER_DECISIONS = frozenset({"approve", "deny"})
 
 _BASE64URL_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$", re.ASCII)

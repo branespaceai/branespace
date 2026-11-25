@@ -319,8 +319,13 @@ class SequentialWebComputerOperationApprovalPresenter:
                 try:
                     outcome = self._context.registry.apply_while_command_presenter_active(
                         session=session,
-                        approval_cas=partial(self._decide_pending, exact,
-                            SequentialRunApprovalDecisionValue.APPROVE, presenter=session, source=consent),
+                        approval_cas=partial(
+                            self._decide_pending,
+                            exact,
+                            SequentialRunApprovalDecisionValue.APPROVE,
+                            presenter=session,
+                            source=consent,
+                        ),
                     )
                 except Exception:
                     self._inspection_uncertainty_recorded = True
@@ -329,7 +334,10 @@ class SequentialWebComputerOperationApprovalPresenter:
                     ) from None
                 if outcome is not None:
                     self._settled[outcome.approval.approval_id] = _SettledApproval(outcome.approval)
-                    if outcome.result_state is SequentialHttpOperationApprovalDecisionState.APPROVED:
+                    if (
+                        outcome.result_state
+                        is SequentialHttpOperationApprovalDecisionState.APPROVED
+                    ):
                         return True
                     raise _SequentialComputerOperationApprovalClassificationRequired
             self._pending = pending
@@ -484,8 +492,10 @@ class SequentialWebComputerOperationApprovalPresenter:
                     command.approval_id,
                     SequentialHttpOperationApprovalDecisionState.UNAVAILABLE,
                 )
-            if pending is not None and settled is None and (
-                pending.packet.plan.payload["approval_id"] == command.approval_id
+            if (
+                pending is not None
+                and settled is None
+                and (pending.packet.plan.payload["approval_id"] == command.approval_id)
             ):
                 wakes_current_pending = True
                 packet = pending.packet
@@ -501,8 +511,12 @@ class SequentialWebComputerOperationApprovalPresenter:
                     decision=command.decision,
                     target_kind=command.presenter_proof.target_kind,
                 )
-                durable = partial(self._decide_pending, packet, command.decision,
-                                  presenter=current_session if target.target_kind == REQUEST_TARGET else None)
+                durable = partial(
+                    self._decide_pending,
+                    packet,
+                    command.decision,
+                    presenter=current_session if target.target_kind == REQUEST_TARGET else None,
+                )
             elif settled is not None and (
                 settled.approval.payload["approval_plan_commitment"]
                 == command.approval_plan_commitment
@@ -554,9 +568,13 @@ class SequentialWebComputerOperationApprovalPresenter:
                     SequentialHttpOperationApprovalDecisionState.OUTCOME_UNKNOWN,
                 )
             if wakes_current_pending:
-                self._settled[command.approval_id] = _SettledApproval(outcome.approval, target.target_kind)
+                self._settled[command.approval_id] = _SettledApproval(
+                    outcome.approval, target.target_kind
+                )
                 if outcome.consent_event is not None:
-                    self._command_consents.remember(packet, presenter=current_session, event=outcome.consent_event)
+                    self._command_consents.remember(
+                        packet, presenter=current_session, event=outcome.consent_event
+                    )
                 wake = _wake_from_approval(outcome.approval)
                 if wake is _PresenterWake.OUTCOME_UNKNOWN:
                     self._inspection_uncertainty_recorded = True
@@ -633,7 +651,9 @@ class SequentialWebComputerOperationApprovalPresenter:
         self,
         packet: SequentialComputerOperationApprovalPacket,
         decision: SequentialRunApprovalDecisionValue,
-        *, presenter=None, source=None,
+        *,
+        presenter=None,
+        source=None,
     ) -> _DurableDecision:
         approval_id = packet.plan.payload["approval_id"]
         event = None
@@ -658,7 +678,10 @@ class SequentialWebComputerOperationApprovalPresenter:
                 if current.state is SequentialComputerOperationApprovalState.PREPARED:
                     if source is not None:
                         require_consumed_consent(
-                            storage, source, packet, plan_presenter_expiry=self._context.session.expires_at,
+                            storage,
+                            source,
+                            packet,
+                            plan_presenter_expiry=self._context.session.expires_at,
                         )
                     replacement = (
                         approve_sequential_computer_operation_approval(
@@ -687,7 +710,9 @@ class SequentialWebComputerOperationApprovalPresenter:
                     ):
                         raise RuntimeError("operation approval decision CAS is uncertain.")
                     if presenter is not None:
-                        event = append_command_consent(storage, scope, packet, presenter=presenter, source=source)
+                        event = append_command_consent(
+                            storage, scope, packet, presenter=presenter, source=source
+                        )
                     transitioned = True
                 else:
                     replacement = current
@@ -701,7 +726,8 @@ class SequentialWebComputerOperationApprovalPresenter:
                 self._require_history(storage)
             return _DurableDecision(
                 result_state=_decision_state(replacement, transitioned=transitioned),
-                approval=replacement, consent_event=event,
+                approval=replacement,
+                consent_event=event,
             )
 
     def _classify_replay(self, settled: _SettledApproval) -> _DurableDecision:
