@@ -786,6 +786,8 @@ def _execute(
                 "binding_or_authority_changed": "binding_or_authority_changed",
                 "model_callback_failed": "model_inference_failed",
                 "memory_recall_failed": "memory_recall_failed",
+                "computer_operation_approval_denied": "computer_operation_approval_denied",
+                "computer_operation_approval_expired": "computer_operation_approval_expired",
             }.get(host.failure_kind, "worker_failed")
         finally:
             try:

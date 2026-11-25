@@ -345,7 +345,13 @@ function receiptRow(receipt: FunctionToolReceipt): HTMLLIElement {
   const heading = document.createElement("strong");
   heading.textContent = receiptLabel(receipt);
   const details = document.createElement("p");
-  details.textContent = `${receipt.effectCertainty === "no_effect" ? "No effect" : "Effect confirmed"} · ${receipt.stage}${receipt.reasonCode ? ` · ${receipt.reasonCode}` : ""}`;
+  if (receipt.settlement === "failed" && receipt.effectCertainty === "no_effect" && receipt.stage === "authorization" &&
+      (receipt.reasonCode === "approval_expired" || receipt.reasonCode === "approval_denied")) {
+    details.textContent = receipt.reasonCode === "approval_expired"
+      ? "The approval expired before this tool ran." : "You declined this tool request. The tool did not run.";
+  } else {
+    details.textContent = `${receipt.effectCertainty === "no_effect" ? "No effect" : "Effect confirmed"} · ${receipt.stage}${receipt.reasonCode ? ` · ${receipt.reasonCode}` : ""}`;
+  }
   const next = document.createElement("p");
   next.textContent = NEXT_ACTION[receipt.nextAction];
   next.hidden = receipt.nextAction === "none";

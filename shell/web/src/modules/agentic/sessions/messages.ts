@@ -9,7 +9,7 @@ import { artifactPreviewKind, attachmentTypeLabel, humanFileSize } from "../arti
 import type { AgentSessionActivityDisclosureState } from "./presentation";
 import type { FunctionToolActivityElements } from "../functionTools/functionToolReceipts";
 import { failedNativeTools, toolNames } from "../profiles/nativeToolRecovery";
-import { outcomeClass } from "../workspace/feedback";
+import { approvalInterruption, canReuseStoppedPrompt, outcomeClass } from "../workspace/feedback";
 import { spatialMessageSummary } from "../semantic/projection/items";
 
 
@@ -33,10 +33,6 @@ const PROVIDER_FAILURE_MESSAGES: Readonly<Record<ProviderFailureCode, string>> =
   provider_failed:
     "The selected model provider failed while processing this request.",
 };
-const COMPUTER_OPERATION_APPROVAL_EXPIRED_MESSAGE =
-  "The approval request expired before this computer operation started, so that operation did not run. Review the turn activity before deciding whether to submit a new request.";
-const FUNCTION_TOOL_INITIAL_APPROVAL_EXPIRED_MESSAGE =
-  "The approval expired before the Run started. Send your message again when you’re ready to approve.";
 const FUNCTION_TOOL_INITIAL_UNAVAILABLE_MESSAGE =
   "Core couldn’t start the Agent, and the cause has not been established. Review the profile used by this attempt. Opening it does not send your message again.";
 const FUNCTION_TOOL_CONTEXT_PERMISSION_REQUIRED_MESSAGE =
@@ -153,7 +149,8 @@ export function renderSessionMessage(
     !isUser &&
     (turn.state === "failed" || turn.state === "outcome_unknown")
   ) {
-    const notice = feedbackNotice(fallback, "error", "historical");
+    const approval = turn.state === "failed" && approvalInterruption(turn.reasonCode);
+    const notice = feedbackNotice(fallback, approval ? "warning" : "error", "historical");
     if (turn.reasonCode === "function_tool_run_failed") {
       notice.querySelector(".agentic-notice__message")?.setAttribute("data-tool-failure-message", "");
     }
@@ -171,6 +168,20 @@ export function renderSessionMessage(
       notice.querySelector(".agentic-notice__message")!.append(" ", review);
     }
     content.append(notice);
+    if (canReuseStoppedPrompt(turn)) {
+      const reuse = document.createElement("button");
+      reuse.type = "button";
+      reuse.className = "br-button agentic-secondary-action";
+      reuse.dataset.messageAction = "reuse-prompt";
+      reuse.dataset.messageRole = "assistant";
+      reuse.dataset.turnId = turn.turnId;
+      reuse.textContent = turn.attachments.length ? "Copy prompt text to composer" : "Use prompt again";
+      const status = element("span", "agentic-session-turn-status", "");
+      status.setAttribute("role", "status");
+      const actions = element("div", "agentic-prompt-recovery");
+      actions.append(reuse, status);
+      content.append(actions);
+    }
   } else {
     const status = element(
       "p",
@@ -278,7 +289,7 @@ function renderLiveActivity(
   const duration = turnDuration(turn);
   const stateLabels = {
     queued: "Queued", running: "Working…", cancellation_requested: "Stopping…",
-    cancelled: "Stopped", failed: "Failed", outcome_unknown: "Outcome unknown",
+    cancelled: "Stopped", failed: approvalInterruption(turn.reasonCode)?.label ?? "Failed", outcome_unknown: "Outcome unknown",
     completed: duration === undefined ? "View activity" : `Worked for ${duration}`,
   };
   turnState.append(element("span", "agentic-session-turn-state__value", stateLabels[turn.state]));
@@ -692,6 +703,8 @@ function assistantFallback(turn: AgentSessionTurn, activity?: FunctionToolActivi
     }
   }
   const failedTools = failedNativeTools(turn, activity?.failedNativeTools);
+  const approval = turn.state === "failed" && approvalInterruption(turn.reasonCode);
+  if (approval) return approval.explanation;
   if (failedTools.length) {
     return `“${turn.selection.presetDisplayName}” couldn’t complete ${toolNames(failedTools)} on this attempt.`;
   }
@@ -699,12 +712,6 @@ function assistantFallback(turn: AgentSessionTurn, activity?: FunctionToolActivi
     return "This attempt stopped before the agent ran because its conversation context could not be prepared. " +
       "Check the profile’s permissions and local context availability before submitting again. " +
       "This notice records the earlier attempt; granting permission does not rerun it.";
-  }
-  if (
-    turn.state === "failed" &&
-    turn.reasonCode === "function_tool_initial_approval_expired"
-  ) {
-    return FUNCTION_TOOL_INITIAL_APPROVAL_EXPIRED_MESSAGE;
   }
   if (turn.state === "failed" && turn.reasonCode === "function_tool_initial_unavailable") {
     return FUNCTION_TOOL_INITIAL_UNAVAILABLE_MESSAGE;
@@ -726,14 +733,9 @@ function assistantFallback(turn: AgentSessionTurn, activity?: FunctionToolActivi
     // durable reasons that may be generic or contain internal diagnostics.
     return MEMORY_ACTIVE_GENERATION_VECTOR_SPACE_MISMATCH_MESSAGE;
   }
-  if (
-    turn.state === "failed" &&
-    turn.reasonCode === "computer_operation_approval_expired"
-  ) {
-    // Older durable turns may contain the former generic safe reason. The
-    // exact closed failure code proves only that this operation did not start;
-    // earlier operations in the same Run may still have completed.
-    return COMPUTER_OPERATION_APPROVAL_EXPIRED_MESSAGE;
+  if (turn.state === "failed" && turn.reasonCode === "function_tool_run_failed" &&
+      turn.reason === "The function-tool Run failed.") {
+    return "This request stopped before it finished. Check the activity for completed steps before trying again.";
   }
   if (turn.state === "failed" && turn.providerFailureCode !== null) {
     return providerFailureMessage(turn);

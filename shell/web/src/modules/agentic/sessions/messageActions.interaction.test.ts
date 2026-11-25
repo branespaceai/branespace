@@ -11,6 +11,33 @@ import { defaultSequentialCatalog, SEQUENTIAL_PRESET_ID } from "../interactionFi
 describe("Agentic workspace interaction boundary", () => {
   const { renderAgentic, disposeRenderedAgenticViews } = createWorkspaceFixture();
 
+  test.each(["computer_operation_approval_expired", "function_tool_run_failed"])(
+    "restores a stopped prompt for editing without replaying it (%s)", async reasonCode => {
+      const turn = { ...functionToolSessionTurn("failed"), reasonCode,
+        submittedTextBlocks: ["Please list the files.", "Use the Desktop."] };
+      const tools = functionToolOperations();
+      const { host, operations } = await renderAgentic({
+        functionTools: tools, durableSession: sessionWithTurn(emptySession(), turn),
+      });
+      const goal = host.querySelector<HTMLTextAreaElement>("textarea")!;
+      const reuse = queryButton(host, "Use prompt again")!;
+      const status = reuse.parentElement!.querySelector('[role="status"]')!;
+      goal.value = "My current draft";
+      goal.dispatchEvent(new Event("input", { bubbles: true }));
+      reuse.click();
+      expect(goal.value).toBe("My current draft");
+      expect(status.textContent).toContain("clear your current draft");
+      goal.value = "";
+      reuse.click();
+      expect(goal.value).toBe("Please list the files.\n\nUse the Desktop.");
+      expect(document.activeElement).toBe(goal);
+      expect(status.textContent).toContain("Prompt copied");
+      expect(tools.submit).not.toHaveBeenCalled();
+      expect(tools.decideOperation).not.toHaveBeenCalled();
+      expect(operations.submitAgentSessionTurn).not.toHaveBeenCalled();
+    },
+  );
+
   test("describes an internal pre-Run storage failure without profile repair or replay", async () => {
     const failed = { ...functionToolSessionTurn("failed"),
       reasonCode: "function_tool_initial_storage_check_failed", reason: "private database diagnostic" };

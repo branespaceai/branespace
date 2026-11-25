@@ -276,12 +276,13 @@ describe("agentic conversation feedback", () => {
       ],
     });
     const expiredApproval = elements.history.querySelector<HTMLElement>(
-      ".agentic-session-message--assistant .agentic-notice--error",
+      ".agentic-session-message--assistant .agentic-notice--warning",
     );
     expect(expiredApproval?.textContent).toContain(
-      "approval request expired before this computer operation started",
+      "approval expired before this computer action started",
     );
-    expect(expiredApproval?.textContent).toContain("operation did not run");
+    expect(expiredApproval?.textContent).toContain("That action did not run");
+    expect(elements.history.querySelector('[data-message-action="reuse-prompt"]')?.textContent).toBe("Use prompt again");
     expect(expiredApproval?.textContent).not.toContain(
       "The sequential Agent Run did not complete this turn",
     );
@@ -298,10 +299,10 @@ describe("agentic conversation feedback", () => {
     };
     renderAgentSession(elements, { ...session, turns: [initialExpiry] });
     const expiredInitial = elements.history.querySelector<HTMLElement>(
-      ".agentic-session-message--assistant .agentic-notice--error",
+      ".agentic-session-message--assistant .agentic-notice--warning",
     );
-    expect(expiredInitial?.textContent).toContain("approval expired before the Run started");
-    expect(expiredInitial?.textContent).toContain("Send your message again when you’re ready");
+    expect(expiredInitial?.textContent).toContain("approval expired before the request started");
+    expect(elements.history.textContent).toContain("Approval expired");
     expect(expiredInitial?.textContent).not.toContain("Review its Profile and permissions");
     expect(expiredInitial?.getAttribute("role")).toBe("note");
     expect(expiredInitial?.querySelector("button")).toBeNull();
@@ -313,6 +314,7 @@ describe("agentic conversation feedback", () => {
     expect(elements.history.textContent).toContain("The Run outcome could not be proven.");
     expect(elements.history.textContent).not.toContain("Send your message again");
     expect(elements.history.querySelector('[data-message-action="review-profile"]')).toBeNull();
+    expect(elements.history.querySelector('[data-message-action="reuse-prompt"]')).toBeNull();
 
     renderAgentSession(elements, {
       ...session,

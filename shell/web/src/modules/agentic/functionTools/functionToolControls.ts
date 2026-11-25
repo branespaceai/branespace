@@ -8,6 +8,7 @@ import type {
   FunctionToolRetirementState,
 } from "../../../contracts/functionTools/functionToolRuns";
 import { ApprovalObservation, approvalDecisionSignal } from "./approvalObservation";
+import { approvalDeadline } from "../workspace/feedback";
 import { ComputerArtifactApprovalControls } from "./computerArtifactApproval";
 import { createComponent } from "solid-js";
 import { render } from "solid-js/web";
@@ -375,6 +376,7 @@ export class FunctionToolRunControls {
         : value.rememberScopes?.includes("request")
           ? "Allow once for these arguments, or allow this tool to use other arguments until this prompt finishes. This includes changes the tool can make."
           : "Review the complete request and destination. Allow once applies only to these exact arguments.";
+    this.#copy.append(approvalDeadline(value.expiresAt));
     this.#rememberCopy.hidden = stage !== "operation" || !value.rememberScopes?.length;
     this.#rememberCopy.textContent =
       stage === "operation" && value.rememberScopes?.length

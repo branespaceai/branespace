@@ -224,6 +224,31 @@ class PendingInputTests(unittest.TestCase):
             claimed,
         )
 
+    def test_held_queue_projects_approval_expiry_from_its_linked_turn(self):
+        first = self.enqueue()
+        self.enqueue("Next in line")
+        claimed = self.inputs.claim(self.session_id)
+        accepted = self.sessions.submit_turn(
+            session_id=self.session_id, preset_id=self.profile, preset_revision=self.revision,
+            model_id=None, text_blocks=("Next prompt",), command_origin="local.http",
+            authority_scope=AUTHORITY_SCOPE, idempotency_key="pending-input-" + first.input_id,
+            _pending_input_admission=self.admission(claimed),
+        )
+        generation = str(uuid4())
+        turn = self.sessions.claim_next_turn(generation_id=generation)
+        self.assertEqual(turn.turn_id, accepted.turn.turn_id)
+        self.sessions.fail_turn(
+            claimed=turn, generation_id=generation, outcome_unknown=False,
+            reason_code="computer_operation_approval_expired", reason="The approval expired.",
+        )
+        snapshot = self.inputs.snapshot(self.session_id)
+        self.assertTrue(snapshot["control"]["paused"])
+        self.assertIsNone(self.inputs.claim(self.session_id))
+        items = {item["input_id"]: item for item in snapshot["items"]}
+        self.assertEqual(items[first.input_id]["state"], "held")
+        self.assertEqual(items[first.input_id]["reason"], "computer_operation_approval_expired")
+        self.assertEqual([item["reason"] for item in items.values()].count("computer_operation_approval_expired"), 1)
+
     def test_acceptance_links_in_same_transaction_and_cancel_pauses_remaining(self):
         first = self.enqueue()
         self.enqueue("Later")

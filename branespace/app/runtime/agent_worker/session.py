@@ -33,6 +33,7 @@ from branespace.app.runtime.agent_worker.host_protocol import (
     _AgentRunSequentialWorkerHostCallbacks,
     _AgentRunSequentialWorkerOperationState,
     _dispatch_host_operation,
+    _HostCallbackStopped,
     _validate_and_record_operation_result,
 )
 from branespace.app.runtime.agent_worker.host_protocol import (
@@ -356,6 +357,10 @@ class AgentRunSequentialWorkerBootstrapSession:
                 if failure_type is None:
                     raise AgentRunSequentialWorkerUnavailableError from None
                 raise failure_type from None
+        except _HostCallbackStopped:
+            # The worker is waiting for an action the host has already closed.
+            self.terminate()
+            raise AgentRunSequentialWorkerUnavailableError from None
         except (
             AgentRunSequentialWorkerAgentResultInvalidError,
             AgentRunSequentialWorkerCallbackFailedError,

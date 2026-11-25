@@ -157,6 +157,7 @@ describe("Agentic workspace interaction boundary", () => {
     expect(host.querySelector(".agentic-session-status")?.textContent)
       .toBe("Waiting for approval.");
     expect(panel.closest(".agentic-reader")).toBeNull();
+    expect(panel.textContent).toContain("Respond by ");
     expect(panel.parentElement?.classList).toContain(
       "agentic-operation-approval-dock",
     );

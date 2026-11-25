@@ -1,7 +1,7 @@
 import type { AgenticViewOperations, AgentSessionComputerOperationApproval, AgentSessionView } from "../../../contracts/agents/agentic";
 import type { BoundedRequest } from "../lifecycle/requests";
 import type { WorkspaceElements } from "../workspace/view";
-import { commandError, mutationOutcomeMayBeUnknown } from "../workspace/feedback";
+import { approvalDeadline, commandError, mutationOutcomeMayBeUnknown } from "../workspace/feedback";
 import { sessionStatusText } from "./snapshot";
 const QUERY_DEADLINE_MS = 8_000;
 const SESSION_COMMAND_DEADLINE_MS = 15_000;
@@ -361,6 +361,7 @@ export function renderComputerOperationApproval(
     elements.operationApprovalCopy.textContent = operation.canRememberForRequest
       ? "This command can change files or access networks and devices. Allow it once, or allow repeats with the same arguments and working directory until this prompt finishes."
       : COMPUTER_OPERATION_APPROVAL_COPY;
+    elements.operationApprovalCopy.append(approvalDeadline(operation.expiresAt));
     elements.operationApprovalFacts.hidden = false;
     elements.operationApprovalActions.hidden = false;
     elements.allowOperationForRequest.hidden = !operation.canRememberForRequest;

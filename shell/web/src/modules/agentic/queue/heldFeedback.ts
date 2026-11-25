@@ -1,8 +1,11 @@
 import type { PendingInput } from "../../../contracts/agents/pendingInputs";
 import { routerFailureFeedback } from "../routing/failureFeedback";
+import { approvalInterruption } from "../workspace/feedback";
 
 /** Closed presentation of Core's hold reasons; a hold is not an approval request. */
 export function heldFeedback(item: PendingInput): { label: string; explanation: string } {
+  const approval = approvalInterruption(item.reason);
+  if (approval) return approval;
   const routing = routerFailureFeedback(item.reason);
   if (routing) return routing;
   switch (item.reason) {
@@ -30,8 +33,8 @@ export function heldFeedback(item: PendingInput): { label: string; explanation: 
       explanation: "The routed request stopped before a chat response could start. Check the router configuration and the destination profiles’ availability and permissions in Settings → Profiles." };
     case "routing_cancelled": return { label: "Routing cancelled",
       explanation: "Routing was cancelled before a chat response could start." };
-    case "turn_failed": return { label: "Run failed",
-      explanation: "The run failed. Check its response and activity before submitting again; some actions may already have completed." };
+    case "turn_failed": return { label: "Request stopped",
+      explanation: "Check the conversation activity for steps that already completed before sending a new request." };
     case "turn_cancelled": return { label: "Run cancelled",
       explanation: "The run was cancelled. Check its response and activity before submitting again; some actions may already have completed." };
     case "update_not_delivered": return { label: "Update not delivered",

@@ -67,6 +67,7 @@ export class PromptQueueController {
     void this.refresh();
   }
   get available(): boolean { return this.#snapshot !== undefined; }
+  get paused(): boolean { return this.#snapshot?.paused === true; }
   get busy(): boolean { return this.#mutation !== undefined; }
   get hasWork(): boolean { return !!this.#snapshot?.items.length || this.#snapshot?.paused === true; }
   get uncertain(): boolean { return this.#pending !== undefined; }

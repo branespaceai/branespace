@@ -359,6 +359,7 @@ test("a request without remembered scopes remains one-time only", async () => {
   expect(button("Always allow for this conversation").hidden).toBe(true);
   expect(button("Remember for this Profile").hidden).toBe(true);
   expect(controls.root.textContent).toContain("Allow once applies only to these exact arguments");
+  expect(controls.root.querySelector(".agentic-operation-approval__copy")?.textContent).toContain("Respond by ");
   button("Always allow for this conversation").click();
   expect(operations.decideOperation).not.toHaveBeenCalled();
 });

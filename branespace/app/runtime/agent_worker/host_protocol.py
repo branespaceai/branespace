@@ -83,6 +83,10 @@ class _AgentRunSequentialWorkerDeferredResult(Protocol):
     def materialize_for_callback_delivery(self) -> Mapping[str, Any]: ...
 
 
+class _HostCallbackStopped(RuntimeError):
+    """The host stopped this worker before authorizing its requested action."""
+
+
 class _AgentRunSequentialWorkerCallbackDeliveryWindow(Protocol):
     """Shared cancellation linearizer held through one exact IPC enqueue."""
 
@@ -216,6 +220,8 @@ def _dispatch_host_operation(
                 operation_ordinal=request.operation_ordinal,
                 payload=request.payload,
             )
+        except _HostCallbackStopped:
+            raise
         except Exception as error:
             _report_host_callback_failure(request, run_id, error)
             return _failed_operation_result(request, reason="unavailable")

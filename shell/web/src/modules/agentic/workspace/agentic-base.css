@@ -555,6 +555,14 @@
   pointer-events: none;
 }
 
+.agentic-prompt-recovery {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-block-start: 0.5rem;
+}
+
 .agentic-session-turn-status {
   color: var(--br-text-muted);
 }

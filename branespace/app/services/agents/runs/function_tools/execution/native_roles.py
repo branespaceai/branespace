@@ -3,6 +3,10 @@
 from contextlib import suppress
 from dataclasses import dataclass
 
+from branespace.app.runtime.agent_worker.host_protocol import _HostCallbackStopped
+from branespace.app.services.agents.runs.sequential.callbacks.computer.execution.contracts import (
+    SequentialComputerCallbackUnavailable,
+)
 from branespace.app.services.agents.runs.sequential.callbacks.native.callback import (
     SequentialImageGenerationCallback,
     SequentialNativeToolCallbackIdentity,
@@ -229,6 +233,11 @@ class FunctionToolNativeRoles:
             return self._computer.callback.invoke(
                 payload["request"], callback_ordinal=len(self._read_prefix()) + 1
             )
+        except SequentialComputerCallbackUnavailable as exc:
+            if exc.failure_code in {"computer_operation_approval_denied", "computer_operation_approval_expired"}:
+                self._callbacks._failure_kind = exc.failure_code
+                raise _HostCallbackStopped from exc
+            raise
         except SequentialMoveOutcomeUnknown as exc:
             self._callbacks._record_uncertainty(exc)
             raise

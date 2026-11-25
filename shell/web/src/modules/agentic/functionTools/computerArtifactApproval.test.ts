@@ -168,6 +168,7 @@ test.each(["read", "disclose"] as const)("explicit refresh restores the unchange
   await vi.advanceTimersByTimeAsync(0);
   expect(f.operations.observeComputerArtifact.mock.calls[2]![0]).toMatchObject({ afterRevision: 7, waitMilliseconds: 0 });
   expect(f.root.textContent).toContain(stage === "read" ? "Read this file?" : "Send this file to the model?");
+  expect(f.root.querySelector(".agentic-operation-approval__copy")?.textContent).toContain("Respond by ");
   expect(f.button("Approval details").getAttribute("aria-expanded")).toBe("false");
   expect(f.root.querySelector<HTMLElement>(".br-collapsible__content")?.hidden).toBe(true);
   f.button("Approval details").click();

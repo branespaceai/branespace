@@ -1,8 +1,29 @@
 import { ApiClientError } from "../../../bridge/transport/apiClient";
 import { SequentialPresetCompatibilityError } from "../../../bridge/onboarding/onboardingClient";
+import type { AgentSessionTurn } from "../../../contracts/agents/agentic";
 import { feedbackNotice } from "../../../host/ui/feedbackNotice";
 import { clearNode, element } from "./view";
 
+export function approvalInterruption(reason: string | null) {
+  switch (reason) {
+    case "function_tool_initial_approval_expired":
+      return { label: "Approval expired", explanation: "The approval expired before the request started. Send it again when you’re ready to approve." };
+    case "computer_operation_approval_expired":
+      return { label: "Approval expired", explanation: "The approval expired before this computer action started. That action did not run. Check the activity for earlier steps before trying again." };
+    case "computer_operation_approval_denied":
+      return { label: "Approval declined", explanation: "You declined this computer action. The action did not run. Earlier steps are in the activity." };
+  }
+}
+
+export function approvalDeadline(expiresAt: string): string {
+  const deadline = new Date(expiresAt);
+  return Number.isNaN(deadline.getTime()) ? "" : ` Respond by ${deadline.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}.`;
+}
+
+export function canReuseStoppedPrompt(turn: AgentSessionTurn): boolean {
+  return turn.state === "failed" && !turn.submittedContentError && turn.submittedTextBlocks.some(text => text.trim()) &&
+    (approvalInterruption(turn.reasonCode) !== undefined || turn.reasonCode === "function_tool_run_failed");
+}
 
 export function appendTechnicalFact(
   target: HTMLElement,

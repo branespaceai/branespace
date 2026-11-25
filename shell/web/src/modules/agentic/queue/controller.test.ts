@@ -130,6 +130,22 @@ describe("Core-owned prompt queue", () => {
     expect(button(dialog, "Copy to composer")).toBeDefined();
     expect(ops.enqueue).not.toHaveBeenCalled();
   });
+  it.each([
+    ["computer_operation_approval_expired", "Approval expired", "before this computer action started"],
+    ["function_tool_initial_approval_expired", "Approval expired", "before the request started"],
+    ["computer_operation_approval_denied", "Approval declined", "You declined this computer action"],
+  ])("explains why an approval held the queue for %s", async (reason, label, explanation) => {
+    const { ops } = setup({ revision: 3, paused: true, steeringTurnId: null,
+      items: [{ ...item, state: "held", reason }] });
+    await tick();
+    expect(queue!.paused).toBe(true);
+    expect(queue!.panel.textContent).toContain(label);
+    const dialog = await details();
+    expect(dialog.textContent).toContain(explanation);
+    expect(button(dialog, "Copy to composer")).toBeDefined();
+    expect(ops.enqueue).not.toHaveBeenCalled();
+    expect(ops.control).not.toHaveBeenCalled();
+  });
   it("explains a tool refresh that stopped a prompt before the profile received it", async () => {
     const { ops } = setup({ revision: 3, paused: true, steeringTurnId: null,
       items: [{ ...item, state: "held", reason: "routing_catalog_outcome_unknown" }] });

@@ -253,6 +253,7 @@ class AgenticWorkspaceController implements FrontendViewController {
     this.#messageActions = new MessageActions({
       viewId: context.view.id, sessionId: this.#sessionId,
       getSession, isDisposed, onForkResponse: bindings.onForkResponse,
+      getComposer: () => getElements()?.goal, isQueuePaused: () => this.#queue?.paused === true,
       getRunControls: () => bindings.runControls?.getSnapshot()?.controls,
       onOpenProfileDetails: bindings.onOpenFunctionToolProfileDetails,
     });

@@ -4,6 +4,7 @@ import { render } from "solid-js/web";
 import type { ComputerArtifactConsentReview, FunctionToolConversationOperations } from "../../../contracts/functionTools/functionToolRuns";
 import { UiApprovalDetails, UiApprovalPanel } from "../../../host/ui/UiPrimitives";
 import type { WorkspaceElements } from "../workspace/view";
+import { approvalDeadline } from "../workspace/feedback";
 
 /** Read consent and model disclosure are separate exact, one-use reviews. */
 export class ComputerArtifactApprovalControls {
@@ -168,6 +169,7 @@ export class ComputerArtifactApprovalControls {
     this.#copy.textContent = reading
       ? "Review the exact path and computer. This reads the file into Branespace. Sending it to the model requires a separate review."
       : "Review the exact stored file and model destination. This approval applies once to this file and destination.";
+    this.#copy.append(approvalDeadline(review.expiresAt));
     this.#request.textContent = review.rendering;
     this.#fingerprint.textContent = `Fingerprint ${review.fingerprint} · Expires ${review.expiresAt}`;
     this.#request.hidden = this.#fingerprint.hidden = false;

@@ -12,11 +12,17 @@ from branespace.app.services.agents.runs.function_tools.execution.coordinator im
     execute_function_tool_cli_launch,
 )
 from branespace.app.services.agents.runs.function_tools.execution.persistence import RunStorage
+from branespace.app.services.agents.runs.sequential.callbacks.computer.approval import (
+    approval as ceremony,
+)
 from branespace.app.services.agents.runs.sequential.callbacks.computer.approval.presenter import (
     LocalSequentialComputerOperationApprovalPresenter,
 )
 from branespace.app.services.agents.runs.sequential.execution.currentness.computer import (
     SequentialComputerCurrentnessProof,
+)
+from branespace.app.services.agents.sessions.runtime.function_tool_execution import (
+    execute_function_tool_cli_turn,
 )
 from branespace.app.services.computer_executions.custody.gates import (
     ComputerExecutionProcessGates,
@@ -180,6 +186,7 @@ class SelectedComputerWorkerContract(SelectedWorkerFixture):
         ) as presenter:
             result = self.launch()
         self.assertEqual(result.state, "failed", result.reason_code)
+        self.assertEqual(result.reason_code, "computer_operation_approval_denied")
         self.assertFalse(self.source.computer_calls.exists())
         presenter.assert_called_once()
         with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
@@ -190,6 +197,33 @@ class SelectedComputerWorkerContract(SelectedWorkerFixture):
             )
             self.assertEqual(approval.state.value, "invalidated")
             self.assertEqual(approval.invalidation_code.value, "presenter_denied")
+
+    def test_unanswered_approval_explains_terminal_turn_without_starting_command(self):
+        self.operation_approval = True
+        clock = ceremony._utc_timestamp
+        deadline = None
+        approval_ids = []
+
+        def leave_unanswered(packet):
+            nonlocal deadline
+            approval_ids.append(packet.plan.payload["approval_id"])
+            deadline = packet.plan.payload["expires_at"]
+            raise ceremony._SequentialComputerOperationApprovalClassificationRequired
+
+        with (
+            patch.object(ceremony, "_utc_timestamp", side_effect=lambda: deadline or clock()),
+            patch.object(LocalSequentialComputerOperationApprovalPresenter, "present", side_effect=leave_unanswered),
+            self.assertNoLogs("branespace.app.runtime.agent_worker.diagnostics", level="WARNING"),
+        ):
+            turn = execute_function_tool_cli_turn(self.consume(), computer_process_gates=self.gates)
+        self.assertEqual((turn.state.value, turn.reason_code), ("failed", "computer_operation_approval_expired"))
+        self.assertFalse(self.source.computer_calls.exists())
+        self.assertEqual(len(approval_ids), 1)
+        with self.reopen().session(readonly=True) as reader, reader.read_snapshot():
+            approval = reader.sequential_computer_approvals.get_by_id(approval_ids[0])
+            self.assertEqual(approval.state.value, "expired")
+            self.assertIsNone(approval.payload["consumed_at"])
+            self.assertEqual(reader.runtime.list_moves_for_run(turn.run_id), ())
 
     def test_unknown_provider_effect_retains_one_intent_and_quarantine(self):
         result = self.launch()

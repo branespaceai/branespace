@@ -7,6 +7,7 @@ from dataclasses import replace
 from uuid import UUID
 
 from branespace.app.runtime.plugins.snapshot_imports import plugin_runtime_callback_gate
+from branespace.app.services.agents.sessions.contracts.errors import COMPUTER_APPROVAL_STOP_REASONS
 from branespace.app.services.agents.sessions.personal.storage import (
     personal_turn_session,
     select_personal_execution_storage,
@@ -149,7 +150,8 @@ class PendingInputs:
         missing = tuple(record for record in facts.inputs if record not in known)
         commands = self._commands_for(missing, store=store, content=context.session.structured_content)
         known.update(zip(missing, commands, strict=True))
-        active = dict(facts.turns).get(facts.session.active_turn_id)
+        turns = dict(facts.turns)
+        active = turns.get(facts.session.active_turn_id)
         return dict(
             control=facts.control.payload(),
             steering_turn_id=(
@@ -159,7 +161,8 @@ class PendingInputs:
                 and active.execution_profile in STEER_PROFILES
                 else None
             ),
-            items=[self._project_input(context, store, record, facts.latest_route, command=known[record])
+            items=[self._project_input(context, store, record, facts.latest_route, command=known[record],
+                                       turn=turns.get(record.turn_id))
                    for record in facts.inputs],
         )
 
@@ -170,10 +173,15 @@ class PendingInputs:
             return reason
         return reason if state == "failed" and reason in ROUTING_HOLD_DETAILS else "routing_" + state
 
-    def _project_input(self, context, store, record, route=None, *, command=None):
+    def _project_input(self, context, store, record, route=None, *, command=None, turn=None):
         if command is None:
             command = self.command(record, store=store, content=context.session.structured_content)
         payload = record.payload()
+        if (record.state == "held" and record.reason == "turn_failed" and turn is not None
+                and turn.turn_id == record.turn_id and turn.conversation_id == record.session_id
+                and turn.state == "failed" and (turn.reason_code in COMPUTER_APPROVAL_STOP_REASONS
+                                                or turn.reason_code == "function_tool_initial_approval_expired")):
+            payload["reason"] = turn.reason_code
         if (record.state == "held" and record.reason in {"routing_failed", "routing_outcome_unknown"}
                 and command["family"] == "routing"):
             digest = "sha256:" + hashlib.sha256(

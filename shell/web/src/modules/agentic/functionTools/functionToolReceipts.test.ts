@@ -396,6 +396,20 @@ test("unknown effects have no invented failed receipt and stale reads do not rep
   expect(root.querySelectorAll("li")).toHaveLength(0);
 });
 
+test.each([
+  ["approval_expired", "The approval expired before this tool ran."],
+  ["approval_denied", "You declined this tool request."],
+])("explains a confirmed pre-dispatch tool refusal (%s)", async (reasonCode, explanation) => {
+  const { controls, operations } = fixture();
+  operations.getTurnReceipts.mockResolvedValueOnce({ ...receiptPage,
+    items: [{ ...receiptPage.items[0]!, reasonCode, stage: "authorization", effectCertainty: "no_effect" }] });
+  controls.reconcile(receiptSession());
+  await settle();
+  const { root } = controls.activityFor(receiptTurn)!;
+  expect(root.textContent).toContain(explanation);
+  expect(operations.decideOperation).not.toHaveBeenCalled();
+});
+
 test("pages stay bounded and refreshing reads status without retrying the recorded effect", async () => {
   const { controls, operations } = fixture();
   operations.getTurnReceipts.mockResolvedValueOnce({
@@ -428,7 +442,7 @@ test("pages stay bounded and refreshing reads status without retrying the record
     expect.objectContaining({ afterSequence: 81, pageLimit: 32 }),
   );
   expect(root.querySelectorAll("li")).toHaveLength(1);
-  expect(root.textContent).toContain("approval_denied");
+  expect(root.textContent).toContain("You declined this tool request.");
   expect(root.textContent).not.toContain("binding_drifted");
   expect(more.hidden).toBe(true);
   expect(root.querySelectorAll("button")[1]!.hidden).toBe(false);

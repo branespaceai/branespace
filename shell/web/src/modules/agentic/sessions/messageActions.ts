@@ -3,11 +3,14 @@ import type { AgentSessionTurn, AgentSessionView } from "../../../contracts/agen
 import type { RunRequestControls } from "../../../contracts/agents/runRequestControls";
 import type { OpenFunctionToolProfileDetails } from "../../../contracts/functionTools/profileNavigation";
 import { setMessageActionState, writeClipboardText } from "../artifacts/content/browserActions";
+import { canReuseStoppedPrompt } from "../workspace/feedback";
 interface MessageActionsOptions {
   readonly viewId: string;
   readonly sessionId: string;
   readonly getSession: () => AgentSessionView | undefined;
   readonly isDisposed: () => boolean;
+  readonly getComposer: () => HTMLTextAreaElement | undefined;
+  readonly isQueuePaused: () => boolean;
   readonly getRunControls?: () => RunRequestControls | undefined;
   readonly onOpenProfileDetails?: OpenFunctionToolProfileDetails;
   readonly onForkResponse?: (request: { sourceViewId: string; sourceSessionId: string; sourceTurnId: string; responseText: string }) => Promise<void>;
@@ -22,6 +25,26 @@ export class MessageActions {
     const turnId = button.dataset.turnId;
     const role = button.dataset.messageRole;
     const turn = this.options.getSession()?.turns.find((item) => item.turnId === turnId);
+    if (action === "reuse-prompt" && role === "assistant" && turn?.sessionId === this.options.sessionId &&
+        canReuseStoppedPrompt(turn)) {
+      const goal = this.options.getComposer();
+      const status = button.parentElement?.querySelector('[role="status"]');
+      const text = turn.submittedTextBlocks.join("\n\n");
+      if (!goal || !status) return;
+      if (goal.disabled || goal.readOnly || this.options.getSession()?.summary.archived) {
+        status.textContent = "The composer is unavailable in this conversation.";
+      } else if (goal.value && goal.value !== text) {
+        status.textContent = "Finish or clear your current draft first.";
+        goal.focus();
+      } else {
+        goal.value = text;
+        goal.dispatchEvent(new Event("input", { bubbles: true }));
+        goal.focus();
+        status.textContent = "Prompt copied." + (turn.attachments.length ? " Select any files you want to include." : "") +
+          (this.options.isQueuePaused() ? " Resume the queue when you’re ready to send." : " Review it and send when ready.");
+      }
+      return;
+    }
     if (turn !== undefined && role === "assistant" && (action === "review-profile" || action === "setup-file-input")) {
       await this.openTurnProfile(button, turn, action);
       return;
