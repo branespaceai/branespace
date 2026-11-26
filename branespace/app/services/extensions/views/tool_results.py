@@ -225,11 +225,19 @@ class ToolViewResultService:
             # Do not hold scarce storage while validating unrelated UI bundles.
             if events:
                 renderers = self._result_renderers(session)
+                shown = []
                 for event in events:
+                    # The immutable object, source and view identify the same presentation
+                    # across separate invocations. The newest eligible capture represents it.
+                    value = event.payload
+                    presentation = (value["content_object_id"], value["binding"], value["view"])
+                    if presentation in shown:
+                        continue
                     try:
                         items.append(self._eligible(session, event, renderers))
                     except ValueError, RuntimeError:
                         continue
+                    shown.append(presentation)
                     if len(items) == 3:
                         break
             self._require_current(session)

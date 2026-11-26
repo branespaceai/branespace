@@ -2,7 +2,11 @@ from __future__ import annotations
 
 import unittest
 from copy import deepcopy
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+from uuid import UUID
 
+from branespace.app.services.extensions.views.tool_results import ToolViewResultService
 from branespace.kernel.domain.capabilities.contract_declarations import CapabilityContractReference
 from branespace.kernel.domain.extensions.plugin_views import (
     PluginViewRecordAccessDeclaration,
@@ -230,6 +234,56 @@ class PluginViewTypeTests(unittest.TestCase):
         for factory in invalid_factories:
             with self.subTest(factory=factory), self.assertRaises(ViewTypeValidationError):
                 factory()
+
+
+class ToolResultOfferTests(unittest.TestCase):
+    def offers(self, captures, *, rejected=()):
+        storage = MagicMock()
+        session = storage.session.return_value.__enter__.return_value
+        events = [
+            SimpleNamespace(
+                payload={"result_id": n, "content_object_id": body, "binding": source, "view": view}
+            )
+            for n, (body, source, view) in enumerate(captures)
+        ]
+        session.plugin_view_results.read.return_value = events
+        service = ToolViewResultService(
+            home=".", source_roots=(), mounted_runtime=None, storage_provider=storage
+        )
+
+        def eligible(session, event, renderers):
+            result = event.payload["result_id"]
+            if result in rejected:
+                raise ValueError("ineligible capture")
+            return {"result_id": result}
+
+        service._eligible = MagicMock(side_effect=eligible)
+        service._require_current = MagicMock()
+        service._result_renderers = MagicMock()
+        result = service.list(conversation_id=str(UUID(int=1)))
+        session.structured_content.read.assert_not_called()
+        return [row["result_id"] for row in result["items"]], service._eligible.call_count
+
+    def test_identical_captures_use_one_slot_and_backfill_with_the_newest_distinct_results(self):
+        current = ("two opportunities", {"provider": "crm"}, {"type": "chart"})
+        previous = ("one opportunity", current[1], current[2])
+        accounts = ("one account", current[1], current[2])
+        contacts = ("two contacts", current[1], current[2])
+        ids, checked = self.offers([current] * 4 + [previous, accounts, contacts])
+        self.assertEqual(ids, [0, 4, 5])
+        self.assertEqual(checked, 3)
+
+    def test_ineligible_duplicate_cannot_suppress_an_eligible_older_capture(self):
+        capture = ("body", {"provider": "crm"}, {"type": "chart"})
+        self.assertEqual(self.offers([capture] * 3, rejected={0}), ([1], 2))
+
+    def test_identical_content_from_distinct_sources_or_views_keeps_its_own_slot(self):
+        captures = [
+            ("body", {"provider": "a"}, {"type": "chart"}),
+            ("body", {"provider": "b"}, {"type": "chart"}),
+            ("body", {"provider": "b"}, {"type": "table"}),
+        ]
+        self.assertEqual(self.offers(captures), ([0, 1, 2], 3))
 
 
 def view_declaration(*, style_path: str | None = "web/workspace.css") -> PluginViewTypeDeclaration:
