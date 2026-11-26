@@ -399,8 +399,9 @@ Preselect eligible changes and leave previously revoked access unchecked.
 **Review individually** opens the existing owner workflows.
 
 **Approve selected changes** applies the displayed changes in sequence through
-their existing owners. Show the active item and completed count in the progress
-bar. Reuse saved settings only against their reviewed revision and release.
+their existing owners. Keep the progress bar, active item and completed count
+visible below the dialog header while the review details scroll. Reuse saved
+settings only against their reviewed revision and release.
 For a changed connection definition, show the provider, the settings and defaults,
 and the names of retained credential references. Offer to keep the saved values
 when they fit the new definition. Core rechecks both definitions and the saved

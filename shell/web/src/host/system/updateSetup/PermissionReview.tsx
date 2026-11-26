@@ -1,4 +1,4 @@
-import { Accordion, Badge, Button, Checkbox, Icon, Progress } from "@brane-uikit";
+import { Accordion, Badge, Button, Checkbox, Icon } from "@brane-uikit";
 import { For, Show, onMount } from "solid-js";
 import type { UpdatePermissionEntry, UpdatePermissionRequirement } from "../../../contracts/plugins/updateSetup";
 import { UiAlert, UiAsyncButton, UiTooltip } from "../../ui/UiPrimitives";
@@ -24,12 +24,6 @@ export function PermissionReview(props: { controller: UpdatePermissionsControlle
           <span class="update-setup__hint" tabIndex={0} aria-describedby={id}>Review window: up to {reviewLifetime(state.review()!.expiresInSeconds)}</span>
         }</UiTooltip></Show>
       </div>
-      <Show when={state.phase() === "applying"}>
-        <Progress class="br-progress" value={state.completedCount()} maxValue={state.selected().length}>
-          <Progress.Label aria-live="polite">{state.activeLabel()} · {state.completedCount()} of {state.selected().length} complete{state.stopRequested() ? " · Stopping after this item" : ""}</Progress.Label>
-          <Progress.Track class="br-progress__track"><Progress.Fill class="br-progress__fill" /></Progress.Track>
-        </Progress>
-      </Show>
       <Show when={state.review()!.entries.length > 0} fallback={<Show when={!state.rebuilds().length && !state.indexReadFailed()}><p>No additional access is available to approve in this review.</p></Show>}>
         <div class="update-setup__permission-scroll">
           <table class="update-setup__permission-table" aria-label="Reviewed permissions" role="table">

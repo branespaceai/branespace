@@ -1,4 +1,4 @@
-import { Accordion, Button, DialogWindow, Icon } from "@brane-uikit";
+import { Accordion, Button, DialogWindow, Icon, Progress } from "@brane-uikit";
 import { For, Show, createMemo, type JSX } from "solid-js";
 import type { UpdateSetupItem } from "../../../contracts/plugins/updateSetup";
 import { UiAlert } from "../../ui/UiPrimitives";
@@ -9,6 +9,7 @@ import "./update-setup.css";
 
 export function FinishUpdateSetup(props: { controller: UpdateSetupController }) {
   const state = props.controller;
+  const permissions = state.permissions;
   let heading: HTMLHeadingElement | undefined;
   const complete = () => state.snapshot()?.complete === true && !state.pendingIndexes().length && !state.indexCheckIncomplete();
   const choosing = () => state.scope() === "choose";
@@ -31,6 +32,7 @@ export function FinishUpdateSetup(props: { controller: UpdateSetupController }) 
       : state.scope() === "all" ? "Check all saved settings and permissions, including items unrelated to a plugin update."
       : state.scope() === "update" && !complete() ? "You can resume this review later from Plugins." : undefined}
     size={state.permissions.opened() ? "large" : "medium"} onClose={state.close} closeLabel="Finish setup later"
+    bodyClass={permissions.opened() ? "update-setup__review-body" : undefined}
     dismissOnOutside={false} initialFocus={() => heading}
     footer={<Show when={state.permissions.opened()} fallback={<div class="update-setup__actions">
       <Show when={!choosing() && !complete()}>
@@ -44,6 +46,15 @@ export function FinishUpdateSetup(props: { controller: UpdateSetupController }) 
         <Show when={choosing()}><Button variant="primary" onClick={state.openAll}>Check all setup</Button></Show>
       </div>
     </div>}><PermissionReviewActions controller={state.permissions} onBack={state.backFromPermissions} onClose={state.finishReview} /></Show>}>
+    <Show when={permissions.opened() && permissions.phase() === "applying"}>
+      <Progress class="br-progress update-setup__review-progress" value={permissions.completedCount()} maxValue={permissions.selected().length}>
+        <Progress.Label aria-live="polite">
+          <span class="update-setup__progress-item">{permissions.activeLabel()}</span>
+          {" · "}{permissions.completedCount()} of {permissions.selected().length} complete{permissions.stopRequested() ? " · Stopping after this item" : ""}
+        </Progress.Label>
+        <Progress.Track class="br-progress__track"><Progress.Fill class="br-progress__fill" /></Progress.Track>
+      </Progress>
+    </Show>
     <Show when={state.permissions.opened()} fallback={<div class="update-setup">
       <h3 ref={heading} tabIndex={-1} aria-live="polite">{summary()}</h3>
       <Show when={choosing()}><p>Open a plugin’s update review in Plugins, or check all saved settings and permissions.</p></Show>

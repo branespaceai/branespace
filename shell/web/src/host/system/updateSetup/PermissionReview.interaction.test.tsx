@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { ApiClientError } from "../../../bridge/transport/apiClient";
@@ -474,13 +476,27 @@ describe("combined update permission consent", () => {
     const first = deferred<{ ownerKey: string; state: "authorized" }>();
     const authorize = vi.fn<UpdatePermissionOperations["authorize"]>(() => first.promise);
     const state = mount([entry("First"), entry("Second")], authorize); await openReview();
+    // jsdom applies the production declarations without their outer cascade layer.
+    const style = document.createElement("style");
+    style.textContent = readFileSync(resolve("src/host/system/updateSetup/update-setup.css"), "utf8")
+      .replace("@layer br.layout {", "").replace(/}\s*$/, "");
+    document.body.append(style);
+    const details = document.querySelector(".update-setup--permissions")!;
+    expect(details.querySelector('table[aria-label="Reviewed permissions"]')).toBeTruthy();
     button("Approve selected changes").click(); await tick();
     expect(authorize).toHaveBeenCalledTimes(1);
-    expect(document.querySelector('[role="progressbar"]')?.getAttribute("aria-valuemax")).toBe("2");
-    expect(document.querySelector(".br-progress")?.textContent).toContain("First · 0 of 2");
+    const progress = document.querySelector('[role="progressbar"]')!;
+    expect(progress.nextElementSibling).toBe(details);
+    expect(getComputedStyle(progress).flexShrink).toBe("0");
+    expect(getComputedStyle(details).overflow).toBe("auto");
+    expect(getComputedStyle(details).gridAutoRows).toBe("max-content");
+    expect(progress.getAttribute("aria-valuemax")).toBe("2");
+    expect(progress.textContent).toContain("First · 0 of 2");
     button("Stop after current item").click();
+    expect(progress.textContent).toContain("Stopping after this item");
     expect(authorize.mock.calls[0]![0].signal!.aborted).toBe(false);
     first.resolve({ ownerKey: "basic_profile:First", state: "authorized" }); await tick();
+    expect(progress.isConnected).toBe(false);
     expect(authorize).toHaveBeenCalledTimes(1);
     expect(state.controller.permissions.results()).toEqual({ "basic_profile:First": "authorized", "basic_profile:Second": "pending" });
     expect(document.body.textContent).toContain("Completed changes are retained");
