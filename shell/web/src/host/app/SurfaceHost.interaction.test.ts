@@ -585,7 +585,8 @@ describe("Shell application surface composition", () => {
     activeDisposers.push(render(() => ProductSurfaceHost({ ...emptyOperations, relevanceIndexes }), host));
     await waitFor(() => (captured.workspaceProps?.indexingNotice as IndexingNoticeSource)?.neededCount() === 1);
     expect(host.querySelector(".indexing-notice")).toBeNull();
-    const before = captured.workspaceProps?.relevanceAuthorizationRevision as number;
+    const previousIndexRevision = captured.workspaceProps?.relevanceIndexRevision as number;
+    const previousAuthorizationRevision = captured.workspaceProps?.relevanceAuthorizationRevision;
     (captured.workspaceProps?.indexingNotice as IndexingNoticeSource).review(true);
     expect(document.body.textContent).toContain("example.blocked_records");
     expect(document.body.textContent).toContain("The model or plugin setup has changed.");
@@ -593,7 +594,8 @@ describe("Shell application surface composition", () => {
     expect(relevanceIndexes.startRelevanceReindex).not.toHaveBeenCalled();
     index = { ...index, state: "ready", needsReindex: false, jobId: "new-job" };
     [...document.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent === "Refresh status")!.click();
-    await waitFor(() => (captured.workspaceProps?.relevanceAuthorizationRevision as number) > before);
+    await waitFor(() => (captured.workspaceProps?.relevanceIndexRevision as number) > previousIndexRevision);
+    expect(captured.workspaceProps?.relevanceAuthorizationRevision).toBe(previousAuthorizationRevision);
     expect((captured.workspaceProps?.indexingNotice as IndexingNoticeSource).neededCount()).toBe(0);
   });
 
