@@ -821,9 +821,7 @@ class BatchedSessionTitleTests(unittest.TestCase):
         verify_native_session_title_page(self, self.provider, self.service.app_home)
 
     def test_page_reuses_raw_ownership_rows_but_revalidates_each_consumer(self):
-        from branespace.app.services.agents.sessions.lifecycle.personal_storage import (
-            require_personal_scope,
-        )
+        from branespace.app.services.agents.sessions.lifecycle import personal_storage
         from branespace.data_layer.sqlite.substrate.identity import ownership
 
         self.submit("one")
@@ -848,7 +846,7 @@ class BatchedSessionTitleTests(unittest.TestCase):
         ):
             for repeat in range(2):
                 with owner.admitted_read() as (session, _):
-                    principal = require_personal_scope(session)
+                    principal = personal_storage.require_personal_scope(session)
                     records = session.conversations.list_private_sessions(
                         principal, limit=100, include_archived=False
                     )
